@@ -38,7 +38,7 @@ It will also work with models supporting the OpenAI API, such as DeepSeek.
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai-official</artifactId>
-    <version>1.20.0-beta30</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -59,14 +59,14 @@ import com.openai.models.ChatModel;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.openaiofficial.OpenAiOfficialChatModel;
 
-import static com.openai.models.ChatModel.GPT_5_MINI;
+import static com.openai.models.ChatModel.GPT_6_LUNA;
 
 // ....
 
 ChatModel model = OpenAiOfficialChatModel.builder()
         .baseUrl(System.getenv("OPENAI_BASE_URL"))
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName(GPT_5_MINI)
+        .modelName(GPT_6_LUNA)
         .build();
 ```
 
@@ -77,7 +77,7 @@ The OpenAI `baseUrl` (`https://api.openai.com/v1`) is the default, so you can om
 ```java
 ChatModel model = OpenAiOfficialChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName(GPT_5_MINI)
+        .modelName(GPT_6_LUNA)
         .build();
 ```
 
@@ -91,7 +91,7 @@ For Azure OpenAI, setting a `baseUrl` is mandatory, and Azure OpenAI will be aut
 ChatModel model = OpenAiOfficialChatModel.builder()
         .baseUrl(System.getenv("AZURE_OPENAI_ENDPOINT"))
         .apiKey(System.getenv("AZURE_OPENAI_KEY"))
-        .modelName(GPT_5_MINI)
+        .modelName(GPT_6_LUNA)
         .build();
 ```
 
@@ -102,7 +102,7 @@ ChatModel model = OpenAiOfficialChatModel.builder()
         .baseUrl(System.getenv("AZURE_OPENAI_ENDPOINT"))
         .apiKey(System.getenv("AZURE_OPENAI_KEY"))
         .isAzure(true)
-        .modelName(GPT_5_MINI)
+        .modelName(GPT_6_LUNA)
         .build();
 ```
 
@@ -148,7 +148,7 @@ For GitHub Models, you can use the default `baseUrl` (`https://models.inference.
 ChatModel model = OpenAiOfficialChatModel.builder()
         .baseUrl("https://models.inference.ai.azure.com")
         .apiKey(System.getenv("GITHUB_TOKEN"))
-        .modelName(GPT_5_MINI)
+        .modelName(GPT_6_LUNA)
         .build();
 ```
 
@@ -157,7 +157,7 @@ Or you can use the `isGitHubModels()` method to force the usage of GitHub Models
 ```java
 ChatModel model = OpenAiOfficialChatModel.builder()
         .apiKey(System.getenv("GITHUB_TOKEN"))
-        .modelName(GPT_5_MINI)
+        .modelName(GPT_6_LUNA)
         .isGitHubModels(true)
         .build();
 ```
@@ -166,7 +166,7 @@ As GitHub Models are usually configured using the `GITHUB_TOKEN` environment var
 
 ```java
 ChatModel model = OpenAiOfficialChatModel.builder()
-        .modelName(GPT_5_MINI)
+        .modelName(GPT_6_LUNA)
         .isGitHubModels(true)
         .build();
 ```
@@ -248,11 +248,116 @@ This is similar to the non-streaming mode, but you need to use the `OpenAiOffici
 StreamingChatModel model = OpenAiOfficialStreamingChatModel.builder()
         .baseUrl(System.getenv("OPENAI_BASE_URL"))
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName(GPT_5_MINI)
+        .modelName(GPT_6_LUNA)
         .build();
 ```
 
 You can also use the specific `isAzure()` and `isGitHubModels()` methods to force the usage of Azure OpenAI or GitHub Models, as detailed in the non-streaming configuration section.
+
+## Prompt Caching
+
+OpenAI caches long, repeated prompt prefixes and bills a cache read at a fraction of the input rate.
+The controls below work with both the Chat Completions API models and the Responses API models.
+
+More info on prompt caching can be found [here](https://developers.openai.com/api/docs/guides/prompt-caching).
+
+### `promptCacheKey` and `promptCacheOptions`
+
+`promptCacheKey` is an optional string that steers routing so that related requests are more likely to
+reach a machine holding the cache entry. It does not pin a request to a machine, nor guarantee a cache hit.
+
+`gpt-5.6` and later match a cached prefix exactly at a *breakpoint*, without falling back to a shorter
+unmarked prefix. `promptCacheOptions` controls where breakpoints come from:
+
+- `implicit` - OpenAI places a breakpoint at the end of the newest eligible message.
+- `explicit` - only the breakpoints you set are used. Without any breakpoint, nothing is cached.
+
+For the Responses API models both are available on the model builder:
+
+```java
+OpenAiOfficialResponsesChatModel model = OpenAiOfficialResponsesChatModel.builder()
+        .apiKey(System.getenv("OPENAI_API_KEY"))
+        .modelName("gpt-5.6")
+        .promptCacheKey("satisfaction_judge_v1")
+        .promptCacheOptions(OpenAiOfficialPromptCacheOptions.builder()
+                .mode(OpenAiOfficialPromptCacheOptions.MODE_EXPLICIT)
+                .ttl(OpenAiOfficialPromptCacheOptions.TTL_30M)
+                .build())
+        .build();
+```
+
+For the Chat Completions API models they are set through `OpenAiOfficialChatRequestParameters`, either as
+model defaults or per request:
+
+```java
+OpenAiOfficialChatModel model = OpenAiOfficialChatModel.builder()
+        .apiKey(System.getenv("OPENAI_API_KEY"))
+        .modelName("gpt-5.6")
+        .defaultRequestParameters(OpenAiOfficialChatRequestParameters.builder()
+                .promptCacheKey("satisfaction_judge_v1")
+                .promptCacheOptions(OpenAiOfficialPromptCacheOptions.explicit())
+                .build())
+        .build();
+```
+
+`OpenAiOfficialPromptCacheOptions.implicit()` and `OpenAiOfficialPromptCacheOptions.explicit()` are
+shorthands for options that only set the mode.
+
+`promptCacheOptions.ttl` supersedes `promptCacheRetention`, which applies to models older than `gpt-5.6`.
+OpenAI rejects a request that carries both.
+
+### `promptCacheBreakpoint`
+
+`SystemMessage`, `UserMessage` and `ToolExecutionResultMessage` can each be marked as a prompt cache
+breakpoint. Because prompt caching is prefix-based, the breakpoint is applied to the **last content
+block** of the marked message, so that everything up to and including that message forms the cached
+prefix.
+
+`OpenAiOfficialPromptCacheBreakpoint.mark()` returns a marked copy of the message, leaving the original
+untouched:
+
+```java
+SystemMessage systemMessage = OpenAiOfficialPromptCacheBreakpoint.mark(SystemMessage.from(SHARED_INSTRUCTIONS));
+
+UserMessage userMessage = OpenAiOfficialPromptCacheBreakpoint.mark(UserMessage.from(LONG_DOCUMENT));
+
+ToolExecutionResultMessage toolResult = OpenAiOfficialPromptCacheBreakpoint.mark(someToolExecutionResultMessage);
+```
+
+Marking is really just an attribute on the message, so it can also be done by hand — for example when
+you are already building the message anyway:
+
+```java
+SystemMessage systemMessage = SystemMessage.builder()
+        .text(SHARED_INSTRUCTIONS)
+        .attributes(Map.of(OpenAiOfficialPromptCacheBreakpoint.ATTRIBUTE_KEY,
+                           OpenAiOfficialPromptCacheBreakpoint.MODE_EXPLICIT))
+        .build();
+```
+
+Marking a message makes LangChain4j send that message's content as a list of content blocks, since the
+plain string form cannot carry a breakpoint.
+
+`AiMessage` cannot carry a breakpoint: assistant output blocks are not among the block types OpenAI
+accepts one on. Marking an `AiMessage`, or using any mode other than `explicit`, fails fast instead of
+producing an HTTP 400.
+
+Each request supports up to four cache writes, one of which is consumed by the `implicit` mode.
+
+### Reading cache token counts
+
+`OpenAiOfficialTokenUsage.InputTokensDetails` reports how many input tokens were read from and written to
+the prompt cache:
+
+```java
+OpenAiOfficialTokenUsage tokenUsage = (OpenAiOfficialTokenUsage) chatResponse.tokenUsage();
+
+tokenUsage.inputTokensDetails().cachedTokens();      // tokens read from the cache
+tokenUsage.inputTokensDetails().cacheWriteTokens();  // tokens written to the cache
+```
+
+`cacheWriteTokens()` returns `null` when the model provider did not report it, which is distinct from a
+reported zero.
 
 ## OpenAI Responses API
 
@@ -276,7 +381,7 @@ ChatModel model = OpenAiOfficialResponsesChatModel.builder()
 ```java
 StreamingChatModel model = OpenAiOfficialResponsesStreamingChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName(GPT_5_MINI)
+        .modelName(GPT_6_LUNA)
         .build();
 ```
 
@@ -285,7 +390,7 @@ You can also use `OpenAiOfficialResponsesChatRequestParameters` to configure def
 StreamingChatModel model = OpenAiOfficialResponsesStreamingChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
         .defaultRequestParameters(OpenAiOfficialResponsesChatRequestParameters.builder()
-                .modelName("gpt-4o-mini")
+                .modelName("gpt-6-luna")
                 .previousResponseId("resp_abc123")
                 .reasoningEffort("medium")
                 .store(true)
@@ -297,8 +402,9 @@ StreamingChatModel model = OpenAiOfficialResponsesStreamingChatModel.builder()
 
 `OpenAiOfficialResponsesChatRequestParameters` extends `DefaultChatRequestParameters` with Responses API-specific fields:
 `previousResponseId`, `maxToolCalls`, `parallelToolCalls`, `topLogprobs`, `truncation`, `include`,
-`serviceTier`, `safetyIdentifier`, `promptCacheKey`, `promptCacheRetention`, `reasoningEffort`,
-`reasoningSummary`, `textVerbosity`, `streamIncludeObfuscation`, `store`, `strictTools`, `strictJsonSchema`.
+`serviceTier`, `safetyIdentifier`, `promptCacheKey`, `promptCacheRetention`, `promptCacheOptions`,
+`reasoningEffort`, `reasoningSummary`, `textVerbosity`, `streamIncludeObfuscation`, `store`, `strictTools`,
+`strictJsonSchema`.
 
 These parameters can be configured as defaults when creating the model (via `defaultRequestParameters` on the builder),
 or passed per-request via `ChatRequest` (per-request parameters override the defaults):
@@ -306,7 +412,7 @@ or passed per-request via `ChatRequest` (per-request parameters override the def
 ChatRequest chatRequest = ChatRequest.builder()
         .messages(UserMessage.from("Hello"))
         .parameters(OpenAiOfficialResponsesChatRequestParameters.builder()
-                .modelName("gpt-4o-mini")
+                .modelName("gpt-6-luna")
                 .previousResponseId("resp_abc123")
                 .store(true)
                 .build())
@@ -314,7 +420,7 @@ ChatRequest chatRequest = ChatRequest.builder()
 ```
 
 ### Thinking / Reasoning
-OpenAI reasoning models (e.g. `gpt-5.4`, `gpt-5-mini`) support
+OpenAI reasoning models (e.g. `gpt-5.4`, `gpt-6.1-terra`) support
 [reasoning summaries](https://developers.openai.com/api/docs/guides/reasoning#reasoning-summaries)
 that expose a summary of the model's internal reasoning.
 
@@ -325,15 +431,20 @@ You can also control how much effort the model puts into reasoning with `reasoni
 ```java
 ChatModel model = OpenAiOfficialResponsesChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-5-mini")
-        .reasoningEffort(ReasoningEffort.LOW)
+        .modelName("gpt-6.1-terra")
+        .reasoningEffort(ReasoningEffort.HIGH)
         .reasoningSummary(Reasoning.Summary.AUTO)
         .build();
 
-ChatResponse response = model.chat("What is the capital of Germany?");
-response.aiMessage().text();     // "The capital of Germany is Berlin."
-response.aiMessage().thinking(); // reasoning summary text
+ChatResponse response = model.chat(UserMessage.from("A bat and a ball cost $1.10 in total. "
+        + "The bat costs $1.00 more than the ball. How much does the ball cost?"));
+response.aiMessage().text();     // "The ball costs $0.05. ..."
+response.aiMessage().thinking(); // reasoning summary text, or null
 ```
+
+The model decides how much to reason, and OpenAI decides whether to return a summary.
+For an easy question the model may answer without reasoning, and a short reasoning may come without a summary.
+In both cases `thinking()` returns `null`.
 
 When `reasoningSummary` is set for `OpenAiOfficialResponsesStreamingChatModel`,
 the `StreamingChatResponseHandler.onPartialThinking()` callback will be invoked
@@ -342,8 +453,8 @@ as reasoning summary tokens are streamed:
 ```java
 StreamingChatModel model = OpenAiOfficialResponsesStreamingChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-5-mini")
-        .reasoningEffort(ReasoningEffort.LOW)
+        .modelName("gpt-6.1-terra")
+        .reasoningEffort(ReasoningEffort.HIGH)
         .reasoningSummary(Reasoning.Summary.AUTO)
         .build();
 ```
@@ -362,7 +473,7 @@ via the `include` parameter:
 ```java
 ChatModel model = OpenAiOfficialResponsesChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-5-mini")
+        .modelName("gpt-6.1-terra")
         .reasoningEffort(ReasoningEffort.MEDIUM)
         .include(List.of("reasoning.encrypted_content"))
         .build();
@@ -417,4 +528,65 @@ metadata.tokenUsage();       // Returns OpenAiOfficialTokenUsage with detailed t
 metadata.createdAt();        // Timestamp when the response was created
 metadata.completedAt();      // Timestamp when the response was completed
 metadata.serviceTier();      // Service tier used for the request
+```
+
+## Batch Processing
+
+`OpenAiOfficialBatchChatModel` implements the core `BatchChatModel` interface to process many chat requests
+asynchronously via the [OpenAI Batch API](https://platform.openai.com/docs/guides/batch), at 50% of the
+standard per-token price.
+
+Requests are written to a JSONL file, uploaded through the Files API with the `batch` purpose, and run
+against the `/v1/chat/completions` endpoint. All requests in a batch must resolve to the same model. Results
+preserve submission order, so the i-th result corresponds to the i-th request, whether it succeeded
+or failed.
+
+```java
+OpenAiOfficialBatchChatModel batchModel = OpenAiOfficialBatchChatModel.builder()
+        .apiKey(System.getenv("OPENAI_API_KEY"))
+        .modelName("gpt-6-luna")
+        .build();
+
+BatchResponse<ChatResponse> submitted = batchModel.submit(new BatchRequest<>(List.of(
+        ChatRequest.builder().messages(UserMessage.from("What is the capital of France?")).build(),
+        ChatRequest.builder().messages(UserMessage.from("What is the capital of Germany?")).build())));
+
+String batchId = submitted.batchId();
+
+// Poll until the batch reaches a terminal state (SUCCEEDED, FAILED, CANCELLED, EXPIRED).
+BatchResponse<ChatResponse> batch = batchModel.retrieve(batchId);
+while (!batch.state().isTerminal()) {
+    Thread.sleep(Duration.ofSeconds(30).toMillis());
+    batch = batchModel.retrieve(batchId);
+}
+
+for (BatchItemResult<ChatResponse> result : batch.results()) {
+    if (result.isSuccess()) {
+        System.out.println(result.response().aiMessage().text());
+    } else {
+        System.out.println("Failed: " + result.error().message());
+    }
+}
+```
+
+A running batch can be cancelled, and existing batches can be listed with pagination:
+```java
+batchModel.cancel(batchId);
+
+BatchPage<ChatResponse> page = batchModel.list(new BatchPagination(20, null));
+```
+
+Azure OpenAI is supported as well, where the model is identified by its batch deployment name, as is any
+OpenAI-compatible endpoint that implements the Files and Batch APIs.
+
+Batch-specific options can be set on the builder:
+```java
+OpenAiOfficialBatchChatModel batchModel = OpenAiOfficialBatchChatModel.builder()
+        .apiKey(System.getenv("OPENAI_API_KEY"))
+        .modelName("gpt-6-luna")
+        .completionWindow("24h")                          // defaults to 24h
+        .batchMetadata(Map.of("owner", "nightly-job"))    // attached to the batch itself
+        .inputFileExpiresAfter(Duration.ofDays(14))
+        .outputExpiresAfter(Duration.ofDays(7))
+        .build();
 ```

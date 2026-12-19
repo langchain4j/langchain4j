@@ -16,7 +16,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -46,7 +45,7 @@ class StreamableHttpMcpTransportSessionExpiryTest {
         server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
         server.createContext("/mcp", exchange -> {
             String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-            String method = McpJson.parse(body).path("method").asText();
+            String method = (String) McpJson.toMap(body).get("method");
             String sessionId = exchange.getRequestHeaders().getFirst("Mcp-Session-Id");
             if ("initialize".equals(method)) {
                 exchange.getResponseHeaders().set("Mcp-Session-Id", "session-" + sessionCounter.incrementAndGet());
@@ -73,20 +72,7 @@ class StreamableHttpMcpTransportSessionExpiryTest {
                 .url("http://localhost:" + server.getAddress().getPort() + "/mcp")
                 .setHttpVersion1_1()
                 .build();
-        transport.start(new McpOperationHandler(
-                new ConcurrentHashMap<>(),
-                () -> Collections.emptyList(),
-                transport,
-                null,
-                () -> {},
-                null,
-                () -> {},
-                null,
-                null,
-                null,
-                null,
-                null,
-                null));
+        transport.start(McpOperationHandler.builder().transport(transport).build());
     }
 
     private static void respond(HttpExchange exchange, int statusCode, String body) throws IOException {

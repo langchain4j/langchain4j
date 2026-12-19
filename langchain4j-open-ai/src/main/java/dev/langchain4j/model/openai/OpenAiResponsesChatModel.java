@@ -1,5 +1,6 @@
 package dev.langchain4j.model.openai;
 
+import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.Utils.copy;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
@@ -21,8 +22,8 @@ import dev.langchain4j.model.chat.request.ToolChoice;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
 
 @Experimental
@@ -75,6 +76,7 @@ public class OpenAiResponsesChatModel implements ChatModel {
                 .promptCacheKey(getOrDefault(builder.promptCacheKey, responsesParameters.promptCacheKey()))
                 .promptCacheRetention(
                         getOrDefault(builder.promptCacheRetention, responsesParameters.promptCacheRetention()))
+                .promptCacheOptions(getOrDefault(builder.promptCacheOptions, responsesParameters.promptCacheOptions()))
                 .reasoningEffort(getOrDefault(builder.reasoningEffort, responsesParameters.reasoningEffort()))
                 .reasoningSummary(getOrDefault(builder.reasoningSummary, responsesParameters.reasoningSummary()))
                 .textVerbosity(getOrDefault(builder.textVerbosity, responsesParameters.textVerbosity()))
@@ -105,10 +107,12 @@ public class OpenAiResponsesChatModel implements ChatModel {
     @Experimental
     @Override
     public CompletableFuture<ChatResponse> doChatAsync(ChatRequest chatRequest) {
-        validate(chatRequest.parameters());
-        OpenAiResponsesChatRequestParameters parameters =
-                (OpenAiResponsesChatRequestParameters) chatRequest.parameters();
-        return client.chatAsync(chatRequest, parameters);
+        return failOnThrow(() -> {
+            validate(chatRequest.parameters());
+            OpenAiResponsesChatRequestParameters parameters =
+                    (OpenAiResponsesChatRequestParameters) chatRequest.parameters();
+            return client.chatAsync(chatRequest, parameters);
+        });
     }
 
     private static void validate(final ChatRequestParameters parameters) {
@@ -168,6 +172,7 @@ public class OpenAiResponsesChatModel implements ChatModel {
         private String safetyIdentifier;
         private String promptCacheKey;
         private String promptCacheRetention;
+        private OpenAiPromptCacheOptions promptCacheOptions;
         private String reasoningEffort;
         private String reasoningSummary;
         private String textVerbosity;
@@ -271,6 +276,14 @@ public class OpenAiResponsesChatModel implements ChatModel {
 
         public Builder promptCacheRetention(String promptCacheRetention) {
             this.promptCacheRetention = promptCacheRetention;
+            return this;
+        }
+
+        /**
+         * @since 1.21.0
+         */
+        public Builder promptCacheOptions(OpenAiPromptCacheOptions promptCacheOptions) {
+            this.promptCacheOptions = promptCacheOptions;
             return this;
         }
 

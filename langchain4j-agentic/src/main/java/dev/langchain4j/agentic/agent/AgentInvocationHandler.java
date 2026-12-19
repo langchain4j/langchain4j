@@ -3,46 +3,50 @@ package dev.langchain4j.agentic.agent;
 import static dev.langchain4j.agentic.observability.ComposedAgentListener.composeWithInherited;
 import static dev.langchain4j.agentic.observability.ComposedAgentListener.listenerOfType;
 import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.afterAgentInvocation;
+import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.afterAgentToolExecution;
 import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.agentError;
 import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.beforeAgentInvocation;
+import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.beforeAgentToolExecution;
+import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.onAgentAiServiceEvent;
 import static dev.langchain4j.agentic.scope.DefaultAgenticScope.ephemeralAgenticScope;
 
+import dev.langchain4j.Internal;
+import dev.langchain4j.agentic.internal.AgentModelResponse;
 import dev.langchain4j.agentic.internal.AgenticScopeOwner;
+import dev.langchain4j.agentic.internal.CrossAgentCompensation;
+import dev.langchain4j.agentic.internal.CurrentAgentInvocation;
 import dev.langchain4j.agentic.internal.InternalAgent;
-import dev.langchain4j.agentic.observability.AfterAgentToolExecution;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.observability.AgentMonitor;
-import dev.langchain4j.agentic.observability.BeforeAgentToolExecution;
 import dev.langchain4j.agentic.observability.ComposedAgentListener;
 import dev.langchain4j.agentic.observability.MonitoredAgent;
 import dev.langchain4j.agentic.planner.AgentArgument;
+import dev.langchain4j.agentic.planner.AgentCondition;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.AgenticSystemConfigurationException;
 import dev.langchain4j.agentic.planner.AgenticSystemTopology;
 import dev.langchain4j.agentic.planner.Planner;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
-import dev.langchain4j.data.message.ChatMessage;
-import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.invocation.LangChain4jManaged;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
+import dev.langchain4j.observability.api.AiServiceListenerRegistrar;
+import dev.langchain4j.observability.api.event.AiServiceEvent;
 import dev.langchain4j.observability.api.event.AiServiceResponseReceivedEvent;
 import dev.langchain4j.observability.api.listener.AiServiceListener;
 import dev.langchain4j.observability.api.listener.AiServiceResponseReceivedListener;
 import dev.langchain4j.service.AiServiceContext;
+import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.ParameterNameResolver;
 import dev.langchain4j.service.memory.ChatMemoryAccess;
 import dev.langchain4j.service.memory.ChatMemoryService;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Type;
-import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -55,14 +59,13 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent 
     private final AgentBuilder<?, ?> builder;
     private final Object agent;
     private final boolean agenticScopeDependent;
+    private final boolean ownCompensateOnError;
     private final Function<AgenticScope, ChatModel> chatModelProvider;
     private final Function<AgenticScope, StreamingChatModel> streamingChatModelProvider;
     private String agentId;
     private InternalAgent parent;
     private AgentListener agentListener;
     private boolean crossAgentCompensationEnabled;
-
-    private final Map<Object, AiServiceResponseReceivedEvent> lastResponseEvents = new ConcurrentHashMap<>();
 
     public AgentInvocationHandler(
             AiServiceContext context, Object agent, AgentBuilder<?, ?> builder, boolean agenticScopeDependent) {
@@ -71,9 +74,21 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent 
         this.builder = builder;
         this.agentId = builder.name;
         this.agenticScopeDependent = agenticScopeDependent;
+        this.ownCompensateOnError = builder.compensateOnError;
         this.agentListener = builder.agentListener;
         this.chatModelProvider = builder.chatModelProvider;
         this.streamingChatModelProvider = builder.streamingChatModelProvider;
+        context.eventListenerRegistrar = new ForwardingRegistrar(context.eventListenerRegistrar);
+    }
+
+    /**
+     * @return the AI service implementing this agent, built by {@link AiServices} from the
+     *         agent type: an integration that builds its own AI service implementation reaches it here, for instance
+     *         to manage the chat memories it created
+     */
+    @Internal
+    public Object aiService() {
+        return agent;
     }
 
     @Override
@@ -84,34 +99,18 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent 
                 case "getEventClass" -> AiServiceResponseReceivedEvent.class;
                 case "onEvent" -> {
                     AiServiceResponseReceivedEvent event = (AiServiceResponseReceivedEvent) args[0];
-                    AgenticScope agenticScope = (AgenticScope)
-                            event.invocationContext().managedParameters().get(AgenticScope.class);
-                    lastResponseEvents.put(agenticScope.memoryId(), event);
+                    Map<?, ?> managedParameters = event.invocationContext().managedParameters();
+                    if (managedParameters != null
+                            && managedParameters.get(AgentModelResponse.class)
+                                    instanceof AgentModelResponse modelResponse
+                            && modelResponse.isOwnedBy(this)) {
+                        modelResponse.onChatResponse(event);
+                    }
                     yield null;
                 }
                 default ->
                     throw new UnsupportedOperationException(
                             "Unknown method on AiServiceResponseReceivedListener class : " + method.getName());
-            };
-        }
-
-        if (method.getDeclaringClass() == ChatMessagesAccess.class) {
-            if ("removeLastResponseEvent".equals(method.getName())) {
-                lastResponseEvents.remove(args[0]);
-                return null;
-            }
-            AiServiceResponseReceivedEvent lastResponseEvent = lastResponseEvents.get(args[0]);
-            if (lastResponseEvent == null) {
-                return null;
-            }
-            return switch (method.getName()) {
-                case "lastUserMessage" ->
-                    lastUserMessage(lastResponseEvent.request().messages()).orElse(null);
-                case "lastChatRequest" -> lastResponseEvent.request();
-                case "lastChatResponse" -> lastResponseEvent.response();
-                default ->
-                    throw new UnsupportedOperationException(
-                            "Unknown method on AgenticScopeOwner class : " + method.getName());
             };
         }
 
@@ -123,6 +122,10 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent 
                     }
                     Object agentProxy = ((DefaultAgenticScope) args[0]).getOrCreateAgent(agentId, builder::build);
                     ((InternalAgent) agentProxy).setParent(parent);
+                    if (crossAgentCompensationEnabled) {
+                        // the parent is only the last workflow that got this agent, while another one compensates
+                        ((InternalAgent) agentProxy).enableCrossAgentCompensation();
+                    }
                     ((InternalAgent) agentProxy).setAgentId(agentId);
                     yield agentProxy;
                 }
@@ -174,6 +177,10 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent 
 
         AgenticScope agenticScope = LangChain4jManaged.current(AgenticScope.class);
         if (agenticScope != null) {
+            AgentModelResponse modelResponse = LangChain4jManaged.current(AgentModelResponse.class);
+            if (modelResponse != null) {
+                modelResponse.claim(this);
+            }
             if (chatModelProvider != null) {
                 context.chatModel = chatModelProvider.apply(agenticScope);
             } else if (streamingChatModelProvider != null) {
@@ -189,7 +196,11 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent 
                 "Improper invocation of a standalone agent outside of an agentic system, consider using AiServices instead.");
 
         AgenticScope standaloneAgenticScope = ephemeralAgenticScope();
-        LangChain4jManaged.setCurrent(Map.of(AgenticScope.class, standaloneAgenticScope));
+        AgentModelResponse modelResponse = new AgentModelResponse();
+        modelResponse.claim(this);
+        Map<Class<? extends LangChain4jManaged>, LangChain4jManaged> callerParameters = LangChain4jManaged.current();
+        LangChain4jManaged.setCurrent(
+                Map.of(AgenticScope.class, standaloneAgenticScope, AgentModelResponse.class, modelResponse));
 
         Map<String, Object> namedArgs = argToMap(method, args);
         beforeAgentInvocation(agentListener, standaloneAgenticScope, this, namedArgs);
@@ -203,9 +214,16 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent 
             agentError(agentListener, standaloneAgenticScope, this, namedArgs, invocationException);
             throw invocationException;
         } finally {
-            LangChain4jManaged.removeCurrent();
+            LangChain4jManaged.restore(callerParameters);
             if (result != null) {
-                afterAgentInvocation(agentListener, standaloneAgenticScope, this, namedArgs, result);
+                afterAgentInvocation(
+                        agentListener,
+                        standaloneAgenticScope,
+                        this,
+                        namedArgs,
+                        result,
+                        modelResponse.chatRequest(),
+                        modelResponse.chatResponse());
             }
         }
         return result;
@@ -225,14 +243,6 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent 
         return namedArgs;
     }
 
-    private static Optional<UserMessage> lastUserMessage(Collection<ChatMessage> messages) {
-        // TODO replace with UserMessage.findLast(messages)
-        return messages.stream()
-                .filter(UserMessage.class::isInstance)
-                .map(UserMessage.class::cast)
-                .reduce((first, second) -> second);
-    }
-
     @Override
     public String toString() {
         return "Agent<" + builder.agentServiceClass.getSimpleName() + ">";
@@ -240,7 +250,7 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent 
 
     @Override
     public boolean compensateOnError() {
-        return builder.compensateOnError || (parent != null && parent.compensateOnError());
+        return ownCompensateOnError || (parent != null && parent.compensateOnError());
     }
 
     @Override
@@ -250,21 +260,23 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent 
                     "Agents with chat memory can't be a subagent of " + parent.type());
         }
         this.parent = parent;
-        registerInheritedParentListener(parent.listener());
+        if (parent != null) {
+            registerInheritedParentListener(parent.listener());
+        }
         if (compensateOnError()) {
             enableCrossAgentCompensation();
         }
     }
 
     @Override
-    public void enableCrossAgentCompensation() {
+    public synchronized void enableCrossAgentCompensation() {
         if (crossAgentCompensationEnabled) {
             return;
         }
         crossAgentCompensationEnabled = true;
         context.toolService.onCompensableToolExecution((toolExecution, compensatingAction) -> {
             var managed = toolExecution.invocationContext().managedParameters();
-            if (managed != null) {
+            if (compensates(managed)) {
                 var scopeManaged = managed.get(AgenticScope.class);
                 if (scopeManaged instanceof DefaultAgenticScope das) {
                     das.registerCompensableExecution(toolExecution, compensatingAction);
@@ -274,7 +286,7 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent 
 
         context.toolService.onToolExecutionError(invocationContext -> {
             var managed = invocationContext.managedParameters();
-            if (managed != null) {
+            if (compensates(managed)) {
                 var scopeManaged = managed.get(AgenticScope.class);
                 if (scopeManaged instanceof DefaultAgenticScope das) {
                     das.compensateAll();
@@ -283,16 +295,62 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent 
         });
     }
 
+    /**
+     * Whether the tools executed during the invocation having the given managed parameters take part in the cross-agent
+     * compensation: this agent is configured to compensate on error, or the workflow that invoked it is. Having the
+     * compensation enabled is not enough, since this agent can also be a subagent of workflows that do not compensate.
+     */
+    private boolean compensates(Map<Class<? extends LangChain4jManaged>, LangChain4jManaged> managed) {
+        return managed != null && (ownCompensateOnError || managed.containsKey(CrossAgentCompensation.class));
+    }
+
     @Override
     public void registerInheritedParentListener(AgentListener parentListener) {
         if (parentListener != null
                 && parentListener.inheritedBySubagents()
                 && isNewListener(agentListener, parentListener)) {
             agentListener = composeWithInherited(agentListener, parentListener);
-            context.toolService.beforeToolExecution(beforeToolExecution ->
-                    agentListener.beforeAgentToolExecution(new BeforeAgentToolExecution(this, beforeToolExecution)));
-            context.toolService.afterToolExecution(toolExecution ->
-                    agentListener.afterAgentToolExecution(new AfterAgentToolExecution(this, toolExecution)));
+            context.toolService.beforeToolExecution(beforeToolExecution -> beforeAgentToolExecution(
+                    agentListener,
+                    CurrentAgentInvocation.resolve(this, beforeToolExecution.invocationContext()),
+                    beforeToolExecution));
+            context.toolService.afterToolExecution(toolExecution -> afterAgentToolExecution(
+                    agentListener,
+                    CurrentAgentInvocation.resolve(this, toolExecution.invocationContext()),
+                    toolExecution));
+        }
+    }
+
+    private class ForwardingRegistrar implements AiServiceListenerRegistrar {
+
+        private final AiServiceListenerRegistrar delegate;
+
+        private ForwardingRegistrar(AiServiceListenerRegistrar delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public <T extends AiServiceEvent> void register(AiServiceListener<T> listener) {
+            delegate.register(listener);
+        }
+
+        @Override
+        public <T extends AiServiceEvent> void unregister(AiServiceListener<T> listener) {
+            delegate.unregister(listener);
+        }
+
+        @Override
+        public <T extends AiServiceEvent> void fireEvent(T event) {
+            try {
+                delegate.fireEvent(event);
+            } finally {
+                onAgentAiServiceEvent(agentListener, AgentInvocationHandler.this, event);
+            }
+        }
+
+        @Override
+        public void shouldThrowExceptionOnEventError(boolean shouldThrowExceptionOnEventError) {
+            delegate.shouldThrowExceptionOnEventError(shouldThrowExceptionOnEventError);
         }
     }
 
@@ -364,6 +422,11 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent 
     @Override
     public boolean optional() {
         return builder.optional;
+    }
+
+    @Override
+    public AgentCondition activationCondition() {
+        return builder.activationCondition;
     }
 
     @Override

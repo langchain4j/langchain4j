@@ -12,7 +12,7 @@ The SQL Server Embedding Store integrates with the [Vector search and vector ind
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-community-sqlserver</artifactId>
-    <version>${latest version here}</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 

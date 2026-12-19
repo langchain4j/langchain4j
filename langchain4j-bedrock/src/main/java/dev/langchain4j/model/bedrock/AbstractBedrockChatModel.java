@@ -5,7 +5,6 @@ import static dev.langchain4j.internal.Utils.copy;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.Utils.isNotNullOrEmpty;
 import static dev.langchain4j.internal.Utils.isNullOrEmpty;
-import static dev.langchain4j.internal.Utils.readBytes;
 import static dev.langchain4j.model.bedrock.AwsDocumentConverter.convertAdditionalModelRequestFields;
 import static dev.langchain4j.model.bedrock.AwsDocumentConverter.convertJsonObjectSchemaToDocument;
 import static dev.langchain4j.model.bedrock.AwsDocumentConverter.documentFromJson;
@@ -25,6 +24,7 @@ import static software.amazon.awssdk.services.bedrockruntime.model.OutputFormatT
 import dev.langchain4j.Internal;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.data.image.Image;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.Content;
@@ -34,6 +34,7 @@ import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.data.pdf.PdfFile;
 import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.internal.Json;
 import dev.langchain4j.model.chat.Capability;
@@ -63,6 +64,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.core.SdkBytes;
@@ -80,6 +82,11 @@ import software.amazon.awssdk.services.bedrockruntime.model.DocumentBlock;
 import software.amazon.awssdk.services.bedrockruntime.model.DocumentFormat;
 import software.amazon.awssdk.services.bedrockruntime.model.DocumentSource;
 import software.amazon.awssdk.services.bedrockruntime.model.GuardrailConfiguration;
+import software.amazon.awssdk.services.bedrockruntime.model.GuardrailConverseContentBlock;
+import software.amazon.awssdk.services.bedrockruntime.model.GuardrailConverseImageBlock;
+import software.amazon.awssdk.services.bedrockruntime.model.GuardrailConverseImageFormat;
+import software.amazon.awssdk.services.bedrockruntime.model.GuardrailConverseImageSource;
+import software.amazon.awssdk.services.bedrockruntime.model.GuardrailConverseTextBlock;
 import software.amazon.awssdk.services.bedrockruntime.model.GuardrailStreamConfiguration;
 import software.amazon.awssdk.services.bedrockruntime.model.GuardrailStreamProcessingMode;
 import software.amazon.awssdk.services.bedrockruntime.model.GuardrailTrace;
@@ -109,8 +116,16 @@ abstract class AbstractBedrockChatModel {
 
     private static final Logger log = LoggerFactory.getLogger(AbstractBedrockChatModel.class);
 
-    private static final String THINKING_SIGNATURE_KEY =
+    static final String THINKING_SIGNATURE_KEY =
             "thinking_signature"; // do not change, will break backward compatibility!
+
+    static final String IMAGE_URL_NOT_SUPPORTED = "The Amazon Bedrock integration does not support images given by"
+            + " URL; it needs the image content. Create the content from a file or from its bytes, for example"
+            + " ImageContent.from(Path, String) or ImageContent.from(String base64Data, String mimeType)";
+
+    static final String PDF_URL_NOT_SUPPORTED = "The Amazon Bedrock integration does not support PDF files given by"
+            + " URL; it needs the file content. Create the content from a file or from its bytes, for example"
+            + " PdfFileContent.from(Path) or PdfFileContent.from(String base64Data, String mimeType)";
 
     /**
      * Maximum cache points allowed by AWS Bedrock per request.
@@ -272,6 +287,14 @@ abstract class AbstractBedrockChatModel {
 
     protected List<Message> extractRegularMessages(
             List<ChatMessage> messages, BedrockCachePointPlacement cachePointPlacement, CacheTTL cacheTtl) {
+        return extractRegularMessages(messages, cachePointPlacement, cacheTtl, null);
+    }
+
+    List<Message> extractRegularMessages(
+            List<ChatMessage> messages,
+            BedrockCachePointPlacement cachePointPlacement,
+            CacheTTL cacheTtl,
+            BedrockGuardContentPlacement guardContentPlacement) {
         if (messages == null) {
             return new ArrayList<>();
         }
@@ -280,9 +303,10 @@ abstract class AbstractBedrockChatModel {
         List<ContentBlock> currentBlocks = new ArrayList<>();
         boolean firstUserMessageProcessed = false;
 
-        // Find the index of the last user message for AFTER_LAST_USER_MESSAGE placement
+        // Find the index of the last user message for AFTER_LAST_USER_MESSAGE and LAST_USER_MESSAGE placements
         int lastUserMessageIndex = -1;
-        if (cachePointPlacement == BedrockCachePointPlacement.AFTER_LAST_USER_MESSAGE) {
+        if (cachePointPlacement == BedrockCachePointPlacement.AFTER_LAST_USER_MESSAGE
+                || guardContentPlacement == BedrockGuardContentPlacement.LAST_USER_MESSAGE) {
             for (int i = messages.size() - 1; i >= 0; i--) {
                 if (messages.get(i) instanceof UserMessage) {
                     lastUserMessageIndex = i;
@@ -290,6 +314,8 @@ abstract class AbstractBedrockChatModel {
                 }
             }
         }
+
+        boolean shouldUseGuardContent = shouldUseGuardContent(messages, guardContentPlacement, lastUserMessageIndex);
 
         for (int i = 0; i < messages.size(); i++) {
             ChatMessage msg = messages.get(i);
@@ -299,7 +325,11 @@ abstract class AbstractBedrockChatModel {
             if (msg instanceof ToolExecutionResultMessage toolResult) {
                 handleToolResult(toolResult, currentBlocks, bedrockMessages, i, messages);
             } else if ((msg instanceof UserMessage) || (msg instanceof AiMessage)) {
-                Message bedrockMessage = convertToBedRockMessage(msg);
+                boolean shouldApplyGuardContent = shouldUseGuardContent
+                        && shouldApplyGuardContent(msg, guardContentPlacement, i, lastUserMessageIndex);
+                Message bedrockMessage = shouldApplyGuardContent
+                        ? createGuardedUserMessage((UserMessage) msg)
+                        : convertToBedRockMessage(msg);
 
                 boolean shouldAddCachePoint = false;
 
@@ -330,7 +360,121 @@ abstract class AbstractBedrockChatModel {
             }
         }
 
-        return bedrockMessages;
+        return withDistinctDocumentNames(bedrockMessages);
+    }
+
+    private static List<Message> withDistinctDocumentNames(List<Message> messages) {
+        DocumentNames documentNames = new DocumentNames();
+        for (int i = 0; i < messages.size(); i++) {
+            List<ContentBlock> blocks = messages.get(i).content();
+            List<ContentBlock> renamedBlocks = null;
+            for (int j = 0; j < blocks.size(); j++) {
+                DocumentBlock document = blocks.get(j).document();
+                if (document == null || document.name() == null) {
+                    continue;
+                }
+                String name = documentNames.distinct(document.name());
+                if (!name.equals(document.name())) {
+                    if (renamedBlocks == null) {
+                        renamedBlocks = new ArrayList<>(blocks);
+                    }
+                    renamedBlocks.set(
+                            j,
+                            blocks.get(j).toBuilder()
+                                    .document(document.toBuilder().name(name).build())
+                                    .build());
+                }
+            }
+            if (renamedBlocks != null) {
+                messages.set(i, messages.get(i).toBuilder().content(renamedBlocks).build());
+            }
+        }
+        return messages;
+    }
+
+    private boolean shouldUseGuardContent(
+            List<ChatMessage> messages, BedrockGuardContentPlacement guardContentPlacement, int lastUserMessageIndex) {
+        if (guardContentPlacement == null) {
+            return false;
+        }
+
+        String fallbackReason = guardContentFallbackReason(messages, guardContentPlacement, lastUserMessageIndex);
+        if (fallbackReason != null) {
+            log.warn(fallbackReason);
+            return false;
+        }
+        return true;
+    }
+
+    private String guardContentFallbackReason(
+            List<ChatMessage> messages, BedrockGuardContentPlacement guardContentPlacement, int lastUserMessageIndex) {
+        if (guardContentPlacement == null || messages == null) {
+            return null;
+        }
+
+        for (int i = 0; i < messages.size(); i++) {
+            ChatMessage message = messages.get(i);
+            // Avoid partial selective guarding; regular content lets Bedrock apply guardrailConfig to all messages.
+            if (shouldApplyGuardContent(message, guardContentPlacement, i, lastUserMessageIndex)) {
+                String unsupportedContentReason = unsupportedGuardContentReason(((UserMessage) message).contents());
+                if (unsupportedContentReason != null) {
+                    return String.format(
+                            "BedrockGuardContentPlacement.%s is configured but ignored because selected user "
+                                    + "message at index %d contains %s that cannot be represented as guardContent.",
+                            guardContentPlacement, i, unsupportedContentReason);
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private String unsupportedGuardContentReason(List<Content> contents) {
+        if (isNullOrEmpty(contents)) {
+            return null;
+        }
+
+        for (Content content : contents) {
+            String unsupportedContentReason = unsupportedGuardContentReason(content);
+            if (unsupportedContentReason != null) {
+                return unsupportedContentReason;
+            }
+        }
+
+        return null;
+    }
+
+    private String unsupportedGuardContentReason(Content content) {
+        if (content == null) {
+            return "null content";
+        }
+        if (content instanceof TextContent) {
+            return null;
+        }
+        if (content instanceof ImageContent imageContent) {
+            base64Data(imageContent.image());
+            String imgFormat = extractAndValidateFormat(imageContent.image());
+            if (isGuardContentImageFormatSupported(imgFormat)) {
+                return null;
+            }
+            return "unsupported image format '" + imgFormat + "'";
+        }
+
+        return "content type '" + content.type() + "'";
+    }
+
+    private boolean shouldApplyGuardContent(
+            ChatMessage message,
+            BedrockGuardContentPlacement guardContentPlacement,
+            int messageIndex,
+            int lastUserMessageIndex) {
+        if (!(message instanceof UserMessage) || guardContentPlacement == null) {
+            return false;
+        }
+
+        return guardContentPlacement == BedrockGuardContentPlacement.ALL_USER_MESSAGES
+                || (guardContentPlacement == BedrockGuardContentPlacement.LAST_USER_MESSAGE
+                        && messageIndex == lastUserMessageIndex);
     }
 
     protected void handleToolResult(
@@ -372,11 +516,7 @@ abstract class AbstractBedrockChatModel {
                         .text(textContent.text())
                         .build());
             } else if (content instanceof ImageContent imageContent) {
-                SdkBytes bytes = fromByteArray(
-                        nonNull(imageContent.image().base64Data())
-                                ? Base64.getDecoder()
-                                        .decode(imageContent.image().base64Data())
-                                : readBytes(String.valueOf(imageContent.image().url())));
+                SdkBytes bytes = imageBytes(imageContent);
                 String imgFormat = extractAndValidateFormat(imageContent.image());
                 contentBlocks.add(ToolResultContentBlock.builder()
                         .image(ImageBlock.builder()
@@ -410,6 +550,13 @@ abstract class AbstractBedrockChatModel {
         return Message.builder()
                 .role(ConversationRole.USER)
                 .content(convertContents(message.contents()))
+                .build();
+    }
+
+    private Message createGuardedUserMessage(UserMessage message) {
+        return Message.builder()
+                .role(ConversationRole.USER)
+                .content(convertContentsWithGuardContent(message.contents()))
                 .build();
     }
 
@@ -462,21 +609,27 @@ abstract class AbstractBedrockChatModel {
         return contents.stream().map(this::convertContent).toList();
     }
 
+    private List<ContentBlock> convertContentsWithGuardContent(List<Content> contents) {
+        if (isNullOrEmpty(contents)) {
+            return emptyList();
+        }
+
+        return contents.stream().map(this::convertContentWithGuardContent).toList();
+    }
+
     protected ContentBlock convertContent(Content content) {
         if (content instanceof TextContent text) {
             return ContentBlock.builder().text(text.text()).build();
         } else if (content instanceof PdfFileContent pdfFileContent) {
-            final SdkBytes bytes = fromByteArray(
-                    nonNull(pdfFileContent.pdfFile().base64Data())
-                            ? Base64.getDecoder()
-                                    .decode(pdfFileContent.pdfFile().base64Data())
-                            : readBytes(String.valueOf(pdfFileContent.pdfFile().url())));
+            PdfFile pdfFile = pdfFileContent.pdfFile();
+            byte[] bytes = Base64.getDecoder().decode(base64Data(pdfFile));
             return ContentBlock.builder()
                     .document(DocumentBlock.builder()
                             .format(DocumentFormat.PDF)
-                            .source(DocumentSource.builder().bytes(bytes).build())
-                            .name(extractFilenameWithoutExtensionFromUri(
-                                    pdfFileContent.pdfFile().url()))
+                            .source(DocumentSource.builder()
+                                    .bytes(fromByteArray(bytes))
+                                    .build())
+                            .name(DocumentNames.nameOf(pdfFile, () -> bytes))
                             .build())
                     .build();
         } else if (content instanceof ImageContent image) {
@@ -485,11 +638,24 @@ abstract class AbstractBedrockChatModel {
         throw new IllegalArgumentException("Unsupported content type: " + content.getClass());
     }
 
+    private ContentBlock convertContentWithGuardContent(Content content) {
+        if (content instanceof TextContent text) {
+            return ContentBlock.builder()
+                    .guardContent(GuardrailConverseContentBlock.builder()
+                            .text(GuardrailConverseTextBlock.builder()
+                                    .text(text.text())
+                                    .build())
+                            .build())
+                    .build();
+        } else if (content instanceof ImageContent image) {
+            return createGuardedImageBlock(image);
+        }
+
+        return convertContent(content);
+    }
+
     protected ContentBlock createImageBlock(ImageContent imageContent) {
-        final SdkBytes bytes = fromByteArray(
-                nonNull(imageContent.image().base64Data())
-                        ? Base64.getDecoder().decode(imageContent.image().base64Data())
-                        : readBytes(String.valueOf(imageContent.image().url())));
+        final SdkBytes bytes = imageBytes(imageContent);
         final String imgFormat = extractAndValidateFormat(imageContent.image());
         return ContentBlock.builder()
                 .image(ImageBlock.builder()
@@ -497,6 +663,63 @@ abstract class AbstractBedrockChatModel {
                         .source(ImageSource.builder().bytes(bytes).build())
                         .build())
                 .build();
+    }
+
+    private static SdkBytes imageBytes(ImageContent imageContent) {
+        return fromByteArray(Base64.getDecoder().decode(base64Data(imageContent.image())));
+    }
+
+    static String base64Data(Image image) {
+        return base64Data(image.base64Data(), image.url(), "image", IMAGE_URL_NOT_SUPPORTED);
+    }
+
+    static String base64Data(PdfFile pdfFile) {
+        return base64Data(pdfFile.base64Data(), pdfFile.url(), "PDF file", PDF_URL_NOT_SUPPORTED);
+    }
+
+    private static String base64Data(
+            @Nullable String base64Data, @Nullable URI url, String mediaType, String urlNotSupportedMessage) {
+        if (base64Data != null) {
+            return base64Data;
+        }
+        if (url == null) {
+            throw new IllegalArgumentException("The " + mediaType + " has neither base64 data nor a URL");
+        }
+        throw new UnsupportedFeatureException(urlNotSupportedMessage);
+    }
+
+    private ContentBlock createGuardedImageBlock(ImageContent imageContent) {
+        final SdkBytes bytes = imageBytes(imageContent);
+        final String imgFormat = extractAndValidateFormat(imageContent.image());
+
+        return ContentBlock.builder()
+                .guardContent(GuardrailConverseContentBlock.builder()
+                        .image(GuardrailConverseImageBlock.builder()
+                                .format(guardContentImageFormat(imgFormat, imageContent))
+                                .source(GuardrailConverseImageSource.builder()
+                                        .bytes(bytes)
+                                        .build())
+                                .build())
+                        .build())
+                .build();
+    }
+
+    private GuardrailConverseImageFormat guardContentImageFormat(String imgFormat, ImageContent imageContent) {
+        if (GuardrailConverseImageFormat.PNG.toString().equals(imgFormat)) {
+            return GuardrailConverseImageFormat.PNG;
+        }
+        if (GuardrailConverseImageFormat.JPEG.toString().equals(imgFormat)) {
+            return GuardrailConverseImageFormat.JPEG;
+        }
+
+        throw new UnsupportedFeatureException(String.format(
+                "Bedrock guardContent image supports only png | jpeg. Image format: %s, Mime type: %s",
+                imgFormat, imageContent.image().mimeType()));
+    }
+
+    private boolean isGuardContentImageFormatSupported(String imgFormat) {
+        return GuardrailConverseImageFormat.PNG.toString().equals(imgFormat)
+                || GuardrailConverseImageFormat.JPEG.toString().equals(imgFormat);
     }
 
     protected ToolConfiguration extractToolConfigurationFrom(ChatRequest chatRequest) {

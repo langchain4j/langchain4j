@@ -7,6 +7,7 @@ import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.agent.tool.ToolSpecifications;
 import dev.langchain4j.model.chat.request.json.JsonArraySchema;
+import dev.langchain4j.model.chat.request.json.JsonIntegerSchema;
 import dev.langchain4j.model.chat.request.json.JsonNumberSchema;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import dev.langchain4j.model.chat.request.json.JsonRawSchema;
@@ -362,6 +363,23 @@ class FunctionMapperTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void should_preserve_numeric_enum_values_in_tool_parameters() {
+        JsonObjectSchema parameters = JsonObjectSchema.builder()
+                .addProperty(
+                        "count",
+                        JsonIntegerSchema.builder().enumValues(List.of(2, 4)).build())
+                .build();
+
+        var declaration = declarationFor(parameters);
+        assertThat(declaration.parameters()).isNull();
+        assertThat((Map<String, Object>)
+                        propertiesOf(declaration.parametersJsonSchema()).get("count"))
+                .containsEntry("type", "integer")
+                .containsEntry("enum", List.of(2L, 4L));
+    }
+
+    @Test
     void should_use_json_schema_for_a_raw_element() {
         // given
         JsonObjectSchema parameters = JsonObjectSchema.builder()
@@ -498,5 +516,20 @@ class FunctionMapperTest {
     private static String withoutNullValues(String toString) {
         return toString.replaceAll("(, )?(?<=(, |\\())[^\\s(]+?=null(?:, )?", " ")
                 .replaceFirst(", \\)$", ")");
+    }
+
+    @Test
+    void should_write_built_in_tools_as_empty_objects() {
+        GeminiTool tool = new GeminiTool(
+                null,
+                new GeminiTool.GeminiCodeExecution(),
+                new GeminiTool.GeminiGoogleSearchRetrieval(),
+                new GeminiTool.GeminiUrlContext(),
+                null);
+
+        assertThat(Json.toJsonWithoutIndent(tool))
+                .contains("\"codeExecution\":{}")
+                .contains("\"google_search\":{}")
+                .contains("\"urlContext\":{}");
     }
 }

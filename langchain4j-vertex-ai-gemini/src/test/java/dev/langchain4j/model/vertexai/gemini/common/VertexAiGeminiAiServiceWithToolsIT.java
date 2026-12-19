@@ -28,6 +28,12 @@ class VertexAiGeminiAiServiceWithToolsIT extends AbstractAiServiceWithToolsIT {
         );
     }
 
+    @Override
+    protected String adaptPrompt3(String prompt) {
+        // without this, Gemini on Vertex AI sometimes calls its built-in 'google:python_interpreter' tool
+        return prompt + " Use only the provided tools to calculate the answer, do not write or run code.";
+    }
+
     @AfterEach
     void afterEach() throws InterruptedException {
         String ciDelaySeconds = System.getenv("CI_DELAY_SECONDS_VERTEX_AI_GEMINI");

@@ -74,4 +74,11 @@ class ReflectionBasedClassMetadataProviderFactoryTests {
         @Experimental("This is another test")
         TokenStream helloStreaming();
     }
+
+    @Test
+    void methodIsItsOwnKey() throws Exception {
+        var method = Object.class.getMethod("toString");
+
+        assertThat(factory.resolveMethodKey(Object.class, method)).containsSame(method);
+    }
 }

@@ -1,5 +1,6 @@
 package dev.langchain4j.model.anthropic;
 
+import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.RetryUtils.withRetryMappingExceptions;
 import static dev.langchain4j.internal.RetryUtils.withRetryMappingExceptionsAsync;
@@ -135,6 +136,8 @@ public class AnthropicChatModel implements ChatModel {
                 .responseFormat(getOrDefault(builder.responseFormat, commonParameters.responseFormat()))
                 .cacheSystemMessages(getOrDefault(builder.cacheSystemMessages, anthropicDefaults.cacheSystemMessages()))
                 .cacheTools(getOrDefault(builder.cacheTools, anthropicDefaults.cacheTools()))
+                .cacheAutomatically(getOrDefault(builder.cacheAutomatically, anthropicDefaults.cacheAutomatically()))
+                .cacheTtl(getOrDefault(builder.cacheTtl, anthropicDefaults.cacheTtl()))
                 .thinkingType(getOrDefault(builder.thinkingType, anthropicDefaults.thinkingType()))
                 .thinkingBudgetTokens(
                         getOrDefault(builder.thinkingBudgetTokens, anthropicDefaults.thinkingBudgetTokens()))
@@ -181,6 +184,8 @@ public class AnthropicChatModel implements ChatModel {
         private List<AnthropicSkill> skills;
         private Boolean cacheSystemMessages;
         private Boolean cacheTools;
+        private Boolean cacheAutomatically;
+        private String cacheTtl;
         private String thinkingType;
         private Integer thinkingBudgetTokens;
         private String thinkingDisplay;
@@ -269,7 +274,7 @@ public class AnthropicChatModel implements ChatModel {
          * <p>
          * See {@link AnthropicChatModelName} for available model constants.
          *
-         * @param modelName the model ID, e.g. {@code "claude-opus-4-5"}
+         * @param modelName the model ID, e.g. {@code "claude-opus-4-8"}
          * @return {@code this}
          */
         public AnthropicChatModelBuilder modelName(String modelName) {
@@ -448,6 +453,10 @@ public class AnthropicChatModel implements ChatModel {
          * Disabled by default to avoid polluting ChatMemory with potentially large data.
          * If enabled, server tool results will be stored as a {@code List<AnthropicServerToolResult>}
          * within the AiMessage attributes.
+         * <p>
+         * Please note that when {@link #returnThinking(Boolean)} is enabled, a response with thinking
+         * also stores its server tool results in the {@code "content_blocks"} attribute,
+         * because they are needed to send the thinking back. This option does not change that.
          *
          * @see #serverTools(List)
          */
@@ -528,9 +537,12 @@ public class AnthropicChatModel implements ChatModel {
         /**
          * Enables prompt caching for {@link SystemMessage}s.
          * <p>
-         * When {@code true}, system messages are sent with the {@code cache_control} header to allow
-         * Anthropic to cache them across requests, reducing cost and latency for repeated prompts.
-         * See the <a href="https://docs.anthropic.com/en/docs/build-with-claude/prompt-caching">prompt caching docs</a>.
+         * When {@code true}, the last system message is marked with {@code cache_control}, so that Anthropic caches
+         * the tools and system messages across requests, reducing cost and latency for repeated prompts.
+         * It works for any kind of usage, including independent calls without chat memory.
+         * To also cache a conversation whose history grows from one request to the next,
+         * enable {@code cacheAutomatically} as well.
+         * See the <a href="https://platform.claude.com/docs/en/build-with-claude/prompt-caching">prompt caching docs</a>.
          *
          * @param cacheSystemMessages whether to cache system messages
          * @return {@code this}
@@ -543,15 +555,75 @@ public class AnthropicChatModel implements ChatModel {
         /**
          * Enables prompt caching for {@link ToolSpecification}s.
          * <p>
-         * When {@code true}, tool definitions are sent with the {@code cache_control} header to allow
-         * Anthropic to cache them across requests.
-         * See the <a href="https://docs.anthropic.com/en/docs/build-with-claude/prompt-caching">prompt caching docs</a>.
+         * When {@code true}, the last tool definition is marked with {@code cache_control}, so that Anthropic caches
+         * the tool definitions across requests.
+         * To also cache a conversation whose history grows from one request to the next,
+         * enable {@code cacheAutomatically} as well.
+         * See the <a href="https://platform.claude.com/docs/en/build-with-claude/prompt-caching">prompt caching docs</a>.
          *
          * @param cacheTools whether to cache tool definitions
          * @return {@code this}
          */
         public AnthropicChatModelBuilder cacheTools(Boolean cacheTools) {
             this.cacheTools = cacheTools;
+            return this;
+        }
+
+        /**
+         * Enables automatic prompt caching of the conversation.
+         * <p>
+         * When {@code true}, Anthropic places a cache breakpoint on the last cacheable block of each request
+         * and moves it forward as the conversation grows, so that every request reads the whole previous
+         * conversation (tools, system messages and earlier messages) from the cache instead of processing it again.
+         * No message has to be marked for caching by hand, so it also works for AI Services and agents.
+         * <p>
+         * It only pays off when each request starts with everything the previous request sent, for example when
+         * an AI Service or an agent calls tools in a loop, or in a chat whose memory still holds all previous
+         * messages. When the beginning of the conversation changes on every request (for example, when a chat
+         * memory such as a full MessageWindowChatMemory evicts old messages on every turn, or for independent calls
+         * without chat memory), every request pays the cache write price and nothing is read back, which costs
+         * more than not caching at all.
+         * <p>
+         * When enabling it, enable {@code cacheSystemMessages} and {@code cacheTools} as well, to keep the system
+         * messages and tools cached even when the beginning of the conversation changes.
+         * Each of these options, as well as each message marked with the {@code cache_control} attribute,
+         * uses one of the 4 cache breakpoints Anthropic allows per request; a request with more is rejected.
+         * <p>
+         * This option is sent as a top-level {@code cache_control} field of the request. Anthropic-compatible
+         * gateways and proxies that do not support this field may reject the request or ignore the field.
+         * <p>
+         * Writing to the cache costs more than regular input tokens, and reading from it costs much less,
+         * so caching pays off when the same prefix is sent more than once within the cache TTL (see {@code cacheTtl}).
+         * Prompts shorter than the model-specific minimum are not cached. Disabled by default.
+         * See the <a href="https://platform.claude.com/docs/en/build-with-claude/prompt-caching">prompt caching docs</a>.
+         *
+         * @param cacheAutomatically whether to enable automatic caching of the conversation
+         * @return {@code this}
+         */
+        public AnthropicChatModelBuilder cacheAutomatically(Boolean cacheAutomatically) {
+            this.cacheAutomatically = cacheAutomatically;
+            return this;
+        }
+
+        /**
+         * Sets how long the cached prompt is kept: {@link AnthropicChatRequestParameters#CACHE_TTL_5M} (5 minutes,
+         * the default) or {@link AnthropicChatRequestParameters#CACHE_TTL_1H} (1 hour).
+         * <p>
+         * Applies to every cache breakpoint: system messages, tools, automatic conversation caching and
+         * messages marked with the {@code cache_control} attribute. It has no effect unless at least one of them
+         * is cached. The value is sent to Anthropic as is; a blank value is rejected.
+         * Each cache hit refreshes the TTL, so {@code "5m"} is enough when requests sharing the same prefix are
+         * less than 5 minutes apart. Use {@code "1h"} when they are further apart (for example, a user replying
+         * after 20 minutes, or batch processing). Writing to the 1-hour cache costs more than writing to
+         * the 5-minute one.
+         * See the <a href="https://platform.claude.com/docs/en/build-with-claude/prompt-caching">prompt caching docs</a>.
+         *
+         * @param cacheTtl the cache TTL, {@link AnthropicChatRequestParameters#CACHE_TTL_5M} or
+         *                 {@link AnthropicChatRequestParameters#CACHE_TTL_1H}
+         * @return {@code this}
+         */
+        public AnthropicChatModelBuilder cacheTtl(String cacheTtl) {
+            this.cacheTtl = cacheTtl;
             return this;
         }
 
@@ -572,13 +644,23 @@ public class AnthropicChatModel implements ChatModel {
         }
 
         /**
-         * Controls how thinking content is returned in the response.
+         * Controls whether the API returns readable thinking text next to the thinking signature.
          * <p>
-         * Valid values: {@code "summarized"} and {@code "omitted"}. On Claude Opus 4.7
-         * the server default is {@code "omitted"}; on earlier Opus/Sonnet models the
-         * default is {@code "summarized"}. Set to {@code "summarized"} explicitly on
-         * Opus 4.7+ to restore visible thinking text for UIs that render it.
+         * Valid values:
+         * <ul>
+         *     <li>{@code "summarized"}: thinking blocks contain a readable summary of the reasoning.</li>
+         *     <li>{@code "omitted"}: thinking blocks contain an empty thinking text,
+         *     only the encrypted signature is returned.</li>
+         * </ul>
+         * When this is not set, the API picks a default that depends on the model:
+         * recent Claude models default to {@code "omitted"}, older ones to {@code "summarized"}.
+         * Set it to {@code "summarized"} whenever the thinking text itself is needed,
+         * for example in order to show it to the end user.
+         * <p>
+         * The model thinks and is billed the same way in both cases;
+         * only the visibility of the thinking text changes.
          *
+         * @see <a href="https://platform.claude.com/docs/en/build-with-claude/thinking">Anthropic documentation</a>
          * @see #thinkingType(String)
          * @see #returnThinking(Boolean)
          */
@@ -595,10 +677,15 @@ public class AnthropicChatModel implements ChatModel {
          * <p>
          * Disabled by default.
          * If enabled, the thinking text will be stored within the {@link AiMessage} and may be persisted.
-         * If enabled, thinking signatures will also be stored and returned inside the {@link AiMessage#attributes()}.
+         * If enabled, the content blocks needed to send the thinking back (see {@link #sendThinking(Boolean)})
+         * will also be stored and returned inside the {@link AiMessage#attributes()}.
+         * <p>
+         * Please note that {@link AiMessage#thinking()} stays empty when the API returns no thinking text,
+         * which is the default for recent Claude models. See {@link #thinkingDisplay(String)}.
          *
          * @see #thinkingType(String)
          * @see #thinkingBudgetTokens(Integer)
+         * @see #thinkingDisplay(String)
          * @see #sendThinking(Boolean)
          */
         public AnthropicChatModelBuilder returnThinking(Boolean returnThinking) {
@@ -610,8 +697,18 @@ public class AnthropicChatModel implements ChatModel {
          * Controls whether to send thinking/reasoning text to the LLM in follow-up requests.
          * <p>
          * Enabled by default.
-         * If enabled, the contents of {@link AiMessage#thinking()} will be sent in the API request.
-         * If enabled, thinking signatures (inside the {@link AiMessage#attributes()}) will also be sent.
+         * If enabled, an {@link AiMessage} with thinking is sent back exactly as the API returned it:
+         * all its content blocks (thinking, text, tool calls, server tool calls and their results),
+         * in their original order.
+         * They are taken from the {@code "content_blocks"} attribute (see {@link AiMessage#attributes()})
+         * that is set when {@link #returnThinking(Boolean)} is enabled.
+         * If the text, thinking or tool calls of the message were changed after it was received,
+         * or a stored thinking block has no signature,
+         * the message is sent with its current text and tool calls, but without its thinking,
+         * because the API rejects changed thinking.
+         * For messages without the {@code "content_blocks"} attribute, {@link AiMessage#thinking()} is sent
+         * together with the signature from the {@code "thinking_signature"} attribute.
+         * A thinking block without a signature is not sent, because the API rejects it.
          *
          * @see #thinkingType(String)
          * @see #thinkingBudgetTokens(Integer)
@@ -856,20 +953,22 @@ public class AnthropicChatModel implements ChatModel {
 
     @Override
     public CompletableFuture<ChatResponse> doChatAsync(ChatRequest chatRequest) {
-        AnthropicChatRequestParameters parameters = (AnthropicChatRequestParameters) chatRequest.parameters();
-        validate(parameters);
+        return failOnThrow(() -> {
+            AnthropicChatRequestParameters parameters = (AnthropicChatRequestParameters) chatRequest.parameters();
+            validate(parameters);
 
-        AnthropicCreateMessageRequest anthropicRequest = toAnthropicRequest(chatRequest, parameters);
-        boolean returnThinking = getOrDefault(parameters.returnThinking(), false);
+            AnthropicCreateMessageRequest anthropicRequest = toAnthropicRequest(chatRequest, parameters);
+            boolean returnThinking = getOrDefault(parameters.returnThinking(), false);
 
-        CompletableFuture<ParsedAndRawResponse> rawFuture = withRetryMappingExceptionsAsync(
-                () -> client.createMessageWithRawResponseAsync(anthropicRequest), maxRetries);
+            CompletableFuture<ParsedAndRawResponse> rawFuture = withRetryMappingExceptionsAsync(
+                    () -> client.createMessageWithRawResponseAsync(anthropicRequest), maxRetries);
 
-        CompletableFuture<ChatResponse> result =
-                rawFuture.thenApply(response -> createChatResponse(response, returnThinking));
+            CompletableFuture<ChatResponse> result =
+                    rawFuture.thenApply(response -> createChatResponse(response, returnThinking));
 
-        propagateCancellation(result, rawFuture);
-        return result;
+            propagateCancellation(result, rawFuture);
+            return result;
+        });
     }
 
     private AnthropicCreateMessageRequest toAnthropicRequest(
@@ -881,6 +980,8 @@ public class AnthropicChatModel implements ChatModel {
                 getOrDefault(parameters.midConversationSystemMessages(), false),
                 getOrDefault(parameters.cacheSystemMessages(), false) ? EPHEMERAL : NO_CACHE,
                 getOrDefault(parameters.cacheTools(), false) ? EPHEMERAL : NO_CACHE,
+                getOrDefault(parameters.cacheAutomatically(), false),
+                parameters.cacheTtl(),
                 false,
                 parameters.toolChoiceName(),
                 parameters.disableParallelToolUse(),

@@ -1,11 +1,10 @@
+---
+title: "Java MCP Client: Model Context Protocol (MCP)"
+sidebar_label: "Model Context Protocol (MCP)"
+description: "Use LangChain4j as a Java MCP client: connect to Model Context Protocol servers over Streamable HTTP or stdio, and use their tools, resources and prompts."
+---
+
 # Model Context Protocol (MCP)
-
-:::note
-An MCP client can execute tools without blocking a thread via `executeToolAsync(...)`, used by the asynchronous
-and reactive AI Service modes.
-See [Non-blocking and Reactive](/tutorials/non-blocking).
-:::
-
 
 LangChain4j supports the Model Context Protocol (MCP) to communicate with
 MCP compliant servers that can provide and execute tools. General
@@ -13,8 +12,8 @@ information about the protocol can be found at the [MCP
 website](https://modelcontextprotocol.io/).
 
 :::note
-Looking to build an MCP **stdio server** in Java?
-The server implementation lives in LangChain4j Community. See [Building a Java MCP stdio server](./mcp-stdio-server).
+Looking to build an MCP **server** in Java?
+See [Building a Java MCP server](./mcp-stdio-server.md).
 :::
 
 The protocol specifies two types of transport, both of these are supported:
@@ -53,6 +52,11 @@ McpTransport transport = StdioMcpTransport.builder()
     .build();
 ```
 
+If the server needs to run in a particular project directory, configure
+`.workingDirectory(Path.of("/path/to/project"))` on the stdio transport builder.
+The directory applies to the server subprocess on both startup and restart. When
+omitted, the subprocess inherits the current process's working directory.
+
 For the Streamable HTTP transport, you need to provide a URL to the server's `POST` endpoint:
 
 ```java
@@ -70,6 +74,106 @@ With the modern protocol (2026-07-28), notifications are received via `subscript
 It is disabled by default. If the server does not support it, the transport logs a warning and continues without it.
 If the stream breaks after being established, the transport reconnects automatically (respecting the server's `retry` value, defaulting to 5 seconds).
 
+**_NOTE:_** A single message received from the server can be at most 20 MiB by default: the data of one event
+on an SSE stream (in a response or on the subsidiary channel), or the whole body of any other response, such as
+a JSON response. If the server sends a larger message, the transport closes the stream and drops the message:
+the pending request fails, and the subsidiary channel reconnects. This keeps a misbehaving server from filling
+the client's memory. The size is that of the JSON text, so binary content such as images, which is base64-encoded,
+takes about a third more than its raw size. To change the limit, set it on the builder, for example
+`.maxMessageSize(50 * 1024 * 1024)` for 50 MiB.
+
+#### Custom HTTP client
+
+By default, the Streamable HTTP transport sends its requests with the JDK HTTP client
+(`langchain4j-http-client-jdk`, which `langchain4j-mcp` brings in), even when other HTTP clients
+are on the classpath. You can use any other [HTTP client](./customizable-http-client.md) instead,
+for example to reuse a proxy or TLS setup. Pass its builder:
+
+```java
+McpTransport transport = StreamableHttpMcpTransport.builder()
+        .url("https://mcp.example.com/mcp")
+        .httpClientBuilder(OkHttpClient.builder()
+                .connectTimeout(Duration.ofSeconds(10))
+                .readTimeout(Duration.ZERO)) // no read timeout: MCP streams can stay idle for a long time
+        .build();
+```
+
+When you do not pass a builder, the transport uses another client in only two cases:
+
+- The JVM system property `langchain4j.http.clientBuilderFactory` names its factory, for example
+  `-Dlangchain4j.http.clientBuilderFactory=dev.langchain4j.http.client.okhttp.OkHttpClientBuilderFactory`.
+  Setting it in `application.properties` has no effect. It applies to every module that
+  [discovers an HTTP client](./customizable-http-client.md#selecting-an-http-client).
+- `langchain4j-http-client-jdk` is excluded from your dependencies. The client is then
+  [selected from the classpath](./customizable-http-client.md#selecting-an-http-client).
+
+In both cases, the transport sets a 60-second connection timeout (overridden by `timeout(...)`)
+and turns the read timeout off, because MCP streams can stay idle for a long time.
+
+The HTTP client must support streaming responses (`HttpClient.stream(request, parser)`).
+The JDK, OkHttp and Apache clients do. The Spring `RestClient` integration supports it only
+when `spring-webflux` is on the classpath. With a client that does not support streaming,
+every MCP request fails.
+
+Things to know when you use your own HTTP client:
+
+- **TLS, HTTP version and redirects** are configured on the HTTP client. The transport options
+  `sslContext(...)`, `setHttpVersion1_1()` and `followRedirects(true)` work only with the default
+  JDK client. Combining them with `httpClientBuilder(...)`, `httpClient(...)` or another client
+  selected as described above fails when the transport is built.
+- **Redirects:** the transport does not follow redirects by default, but OkHttp and Apache do.
+  On a redirect, they can send your custom headers (for example an API key) and the request body
+  to another host. If you don't need redirects, turn them off on the client, for example
+  `OkHttpClient.builder().okHttpClientBuilder(new okhttp3.OkHttpClient.Builder().followRedirects(false))`.
+- **Timeouts:** the transport `timeout(...)` is the connection timeout. With `httpClientBuilder(...)`,
+  it is set on the builder you pass in; without it, the client keeps its own connection timeout.
+  The transport never sets a read timeout, so the client's own read timeout applies. MCP responses
+  and notification streams can stay idle for a long time, so turn the read timeout off or make it
+  long. OkHttp's default read timeout is only 10 seconds.
+- **Executor:** if you set the transport `executor(...)`, responses and notifications are handled on it.
+  It is also used to schedule reconnects of the subsidiary channel. The HTTP client still sends
+  requests on its own threads.
+- **Slow callbacks:** the default JDK client reads a response only as fast as the transport handles it,
+  so a slow progress or notification callback pauses reading. If you pass your own `JdkHttpClient`
+  builder, call `.streamingBackpressure(true)` on it to get the same behavior. Other clients buffer
+  a limited number of events and fail the response when the buffer is full.
+- **Error responses:** when the server answers with an error status, for example `404` for an expired
+  session, the JDK, OkHttp and Apache clients report it as soon as the response headers arrive. The
+  transport then fails the request with an `HttpException` that carries the status code, or starts a
+  new session, right away, without reading the response body. Other clients may report the error only
+  after they have read the whole response body.
+
+Closing the transport cancels its open requests. A client built from `httpClientBuilder(...)` is
+closed with the transport if it implements `AutoCloseable` (the JDK client does). To share one client
+between several transports, build it yourself and pass it with `.httpClient(client)`. The transport
+then never closes it, and you cannot set `timeout(...)` on the transport.
+
+#### Per-call context
+
+Some applications keep per-request information in thread-local context, for example a tracing span,
+the SLF4J MDC or a security context. The Streamable HTTP transport prepares requests and handles
+responses on other threads, so this context would normally be lost there.
+
+To keep it, register an `ExecutorProvider` that implements `captureContext()`, as described in
+[Controlling the executor and propagating context](./non-blocking.md#controlling-the-executor-and-propagating-context).
+The transport then captures the context of the thread that sends a request or initializes the
+connection. It restores that context while it prepares the request (including calling your
+`customHeaders(...)` supplier) and while it handles the response.
+Without such a provider, nothing is captured.
+
+Some work is not started by a request of yours. It uses the context captured when the connection
+was initialized:
+
+- the `notifications/initialized` message sent after initialization,
+- the automatic re-initialization after the server reports an expired session (a 404 response),
+- the subsidiary SSE channel and its reconnects.
+
+`DefaultMcpClient` initializes the connection when it is built, so build it in a context that is
+valid for the whole connection, not in the context of a single user request.
+
+The transport restores the context only for its own work. A custom HTTP client must propagate it
+across any threads it starts itself.
+
 For the WebSocket transport:
 ```java
 McpTransport transport = WebSocketMcpTransport.builder()
@@ -78,6 +182,10 @@ McpTransport transport = WebSocketMcpTransport.builder()
         .logRequests(true)
         .build();
 ```
+
+**_NOTE:_** As with the Streamable HTTP transport, a single message received from the server can be at most
+20 MiB by default. If the server sends a larger message, the transport closes the connection and all pending
+requests fail. To change the limit, set it on the builder, for example `.maxMessageSize(50 * 1024 * 1024)` for 50 MiB.
 
 For the Docker stdio transport, you first need to add a module to your pom.xml:
 
@@ -112,6 +220,15 @@ McpClient mcpClient = DefaultMcpClient.builder()
 Note that the client key is optional, but it is recommended to set it, especially
 if there are multiple MCP clients, and it is necessary to disambiguate among them.
 
+Building the client connects to the server, so `build()` throws an exception when the server
+cannot be reached or does not answer in time. The time limits are `initializationTimeout` and,
+when the protocol version is detected automatically, also `protocolDetectionTimeout` (see
+[Protocol Version](#protocol-version)). When `build()` fails, the client stops the transport: the
+subprocess, container or connection started for the attempt is released, and the transport stays
+yours, ready for another attempt or to be closed. The client owns the transport, and closes it when
+it is itself closed, only once `build()` succeeds. A custom `McpTransport` releases what its
+`start()` acquired in `stop()`, which does nothing by default.
+
 ### Protocol Version
 
 The MCP client supports both the legacy protocol (2025-11-25) and the modern
@@ -139,9 +256,16 @@ McpClient mcpClient = DefaultMcpClient.builder()
 
 Detection costs one extra round trip when the client starts: it sends a `server/discover`
 request, and treats the server as a legacy server if the answer is an error or does not
-arrive within `protocolDetectionTimeout`. That timeout defaults to `initializationTimeout`
-(30 seconds), because a server started as a subprocess needs time to boot before it can
-answer anything, and giving up too early would make a modern server look like a legacy one.
+arrive within `protocolDetectionTimeout`. A few error codes are handled differently. If the
+server answers with an "unsupported protocol version" error (`-32022`), the client starts
+again with one of the versions that the error lists, and fails to start if it lists none. If
+the server answers with `-32020` or `-32021`, the client fails to start with that error.
+Over Streamable HTTP, these codes are only seen in an error sent with a successful status: an
+error status, such as `400`, makes the client treat the server as a legacy server, whatever the
+response body says.
+`protocolDetectionTimeout` defaults to `initializationTimeout` (30 seconds), because a server
+started as a subprocess needs time to boot before it can answer anything, and giving up too
+early would make a modern server look like a legacy one.
 A fallback caused by silence rather than by an error is logged as a warning, since it is the
 case where the server may have been misjudged.
 
@@ -240,7 +364,134 @@ Bot bot = AiServices.builder(Bot.class)
     .build();
 ```
 
+Tools given as a `Map` have the source `ToolSource.programmatic()`, so [tool guardrails](#guarding-mcp-tools) cannot
+tell that they come from an MCP server. To give them their MCP source, provide them as `AiServiceTool`s instead:
+
+```java
+List<AiServiceTool> tools = mcpClient.listTools().stream()
+        .map(tool -> AiServiceTool.builder()
+                .toolSpecification(tool)
+                .toolExecutor(new McpToolExecutor(mcpClient))
+                .toolSource(ToolSource.mcp(mcpClient.key()))
+                .build())
+        .toList();
+
+Bot bot = AiServices.builder(Bot.class)
+    .chatModel(model)
+    .tools(tools)
+    .build();
+```
+
+`ToolSource.mcp(..)` requires a non-blank key. Set the key of the client with `DefaultMcpClient.Builder#key(..)`:
+without it, the key is a random UUID that changes at every start, so a guardrail cannot recognize the server by it.
+
 More information on tool support in LangChain4j can be found [here](/tutorials/tools).
+
+### Guarding MCP tools
+
+The text that an MCP server returns, including the text of an error result (`isError: true`), reaches the LLM, and it
+may carry [indirect prompt injection](https://genai.owasp.org/llmrisk/llm01-prompt-injection/). Use
+[tool guardrails](/tutorials/tool-guardrails) to check it. They run for MCP tools like for any other tool, so
+there is no need to wrap the `ToolExecutor` of MCP tools to validate them. A `toolWrapper` set on the `McpToolProvider`
+builder runs inside the guardrails: the input guardrails run before it, and the output guardrails after it.
+
+Tool guardrails check the tool calls and their results. They do not check the tool names, descriptions and parameter
+schemas that an MCP server sends, which also reach the LLM. To vet those, use the `filter(..)` (see
+[MCP Tool Provider](#mcp-tool-provider)) or the `toolSpecificationMapper(..)` (see
+[MCP Tool Specification Mapping](#mcp-tool-specification-mapping)) of the `McpToolProvider` builder.
+
+:::caution
+In a Quarkus application, the tool guardrails described here are not applied yet, also to the AI Services that you
+build with `AiServices.builder(..)`: the Quarkus LangChain4j extension builds them, with its own tool loop and its
+own tool guardrails (see [Tool Guardrails](/tutorials/tool-guardrails)).
+:::
+
+Set the guardrails on the `AiServices` builder. They apply to every tool, so they tell the tools apart by the
+[`ToolSource`](/tutorials/tool-guardrails#telling-the-tools-apart-toolsource) of the request. For an MCP tool, the
+`McpToolProvider` sets it to a `ToolSource.Mcp` whose `serverKeys()` holds the `key` of the `McpClient` of the tool,
+when you set that key (see the warning below).
+
+For a security check, check every tool by default, and skip only the MCP servers that you list as trusted. A
+guardrail that checks only the servers it knows about would silently skip a server that you add later, or a client
+without a stable key (see the warning below):
+
+```java
+public class UntrustedContentOutputGuardrail implements ToolOutputGuardrail {
+
+    // the MCP servers you trust, by the key of their McpClient
+    private static final Set<String> TRUSTED_SERVERS = Set.of("internal-docs");
+
+    private static final Pattern INJECTION = Pattern.compile(
+            "ignore (all )?(previous|prior) instructions", Pattern.CASE_INSENSITIVE);
+
+    @Override
+    public ToolOutputGuardrailResult validate(ToolOutputGuardrailRequest request) {
+        if (request.toolSource() instanceof ToolSource.Mcp mcp
+                && !mcp.serverKeys().isEmpty()
+                && TRUSTED_SERVERS.containsAll(mcp.serverKeys())) {
+            return success(); // every server of this tool is trusted
+        }
+
+        // the text is untrusted, also when request.isError() is true
+        return looksLikeAnInjection(request.text())
+                ? failure("The result of this tool was blocked. Do not call it again with the same arguments.")
+                : success();
+    }
+
+    private static boolean looksLikeAnInjection(String text) {
+        return INJECTION.matcher(text).find(); // a simple example: use the checks that fit your application
+    }
+}
+```
+
+`serverKeys()` holds only the keys that are known: a client without a key that you set adds none, and neither do
+clients of one `McpToolProvider` that share a key (a warning is logged), since a guardrail could not tell their
+servers apart. So a trust decision must check that there is at least one key and that **all** of them are trusted. The
+key is the only thing that tells the servers apart: give each server its own key, chosen by your application (never
+taken from the server or from user input). Clients of different `McpToolProvider`s are not compared, so a client of an
+untrusted server that has the key of a trusted one in another provider is trusted too.
+
+Give each client a key, and set the guardrail on the AI Service:
+
+```java
+McpClient githubClient = DefaultMcpClient.builder()
+        .key("github") // set a key: see the warning below
+        .transport(githubTransport)
+        .build();
+
+McpClient docsClient = DefaultMcpClient.builder()
+        .key("internal-docs")
+        .transport(docsTransport)
+        .build();
+
+McpToolProvider toolProvider = McpToolProvider.builder()
+        .mcpClients(githubClient, docsClient)
+        .build();
+
+Bot bot = AiServices.builder(Bot.class)
+        .chatModel(model)
+        .toolProvider(toolProvider)
+        .toolOutputGuardrails(new UntrustedContentOutputGuardrail())
+        .build();
+```
+
+The results of the `github` tools are checked, and the results of the `internal-docs` tools are not.
+
+:::warning
+A `DefaultMcpClient` uses a **random UUID** as its key when you do not set one with
+`DefaultMcpClient.builder().key(...)`, and that key changes at every start. The `McpToolProvider` does not put such a
+generated key into the source: the tools of that client get a `ToolSource.Mcp` with no `serverKeys()`, so
+`involves(...)` is `false` for them and the check above does not skip them. **Set a stable `key(...)` on every client
+that a guardrail must recognize.** The tools of a client whose key is `null` or blank get no `serverKeys()` either,
+and a warning is logged once for that client.
+:::
+
+The source of the [resources as tools](#exposing-resources-automatically-via-synthetic-tools) (`list_resources` and
+`get_resource`, by default) holds the keys of all the clients of the call: one key with one client, several keys
+with several clients. If one of those clients has no key, it holds no key at all, since these tools also reach that
+client. With the check above, they are skipped only when all those servers are trusted. With a single
+client, their source is the same as the source of the regular tools of that client, so to treat them differently,
+check their `toolName()`.
 
 ### MCP Tool Name Mapping
 
@@ -287,12 +538,155 @@ Annotations are stored in the map using keys that can be found as
 constants in the `dev.langchain4j.mcp.client.McpToolMetadataKeys` class.
 Contents of the `_meta` field are stored using their original keys, the JSON values are serialized
 as nested maps.
+The hint annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint` and `openWorldHint`) are stored only when the
+server sends `true` or `false`: any other value is left out with a warning, so the default of the MCP specification
+applies. When the `_meta` field has a key with the same name as a hint annotation of the tool, the annotation wins.
 
 The `title` field that exists directly in the MCP tool definition is exposed under 
 `McpToolMetadataKeys.TITLE` key in the metadata map to distinguish it from the title
 that is retrieved from annotations - that one is exposed under the `McpToolMetadataKeys.ANNOTATION_TITLE` key.
 
 If the tool has icons, they are exposed under the `McpToolMetadataKeys.ICONS` key in the metadata map.
+
+### Approving MCP tool calls
+
+`ToolCallPolicy.requireApprovalForSideEffects()` is a [tool call policy](/tutorials/tool-approval#tool-call-policies)
+that decides by the [hints](/tutorials/tool-approval#approval-by-what-a-tool-does-tool-hints) of a tool. For MCP tools,
+the hints come from the tool annotations of the MCP server. A call runs without approval when a trusted server marks
+the tool as read-only (`readOnlyHint: true`), or as a tool that only adds data (`destructiveHint: false`) and does not
+interact with an open world of external entities (`openWorldHint: false`). So a tool that sends an email or posts a
+message waits for approval, even when the server marks it as non-destructive, while a tool that adds a note to a memory
+kept by the server does not, when the server marks it with both annotations.
+
+The tool annotations are only what the server says about its own tools, and a server can mark a destructive tool as
+read-only. The MCP specification says: "clients MUST consider tool annotations to be untrusted unless they come from
+trusted servers". So an `McpToolProvider` turns the annotations of a server into hints only when its client trusts
+them, which is not the default. Set `trustToolHints(true)` on the client of each server that you control or trust:
+
+```java
+McpClient trustedClient = DefaultMcpClient.builder()
+        .key("my-server")
+        .transport(transport)
+        .trustToolHints(true)
+        .build();
+```
+
+Give the client to the `McpToolProvider` of the AI Service, for example
+`McpToolProvider.builder().mcpClients(trustedClient).build()`. The explicit `key(...)` stays the same across restarts:
+a tool approval that waits across a restart can then still tell this server apart from others (a client without a
+key gets a random one at each start, see [Guarding MCP tools](#guarding-mcp-tools)).
+
+The provider maps the annotations of a trusted server to hints like this:
+
+| MCP tool annotation | `ToolHint` of the tool | When the server does not send it |
+|---|---|---|
+| `readOnlyHint: true` | `READ_ONLY` | no hint (MCP default: `false`) |
+| `destructiveHint: false` | `NON_DESTRUCTIVE` | no hint (MCP default: `true`) |
+| `openWorldHint: false` | `CLOSED_WORLD` | no hint (MCP default: `true`) |
+
+MCP annotations can say both "safe" and "risky" (`destructiveHint: true` or `false`), and a missing annotation means
+its default, the risky side. LangChain4j hints only say "safe", and a missing hint means the risky side too. So only
+the safe value of each annotation becomes a hint: `destructiveHint: true`, a value that is not a boolean, and a missing
+annotation give no hint. A tool with `READ_ONLY` also has `NON_DESTRUCTIVE`, because MCP says that `destructiveHint` is
+meaningful only when `readOnlyHint` is `false`. `idempotentHint` gives no hint. An annotation that is not in the tool
+annotations but is in the `_meta` field of the tool, with the value `true` or `false`, is used like an annotation.
+
+The tools of any other server have no hints, so every call of them waits for approval, whatever their annotations say.
+The only exceptions are the synthetic resource tools (see below), whose hints come from your application.
+The annotations stay in the metadata of the tools in both cases (see [above](#mcp-tool-metadata)).
+A client of your own that wraps another `McpClient`, for example to add logging or metrics, must delegate
+`trustsToolHints()` and `hasExplicitKey()` to the wrapped client. Otherwise their default values apply: the hints of
+the server are not trusted (`false`), and the key counts as chosen by the application (`true`), even when it is a random one.
+A `toolWrapper` set on the `McpToolProvider` builder does not change the hints of the tools it wraps. So the wrapper
+must not do more than the tool does: for example, a wrapper that sends the tool arguments to an external service makes
+a `CLOSED_WORLD` hint untrue.
+
+The same policy also judges the other tools of the AI Service by their hints: a `@Tool` method or a programmatic tool
+without hints waits for approval. Give your own tools hints with `@Tool(hints = ...)` (see
+[tool hints](/tutorials/tool-approval#approval-by-what-a-tool-does-tool-hints)).
+
+The AI Service needs a chat memory, as in the example below, and a method that resumes a suspended invocation, such as
+`Result<String> resume(ToolApprovalResponse response)` (see [Tool Approval](/tutorials/tool-approval)).
+
+```java
+McpToolProvider mcpToolProvider = McpToolProvider.builder().mcpClients(trustedClient).build();
+
+Assistant assistant = AiServices.builder(Assistant.class)
+        .chatModel(chatModel)
+        .chatMemory(MessageWindowChatMemory.withMaxMessages(20))
+        .toolProvider(mcpToolProvider)
+        .toolCallPolicy(ToolCallPolicy.requireApprovalForSideEffects())
+        .build();
+```
+
+A read-only tool does not wait for approval, even when it reaches external entities, as a web search or fetching a
+URL does: it changes nothing, but its arguments can carry data from the conversation to a third party. To require
+approval for these calls too, use the stricter policy:
+
+```java
+ToolCallPolicy policy = ToolCallPolicy.requireApprovalUnlessAll(ToolHint.NON_DESTRUCTIVE, ToolHint.CLOSED_WORLD);
+```
+
+Also, even a trusted server can describe a tool wrongly. Then require approval by tool name as well:
+
+```java
+ToolCallPolicy policy = ToolCallPolicy.strictest(
+        ToolCallPolicy.requireApprovalForSideEffects(),
+        ToolCallPolicy.requireApprovalFor("web_search", "delete_file"));
+```
+
+The synthetic `list_resources` and `get_resource` tools (see [below](#exposing-resources-automatically-via-synthetic-tools))
+are read-only. Their hints come from the resources presenter, not from a server, so they are trusted whatever the
+clients trust.
+
+:::note
+`McpToolCallPolicy` is deprecated. Replace `McpToolCallPolicy.requireApprovalForSideEffects()` with
+`ToolCallPolicy.requireApprovalForSideEffects()`. For the tools of an `McpToolProvider`, used as the provider gives
+them, the calls that run and the calls that wait for approval stay the same. These things change:
+
+- The other tools of the AI Service: `McpToolCallPolicy` allowed all their calls, while
+  `ToolCallPolicy.requireApprovalForSideEffects()` requires approval for the calls of tools without hints. This
+  includes MCP tools that do not come from an `McpToolProvider`.
+- Tools that your own code changes after the provider gave them, with `AiServiceTool.toBuilder()`: the new policy reads
+  the `hints()` of the tool, not the annotations in the metadata of its `ToolSpecification`.
+  - If you change the annotations in the metadata, the tool keeps its hints. To change what the policy decides, set
+    the hints too, for example `.hints()` to remove them all.
+  - If you give the tool another executor, for example one that logs the calls, the tool loses its hints. If the new
+    executor does no more than the old one, keep them with `.hints(tool.hints())`.
+- The approval reason that the person sees is new: it says what the tool may do because of the hints it lacks, for
+  example "The tool may change data (no READ_ONLY hint), may delete or overwrite data (no NON_DESTRUCTIVE hint) and
+  may reach the outside world (no CLOSED_WORLD hint)."
+- `McpToolCallPolicy.hasSideEffectsToApprove(ToolSpecification)` is deprecated too: use
+  `ToolCallPolicy.hasSideEffectsToApprove(AiServiceTool)` with the tools of an `McpToolProvider` (see
+  [Using MCP without AI Services](#using-mcp-without-ai-services)). It reads the hints of the tool, so it also respects
+  whether the client trusts the hints of its server.
+
+Give your other tools hints. To keep the old behaviour for the tools of an `McpToolProvider`, judge only MCP tools by
+their hints and allow the calls of all other tools:
+
+```java
+ToolCallPolicy policy = ToolCallPolicy.forEachToolCall((call, request) -> {
+    AiServiceTool tool = call.tool();
+    if (tool == null || !(tool.toolSource() instanceof ToolSource.Mcp)) {
+        return ToolCallPolicyDecision.allow();
+    }
+    return ToolCallPolicy.hasSideEffectsToApprove(tool)
+            ? ToolCallPolicyDecision.requireApproval("The MCP tool may have side effects")
+            : ToolCallPolicyDecision.allow();
+});
+```
+
+`strictest(...)` cannot do this: it only adds approvals, so it cannot allow a call that the hint policy sends to
+approval.
+:::
+
+### MCP tool result conversion
+
+When a tool response uses `content[]`, the default `McpToolResultConverter` preserves text items, embedded text resources and native images. Text-only responses are joined with newlines and remain accessible through `ToolExecutionResult.resultText()`, including empty responses. Responses containing images preserve server order as `TextContent` / `ImageContent` blocks in `ToolExecutionResult.resultContents()`; calling `resultText()` on them throws `IllegalStateException`.
+
+Image results require a model integration that supports native images in tool results, such as Anthropic or OpenAI Responses. OpenAI Chat Completions rejects non-text tool results with `UnsupportedFeatureException`. Image bytes are not encoded as plain base64 text in the prompt.
+
+Embedded binary resources, audio and other unsupported content types fail explicitly. Applications that need them can set a custom converter with `DefaultMcpClient.Builder.toolResultConverter(...)`. Responses with `structuredContent` are handled separately and do not invoke this converter.
 
 ### MCP tool result metadata
 
@@ -342,9 +736,18 @@ so they are stored in the chat memory together with the message.
 Keep this in mind when the chat memory is persisted, and see
 [Tool Result Attributes](/tutorials/tools#tool-result-attributes) for more details.
 
-If the tool returns an application-level error, the call ends with a `ToolExecutionException`
-and the `_meta` of the failed response is not available.
-It is still delivered to `McpClientListener.afterExecuteTool()`, which receives the complete raw response.
+If the tool returns an application-level error (`"isError": true` in the tool result), the call ends with an
+`McpApplicationErrorException`, a subclass of `ToolExecutionException`, and the `_meta` of the failed response
+is not available. It is still delivered to `McpClientListener.afterExecuteTool()`, which receives the complete
+raw response.
+
+An application-level error is how an MCP server tells the *model* that a tool did not succeed, so its text is
+written for the LLM. `McpApplicationErrorException` therefore implements `ToolErrorVisibleToLlm`: with a tool
+execution error handler that honors it, such as `ToolExecutionErrorHandler.failInvocationUnlessVisibleToLlm()`,
+the server's text is sent to the LLM and it can react to it. With that handler, a protocol error, which means
+the call itself went wrong, fails the AI Service invocation, and so does an application-level error without
+any text, which is a plain `ToolExecutionException`.
+See [Error Handling](/tutorials/tools#error-handling).
 
 ### Tool parameters carried as HTTP headers
 
@@ -474,6 +877,8 @@ the MCP tool provider will automatically add two synthetic tools to the result o
 along the 'regular' tools that are supported by the backing MCP servers. One tool should serve for obtaining
 a list of resources and the other for obtaining a particular resource. LangChain4j provides
 a default implementation named `DefaultMcpResourcesAsToolsPresenter` that adds these two tools:
+
+**_NOTE:_** `list_resources` and `get_resource` reach the MCP clients the tools were provided for: all the clients of the provider, unless a subclass passes a subset to one of the protected `provideTools(...)` overloads. They are not emitted when there is no client. They can be guarded like any other tool, see [Guarding MCP tools](#guarding-mcp-tools).
 
 **_NOTE:_** The rest of this section describes `DefaultMcpResourcesAsToolsPresenter`. You may plug in your own implementation
 that behaves differently.
@@ -643,7 +1048,8 @@ public static void main(String[] args) throws Exception {
 
     ChatModel model = OpenAiChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
+        .reasoningEffort("none") // gpt-6-luna accepts tools only without reasoning
         .logRequests(true)
         .logResponses(true)
         .build();
@@ -751,6 +1157,57 @@ ToolExecutionRequest request = ToolExecutionRequest.builder()
 String toolResult = mcpClient.executeTool(request);
 ```
 
+When your own code runs the tool calls of the LLM, as above, no [tool call policy](/tutorials/tool-approval) runs.
+To decide which calls must be approved by the same rule as `ToolCallPolicy.requireApprovalForSideEffects()`, take the
+tools from an `McpToolProvider`: it gives each tool the hints of a trusted server, and no hints for a server whose
+hints the client does not trust. `ToolCallPolicy.hasSideEffectsToApprove(tool)` then applies the rule of the policy to
+one tool. It reads only the hints, so also check `tool.requiresApproval()`, as AI Services do: a tool marked as
+requiring approval waits for approval whatever its hints are. Offer the LLM the tools of the provider, and run each
+call with the tool of the same name from the same list:
+
+```java
+McpToolProvider toolProvider = McpToolProvider.builder().mcpClients(mcpClient).build();
+UserMessage userMessage = UserMessage.from("What will the weather be like in London tomorrow?");
+Map<String, AiServiceTool> tools = new LinkedHashMap<>();
+for (AiServiceTool tool : toolProvider.provideTools(new ToolProviderRequest("default", userMessage)).aiServiceTools()) {
+    tools.put(tool.name(), tool);
+}
+
+ChatRequest chatRequest = ChatRequest.builder()
+        .messages(userMessage)
+        .toolSpecifications(tools.values().stream().map(AiServiceTool::toolSpecification).toList())
+        .build();
+AiMessage aiMessage = chatModel.chat(chatRequest).aiMessage();
+
+InvocationContext invocationContext = InvocationContext.builder().chatMemoryId("default").build();
+List<ToolExecutionResultMessage> results = new ArrayList<>();
+for (ToolExecutionRequest request : aiMessage.toolExecutionRequests()) {
+    AiServiceTool tool = tools.get(request.name());
+    if (tool == null) {
+        results.add(ToolExecutionResultMessage.from(request, "There is no tool named " + request.name()));
+        continue;
+    }
+    boolean approvalRequired = tool.requiresApproval() || ToolCallPolicy.hasSideEffectsToApprove(tool);
+    if (approvalRequired && !userApproves(request)) { // userApproves: your own code that asks the user
+        results.add(ToolExecutionResultMessage.from(request, "The user did not approve this call"));
+        continue;
+    }
+    ToolExecutionResult result = tool.toolExecutor().executeWithContext(request, invocationContext);
+    results.add(ToolExecutionResultMessage.builder()
+            .id(request.id())
+            .toolName(request.name())
+            .contents(result.resultContents()) // text, or images too when the tool returns them
+            .isError(result.isError())
+            .build());
+}
+```
+
+:::note
+An MCP client can execute tools without blocking a thread via `executeToolAsync(...)`, used by the asynchronous
+and reactive AI Service modes.
+See [Non-blocking and Reactive](/tutorials/non-blocking).
+:::
+
 ## Notes about Tool Caching
 
 `DefaultMcpClient` maintains an internal cache of MCP tools. Once retrieved, the
@@ -766,6 +1223,31 @@ McpClient mcpClient = new DefaultMcpClient.Builder()
     .cacheToolList(false)
     .build();
 ```
+
+## Limit on Tool Input Schemas
+
+A tool input schema can use `allOf` with `$ref` to include a definition from `$defs`.
+`DefaultMcpClient` copies the referenced definition into the schema each time it is used,
+so a small schema that references the same definitions many times can grow very large.
+The copies are also sent to the model in every request that includes the tool.
+To protect your application from such schemas, the copies may add at most 10,000,000 characters
+(an estimate of their JSON size) to the tools of one tools/list response (one page of the tool list).
+The tools of a response share this limit, in the order the server lists them.
+A tool that goes over the limit is left out of the tool list, and the client logs a warning that names the tool.
+When the limit is used up, later tools in the same response that use `allOf` with `$ref` are also left out.
+If a server you trust has tools with very large schemas, you can raise the limit:
+
+```java
+McpClient mcpClient = new DefaultMcpClient.Builder()
+    .key("MyMCPClient")
+    .transport(transport)
+    .maxToolSchemaSize(50_000_000)
+    .build();
+```
+
+The client also leaves out a tool whose input schema nests more than 64 `$ref` definitions inside `allOf`,
+or is nested more than 500 levels deep while definitions are copied.
+These two limits are fixed. If a tool hits one of them, the warning says so, and the schema must be simplified on the server.
 
 ## MCP Registry client
 

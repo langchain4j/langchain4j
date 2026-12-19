@@ -124,24 +124,55 @@ public class ToolSpecifications {
      *
      * @param method the method.
      * @return the {@link ToolSpecification}.
+     * @throws IllegalArgumentException if both {@code value} and {@code description} are set in the {@link Tool}
+     *                                  annotation, or in a {@link P} annotation of one of the method's parameters.
      */
     public static ToolSpecification toolSpecificationFrom(Method method) {
         Tool tool = method.getAnnotation(Tool.class);
+        String toolName = toolNameFrom(method);
         return ToolSpecification.builder()
-                .name(getName(tool, method))
-                .description(getDescription(tool))
+                .name(toolName)
+                .description(getDescription(tool, toolName))
                 .parameters(parametersFrom(method.getParameters()))
                 .metadata(getMetadata(tool))
                 .build();
     }
 
-    private static String getName(Tool tool, Method method) {
+    /**
+     * Returns the name under which the given method is exposed to the LLM.
+     * <p>
+     * A tool is named after the Java method that implements it:
+     * <pre>{@code
+     * @Tool
+     * String currentTime() { ... } // the LLM sees a tool named "currentTime"
+     * }</pre>
+     * unless the {@link Tool#name()} attribute is set, in which case that name is used instead:
+     * <pre>{@code
+     * @Tool(name = "current_time")
+     * String currentTime() { ... } // the LLM sees a tool named "current_time"
+     * }</pre>
+     * This is the name the LLM uses when it asks for the tool to be executed, so it is also
+     * the name carried by the resulting {@link ToolExecutionRequest}.
+     *
+     * @param method the method annotated with @{@link Tool}.
+     * @return the name of the tool.
+     * @since 1.21.0
+     */
+    public static String toolNameFrom(Method method) {
+        Tool tool = method.getAnnotation(Tool.class);
         return isNullOrBlank(tool.name()) ? method.getName() : tool.name();
     }
 
-    private static String getDescription(Tool tool) {
-        String description = String.join("\n", tool.value());
-        return description.isEmpty() ? null : description;
+    private static String getDescription(Tool tool, String toolName) {
+        String value = String.join("\n", tool.value());
+        String description = tool.description();
+        if (isNotNullOrBlank(value) && isNotNullOrBlank(description)) {
+            throw new IllegalArgumentException(String.format(
+                    "Tool '%s' has both 'value' and 'description' set in @Tool. Use one or the other, but not both.",
+                    toolName));
+        }
+        String result = isNotNullOrBlank(description) ? description : value;
+        return result.isEmpty() ? null : result;
     }
 
     private static Map<String, Object> getMetadata(Tool annotation) {

@@ -1,5 +1,6 @@
 package dev.langchain4j.model.openai;
 
+import static dev.langchain4j.internal.InternalFlowUtils.failPublisherOnThrow;
 import static dev.langchain4j.internal.InternalStreamingChatResponseHandlerUtils.onCompleteResponse;
 import static dev.langchain4j.internal.InternalStreamingChatResponseHandlerUtils.onCompleteToolCall;
 import static dev.langchain4j.internal.InternalStreamingChatResponseHandlerUtils.onUnmappedRawEvent;
@@ -19,6 +20,7 @@ import static java.util.Arrays.asList;
 
 import dev.langchain4j.Experimental;
 import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.exception.InternalServerException;
 import dev.langchain4j.http.client.HttpClientBuilder;
 import dev.langchain4j.internal.ExceptionMapper;
 import dev.langchain4j.internal.MappingTrackingStreamingChatResponseHandler;
@@ -31,10 +33,10 @@ import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.model.chat.request.DefaultChatRequestParameters;
 import dev.langchain4j.model.chat.request.ResponseFormat;
+import dev.langchain4j.model.chat.response.ChatModelStreamingEvent;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.PartialThinking;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
-import dev.langchain4j.model.chat.response.ChatModelStreamingEvent;
 import dev.langchain4j.model.openai.internal.ChatCompletionOptions;
 import dev.langchain4j.model.openai.internal.OpenAiClient;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionRequest;
@@ -44,9 +46,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Flow.Publisher;
-
 import java.util.function.Supplier;
-
 import org.slf4j.Logger;
 
 /**
@@ -121,6 +121,8 @@ public class OpenAiStreamingChatModel implements StreamingChatModel {
                 .store(getOrDefault(builder.store, openAiParameters.store()))
                 .metadata(getOrDefault(builder.metadata, openAiParameters.metadata()))
                 .serviceTier(getOrDefault(builder.serviceTier, openAiParameters.serviceTier()))
+                .promptCacheKey(getOrDefault(builder.promptCacheKey, openAiParameters.promptCacheKey()))
+                .promptCacheOptions(getOrDefault(builder.promptCacheOptions, openAiParameters.promptCacheOptions()))
                 .reasoningEffort(getOrDefault(builder.reasoningEffort, openAiParameters.reasoningEffort()))
                 .customParameters(getOrDefault(builder.customParameters, openAiParameters.customParameters()))
                 .build();
@@ -164,6 +166,11 @@ public class OpenAiStreamingChatModel implements StreamingChatModel {
                     }
                 })
                 .onComplete(() -> {
+                    String errorMessage = openAiResponseBuilder.errorMessage();
+                    if (errorMessage != null) {
+                        withLoggingExceptions(() -> handler.onError(new InternalServerException(errorMessage)));
+                        return;
+                    }
                     if (toolCallBuilder.hasRequests()) {
                         onCompleteToolCall(trackingHandler, toolCallBuilder.buildAndReset());
                     }
@@ -180,19 +187,24 @@ public class OpenAiStreamingChatModel implements StreamingChatModel {
 
     @Override
     public Publisher<ChatModelStreamingEvent> doChat(ChatRequest chatRequest) {
-
-        OpenAiChatRequestParameters parameters = (OpenAiChatRequestParameters) chatRequest.parameters();
-        validate(parameters);
-
-        ChatCompletionRequest openAiRequest = createOpenAiRequest(chatRequest, parameters);
-        ChatCompletionOptions options = new ChatCompletionOptions(returnThinking, accumulateToolCallId);
-        return client.chatCompletionPublisher(openAiRequest, options);
+        return failPublisherOnThrow(client, "chatCompletionPublisher(ChatCompletionRequest, ChatCompletionOptions)", () -> {
+            OpenAiChatRequestParameters parameters = (OpenAiChatRequestParameters) chatRequest.parameters();
+            validate(parameters);
+            ChatCompletionRequest openAiRequest = createOpenAiRequest(chatRequest, parameters);
+            ChatCompletionOptions options = new ChatCompletionOptions(returnThinking, accumulateToolCallId);
+            return client.chatCompletionPublisher(openAiRequest, options);
+        });
     }
 
-    private ChatCompletionRequest createOpenAiRequest(ChatRequest request,
-                                                      OpenAiChatRequestParameters parameters) {
+    private ChatCompletionRequest createOpenAiRequest(ChatRequest request, OpenAiChatRequestParameters parameters) {
         return toOpenAiChatRequest(
-                        request, parameters, sendThinking, thinkingFieldName, strictTools, strictJsonSchema, useInputImageFormat)
+                        request,
+                        parameters,
+                        sendThinking,
+                        thinkingFieldName,
+                        strictTools,
+                        strictJsonSchema,
+                        useInputImageFormat)
                 .stream(true)
                 .streamOptions(StreamOptions.builder().includeUsage(true).build())
                 .build();
@@ -243,6 +255,8 @@ public class OpenAiStreamingChatModel implements StreamingChatModel {
         private Boolean store;
         private Map<String, String> metadata;
         private String serviceTier;
+        private String promptCacheKey;
+        private OpenAiPromptCacheOptions promptCacheOptions;
         private String reasoningEffort;
         private Boolean returnThinking;
         private Boolean sendThinking;
@@ -394,6 +408,22 @@ public class OpenAiStreamingChatModel implements StreamingChatModel {
 
         public OpenAiStreamingChatModelBuilder metadata(Map<String, String> metadata) {
             this.metadata = metadata;
+            return this;
+        }
+
+        /**
+         * @since 1.21.0
+         */
+        public OpenAiStreamingChatModelBuilder promptCacheKey(String promptCacheKey) {
+            this.promptCacheKey = promptCacheKey;
+            return this;
+        }
+
+        /**
+         * @since 1.21.0
+         */
+        public OpenAiStreamingChatModelBuilder promptCacheOptions(OpenAiPromptCacheOptions promptCacheOptions) {
+            this.promptCacheOptions = promptCacheOptions;
             return this;
         }
 

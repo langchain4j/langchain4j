@@ -3,6 +3,24 @@ package dev.langchain4j.agentic.planner;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * Decides which subagents an agentic system invokes, and in which order, through the {@link Action}s it returns.
+ * <p>
+ * The {@link AgentInstance#activationCondition() activation conditions} of the subagents are enforced when they are
+ * invoked, so a planner never needs to check them: an inactive agent is skipped, and the planner receives an
+ * invocation whose {@link dev.langchain4j.agentic.scope.AgentInvocation#skipped() skipped()} method returns
+ * {@code true}. A planner selecting its candidates from the state of the scope can also use
+ * {@link PlanningContext#isActive(AgentInstance)} to avoid selecting inactive agents, but it must handle skipped
+ * invocations anyway, because the condition is evaluated again when the agent is invoked and the state can change in
+ * between.
+ * <p>
+ * A planner that calls a model itself to decide what to do reports each response it receives through
+ * {@link PlanningContext#reportChatModelResponse} or {@link PlanningContext#reportDecisionModelResponse}, so that
+ * the listeners of its agent are notified of it and its token usage is counted on the invocation of that agent.
+ * These calls belong in {@link #firstAction(PlanningContext)} and {@link #nextAction(PlanningContext)}: a model
+ * called in {@link #init(InitPlanningContext)} cannot be reported, because the {@link InitPlanningContext} has no
+ * such methods.
+ */
 public interface Planner {
 
     default void init(InitPlanningContext initPlanningContext) { }
@@ -11,11 +29,13 @@ public interface Planner {
      * Returns the planner's current execution state as a map of serializable values.
      * This state is persisted to the {@link dev.langchain4j.agentic.scope.AgenticScope} after each
      * agent invocation, enabling the planner to resume from the correct position after a crash.
+     * The state of an invocation that fails with an exception is discarded instead, so that the next invocation on
+     * that scope is a new one, starting from {@link #firstAction(PlanningContext)} with no state to restore.
      * <p>
      * The returned state must be such that, when passed to {@link #restoreExecutionState(Map)} and
      * {@link #firstAction(PlanningContext)} is called, the planner produces the correct resume action.
      * <p>
-     * Stateless planners (e.g., parallel, conditional) can use the default empty implementation.
+     * Planners that keep no state of their own, like the parallel one, can use the default empty implementation.
      *
      * @return a map of state entries to persist, or an empty map if no state needs saving
      */
@@ -27,6 +47,11 @@ public interface Planner {
      * Restores the planner's execution state from a previously saved map.
      * Called by the execution loop before {@link #firstAction(PlanningContext)} when recovering
      * from a persisted scope.
+     * <p>
+     * The state restored can be the one of a planner whose agents had all completed: its completion is recorded
+     * with its result only when that result can be read back from a saved scope. A planner that computes its result
+     * itself then has to return it from {@link #firstAction(PlanningContext)} with {@link #done(Object)}, since an
+     * action calling agents that all completed is completed by the execution loop without a result.
      *
      * @param state the previously saved execution state
      */
@@ -72,6 +97,11 @@ public interface Planner {
 
     /**
      * Returns a no-op action that yields control without invoking any agent.
+     * <p>
+     * It is meant for a planner that called several agents at once and is waiting for the others to complete: the
+     * action that one of them returns later is the one executed. When no agent of this planner is running anymore,
+     * nothing can provide another action, so a planner that returns no agent to invoke without being done fails the
+     * invocation with an {@link IllegalStateException}.
      *
      * @return a no-op action
      */

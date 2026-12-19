@@ -32,25 +32,25 @@ public class McpToolMetadataKeys {
 
     /**
      * Indicates whether the tool is read-only.
-     * Value type: boolean
+     * Value type: boolean. Set only when the server sends {@code true} or {@code false} in the tool annotations.
      */
     public static final String READ_ONLY_HINT = "readOnlyHint";
 
     /**
      * Indicates whether the tool is destructive.
-     * Value type: boolean
+     * Value type: boolean. Set only when the server sends {@code true} or {@code false} in the tool annotations.
      */
     public static final String DESTRUCTIVE_HINT = "destructiveHint";
 
     /**
      * Indicates whether the tool is idempotent.
-     * Value type: boolean
+     * Value type: boolean. Set only when the server sends {@code true} or {@code false} in the tool annotations.
      */
     public static final String IDEMPOTENT_HINT = "idempotentHint";
 
     /**
      * Indicates whether the tool may interact with the open world (like internet resources).
-     * Value type: boolean
+     * Value type: boolean. Set only when the server sends {@code true} or {@code false} in the tool annotations.
      */
     public static final String OPEN_WORLD_HINT = "openWorldHint";
 
@@ -63,10 +63,10 @@ public class McpToolMetadataKeys {
     public static final String OUTPUT_SCHEMA = "outputSchema";
 
     /**
-     * Maps tool parameter names to their {@code x-mcp-header} header names.
+     * Maps tool parameter property paths to their {@code x-mcp-header} header names.
      * When present, the client mirrors the parameter values as {@code Mcp-Param-{Name}}
      * HTTP headers on {@code tools/call} requests (Streamable HTTP transport only).
-     * Value type: {@code Map<String, String>} (property name → header name)
+     * Value type: {@code Map<List<String>, String>} (property path segments → header name)
      */
     public static final String MCP_PARAM_HEADERS = "mcp-param-headers";
 }

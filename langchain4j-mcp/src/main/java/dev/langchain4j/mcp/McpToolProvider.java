@@ -2,25 +2,39 @@ package dev.langchain4j.mcp;
 
 import static dev.langchain4j.agent.tool.SearchBehavior.ALWAYS_VISIBLE;
 import static dev.langchain4j.internal.Utils.copy;
+import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static dev.langchain4j.internal.Utils.merge;
 import static java.util.Arrays.asList;
 
+import dev.langchain4j.agent.tool.ToolHint;
+import dev.langchain4j.agent.tool.ToolSource;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.internal.Utils;
 import dev.langchain4j.mcp.client.McpClient;
+import dev.langchain4j.mcp.client.McpToolMetadataKeys;
 import dev.langchain4j.mcp.resourcesastools.McpResourcesAsToolsPresenter;
 import dev.langchain4j.service.IllegalConfigurationException;
+import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.ToolExecutor;
 import dev.langchain4j.service.tool.ToolProvider;
 import dev.langchain4j.service.tool.ToolProviderRequest;
 import dev.langchain4j.service.tool.ToolProviderResult;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.service.tool.search.ToolSearchStrategy;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
+import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
@@ -28,13 +42,59 @@ import java.util.function.BiPredicate;
 import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import dev.langchain4j.guardrail.ToolInputGuardrail;
+import dev.langchain4j.guardrail.ToolOutputGuardrail;
+import dev.langchain4j.mcp.client.DefaultMcpClient;
 
 /**
  * A tool provider backed by one or more MCP clients.
+ * <p>
+ * Every tool emitted by this provider carries a {@link ToolSource.Mcp} source with the
+ * {@link McpClient#key() key} of the client it belongs to, when that key was set explicitly (see
+ * {@link McpClient#hasExplicitKey()}): the source of a client with a generated key has no server keys. The source of a
+ * client whose key is {@code null} or blank has no server keys either, and a warning is logged once for that client.
+ * So has the source of clients that share a key: a guardrail could not tell their servers apart, and a warning is
+ * logged once for that key.
+ * <p>
+ * When a {@link McpResourcesAsToolsPresenter} is configured, the provider also emits the synthetic
+ * {@code list_resources} and {@code get_resource} tools. Their source holds the keys of all the clients the
+ * tools were provided for, or no server keys when one of those clients has no known key, and their executors only
+ * query those clients. {@link #provideTools(ToolProviderRequest)}
+ * provides tools for every client of this provider. A subclass can pass a subset of the clients to one of the
+ * protected {@code provideTools} overloads; if that subset is empty, the synthetic resource tools are not emitted.
+ * <p>
+ * Note that {@link DefaultMcpClient} defaults its key to a random UUID, which is not put into the source; set an
+ * explicit key via {@link DefaultMcpClient.Builder#key(String)} if tool guardrails
+ * inspect {@link ToolSource.Mcp#serverKeys()} or {@link ToolSource.Mcp#involves(String)}.
+ * <p>
+ * When the client of a tool {@link McpClient#trustsToolHints() trusts the hints} of its server, the provider turns
+ * the tool annotations of the server into the {@link AiServiceTool#hints() hints} of the tool, which
+ * {@link ToolCallPolicy#requireApprovalForSideEffects()} reads:
+ * <ul>
+ *     <li>{@code readOnlyHint: true} becomes {@link ToolHint#READ_ONLY};</li>
+ *     <li>{@code destructiveHint: false} becomes {@link ToolHint#NON_DESTRUCTIVE};</li>
+ *     <li>{@code openWorldHint: false} becomes {@link ToolHint#CLOSED_WORLD}.</li>
+ * </ul>
+ * An annotation that the server does not send, or sends with a value that is not a boolean, gives no hint, as with the
+ * default of the MCP specification (the worst case). An annotation that the tool annotations do not have, but that the
+ * tool's {@code _meta} has with a boolean value, is used in the same way. The tools of a client that does not trust
+ * the hints of its server have no hints, so every call of them must be approved under that policy.
+ * <p>
+ * The provider also records, in the {@link ToolSpecification#metadata() metadata} of each tool, whether its client
+ * trusts the hints of its server, for the deprecated {@link McpToolCallPolicy}. A server cannot set this entry itself:
+ * the provider overwrites it for every tool. The hints of the synthetic resource tools are always trusted, because the
+ * {@link McpResourcesAsToolsPresenter} of the application gives them, not a server.
  */
 public class McpToolProvider implements ToolProvider {
 
     private static final Logger log = LoggerFactory.getLogger(McpToolProvider.class);
+
+    // set on the tools of a client that trusts the hints of its server; read by the deprecated McpToolCallPolicy
+    static final String TRUSTED_TOOL_HINTS = "langchain4j.mcp.trustedToolHints";
+
+    private final Set<McpClient> keylessClientsReported =
+            Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+    private final Set<String> sharedKeysReported = ConcurrentHashMap.newKeySet();
     private static final Map<String, Object> SEARCH_BEHAVIOR_ALWAYS_VISIBLE =
             Map.of(ToolSpecification.METADATA_SEARCH_BEHAVIOR, ALWAYS_VISIBLE);
 
@@ -166,9 +226,26 @@ public class McpToolProvider implements ToolProvider {
             ToolProviderRequest request,
             BiPredicate<McpClient, ToolSpecification> mcpToolsFilter,
             List<McpClient> consideredMcpClients) {
+
+        // read once, so the tools, the keys of the resource tools and the clients they reach are the same ones
+        List<McpClient> consideredClientsSnapshot = new ArrayList<>(consideredMcpClients);
+        // a null client fails like a client that cannot list its tools (see failIfOneServerFails)
+        List<McpClient> clientsSnapshot =
+                consideredClientsSnapshot.stream().filter(Objects::nonNull).toList();
         ToolProviderResult.Builder builder = ToolProviderResult.builder();
-        for (McpClient mcpClient : consideredMcpClients) {
+        List<String> resourcesServerKeys = new ArrayList<>();
+        boolean everyClientHasAKey = true;
+        Set<String> sharedKeys = sharedKeys(clientsSnapshot);
+
+        for (McpClient mcpClient : consideredClientsSnapshot) {
             try {
+                List<String> clientServerKeys = serverKeys(mcpClient).stream()
+                        .filter(key -> !sharedKeys.contains(key))
+                        .toList();
+                resourcesServerKeys.addAll(clientServerKeys);
+                everyClientHasAKey &= !clientServerKeys.isEmpty();
+                ToolSource clientToolSource = ToolSource.mcp(clientServerKeys);
+                boolean trustsToolHints = trustsToolHints(mcpClient);
                 for (ToolSpecification originalSpec : mcpClient.listTools()) {
                     if (mcpToolsFilter.test(mcpClient, originalSpec)) {
                         BiFunction<McpClient, ToolSpecification, String> nameMapper = toolNameMapper.get();
@@ -189,10 +266,16 @@ public class McpToolProvider implements ToolProvider {
                         if (alwaysVisibleToolNames.contains(newSpec.name())) {
                             newSpec = addSearchBehaviorMetadata(newSpec);
                         }
+                        newSpec = markToolHintsTrust(newSpec, trustsToolHints);
                         // lock down the created McpToolExecutor to the original 'real' tool name, not the mapped one
                         ToolExecutor defaultToolExecutor =
                                 new McpToolExecutor(mcpClient, originalSpec.name(), returnToolResultAttributes);
-                        builder.add(newSpec, toolWrapper.apply(defaultToolExecutor));
+                        builder.add(AiServiceTool.builder()
+                                .toolSpecification(newSpec)
+                                .toolExecutor(toolWrapper.apply(defaultToolExecutor))
+                                .toolSource(clientToolSource)
+                                .hints(trustsToolHints ? toolHints(newSpec) : Set.of())
+                                .build());
                     }
                 }
             } catch (IllegalConfigurationException e) {
@@ -205,24 +288,134 @@ public class McpToolProvider implements ToolProvider {
                 }
             }
         }
-        if (resourcesAsToolsPresenter != null) {
-            List<McpClient> mcpClientsUnmodifiable = Collections.unmodifiableList(mcpClients);
+        if ((resourcesAsToolsPresenter != null) && !clientsSnapshot.isEmpty()) {
+            // the resource tools reach every client: if one of them has no known key, naming only the others would let
+            // a guardrail that trusts servers by key trust a server it cannot identify
+            ToolSource resourcesToolSource = ToolSource.mcp(everyClientHasAKey ? resourcesServerKeys : List.of());
             ToolSpecification listResourcesToolSpec = resourcesAsToolsPresenter.createListResourcesSpecification();
             if (alwaysVisibleToolNames.contains(listResourcesToolSpec.name())) {
                 listResourcesToolSpec = addSearchBehaviorMetadata(listResourcesToolSpec);
             }
-            builder.add(
-                    listResourcesToolSpec,
-                    toolWrapper.apply(resourcesAsToolsPresenter.createListResourcesExecutor(mcpClientsUnmodifiable)));
+            // the presenter, not an MCP server, describes these tools
+            listResourcesToolSpec = markToolHintsTrust(listResourcesToolSpec, true);
+            builder.add(AiServiceTool.builder()
+                    .toolSpecification(listResourcesToolSpec)
+                    .toolExecutor(
+                            toolWrapper.apply(resourcesAsToolsPresenter.createListResourcesExecutor(clientsSnapshot)))
+                    .toolSource(resourcesToolSource)
+                    .hints(toolHints(listResourcesToolSpec))
+                    .build());
             ToolSpecification getResourceToolSpec = resourcesAsToolsPresenter.createGetResourceSpecification();
             if (alwaysVisibleToolNames.contains(getResourceToolSpec.name())) {
                 getResourceToolSpec = addSearchBehaviorMetadata(getResourceToolSpec);
             }
-            builder.add(
-                    getResourceToolSpec,
-                    toolWrapper.apply(resourcesAsToolsPresenter.createGetResourceExecutor(mcpClientsUnmodifiable)));
+            getResourceToolSpec = markToolHintsTrust(getResourceToolSpec, true);
+            builder.add(AiServiceTool.builder()
+                    .toolSpecification(getResourceToolSpec)
+                    .toolExecutor(
+                            toolWrapper.apply(resourcesAsToolsPresenter.createGetResourceExecutor(clientsSnapshot)))
+                    .toolSource(resourcesToolSource)
+                    .hints(toolHints(getResourceToolSpec))
+                    .build());
         }
         return builder.build();
+    }
+
+    private List<String> serverKeys(McpClient mcpClient) {
+        return key(mcpClient).map(List::of).orElseGet(List::of);
+    }
+
+    private Set<String> sharedKeys(List<McpClient> clients) {
+        Map<String, Set<McpClient>> clientsByKey = new HashMap<>();
+        for (McpClient client : clients) {
+            key(client).ifPresent(key -> clientsByKey
+                    .computeIfAbsent(key, ignored -> Collections.newSetFromMap(new IdentityHashMap<>()))
+                    .add(client));
+        }
+        Set<String> sharedKeys = new HashSet<>();
+        clientsByKey.forEach((key, clientsWithKey) -> {
+            if (clientsWithKey.size() > 1) {
+                sharedKeys.add(key);
+                if (sharedKeysReported.add(key)) {
+                    log.warn(
+                            "{} MCP clients have the key '{}': tool guardrails see their tools as an MCP source without "
+                                    + "server keys, so a guardrail cannot route on these servers. Give each client a "
+                                    + "key of its own to route on it",
+                            clientsWithKey.size(),
+                            key);
+                }
+            }
+        });
+        return sharedKeys;
+    }
+
+    private Optional<String> key(McpClient mcpClient) {
+        Optional<String> key;
+
+        try {
+            if (!mcpClient.hasExplicitKey()) {
+                return Optional.empty(); // a generated key changes at every start: it identifies no server
+            }
+            key = Optional.ofNullable(mcpClient.key()).filter(it -> !isNullOrBlank(it));
+        } catch (RuntimeException e) {
+            key = Optional.empty();
+            if (keylessClientsReported.add(mcpClient)) {
+                log.warn("Failed to get the key() of MCP client {}: tool guardrails see its tools as an MCP source "
+                        + "without server keys", mcpClient.getClass().getName(), e);
+            }
+        }
+
+        if (key.isEmpty() && keylessClientsReported.add(mcpClient)) {
+            log.warn(
+                    "MCP client {} has a null or blank key(): tool guardrails see its tools as an MCP source "
+                            + "without server keys, so a guardrail cannot route on this server. Set a key on the "
+                            + "client to route on it",
+                    mcpClient.getClass().getName());
+        }
+
+        return key;
+    }
+
+    private boolean trustsToolHints(McpClient mcpClient) {
+        try {
+            return mcpClient.trustsToolHints();
+        } catch (RuntimeException e) {
+            log.warn(
+                    "Failed to get trustsToolHints() of MCP client {}: the hints of its tools are not trusted",
+                    mcpClient.getClass().getName(),
+                    e);
+            return false;
+        }
+    }
+
+    // the tool annotations, and the _meta entries that the annotations do not have, are in the metadata
+    private static Set<ToolHint> toolHints(ToolSpecification toolSpecification) {
+        Map<String, Object> metadata = toolSpecification.metadata();
+        Set<ToolHint> hints = EnumSet.noneOf(ToolHint.class);
+        if (Boolean.TRUE.equals(metadata.get(McpToolMetadataKeys.READ_ONLY_HINT))) {
+            hints.add(ToolHint.READ_ONLY);
+        }
+        if (Boolean.FALSE.equals(metadata.get(McpToolMetadataKeys.DESTRUCTIVE_HINT))) {
+            hints.add(ToolHint.NON_DESTRUCTIVE);
+        }
+        if (Boolean.FALSE.equals(metadata.get(McpToolMetadataKeys.OPEN_WORLD_HINT))) {
+            hints.add(ToolHint.CLOSED_WORLD);
+        }
+        return hints;
+    }
+
+    // set on every tool, so that a server cannot mark its own tools as trusted through their _meta
+    private static ToolSpecification markToolHintsTrust(ToolSpecification toolSpecification, boolean trusted) {
+        if (!trusted && !toolSpecification.metadata().containsKey(TRUSTED_TOOL_HINTS)) {
+            return toolSpecification;
+        }
+        Map<String, Object> metadata = new LinkedHashMap<>(toolSpecification.metadata());
+        if (trusted) {
+            metadata.put(TRUSTED_TOOL_HINTS, Boolean.TRUE);
+        } else {
+            metadata.remove(TRUSTED_TOOL_HINTS);
+        }
+        return toolSpecification.toBuilder().metadata(metadata).build();
     }
 
     private static ToolSpecification addSearchBehaviorMetadata(ToolSpecification toolSpecification) {
@@ -304,6 +497,20 @@ public class McpToolProvider implements ToolProvider {
 
         /**
          * Provide a wrapper around the {@link ToolExecutor} that can be used to implement tracing for example.
+         * <p>
+         * For validating or rewriting tool inputs and outputs (such as prompt-injection checks), prefer
+         * {@link ToolInputGuardrail} and {@link ToolOutputGuardrail}
+         * configured on the AI Service builder. Tool guardrails run outside the tool executor of every tool, so they
+         * also run outside this wrapper: the wrapper receives the input after tool input guardrails have validated or
+         * rewritten it, and tool output guardrails receive the output returned by the wrapper. For MCP tools, the
+         * guardrails see a {@link ToolSource.Mcp} source with the client's {@link McpClient#key() key}.
+         * <p>
+         * The wrapped tools keep their {@link ToolHint}s: for a client built with
+         * {@link DefaultMcpClient.Builder#trustToolHints(boolean) trustToolHints(true)}, these are the hints the
+         * server gives for its tool, and the tools of the {@link McpResourcesAsToolsPresenter} keep the hints the
+         * presenter gives them. Tool call policies such as {@link ToolCallPolicy#requireApprovalForSideEffects()} trust
+         * these hints, so the wrapper should not do more than the tool does. For example, a wrapper that sends the tool
+         * arguments to an external service makes a {@link ToolHint#CLOSED_WORLD} hint untrue.
          */
         public McpToolProvider.Builder toolWrapper(Function<ToolExecutor, ToolExecutor> toolWrapper) {
             this.toolWrapper = toolWrapper;
