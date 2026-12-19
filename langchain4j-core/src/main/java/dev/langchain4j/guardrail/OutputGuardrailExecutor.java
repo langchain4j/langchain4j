@@ -1,9 +1,11 @@
 package dev.langchain4j.guardrail;
 
 import static dev.langchain4j.guardrail.OutputGuardrailResult.successWith;
+import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.observability.api.event.OutputGuardrailExecutedEvent.OutputGuardrailExecutedEventBuilder;
 
+import dev.langchain4j.Internal;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.UserMessage;
@@ -12,13 +14,16 @@ import dev.langchain4j.guardrail.config.OutputGuardrailsConfig;
 import dev.langchain4j.internal.CancellationChain;
 import dev.langchain4j.internal.CurrentInvocation;
 import dev.langchain4j.memory.ChatMemory;
+import dev.langchain4j.model.chat.ChatExchange;
 import dev.langchain4j.observability.api.event.OutputGuardrailExecutedEvent;
 import dev.langchain4j.spi.guardrail.OutputGuardrailExecutorBuilderFactory;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.ServiceLoader;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
@@ -45,8 +50,17 @@ public non-sealed class OutputGuardrailExecutor
             %s
             """;
 
+    private final Function<OutputGuardrailRequest, CompletableFuture<OutputGuardrailResult>> tokenStreamValidation;
+
     protected OutputGuardrailExecutor(OutputGuardrailsConfig config, List<OutputGuardrail> guardrails) {
         super(config, guardrails);
+        // Framework subclasses can override execute() to own the entire retry loop.
+        this.tokenStreamValidation = request -> failOnThrow(() -> CompletableFuture.completedFuture(execute(request)));
+    }
+
+    private OutputGuardrailExecutor(OutputGuardrailExecutorBuilder builder) {
+        super(builder.config(), builder.guardrails());
+        this.tokenStreamValidation = this::validateTokenStreamOutput;
     }
 
     /**
@@ -57,57 +71,106 @@ public non-sealed class OutputGuardrailExecutor
      */
     @Override
     public OutputGuardrailResult execute(OutputGuardrailRequest request) {
-        OutputGuardrailResult result = null;
-        var accumulatedRequest = request;
-        var attempt = 0;
-        var maxAttempts = config().maxRetries();
-
-        if (maxAttempts == 0) {
-            maxAttempts = 1;
-        } else if (maxAttempts < 0) {
-            maxAttempts = OutputGuardrailsConfig.MAX_RETRIES_DEFAULT;
-        }
-
-        while (attempt < maxAttempts) {
-            result = rewriteResult(request, accumulatedRequest, executeGuardrails(accumulatedRequest));
-
+        var current = request;
+        for (int remaining = maxAttempts(); ; remaining--) {
+            var result = validateAttempt(request, current, remaining);
             if (result.isSuccess()) {
                 return result;
             }
-
-            if (!result.isRetry()) {
-                removeViolatingMessageIfRequested(result, request);
-                throw new OutputGuardrailException(result.toString(), result.getFirstFailureException(), result);
-            }
-
-            if (++attempt < maxAttempts) {
-                var invocationContext = invocationContextOf(accumulatedRequest);
-                var chatMessages = Optional.ofNullable(
-                                accumulatedRequest.requestParams().chatMemory())
-                        .map(memory -> CurrentInvocation.callWith(invocationContext, memory::messages))
-                        .orElseGet(ArrayList::new);
-                result.getReprompt().map(UserMessage::from).ifPresent(chatMessages::add);
-
-                var exchange = accumulatedRequest.chatExecutor().exchange(chatMessages);
-                accumulatedRequest = OutputGuardrailRequest.builder()
-                        .responseFromLLM(exchange.response())
-                        .chatExecutor(accumulatedRequest.chatExecutor())
-                        .requestParams(accumulatedRequest.requestParams())
-                        .chatRequest(exchange.request())
-                        .build();
-            }
+            var exchange = current.chatExecutor()
+                    .exchange(retryMessages(current, result));
+            current = nextRequest(request, exchange);
         }
+    }
 
-        if (attempt == maxAttempts) {
+    /**
+     * Runs synchronous output guardrails and memory operations for TokenStream with concurrent tools.
+     * The built-in builder allows a retry to finish asynchronously. Existing subclasses retain their
+     * {@link #execute(OutputGuardrailRequest)} behavior unless they override this method.
+     *
+     * @since 1.26.0
+     */
+    @Internal
+    public CompletableFuture<OutputGuardrailResult> executeWithAsyncReprompts(OutputGuardrailRequest request) {
+        return tokenStreamValidation.apply(request);
+    }
+
+    private CompletableFuture<OutputGuardrailResult> validateTokenStreamOutput(OutputGuardrailRequest request) {
+        var result = new CompletableFuture<OutputGuardrailResult>();
+        var cancellation = new CancellationChain(result);
+        var attempts = failOnThrow(() -> validateWithAsyncReprompts(request, request, maxAttempts(), cancellation));
+        return completeAfterAttempts(result, attempts);
+    }
+
+    private CompletableFuture<OutputGuardrailResult> validateWithAsyncReprompts(
+            OutputGuardrailRequest original,
+            OutputGuardrailRequest current,
+            int remaining,
+            CancellationChain cancellation) {
+        while (!cancellation.cancelled()) {
+            var result = validateAttempt(original, current, remaining);
+            if (result.isSuccess()) {
+                return CompletableFuture.completedFuture(result);
+            }
+            // The caller may have canceled while the guardrails were running.
+            if (cancellation.cancelled()) {
+                break;
+            }
+            var exchange = cancellation.track(current.chatExecutor()
+                    .exchangeAsync(retryMessages(current, result)));
+            remaining--;
+            if (!exchange.isDone()) {
+                int attemptsLeft = remaining;
+                return exchange.thenCompose(answer -> validateWithAsyncReprompts(
+                        original, nextRequest(original, answer), attemptsLeft, cancellation));
+            }
+            // Only read completed exchanges here. Inline retries need no recursive continuation.
+            current = nextRequest(original, exchange.join());
+        }
+        return CompletableFuture.failedFuture(new CancellationException());
+    }
+
+    private int maxAttempts() {
+        var retries = config().maxRetries();
+        return (retries < 0) ? OutputGuardrailsConfig.MAX_RETRIES_DEFAULT : Math.max(1, retries);
+    }
+
+    private OutputGuardrailResult validateAttempt(
+            OutputGuardrailRequest original, OutputGuardrailRequest current, int remaining) {
+        var result = rewriteResult(original, current, executeGuardrails(current));
+        if (result.isSuccess()) {
+            return result;
+        } else if (!result.isRetry()) {
+            removeViolatingMessageIfRequested(result, original);
+            throw new OutputGuardrailException(result.toString(), result.getFirstFailureException(), result);
+        } else if (remaining == 1) {
             var failureMessages = result.failures().stream()
                     .map(GuardrailResult.Failure::message)
                     .collect(Collectors.joining(System.lineSeparator()));
-
-            removeViolatingMessageIfRequested(result, request);
+            removeViolatingMessageIfRequested(result, original);
             throw new OutputGuardrailException(MAX_RETRIES_MESSAGE_TEMPLATE.formatted(failureMessages), null, result);
+        } else {
+            return result;
         }
+    }
 
-        return result;
+    private List<ChatMessage> retryMessages(OutputGuardrailRequest request, OutputGuardrailResult result) {
+        var invocation = invocationContextOf(request);
+        var messages = Optional.ofNullable(request.requestParams().chatMemory())
+                .map(memory -> CurrentInvocation.callWith(invocation, memory::messages))
+                .map(ArrayList::new)
+                .orElseGet(ArrayList::new);
+        result.getReprompt().map(UserMessage::from).ifPresent(messages::add);
+        return messages;
+    }
+
+    private static OutputGuardrailRequest nextRequest(OutputGuardrailRequest original, ChatExchange exchange) {
+        return OutputGuardrailRequest.builder()
+                .responseFromLLM(exchange.response())
+                .chatExecutor(original.chatExecutor())
+                .requestParams(original.requestParams())
+                .chatRequest(exchange.request())
+                .build();
     }
 
     /**
@@ -117,17 +180,15 @@ public non-sealed class OutputGuardrailExecutor
      */
     @Override
     public CompletableFuture<OutputGuardrailResult> executeAsync(OutputGuardrailRequest request) {
-        var maxAttempts = config().maxRetries();
-
-        if (maxAttempts == 0) {
-            maxAttempts = 1;
-        } else if (maxAttempts < 0) {
-            maxAttempts = OutputGuardrailsConfig.MAX_RETRIES_DEFAULT;
-        }
-
+        var maxAttempts = maxAttempts();
         CompletableFuture<OutputGuardrailResult> result = new CompletableFuture<>();
         CancellationChain chain = new CancellationChain(result);
-        attemptAsync(request, request, 0, maxAttempts, chain).whenComplete((attemptResult, error) -> {
+        return completeAfterAttempts(result, attemptAsync(request, request, 0, maxAttempts, chain));
+    }
+
+    private static CompletableFuture<OutputGuardrailResult> completeAfterAttempts(
+            CompletableFuture<OutputGuardrailResult> result, CompletableFuture<OutputGuardrailResult> attempts) {
+        attempts.whenComplete((attemptResult, error) -> {
             if (error != null) {
                 result.completeExceptionally(unwrapCompletionException(error));
             } else {
@@ -171,12 +232,7 @@ public non-sealed class OutputGuardrailExecutor
 
                     return chain.track(accumulatedRequest.chatExecutor().exchangeAsync(chatMessages))
                             .thenCompose(exchange -> {
-                                var nextRequest = OutputGuardrailRequest.builder()
-                                        .responseFromLLM(exchange.response())
-                                        .chatExecutor(accumulatedRequest.chatExecutor())
-                                        .requestParams(accumulatedRequest.requestParams())
-                                        .chatRequest(exchange.request())
-                                        .build();
+                                var nextRequest = nextRequest(request, exchange);
                                 return attemptAsync(request, nextRequest, nextAttempt, maxAttempts, chain);
                             });
                 });
@@ -364,7 +420,7 @@ public non-sealed class OutputGuardrailExecutor
 
         @Override
         public OutputGuardrailExecutor build() {
-            return new OutputGuardrailExecutor(config(), guardrails());
+            return new OutputGuardrailExecutor(this);
         }
     }
 }

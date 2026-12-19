@@ -66,6 +66,7 @@ import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
 import dev.langchain4j.service.tool.ToolCompensatingAction;
 import dev.langchain4j.service.tool.ToolExecutor;
 import dev.langchain4j.service.tool.ToolProvider;
+import dev.langchain4j.service.tool.loop.ToolRoundGatekeeper;
 import dev.langchain4j.service.tool.search.ToolSearchStrategy;
 import dev.langchain4j.spi.services.AiServicesFactory;
 import java.util.Collection;
@@ -540,7 +541,7 @@ public abstract class AiServices<T> {
      * Configures a tool provider that dynamically supplies tools for each LLM request.
      * <p>
      * Unlike {@link #tools(Object...)}, which registers a fixed set of tools upfront,
-     * a {@link ToolProvider} is invoked on every AI service call and can return a
+     * a {@link ToolProvider} runs for each invocation (each stream start or subscription) and can return a
      * different set of tools based on the current request context (e.g. the user message,
      * memory ID, or invocation parameters).
      *
@@ -558,7 +559,7 @@ public abstract class AiServices<T> {
     /**
      * Configures multiple tool providers that dynamically supply tools for each LLM request.
      * <p>
-     * All registered providers are invoked on every AI service call. Tools returned by each
+     * All registered providers run for each invocation (each stream start or subscription). Tools returned by each
      * provider are merged and included in the request to the LLM. In case of a conflict
      * (e.g. duplicate tool names), an exception will be thrown and AI Service invocation will fail.
      *
@@ -576,7 +577,7 @@ public abstract class AiServices<T> {
     /**
      * Configures multiple tool providers that dynamically supply tools for each LLM request.
      * <p>
-     * All registered providers are invoked on every AI service call. Tools returned by each
+     * All registered providers run for each invocation (each stream start or subscription). Tools returned by each
      * provider are merged and included in the request to the LLM. In case of a conflict
      * (e.g. duplicate tool names), an exception will be thrown and AI Service invocation will fail.
      *
@@ -663,14 +664,20 @@ public abstract class AiServices<T> {
      *         <ul>
      *             <li>When the LLM calls multiple tools, they are executed concurrently in separate threads
      *                 using the {@link Executor}.
-     *                 Each tool is executed without waiting for other tools or for the response streaming to complete:
-     *                 once {@link StreamingChatResponseHandler#onCompleteToolCall(CompleteToolCall)} is called
-     *                 for the next tool call, or, for the last tool call, once the response is complete.
-     *                 The last tool call waits for the complete response because the output token limit
-     *                 can still cut it off.</li>
+     *                 An eligible call can start when
+     *                 {@link StreamingChatResponseHandler#onCompleteToolCall(CompleteToolCall)} announces
+     *                 the next distinct position. The last call waits for the complete response because the
+     *                 output token limit can still cut it off.
+     *                 A tool call policy defers all calls until the full response arrives.
+     *                 A call that would exceed {@code maxToolCallingRoundTrips} never starts.
+     *                 A custom {@link ToolRoundGatekeeper} can defer calls until the full response arrives.
+     *                 Unannounced calls run after the full response arrives.</li>
      *             <li>When the LLM calls a single tool, it is executed in a separate thread using the {@link Executor}.
-     *                 We cannot execute it in the same thread because, at that point,
-     *                 we do not yet know how many tools the LLM will call.</li>
+     *                 It waits for the complete response.</li>
+     *             <li>During a default {@link TokenStream} output guardrail reprompt, the whole response
+     *                 is available before dispatch. A single tool runs inline. Multiple tools use the
+     *                 executor without holding the worker that delivered the draft. A framework-supplied
+     *                 response processor runs reprompt tools sequentially on that processor.</li>
      *         </ul>
      *     </li>
      * </ul>
@@ -722,10 +729,20 @@ public abstract class AiServices<T> {
      * <p>
      * NOTE: This value does not represent the total number of individual tool calls.
      * Each LLM response that contains one or more tool calls counts as a single round trip
-     * and reduces this limit by one.
+     * and reduces this limit by one. A final answer without tool calls does not count.
      *
      * <p>
-     * The default value is 100.
+     * When tools start while the response is streaming (a {@code Flow.Publisher} return type, or a
+     * {@link TokenStream} with {@link #executeToolsConcurrently()}), the tool calls of a response that would exceed
+     * the limit do not start. The invocation fails once that response is complete. Every tool call of the last
+     * allowed response can start.
+     *
+     * <p>
+     * The limit applies per tool loop. Each approval resume and each output guardrail retry or reprompt
+     * that requests tools starts with a fresh budget.
+     *
+     * <p>
+     * The default value is 100. A negative value means that the number of responses is not limited.
      *
      * @param maxToolCallingRoundTrips the maximum number of LLM responses containing tool calls
      * @return the builder instance
@@ -739,6 +756,7 @@ public abstract class AiServices<T> {
      * Sets the size of the bounded back-pressure buffer used by the reactive ({@code Flow.Publisher}) streaming
      * path. Events are relayed to the subscriber through this buffer; if the subscriber consumes slower than the
      * model produces and the buffer overflows, the stream terminates with an {@link IllegalStateException}.
+     * Overflow stops the active tool loop. Tools already running finish before any cancellation rollback.
      * <p>
      * The default is {@value AiServiceStreamingEventPublisher#DEFAULT_BUFFER_SIZE}. Raise it for a slow-but-correct
      * consumer on long responses, or set it to {@link Integer#MAX_VALUE} for an effectively unbounded buffer
@@ -1723,16 +1741,18 @@ public abstract class AiServices<T> {
 
     /**
      * Enables or disables compensating actions on tool errors and on cancellation.
-     * When enabled, if a tool fails or the invocation is cancelled, the compensating actions (declared with
-     * {@link CompensateFor}, or set with {@link AiServiceTool.Builder#compensatingAction(ToolCompensatingAction)})
-     * of the tool calls that succeeded in the same invocation are called in reverse order, to undo their effects.
+     * When enabled, a tool failure or cancellation triggers rollback of successful compensable calls in reverse
+     * order. A registered {@link CompensateFor} method takes precedence over an action set with
+     * {@link AiServiceTool.Builder#compensatingAction(ToolCompensatingAction)}.
+     * If a {@link TokenStream} is canceled while validating a completed reprompt's answer,
+     * successful calls from that reprompt can remain in effect.
      * A tool error starts the rollback also when it ends the invocation (for example when the
      * {@link ToolExecutionErrorHandler} or the {@link ToolArgumentsErrorHandler} rethrows it, or when the LLM calls a
      * tool that does not exist): the tool calls are rolled back before the error reaches the caller.
      * A tool guardrail that rejects a call or turns a result into an error result starts the rollback too.
      *
      * @param compensateOnToolErrors whether to run compensating actions when a tool fails or the invocation is
-     *                               cancelled
+     *                               canceled
      * @return builder
      */
     public AiServices<T> compensateOnToolErrors(boolean compensateOnToolErrors) {

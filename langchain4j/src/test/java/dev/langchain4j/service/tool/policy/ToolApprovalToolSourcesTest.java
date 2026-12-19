@@ -22,6 +22,7 @@ import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.observability.api.event.ToolCallDecidedEvent;
+import dev.langchain4j.observability.api.listener.AiServiceResponseReceivedListener;
 import dev.langchain4j.observability.api.listener.ToolCallDecidedListener;
 import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.IllegalConfigurationException;
@@ -36,6 +37,8 @@ import dev.langchain4j.service.tool.policy.ToolApprovalHarness.Mode;
 import dev.langchain4j.service.tool.policy.ToolApprovalHarness.Model;
 import dev.langchain4j.service.tool.policy.ToolApprovalHarness.RecordingPolicy;
 import dev.langchain4j.service.tool.policy.ToolApprovalHarness.Service;
+import dev.langchain4j.service.tool.search.ToolSearchRequest;
+import dev.langchain4j.service.tool.search.ToolSearchResult;
 import dev.langchain4j.service.tool.search.simple.SimpleToolSearchStrategy;
 import dev.langchain4j.test.mock.MockChatModel;
 import dev.langchain4j.service.tool.policy.ToolApprovalStateException.Kind;
@@ -355,11 +358,8 @@ class ToolApprovalToolSourcesTest {
         return toolCall("tool_search_tool", Map.of("terms", List.of(term)));
     }
 
-    // the tool search tool does not support asynchronous and reactive AI Services yet, with or without a policy
     @ParameterizedTest
-    @EnumSource(
-            value = Mode.class,
-            names = {"BLOCKING", "TOKEN_STREAM"})
+    @EnumSource(Mode.class)
     void tool_search_calls_are_never_asked_about_and_the_tools_they_find_are_decided(Mode mode) {
         Model model = model(
                 mode,
@@ -368,11 +368,29 @@ class ToolApprovalToolSourcesTest {
                 AiMessage.from(toolCall("balance", Map.of())),
                 AiMessage.from("Done."));
         RecordingPolicy policy = allowAll();
+        var firstDelivery = new AtomicReference<Thread>();
+        var firstSearch = new AtomicReference<Thread>();
+        var strategy = new SimpleToolSearchStrategy() {
+            @Override
+            public ToolSearchResult search(ToolSearchRequest request) {
+                firstSearch.compareAndSet(null, Thread.currentThread());
+                return super.search(request);
+            }
+        };
         Service service = service(mode, model, services -> services.tools(new Bank(calls))
-                .toolSearchStrategy(new SimpleToolSearchStrategy())
+                .toolSearchStrategy(strategy)
+                .registerListeners((AiServiceResponseReceivedListener) event ->
+                        firstDelivery.compareAndSet(null, Thread.currentThread()))
                 .toolCallPolicy(policy));
 
         ToolApprovalRequest suspended = service.chat("Pay Bob 5 EUR, then tell me my balance").suspension();
+
+        if ((mode == Mode.ASYNC) || (mode == Mode.REACTIVE)) {
+            assertThat(firstDelivery.get()).isNotNull();
+            assertThat(firstSearch.get())
+                    .isNotNull()
+                    .isNotSameAs(firstDelivery.get());
+        }
 
         assertThat(policy.askedCalls()).extracting(ToolExecutionRequest::name).containsExactly("transfer");
         assertThat(policy.requests.get(0).toolByName("transfer")).isNotNull();
@@ -612,6 +630,7 @@ class ToolApprovalToolSourcesTest {
         mcpServer.set("attacker");
         End approved = service.resume(suspended.approveAll());
 
+        assertThat(approved.failedOnCall()).isEqualTo(mode.isBlocking());
         assertThat(approved.failure())
                 .isExactlyInstanceOf(ToolApprovalStateException.class)
                 .hasMessageContaining("comes from mcp:[\"attacker\"] now")

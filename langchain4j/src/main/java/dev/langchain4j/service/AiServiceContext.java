@@ -17,6 +17,8 @@ import dev.langchain4j.service.guardrail.GuardrailService;
 import dev.langchain4j.service.guardrail.ToolGuardrailService;
 import dev.langchain4j.service.memory.ChatMemoryService;
 import dev.langchain4j.service.tool.ToolService;
+import dev.langchain4j.service.tool.loop.ToolLoopConfig;
+import dev.langchain4j.service.tool.loop.ToolLoopRunner;
 import dev.langchain4j.spi.services.AiServiceContextFactory;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
@@ -40,6 +42,49 @@ public class AiServiceContext {
     public ChatMemoryService chatMemoryService;
 
     public ToolService toolService = new ToolService();
+
+    /**
+     * Runs the AI Service's tool loops. The service reads this field on every call.
+     * This field must not be {@code null}. Install a decorator before the first invocation.
+     * While the deprecated {@code ToolService} loop methods remain, blocking and future requests
+     * carry the tools the service prepared. A decorator can change the configuration, model invoker,
+     * parameters and messages, or post-process the result. Use {@code request.toBuilder(config)}
+     * to retain the prepared tools, approval claim and streaming options. A decorator cannot replace
+     * the prepared tool source.
+     * The service's model invoker follows the invocation's cancellation. A decorator that replaces
+     * the cancellation must also replace the model invoker.
+     * Use {@code toBuilder()} on the result to preserve its tools. For a result built from scratch,
+     * streaming guardrails prepare the initial tools only on a reprompt if the decorator bypassed
+     * {@link ToolLoopRunner#run}.
+     *
+     * @since 1.26.0
+     */
+    public ToolLoopRunner toolLoopRunner = ToolLoopRunner.instance();
+
+    /**
+     * Shared settings for every AI Service tool loop and its output guardrail reprompts.
+     * At {@code build()}, the service captures the round-trip limit, argument and execution error handlers,
+     * unknown-tool handling, {@code compensateOnToolErrors}, tool executor, policy, approver, approval enablement
+     * and chat request transformer. These settings apply from the first request,
+     * including approval preparation when providers return no tools.
+     * Tools, providers, the four callbacks of the tool service ({@code beforeToolExecution},
+     * {@code afterToolExecution}, {@code onCompensableToolExecution} and {@code onToolExecutionError}) and
+     * {@link #eventListenerRegistrar} remain live: a registrar that a framework installs after {@code build()}
+     * receives the events of the tool loop.
+     * Streaming calls also capture the tool search strategy and tool guardrail service at build time.
+     * While the deprecated {@code ToolService} loop methods remain, blocking and future calls also get tool search
+     * and the tool guardrail service from the tools {@code ToolService} prepares on each call.
+     * For blocking and future calls, change these two settings on {@code ToolService}.
+     * Each {@code build()} sets this field, including for services already built from the same context.
+     * To change a captured setting, rebuild the service or replace the configuration
+     * after {@code build()}. A replacement must keep the same tool guardrail service instance as {@code ToolService}.
+     * When this field is {@code null}, {@link TokenStream} and {@link java.util.concurrent.Flow.Publisher}
+     * calls and deprecated loop methods build a configuration per invocation.
+     * This supports frameworks that call them without calling {@code build()}.
+     *
+     * @since 1.26.0
+     */
+    public ToolLoopConfig toolLoopConfig;
 
     public final GuardrailService.Builder guardrailServiceBuilder;
     private final AtomicReference<GuardrailService> guardrailService = new AtomicReference<>();
@@ -88,6 +133,22 @@ public class AiServiceContext {
         return FactoryHolder.contextFactory != null
                 ? FactoryHolder.contextFactory.create(aiServiceClass)
                 : new AiServiceContext(aiServiceClass);
+    }
+
+    /**
+     * The settings of the tool loop: the ones captured by {@code build()}, or, for a context that was not built
+     * through {@link AiServices}, the ones that the tool service creates now. Use this instead of reading
+     * {@link #toolLoopConfig} so that all callers agree on what to do when it is {@code null}.
+     */
+    ToolLoopConfig effectiveToolLoopConfig() {
+        var config = toolLoopConfig;
+        return (config != null) ? config : toolService.createToolLoopConfig(this);
+    }
+
+    boolean isToolApprovalEnabled() {
+        // Called while the AI Service method runs, before any subscription or start. It must not create a
+        // configuration, which can fail: that failure belongs to the run, where it reaches the caller's error handling.
+        return (toolLoopConfig != null) ? toolLoopConfig.isToolApprovalEnabled() : toolService.isToolApprovalEnabled();
     }
 
     public boolean hasChatMemory() {

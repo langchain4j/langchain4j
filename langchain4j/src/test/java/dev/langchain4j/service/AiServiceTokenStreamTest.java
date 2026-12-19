@@ -1,11 +1,13 @@
 package dev.langchain4j.service;
 
+import static dev.langchain4j.service.ToolResultsInMemory.toolResultsIn;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatNoException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -670,13 +672,6 @@ class AiServiceTokenStreamTest {
         }
     }
 
-    private static List<ToolExecutionResultMessage> toolResultsIn(ChatMemory memory) {
-        return memory.messages().stream()
-                .filter(ToolExecutionResultMessage.class::isInstance)
-                .map(ToolExecutionResultMessage.class::cast)
-                .toList();
-    }
-
     @Test
     void should_cancel_the_run_with_the_streaming_handle_of_an_earlier_round() throws Exception {
         HandDrivenStreamingChatModel model = new HandDrivenStreamingChatModel();
@@ -728,6 +723,8 @@ class AiServiceTokenStreamTest {
         streamText(firstRound, "Working", new RecordingStreamingHandle());
         firstRound.onCompleteResponse(responseOf(AiMessage.from("Working", List.of(CALL_FIRST, CALL_SECOND))));
 
+        await().atMost(10, SECONDS)
+                .until(() -> toolResultsIn(memory).size() == 2);
         assertThat(tools.ran).containsExactly("first");
         // told at once, while the tool that is running still ends
         assertThat(delivered.callbacks)
@@ -1030,6 +1027,8 @@ class AiServiceTokenStreamTest {
 
         modelCall.onCompleteResponse(responseOf(AiMessage.from(calls)));
 
+        await().atMost(10, SECONDS)
+                .until(() -> toolResultsIn(memory).size() == 2);
         assertThat(executions).hasValue(0);
         assertThat(callbacks).containsExactly("cancelled");
         assertThat(memory.messages())
@@ -1274,7 +1273,8 @@ class AiServiceTokenStreamTest {
         // the invocation ended once, as cancelled: for the listeners, for the application and for the tools
         assertThat(terminalEvents).containsExactly("cancelled");
         assertThat(delivered.callbacks).containsExactly("intermediate response", "executed credit", "cancelled");
-        assertThat(tools.ran).containsExactly("credit", "uncredit");
+        await().atMost(10, SECONDS)
+                .untilAsserted(() -> assertThat(tools.ran).containsExactly("credit", "uncredit"));
     }
 
     static class CancellingOutputGuardrail implements OutputGuardrail {
@@ -1352,6 +1352,8 @@ class AiServiceTokenStreamTest {
         assertThat(terminalEvents).containsExactly("cancelled");
         assertThat(approvalRequests).containsExactly("cancelled");
         // nobody got the request of this suspension, so the conversation does not wait for an answer to it
+        await().atMost(10, SECONDS)
+                .until(() -> toolResultsIn(memory).size() == 1);
         assertThat(ToolApprovalMarker.suspendedRound(memory.messages())).isEmpty();
         assertThat(toolResultsIn(memory))
                 .extracting(ToolExecutionResultMessage::id)
@@ -1400,7 +1402,8 @@ class AiServiceTokenStreamTest {
 
         assertThatNoException().isThrownBy(tokenStream::cancel);
 
-        assertThat(tools.ran).containsExactly("credit", "uncredit");
+        await().atMost(10, SECONDS)
+                .untilAsserted(() -> assertThat(tools.ran).containsExactly("credit", "uncredit"));
     }
 
     @Test

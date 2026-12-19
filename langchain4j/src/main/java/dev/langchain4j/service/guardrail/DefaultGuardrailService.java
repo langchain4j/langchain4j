@@ -1,13 +1,19 @@
 package dev.langchain4j.service.guardrail;
 
+import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
+import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
+
 import dev.langchain4j.guardrail.InputGuardrail;
 import dev.langchain4j.guardrail.InputGuardrailExecutor;
 import dev.langchain4j.guardrail.OutputGuardrail;
 import dev.langchain4j.guardrail.OutputGuardrailExecutor;
+import dev.langchain4j.guardrail.OutputGuardrailRequest;
+import dev.langchain4j.guardrail.OutputGuardrailResult;
 import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
@@ -32,6 +38,30 @@ final class DefaultGuardrailService extends AbstractGuardrailService {
             Map<Object, OutputGuardrailExecutor> outputGuardrails,
             Function<Method, Optional<?>> methodKeyResolver) {
         super(aiServiceClass, inputGuardrails, outputGuardrails, methodKeyResolver);
+    }
+
+    @Override
+    public <MethodKey, T> CompletableFuture<T> executeGuardrailsWithAsyncReprompts(
+            MethodKey method, OutputGuardrailRequest request) {
+        var validation = failOnThrow(() -> outputGuardrailExecutor(method)
+                .map(executor -> executor.executeWithAsyncReprompts(request))
+                .orElseGet(() -> CompletableFuture.completedFuture(OutputGuardrailResult.success())));
+        // thenApply would wrap an ordinary failure, making it indistinguishable from a
+        // CompletionException that a custom executor explicitly threw.
+        var response = new CompletableFuture<T>();
+        validation.whenComplete((result, failure) -> {
+            if (failure != null) {
+                response.completeExceptionally(failure);
+            } else {
+                try {
+                    response.complete(result.response(request));
+                } catch (Throwable conversionFailure) {
+                    response.completeExceptionally(conversionFailure);
+                }
+            }
+        });
+        propagateCancellation(response, validation);
+        return response;
     }
 
     // These methods below really only exist for testing purposes

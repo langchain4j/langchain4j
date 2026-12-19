@@ -166,6 +166,30 @@ public interface GuardrailService {
     }
 
     /**
+     * Validates output synchronously and allows a retry or reprompt to finish asynchronously.
+     * The built-in service uses this path for {@link dev.langchain4j.service.TokenStream} with
+     * concurrent tools. Guardrails and memory can still use their synchronous methods.
+     * <p>
+     * The default implementation calls {@link #executeGuardrails(Object, OutputGuardrailRequest)}
+     * on the calling thread so existing services keep their validation and retry behavior.
+     * Implementations can override this method to release the calling thread during a reprompt.
+     * A TokenStream expects a {@link ChatResponse} and cancels the pending future when the stream
+     * is canceled. Implementations must return a non-null future and report failures through it.
+     *
+     * @param method the method key, or {@code null} when no method is associated with the request
+     * @param request the output to validate
+     * @param <MethodKey> the type of the method key
+     * @param <T> the response type
+     * @return a future containing the validated response
+     * @since 1.26.0
+     */
+    @Experimental
+    default <MethodKey, T> CompletableFuture<T> executeGuardrailsWithAsyncReprompts(
+            MethodKey method, OutputGuardrailRequest request) {
+        return failOnThrow(() -> CompletableFuture.completedFuture(executeGuardrails(method, request)));
+    }
+
+    /**
      * Non-blocking counterpart of {@link #executeGuardrails(Object, OutputGuardrailRequest)} for the asynchronous
      * ({@code CompletableFuture}) and reactive ({@code Flow.Publisher}) AI Service modes. The output guardrails —
      * including any reprompt round-trips to the model — run without blocking the calling thread; a guardrail that

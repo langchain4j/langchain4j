@@ -2,6 +2,7 @@ package dev.langchain4j.service.tool.search;
 
 import static dev.langchain4j.agent.tool.SearchBehavior.ALWAYS_VISIBLE;
 import static dev.langchain4j.agent.tool.ToolSpecification.METADATA_SEARCH_BEHAVIOR;
+import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.Utils.copy;
 import static dev.langchain4j.internal.Utils.isNullOrEmpty;
 import static dev.langchain4j.internal.Utils.merge;
@@ -27,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * @since 1.12.0
@@ -41,6 +43,15 @@ public class ToolSearchService {
 
     public ToolSearchService(ToolSearchStrategy toolSearchStrategy) {
         this.strategy = ensureNotNull(toolSearchStrategy, "toolSearchStrategy");
+    }
+
+    /**
+     * Returns the strategy this service uses to select and search tools.
+     *
+     * @since 1.26.0
+     */
+    public ToolSearchStrategy strategy() {
+        return strategy;
     }
 
     public ToolServiceContext adjust(
@@ -212,6 +223,13 @@ public class ToolSearchService {
                     .resultText(toolSearchResult.toolResultMessageText())
                     .attributes(Map.of(FOUND_TOOLS_ATTRIBUTE, toolSearchResult.foundToolNames()))
                     .build();
+        }
+
+        @Override
+        public CompletableFuture<ToolExecutionResult> executeAsync(
+                ToolExecutionRequest request, InvocationContext context) {
+            // Search runs synchronously here. Callers must dispatch this method on the tool executor.
+            return failOnThrow(() -> CompletableFuture.completedFuture(executeWithContext(request, context)));
         }
 
         @Override

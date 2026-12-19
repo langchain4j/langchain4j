@@ -763,8 +763,8 @@ The `@Tool` annotation has these fields:
   Use one or the other, but not both: setting both causes an `IllegalArgumentException` at AI Service creation time.
 - `returnBehavior`: see [this](/tutorials/tools#returning-immediately-the-result-of-a-tool-execution-request) for more details
 - `requiresApproval`: when `true`, each call of the tool must be approved, for example by the user, before it runs;
-see [Tool Approval](/tutorials/tool-approval). It is enforced by AI Services built with `AiServices`; the Quarkus
-extension does not support it yet and runs such tools without approval.
+see [Tool Approval](/tutorials/tool-approval). In Quarkus, verify that the installed extension supports
+approval for your tool before relying on it. Older versions can run such tools without approval.
 - `hints`: safe claims about what the tool does, such as `ToolHint.READ_ONLY` (the tool only reads),
 `ToolHint.NON_DESTRUCTIVE` (it only adds data) and `ToolHint.CLOSED_WORLD` (it does not reach the outside world).
 A [tool call policy](/tutorials/tool-approval#approval-by-what-a-tool-does-tool-hints) such as
@@ -1068,14 +1068,19 @@ the `Executor` is **_not_** used to avoid wasting resources.
 #### When using `StreamingChatModel`:
 - When the LLM calls multiple tools, they are executed concurrently in separate threads
 using the `Executor`.
-Each tool is executed without waiting for other tools or for the response streaming to complete:
-once `StreamingChatResponseHandler.onCompleteToolCall(CompleteToolCall)` is called for the next tool call,
-or, for the last tool call, once the response is complete.
+An eligible tool can start when the model announces the next distinct call through
+`StreamingChatResponseHandler.onCompleteToolCall(CompleteToolCall)`.
 The last tool call waits for the complete response because the output token limit can still cut it off
 (see [Responses Cut Off by the Output Token Limit](#responses-cut-off-by-the-output-token-limit)).
+A tool call policy defers all calls until the full response arrives.
+A call that would exceed `maxToolCallingRoundTrips` never starts.
+The response can add calls that were never announced. If a provider announces only some calls,
+use their [zero-based positions in the final list](/tutorials/non-blocking#tool-concurrency).
 - When the LLM calls a single tool, it is executed in a separate thread using the `Executor`.
-We cannot execute it in the same thread because, at that point,
-we do not yet know how many tools the LLM will call.
+It waits for the complete response.
+- Tools that start this way still count against `maxToolCallingRoundTrips`. When a response would exceed the
+limit, its tool calls do not start, and the AI Service fails once the response is complete.
+Every tool call of the last allowed response can start.
 
 If the `Executor` rejects a tool call (it throws a `RejectedExecutionException`, for example because its queue
 is full or it has been shut down), the rejected tool call counts as a tool call that failed.
@@ -1327,9 +1332,13 @@ Assistant assistant = AiServices.builder(Assistant.class)
 
 ### Specifying Tools Dynamically
 
-When using AI services, tools can also be specified dynamically for each invocation.
-One can configure a `ToolProvider` that will be called each time the AI service is invoked
-and will provide the tools that should be included in the current request to the LLM.
+A `ToolProvider` supplies tools for each AI Service invocation.
+For a `TokenStream`, the provider runs on the thread that calls `start()`, once for each call of `start()`.
+For a `Flow.Publisher`, the initial provider lookup runs after preparation for each accepted subscription.
+It runs on the subscribing thread when preparation finishes inline. Otherwise it can run on the worker
+that completes retrieval, input validation, or a memory operation.
+If a provider throws a `CompletionException` with a cause, `TokenStream` delivers the wrapper to
+`onError` and the publisher delivers the underlying cause.
 The `ToolProvider` accepts a `ToolProviderRequest`
 (that contains the `UserMessage`, chat memory ID and [`InvocationParameters`](/tutorials/tools#invocationparameters))
 and returns a `ToolProviderResult` that contains tools for the current AI Service invocation.
@@ -1479,6 +1488,11 @@ LangChain4j currently provides 3 out-of-the-box implementations:
 See Javadoc of these classes for more details.
 
 You can also implement custom strategies.
+
+For AI Services returning a `CompletableFuture` or `Flow.Publisher`, the built-in search tool runs
+`ToolSearchStrategy.search` on the configured tool executor or the default executor.
+The search occupies that thread until it returns. If you supply an executor, use one that
+dispatches work off the model response thread.
 
 #### Configuring Tool Search in AI Services
 
@@ -2168,6 +2182,9 @@ If saving these results fails, the error from the `ChatMemory` is added as a sup
 and some or all of these tool calls are left without a result, so the LLM provider can reject the next call in that
 conversation.
 
+If a `TokenStream` tool fails and a framework-supplied response executor rejects the task that would handle
+its result, `onError` receives the tool failure. Its `getSuppressed()` array includes the rejection.
+
 #### Responses Cut Off by the Output Token Limit
 
 If the response of the LLM is cut off by the output token limit (finish reason `LENGTH`) while it requests tool calls,
@@ -2270,19 +2287,17 @@ for `@Tool` methods through an adapter (for example a Reactor `Mono`, with the `
 The rollback then waits until that result completes before it runs the next compensating action,
 and a result that completes with an error counts as a failed compensating action (see the notes below).
 
-Compensating actions do not run on the executor that runs the tools.
-When the AI Service method returns a `CompletableFuture` or a `Flow.Publisher`, they run on the thread that starts
-the rollback, for example the thread that delivers the response of the LLM, the thread that cancels the call,
-or the thread that finishes the last tool call.
-So a compensating action that blocks (for example on a call to a database) should do its work on its own executor
-and return a `CompletableFuture`.
-When the AI Service method returns a plain value or a `TokenStream`, the AI Service waits for each compensating
-action.
-LangChain4j does not run compensating actions with the context that the `captureContext()` method of an
-`ExecutorProvider` captures for the tools that run on the executor
-(see [Controlling the executor and propagating context](/tutorials/non-blocking#controlling-the-executor-and-propagating-context)).
-A compensating action has that context only when the thread it runs on already has it: the thread that starts the
-rollback, or the thread that completes the asynchronous result of the compensating action before it.
+After a tool error, compensation starts on the thread processing the round, which can be the thread
+that finishes the last tool call. Compensation after a tool error does not restore the context captured by
+`ExecutorProvider.captureContext()`. Cancellation cleanup runs separately, as described below.
+For a `CompletableFuture` or `Flow.Publisher`, a compensating action that performs blocking I/O should
+use its own executor and return a `CompletableFuture`. For a plain value or a `TokenStream`, the thread
+performing the rollback waits for each action to finish.
+
+The executor that starts cancellation cleanup restores the context captured by
+[`ExecutorProvider.captureContext()`](/tutorials/non-blocking#controlling-the-executor-and-propagating-context).
+An action that continues on another thread, such as the thread completing the previous action's
+future, only has the context available on that thread.
 
 #### Compensating Actions of Programmatically Defined Tools
 
@@ -2324,9 +2339,10 @@ the `InvocationContext` of the call to the AI Service (`toolExecution.invocation
 `ToolCompensatingAction.from(...)` runs the code on the thread of the rollback and blocks it until the code returns,
 like a `void` `@CompensateFor` method. If the code throws, the compensating action fails (see the notes below).
 The action is done when the code returns, so the code must not start asynchronous work: the rollback would not wait
-for it. In the non-blocking AI Service modes (`CompletableFuture`, `Flow.Publisher`), the thread of the rollback is the
-thread that starts the rollback, as described above for `@CompensateFor` methods. So an action that does blocking I/O
-in these modes should implement `ToolCompensatingAction` directly and return a `CompletableFuture`.
+for it. LangChain4j does not move the action to another thread: after a tool error the thread of the rollback is the
+thread that processes the round, and after a cancellation it is a thread of the tool executor, as described above for
+`@CompensateFor` methods. So an action that does blocking I/O in the `CompletableFuture` and `Flow.Publisher` modes
+should implement `ToolCompensatingAction` directly and return a `CompletableFuture`.
 The rollback waits until that future completes before it runs the next compensating action.
 A failed future, a thrown exception and a `null` future all count as a failed compensating action:
 
@@ -2338,8 +2354,11 @@ The rollback has no timeout. If a compensating action can hang, for example on a
 (for example with `CompletableFuture.orTimeout(...)`).
 Compensating actions of different calls to the AI Service can run at the same time, so an action must be thread-safe.
 
-If a tool has both a `@CompensateFor` method and a compensating action on its `AiServiceTool`, the `@CompensateFor`
-method is used.
+A registered `@CompensateFor` method takes precedence over a programmatic action on an `AiServiceTool`.
+When a framework supplies prepared tools to the loop, the registered method still wins if the current
+context has an executor for that name, even if the framework omitted the descriptor or supplied another
+action. The annotation does not replace the descriptor required for policy checks. Without an executor,
+a successful unknown-tool response does not register the original tool's undo method.
 
 A tool registered with `tools(Map<ToolSpecification, ToolExecutor>)` has no compensating action, so it is never undone.
 A `ToolProvider` can return `AiServiceTool`s with a compensating action in its `ToolProviderResult`.
@@ -2428,25 +2447,40 @@ cancel the subscription to the `Flow.Publisher`, or call `cancel()` on the `Toke
 `StreamingHandle` that a `TokenStream` callback receives in its context, for example in
 `onPartialResponseWithContext`
 (see [Streaming Cancellation](/tutorials/ai-services#streaming-cancellation)).
-This also applies to a "stop" button that cancels the call while the final answer is streaming:
-the tool calls that already ran are undone, even though only the answer was stopped.
-Tool calls that are already running are allowed to finish, and then every successful tool call that has a
-compensating action is undone. So the rollback can still be running after the cancellation has returned.
-A tool call that has not started yet when you cancel (for example, one that is still waiting for a thread of the
-tool executor) does not start at all: its tool does not run, `beforeToolExecution` and `afterToolExecution` are
-not called, and it fires no `ToolExecutedEvent` or `ToolCompensatedEvent`, since there is nothing to undo. The
-rule is the same with a `CompletableFuture`, a `Flow.Publisher` and a `TokenStream`. When the tool calls of a
-`TokenStream` are executed one after the other (without `executeToolsConcurrently(..)`), the calls that come after
-the one that is running when you cancel do not start either.
-For a `TokenStream`, the rollback runs on the thread that calls `cancel()` when no tool call is running
-and no response is being processed, so `cancel()` then returns only after the compensating actions have run.
-When tool calls are still running, it runs on the thread that finishes the last of them.
-When a response is being processed, it runs on the thread that processes it,
-once the results of its tool calls are saved in the `ChatMemory`.
-A call ends once. If you cancel a `TokenStream` while its complete final answer is being processed, for example
-while its output guardrails run, the call ends as cancelled: the answer is not delivered, and the tool calls are
-undone as for any other cancellation. Once the answer is delivered to `onCompleteResponse`, the call has completed,
-and cancelling does nothing.
+Stopping the final answer while it streams can also trigger rollback. Running tools finish first.
+Cleanup then attempts to undo successful compensable calls and can finish after cancellation returns.
+Calls still queued for execution and later calls in a sequential round do not start.
+If cancellation occurs during input validation, the tool does not run, even though a callback or
+guardrail may already have run.
+Cancellation cleanup uses the tool executor. A `TokenStream` that a framework gave its own response executor
+uses that executor instead. If the selected executor rejects the work or runs it inline, LangChain4j hands
+it to the default executor. Use executors that signal rejection. Silently discarding a task can prevent
+cleanup from running.
+
+For tool calls already in chat memory, cancellation cleanup saves the results even when compensation
+is disabled. When compensation is enabled, cleanup saves the results before rollback. A policy denial,
+an approver rejection or an unknown-tool result keeps its text. If a tool ran but cancellation interrupted
+asynchronous output validation, the stored result and compensation event explain the interruption without
+revealing the unvalidated output. Only the compensating action receives the raw output.
+
+If a write fails during cancellation, cleanup checks whether the AI message reached memory and
+saves only its missing results. A rolling window can discard earlier messages, even when the store
+returns copies, as long as the retained history uniquely identifies the current turn and its reply.
+Cleanup first looks for the original message objects and verifies the reply. If the store returns
+copies, an identical turn at a later position than the original cannot be the target. If two
+positions could both match after eviction, cleanup leaves both turns unchanged. A store that replaces
+the entire turn with an identical copy at the same position can make the replacement indistinguishable
+from the original.
+If eviction or ambiguity prevents identifying the canceled turn,
+cleanup logs a warning and leaves memory unchanged. Enabled compensation still runs. If a later
+turn is already in memory, cleanup inserts those results in the canceled turn by writing the whole
+conversation back to the memory. Avoid concurrent writes to the same memory during cleanup, since that write can
+overwrite a message added after cleanup read the conversation.
+
+If you cancel a `TokenStream` during output validation, it drops the answer. A guardrail reprompt
+has its own list of compensating actions. If the reprompt has already finished and its answer is
+being validated, cancellation can leave that reprompt's tool effects in place.
+Once `onCompleteResponse` receives the answer, cancellation has no effect.
 If the rollback fails, the error is logged at WARN level (see also the notes below).
 To find out when a tool call has been rolled back,
 listen for the `ToolCompensatedEvent` (see [Observability](/tutorials/observability)):

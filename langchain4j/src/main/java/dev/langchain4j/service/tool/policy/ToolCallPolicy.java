@@ -338,10 +338,10 @@ public interface ToolCallPolicy {
 
     /**
      * Creates a policy that lets the LLM call the given tool at most {@code maxCalls} times per user message, and
-     * allows every other call. The calls are counted from the last {@link UserMessage} in
-     * the chat memory, across all rounds of the invocation, also across a suspension for approval. Every call the LLM made
-     * counts, also a call that was denied or rejected. A call over the limit does not run: the LLM gets a result text
-     * that names the tool and the limit, so it can answer without the tool.
+     * allows every other call. Calls since the last {@link UserMessage} count even if the memory window evicts
+     * them during the invocation or a provider returns no tools. On resume, only earlier calls still in memory
+     * can be counted. Denied and rejected calls count too. A call over the limit does not run. The LLM gets a
+     * result text that names the tool and the limit, so it can answer without the tool.
      * <p>
      * For example, to let the LLM search the web at most 3 times per question:
      * <pre>{@code
