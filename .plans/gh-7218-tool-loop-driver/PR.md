@@ -1,3 +1,8 @@
+Hi @dliubarsky — a quick note before diving into the details below. I know this is a substantial change, so I tried to be as thorough as possible with both the implementation and verification while holding backwards compatibility as a high bar (especially around keeping existing public/protected APIs intact and calling out any subtle behavior differences).
+
+I held off on tackling quarkiverse/quarkus-langchain4j#3162 until this lands, since having a single shared tool loop driver here will really clean up tool execution going forward and make that follow-up much simpler. Also, the full planning, verification, and audit artifacts are included under .plans/gh-7218-tool-loop-driver for transparency during review—we can push a commit to remove that folder right before merging so it doesn't end up in main.
+Thanks in advance for taking the time to review — please let me know if anything looks off or if you'd prefer any adjustments!
+
 ## Issue
 
 Fixes #7218
