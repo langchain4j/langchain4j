@@ -120,7 +120,7 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
      *
      * @since 1.26.0
      */
-    boolean toolApprovalEnabled();
+    boolean hasExplicitToolApproval();
 
     /**
      * Returns whether this service can suspend, including through a policy or an approver.
@@ -130,7 +130,7 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
      * @since 1.26.0
      */
     default boolean isToolApprovalEnabled() {
-        return toolApprovalEnabled()
+        return hasExplicitToolApproval()
                 || toolCallApprover().isPresent()
                 || toolCallPolicy().map(ToolCallPolicy::canRequireApproval).orElse(false);
     }
@@ -212,7 +212,7 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
             this.toolExecutionObserver = source.toolExecutionObserver();
             this.toolCallPolicy = source.toolCallPolicy().orElse(null);
             this.toolCallApprover = source.toolCallApprover().orElse(null);
-            this.toolApprovalEnabled = source.toolApprovalEnabled();
+            this.toolApprovalEnabled = source.hasExplicitToolApproval();
             this.eventListenerRegistrar = source.eventListenerRegistrar();
             this.toolGuardrailService = source.toolGuardrailService().orElse(null);
         }
@@ -400,7 +400,7 @@ record DefaultToolLoopConfig(
         ToolExecutionObserver toolExecutionObserver,
         Optional<ToolCallPolicy> toolCallPolicy,
         Optional<ToolCallApprover> toolCallApprover,
-        boolean toolApprovalEnabled,
+        boolean hasExplicitToolApproval,
         AiServiceListenerRegistrar eventListenerRegistrar,
         Optional<ToolGuardrailService> toolGuardrailService)
         implements ToolLoopConfig {
