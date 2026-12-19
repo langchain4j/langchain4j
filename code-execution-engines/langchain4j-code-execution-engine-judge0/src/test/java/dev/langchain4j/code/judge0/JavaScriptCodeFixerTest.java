@@ -140,4 +140,29 @@ class JavaScriptCodeFixerTest {
 
         assertThat(result).isEqualTo("console.log(6 * 7 // the answer\n);");
     }
+
+    @Test
+    void should_keep_the_comment_after_the_last_statement() {
+        String code = "const x = 6;\nconst y = 7;\nx * y; // the answer";
+
+        String result = JavaScriptCodeFixer.fixIfNoLogToConsole(code);
+
+        assertThat(result).isEqualTo("const x = 6;\nconst y = 7;\nconsole.log(x * y); // the answer");
+    }
+
+    @Test
+    void should_keep_the_comment_after_the_last_statement_for_single_line_code() {
+        String result = JavaScriptCodeFixer.fixIfNoLogToConsole("const x = 6; x * 7; // the answer");
+
+        assertThat(result).isEqualTo("const x = 6; console.log(x * 7); // the answer");
+    }
+
+    @Test
+    void should_not_fix_code_when_result_before_the_comment_is_logged_to_console() {
+        String code = "const x = 6;\nconsole.log(x * 7); // the answer";
+
+        String result = JavaScriptCodeFixer.fixIfNoLogToConsole(code);
+
+        assertThat(result).isEqualTo(code);
+    }
 }

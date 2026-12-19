@@ -54,6 +54,12 @@ class JavaScriptCodeFixer {
         if (statement.isEmpty() || statement.startsWith("console.log")) {
             return code;
         }
+        if (statement.startsWith("//")) {
+            // A comment after the last statement, e.g. "result; // the answer": wrap the statement, keep the comment
+            String beforeComment = code.substring(0, lastSemicolon);
+            String fixedBeforeComment = fixSingleLineIfNoLogToConsole(beforeComment);
+            return fixedBeforeComment.equals(beforeComment) ? code : fixedBeforeComment + trailing;
+        }
 
         String prefix = code.substring(0, lastSemicolon + 1);
         String leadingWhitespace = trailing.substring(0, trailing.indexOf(statement));
