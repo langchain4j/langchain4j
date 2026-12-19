@@ -4,6 +4,7 @@ import static dev.langchain4j.http.client.sse.ServerSentEventListenerUtils.ignor
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.Exceptions.restoreInterruptIfInterrupted;
 import static dev.langchain4j.internal.Utils.getOrDefault;
+import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureGreaterThanZero;
 
 import dev.langchain4j.exception.HttpException;
@@ -22,6 +23,7 @@ import dev.langchain4j.http.client.sse.ServerSentEventParser;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.SocketTimeoutException;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -330,7 +332,8 @@ public class OkHttpClient implements HttpClient {
 
             for (Map.Entry<String, FormDataFile> entry : request.formDataFiles().entrySet()) {
                 FormDataFile file = entry.getValue();
-                RequestBody fileBody = RequestBody.create(file.content(), MediaType.parse(file.contentType()));
+                MediaType mediaType = isNullOrBlank(file.contentType()) ? null : MediaType.parse(file.contentType());
+                RequestBody fileBody = RequestBody.create(file.content(), mediaType);
                 multipartBuilder.addFormDataPart(entry.getKey(), file.fileName(), fileBody);
             }
 
@@ -338,9 +341,25 @@ public class OkHttpClient implements HttpClient {
         }
 
         if (request.body() != null) {
+            if (hasContentTypeHeader(request)) {
+                return RequestBody.create(request.body().getBytes(StandardCharsets.UTF_8), null);
+            }
             return RequestBody.create(request.body(), MediaType.parse("application/json"));
         }
 
         return null;
+    }
+
+    private static boolean hasContentTypeHeader(HttpRequest request) {
+        for (Map.Entry<String, List<String>> entry : request.headers().entrySet()) {
+            if ("content-type".equalsIgnoreCase(entry.getKey()) && entry.getValue() != null) {
+                for (String value : entry.getValue()) {
+                    if (!isNullOrBlank(value)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 }
