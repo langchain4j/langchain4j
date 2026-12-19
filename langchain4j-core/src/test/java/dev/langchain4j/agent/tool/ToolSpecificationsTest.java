@@ -14,6 +14,7 @@ import java.lang.reflect.Parameter;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -196,6 +197,42 @@ class ToolSpecificationsTest implements WithAssertions {
                 .addMetadata("foo", "bar")
                 .build();
         assertThat(ts.metadata().get("foo")).isEqualTo("bar");
+    }
+
+    @Test
+    void tool_specification_metadata_immutable_map() {
+        ToolSpecification ts = ToolSpecification.builder()
+                .name("some_tool")
+                .metadata(Map.of("foo", "bar"))
+                .addMetadata("baz", "qux")
+                .build();
+        assertThat(ts.metadata()).containsExactlyInAnyOrderEntriesOf(Map.of("foo", "bar", "baz", "qux"));
+    }
+
+    @Test
+    void tool_specification_metadata_caller_map_is_not_modified() {
+        Map<String, Object> metadata = new HashMap<>();
+        metadata.put("foo", "bar");
+
+        ToolSpecification ts = ToolSpecification.builder()
+                .name("some_tool")
+                .metadata(metadata)
+                .addMetadata("baz", "qux")
+                .build();
+        metadata.put("later", "mutation");
+
+        assertThat(metadata).containsExactlyInAnyOrderEntriesOf(Map.of("foo", "bar", "later", "mutation"));
+        assertThat(ts.metadata()).containsExactlyInAnyOrderEntriesOf(Map.of("foo", "bar", "baz", "qux"));
+    }
+
+    @Test
+    void tool_specification_metadata_null_map() {
+        ToolSpecification ts = ToolSpecification.builder()
+                .name("some_tool")
+                .metadata(null)
+                .addMetadata("foo", "bar")
+                .build();
+        assertThat(ts.metadata()).containsExactly(Map.entry("foo", "bar"));
     }
 
     @Test
