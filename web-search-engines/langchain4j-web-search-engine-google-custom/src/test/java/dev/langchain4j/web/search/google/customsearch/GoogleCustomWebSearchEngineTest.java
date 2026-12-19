@@ -209,4 +209,23 @@ class GoogleCustomWebSearchEngineTest {
 
         assertThat(cr).isEqualTo("countryUS");
     }
+
+    @Test
+    void calculatePageNumberFromQueries_usesTheRequestedNumberOfResultsAsPageSize() {
+        Search.Queries.Request secondPageOfFive = new Search.Queries.Request();
+        secondPageOfFive.setStartIndex(6);
+        secondPageOfFive.setCount(5);
+
+        assertThat(GoogleCustomWebSearchEngine.calculatePageNumberFromQueries(secondPageOfFive))
+                .isEqualTo(2);
+    }
+
+    @Test
+    void calculatePageNumberFromQueries_withoutCount_assumesTenResultsPerPage() {
+        Search.Queries.Request request = new Search.Queries.Request();
+        request.setStartIndex(11);
+
+        assertThat(GoogleCustomWebSearchEngine.calculatePageNumberFromQueries(request))
+                .isEqualTo(2);
+    }
 }
