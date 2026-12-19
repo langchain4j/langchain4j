@@ -12,6 +12,7 @@ import dev.langchain4j.exception.LangChain4jException;
 import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.internal.DefaultExecutorProvider;
 import dev.langchain4j.model.ModelProvider;
+import java.util.concurrent.Executor;
 import dev.langchain4j.model.moderation.Moderation;
 import dev.langchain4j.model.moderation.ModerationModel;
 import dev.langchain4j.model.moderation.ModerationRequest;
@@ -85,9 +86,10 @@ public class WatsonxModerationModel implements ModerationModel {
             throw new UnsupportedFeatureException("can't change model name dynamically");
         }
 
+        Executor contextAwareExecutor = DefaultExecutorProvider.contextAwareExecutor();
         var futures = moderationRequest.texts().stream()
                 .map(input -> CompletableFuture.supplyAsync(
-                        () -> moderateSingleInput(input), DefaultExecutorProvider.getDefaultExecutor()))
+                        () -> moderateSingleInput(input), contextAwareExecutor))
                 .toList();
 
         try {
