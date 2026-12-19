@@ -2,6 +2,7 @@ package dev.langchain4j.service.output;
 
 import static dev.langchain4j.internal.JsonParsingUtils.extractAndParseJson;
 import static dev.langchain4j.internal.JsonSchemaElementUtils.jsonObjectOrReferenceSchemaFrom;
+import static dev.langchain4j.internal.JsonSchemaElementUtils.jsonPropertyName;
 import static dev.langchain4j.internal.JsonSchemaElementUtils.polymorphicSchemaFrom;
 import static dev.langchain4j.internal.JsonSchemaElementUtils.referenceIfRecursive;
 import static dev.langchain4j.internal.JsonSchemaElementUtils.wrapPolymorphic;
@@ -108,7 +109,7 @@ class PojoOutputParser<T> implements OutputParser<T> {
                 // Skip coverage instrumentation field.
                 continue;
             }
-            jsonSchema.append(format("\"%s\": (%s),\n", name, descriptionFor(field, visited)));
+            jsonSchema.append(format("\"%s\": (%s),\n", jsonPropertyName(field), descriptionFor(field, visited)));
         }
 
         int trailingCommaIndex = jsonSchema.lastIndexOf(",");

@@ -3,6 +3,7 @@ package dev.langchain4j.internal;
 import static dev.langchain4j.internal.JsonSchemaElementUtils.*;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.langchain4j.model.chat.request.json.JsonAnyOfSchema;
@@ -586,5 +587,71 @@ class JsonSchemaElementUtilsTest {
         Map<String, Object> map = JsonSchemaElementUtils.toMap(schema);
 
         assertThat(map).containsEntry("foo", "bar");
+    }
+
+    static class PersonWithJsonPropertyNames {
+
+        @JsonProperty("full_name")
+        String fullName;
+
+        @JsonProperty(value = "zip_code", required = true)
+        String zipCode;
+
+        @JsonProperty(required = true)
+        String city;
+
+        int age;
+    }
+
+    @Test
+    void should_use_json_property_name_as_property_name() {
+
+        // when
+        JsonSchemaElement jsonSchemaElement =
+                jsonSchemaElementFrom(PersonWithJsonPropertyNames.class, null, null, false, new LinkedHashMap<>());
+
+        // then
+        assertThat(jsonSchemaElement)
+                .isEqualTo(JsonObjectSchema.builder()
+                        .addStringProperty("full_name")
+                        .addStringProperty("zip_code")
+                        .addStringProperty("city")
+                        .addIntegerProperty("age")
+                        .required("zip_code", "city")
+                        .build());
+    }
+
+    record PersonRecordWithJsonPropertyName(
+            @JsonProperty("full_name") String fullName, int age) {}
+
+    @Test
+    void should_use_json_property_name_of_record_component_as_property_name() {
+
+        // when
+        JsonSchemaElement jsonSchemaElement =
+                jsonSchemaElementFrom(PersonRecordWithJsonPropertyName.class, null, null, true, new LinkedHashMap<>());
+
+        // then
+        assertThat(((JsonObjectSchema) jsonSchemaElement).properties()).containsOnlyKeys("full_name", "age");
+    }
+
+    @Test
+    void should_deserialize_json_that_follows_the_schema_property_names() {
+
+        // given
+        JsonObjectSchema schema = (JsonObjectSchema)
+                jsonSchemaElementFrom(PersonWithJsonPropertyNames.class, null, null, false, new LinkedHashMap<>());
+        assertThat(schema.properties()).containsKeys("full_name", "zip_code");
+
+        // when
+        PersonWithJsonPropertyNames person = Json.fromJson(
+                "{\"full_name\": \"Klaus\", \"zip_code\": \"10115\", \"city\": \"Berlin\", \"age\": 42}",
+                PersonWithJsonPropertyNames.class);
+
+        // then
+        assertThat(person.fullName).isEqualTo("Klaus");
+        assertThat(person.zipCode).isEqualTo("10115");
+        assertThat(person.city).isEqualTo("Berlin");
+        assertThat(person.age).isEqualTo(42);
     }
 }
