@@ -35,7 +35,9 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
+@Timeout(value = 15, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class AiServiceToolLoopExecutionTest {
     private static final Duration TIMEOUT = Duration.ofSeconds(10);
     private static final ToolSpecification LOOKUP = toolSpecification("lookup");

@@ -80,12 +80,14 @@ import mutiny.zero.Tube;
 import mutiny.zero.TubeConfiguration;
 import mutiny.zero.ZeroPublisher;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+@Timeout(value = 15, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 @Isolated
 class StreamingToolLoopTest {
     private static final Duration TIMEOUT = Duration.ofSeconds(10);

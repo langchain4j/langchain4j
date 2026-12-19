@@ -38,12 +38,14 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 /**
  * A framework that implements the AI Service methods itself, as Quarkus LangChain4j does, delegates the whole tool loop
  * to LangChain4j: it gives the tools of each invocation in a {@link ToolServiceContext} it builds, never registers them
  * on the tool service, and makes the model calls itself.
  */
+@Timeout(value = 15, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class FrameworkWholeLoopDelegationTest {
     private static final Duration TIMEOUT = Duration.ofSeconds(10);
     private static final String MEMORY_ID = "conversation-1";

@@ -194,6 +194,46 @@ class AiServiceToolLoopDispatchTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
+    void overlapping_resumes_executing_on_a_shared_live_list_run_the_approved_tool_only_once(boolean isAsync) {
+        var executions = new AtomicInteger();
+        var transfer = new Object() {
+            @Tool
+            String transfer() {
+                executions.incrementAndGet();
+                return "Done";
+            }
+        };
+        var history = new LiveChatMemory();
+        // Bypasses the snapshot of DefaultAiServices: the resume gets the live list of the memory itself.
+        service.resumeMessages = ignored -> history.messages();
+        var resumeDuringLookup = new AtomicReference<Runnable>(() -> {});
+        var call = AiMessage.from(toolCall("transfer", Map.of()));
+        var assistant = builder.chatMemory(history)
+                .chatModel(MockChatModel.thatResponds(call, ANSWER, ANSWER))
+                .toolCallPolicy(ToolCallPolicy.requireApprovalForAll())
+                .tools(transfer)
+                .toolProvider(request -> {
+                    resumeDuringLookup.getAndSet(() -> {}).run();
+                    return new ToolProviderResult(List.of());
+                })
+                .build();
+        var response = chat(assistant, isAsync).toolApprovalRequest().approveAll();
+        resumeDuringLookup.set(
+                () -> assertThat(resume(assistant, response, isAsync)).returns("Found it", Result::content));
+
+        if (isAsync) {
+            assertThat(assistant.resumeAsync(response))
+                    .failsWithin(Duration.ofSeconds(5))
+                    .withThrowableOfType(ExecutionException.class)
+                    .withCauseInstanceOf(ToolApprovalStateException.class);
+        } else {
+            assertThatThrownBy(() -> assistant.resume(response)).isInstanceOf(ToolApprovalStateException.class);
+        }
+        assertThat(executions).hasValue(1);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     void a_resume_override_can_supply_the_approved_tool_missing_from_the_provider(boolean isAsync) {
         var tools = ToolService.findTools(new Lookup());
         var lookup = tools.get(0);
@@ -783,6 +823,7 @@ class AiServiceToolLoopDispatchTest {
 
     private static class CountingToolService extends ToolService {
         private UnaryOperator<ToolServiceContext> prepareResumeTools = UnaryOperator.identity();
+        private UnaryOperator<List<ChatMessage>> resumeMessages = UnaryOperator.identity();
         private int blockingCalls;
         private int futureCalls;
         private int blockingResumes;
@@ -859,7 +900,7 @@ class AiServiceToolLoopDispatchTest {
                     suspendedAiMessage,
                     response,
                     parameters,
-                    messages,
+                    resumeMessages.apply(messages),
                     chatMemory,
                     invocationContext,
                     prepareResumeTools.apply(toolServiceContext),
@@ -885,7 +926,7 @@ class AiServiceToolLoopDispatchTest {
                     suspendedAiMessage,
                     response,
                     parameters,
-                    messages,
+                    resumeMessages.apply(messages),
                     chatMemory,
                     invocationContext,
                     prepareResumeTools.apply(toolServiceContext),
