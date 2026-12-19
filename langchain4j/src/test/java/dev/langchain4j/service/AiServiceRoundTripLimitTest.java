@@ -35,6 +35,7 @@ import java.util.concurrent.SubmissionPublisher;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -42,6 +43,7 @@ import org.junit.jupiter.params.provider.EnumSource;
  * {@link AiServices#maxToolCallingRoundTrips(int)} in every return style of an AI Service: each model response that
  * requests tools consumes one round, whatever the number of calls it holds, and a final text answer consumes none.
  */
+@Timeout(value = 15, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class AiServiceRoundTripLimitTest {
     private static final Duration TIMEOUT = Duration.ofSeconds(10);
     private static final String LIMIT_EXCEEDED =

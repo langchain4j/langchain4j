@@ -455,6 +455,30 @@ class ToolLoopCancellationTest {
     }
 
     @Test
+    void the_same_user_object_identifies_the_turn_when_an_equal_earlier_prefix_exists() {
+        var reply = AiMessage.from(toolCall("1", "credit"));
+        var equalEarlierUser = USER.toBuilder().build();
+        // The stored reply is an equal copy, so only the user message can identify the turn by identity.
+        // Without that, the equal earlier prefix makes the copied turn ambiguous.
+        var stored = List.<ChatMessage>of(
+                equalEarlierUser,
+                reply.toBuilder().build(),
+                USER,
+                reply.toBuilder().build());
+        memory.set(stored);
+        var view = new ToolTurnMemory(memory, stored.subList(0, 3), Optional.of(reply));
+
+        assertThat(view.messages()).hasSize(2).first().isSameAs(USER);
+        assertThat(view.storedReplyPosition()).hasValue(1);
+        var note = AiMessage.from("rolled back");
+        view.set(List.of(USER, note));
+        assertThat(memory.messages()).hasSize(4).first().isEqualTo(equalEarlierUser);
+        assertThat(memory.messages()).element(1).isEqualTo(reply);
+        assertThat(memory.messages()).element(2).isSameAs(USER);
+        assertThat(memory.messages()).element(3).isEqualTo(note);
+    }
+
+    @Test
     void a_missing_reply_in_copied_history_cannot_be_repaired_using_an_earlier_equal_reply() {
         var reply = AiMessage.from(toolCall("1", "credit"));
         var preceding = List.<ChatMessage>of(USER, reply, USER);
