@@ -220,8 +220,7 @@ public class SqlFilterParser implements FilterParser {
                     preScan.nestingDepth(), maxNestingDepth);
         }
         if (preScan.unsupportedConstruct() != null) {
-            throw illegalArgument(
-                    "The SQL filter contains %s, which is not supported", preScan.unsupportedConstruct());
+            throw illegalArgument("The SQL filter contains %s, which is not supported", preScan.unsupportedConstruct());
         }
 
         if (!isKeywordAt(sql, 0, "SELECT")) {
@@ -230,9 +229,10 @@ public class SqlFilterParser implements FilterParser {
 
         try {
             AtomicReference<CCJSqlParser> parser = new AtomicReference<>();
-            Statement statement = CCJSqlParserUtil.parse(sql, newParser -> parser.set(newParser
-                    .withTimeOut(parseTimeoutMillis)
-                    .withAllowComplexParsing(false)));
+            Statement statement = CCJSqlParserUtil.parse(
+                    sql,
+                    newParser ->
+                            parser.set(newParser.withTimeOut(parseTimeoutMillis).withAllowComplexParsing(false)));
             if (parser.get().getToken(1).kind != EOF) {
                 throw illegalArgument("The SQL filter must contain a single statement");
             }
@@ -342,7 +342,8 @@ public class SqlFilterParser implements FilterParser {
 
     private static boolean isQuotedTextWithUnknownEndAt(String sql, int index) {
         boolean startsToken = index == 0 || !isIdentifierPart(sql.charAt(index - 1));
-        return startsToken && (sql.startsWith("$$", index) || sql.startsWith("q'", index) || sql.startsWith("Q'", index));
+        return startsToken
+                && (sql.startsWith("$$", index) || sql.startsWith("q'", index) || sql.startsWith("Q'", index));
     }
 
     private static @Nullable String unsupportedKeywordAt(

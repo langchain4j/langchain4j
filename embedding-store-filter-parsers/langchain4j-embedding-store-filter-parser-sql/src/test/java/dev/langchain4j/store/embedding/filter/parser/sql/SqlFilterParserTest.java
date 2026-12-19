@@ -1551,9 +1551,12 @@ class SqlFilterParserTest {
     void should_calculate_arithmetic_expression_with_operator_precedence_and_left_associativity() {
 
         assertThat(parser.parse("id = 1 + 2 * 3")).isEqualTo(metadataKey("id").isEqualTo(7L));
-        assertThat(parser.parse("id = 2 * 3 + 4 * 5")).isEqualTo(metadataKey("id").isEqualTo(26L));
-        assertThat(parser.parse("id = 100 / 10 / 2")).isEqualTo(metadataKey("id").isEqualTo(5L));
-        assertThat(parser.parse("weight = 1.5 + 0.5 - 1.0")).isEqualTo(metadataKey("weight").isEqualTo(1.0d));
+        assertThat(parser.parse("id = 2 * 3 + 4 * 5"))
+                .isEqualTo(metadataKey("id").isEqualTo(26L));
+        assertThat(parser.parse("id = 100 / 10 / 2"))
+                .isEqualTo(metadataKey("id").isEqualTo(5L));
+        assertThat(parser.parse("weight = 1.5 + 0.5 - 1.0"))
+                .isEqualTo(metadataKey("weight").isEqualTo(1.0d));
     }
 
     @Test
@@ -1612,7 +1615,9 @@ class SqlFilterParserTest {
 
         assertThat(parser.parse(key + " = 1")).isEqualTo(metadataKey(key).isEqualTo(1L));
         assertThat(parser.parse(key + " NOT BETWEEN 1 AND 2"))
-                .isEqualTo(not(metadataKey(key).isGreaterThanOrEqualTo(1L).and(metadataKey(key).isLessThanOrEqualTo(2L))));
+                .isEqualTo(not(metadataKey(key)
+                        .isGreaterThanOrEqualTo(1L)
+                        .and(metadataKey(key).isLessThanOrEqualTo(2L))));
     }
 
     @Test
