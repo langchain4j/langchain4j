@@ -225,7 +225,7 @@ public class ToolSpecification {
          * @return {@code this}
          */
         public Builder metadata(Map<String, Object> metadata) {
-            this.metadata = metadata;
+            this.metadata = mutableCopy(metadata);
             return this;
         }
 
