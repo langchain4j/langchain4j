@@ -216,6 +216,10 @@ executor with the captured context restored (see
 compensating action off that thread, so one that blocks should do its work on its own executor and return a
 `CompletableFuture`.
 
+After a cancellation of a `CompletableFuture` or `Flow.Publisher` invocation with compensation enabled, the chat memory
+keeps a note for each rolled-back tool of the cancelled round, so no tool call is left without a result. Before 1.26.0
+those results were absent.
+
 Tools run **concurrently** by default in the asynchronous and reactive modes. To run them one at a time, pass a
 single-threaded executor:
 
