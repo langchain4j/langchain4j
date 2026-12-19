@@ -53,12 +53,12 @@ class ShellCommandRunner {
 
     static Result run(String command, Path workingDirectory, Integer timeoutSeconds)
             throws IOException, InterruptedException {
-        return run(command, workingDirectory, timeoutSeconds, DEFAULT_MAX_OUTPUT_BYTES, DefaultExecutorProvider.getDefaultExecutor());
+        return run(command, workingDirectory, timeoutSeconds, DEFAULT_MAX_OUTPUT_BYTES, DefaultExecutorProvider.contextAwareExecutor());
     }
 
     static Result run(String command, Path workingDirectory, Integer timeoutSeconds, int maxOutputBytes)
             throws IOException, InterruptedException {
-        return run(command, workingDirectory, timeoutSeconds, maxOutputBytes, DefaultExecutorProvider.getDefaultExecutor());
+        return run(command, workingDirectory, timeoutSeconds, maxOutputBytes, DefaultExecutorProvider.contextAwareExecutor());
     }
 
     static Result run(String command,

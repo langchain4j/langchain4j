@@ -254,7 +254,8 @@ public final class RetryUtils {
         public <T> CompletableFuture<T> withRetryAsync(
                 Supplier<CompletableFuture<T>> action, int maxRetries, ExceptionMapper exceptionMapper) {
             CompletableFuture<T> result = new CompletableFuture<>();
-            attemptAsync(action, maxRetries, exceptionMapper, 0, result);
+            Executor contextAwareExecutor = DefaultExecutorProvider.contextAwareExecutor();
+            attemptAsync(action, maxRetries, exceptionMapper, 0, result, contextAwareExecutor);
             return result;
         }
 
@@ -263,7 +264,8 @@ public final class RetryUtils {
                 int maxRetries,
                 ExceptionMapper exceptionMapper,
                 int retry,
-                CompletableFuture<T> result) {
+                CompletableFuture<T> result,
+                Executor contextAwareExecutor) {
 
             if (result.isDone()) {
                 return;
@@ -293,20 +295,20 @@ public final class RetryUtils {
                                 .formatted(maxRetries - retry, maxRetries),
                         mapped);
                 Executor delayed = CompletableFuture.delayedExecutor(
-                        jitterDelayMillis(retry), TimeUnit.MILLISECONDS, failingOnRejection(result));
-                delayed.execute(() -> attemptAsync(action, maxRetries, exceptionMapper, retry + 1, result));
+                        jitterDelayMillis(retry), TimeUnit.MILLISECONDS, failingOnRejection(result, contextAwareExecutor));
+                delayed.execute(() -> attemptAsync(action, maxRetries, exceptionMapper, retry + 1, result, contextAwareExecutor));
             });
         }
     }
 
     /**
-     * The default executor, but a task it rejects fails {@code result}: a delayed executor of
+     * The given executor, but a task it rejects fails {@code result}: a delayed executor of
      * {@link CompletableFuture} drops what its executor throws, so the retry would never complete it.
      */
-    private static Executor failingOnRejection(CompletableFuture<?> result) {
+    private static Executor failingOnRejection(CompletableFuture<?> result, Executor delegate) {
         return task -> {
             try {
-                DefaultExecutorProvider.getDefaultExecutor().execute(task);
+                delegate.execute(task);
             } catch (Throwable error) {
                 Exceptions.restoreInterruptIfInterrupted(error);
                 result.completeExceptionally(error);
