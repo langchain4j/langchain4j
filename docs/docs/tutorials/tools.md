@@ -600,6 +600,9 @@ If the method has a `String` return type, the returned value is sent to the LLM 
 
 For other return types, the returned value is converted into a JSON string before being sent to the LLM.
 
+The default Jackson 2 codec writes a `java.time.YearMonth` as a JSON string (for example, `"2026-03"`)
+unless a Jackson module on the classpath provides its own serializer for that type.
+
 #### Returning Images and Multimodal Content
 
 Tools can also return images and other non-text content. When a tool returns one of the following types,
