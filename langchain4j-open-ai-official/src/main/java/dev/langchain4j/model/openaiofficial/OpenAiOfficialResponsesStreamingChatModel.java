@@ -250,7 +250,7 @@ public class OpenAiOfficialResponsesStreamingChatModel implements StreamingChatM
                             streamingHandle.markCompleted();
                         }
                     },
-                    executor);
+                    DefaultExecutorProvider.contextAwareExecutor(executor));
             streamingHandle.setStreamingFuture(streamingFuture);
         } catch (Exception e) {
             RuntimeException mappedException = ExceptionMapper.DEFAULT.mapException(e);

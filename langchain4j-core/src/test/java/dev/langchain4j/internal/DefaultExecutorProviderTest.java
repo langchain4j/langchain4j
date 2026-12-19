@@ -2,10 +2,15 @@ package dev.langchain4j.internal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import dev.langchain4j.spi.CapturedContext;
 import dev.langchain4j.spi.ExecutorProvider;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -72,5 +77,89 @@ class DefaultExecutorProviderTest {
         ExecutorProvider.set(() -> null);
         assertThat(DefaultExecutorProvider.getDefaultExecutor()).isNotNull();
         assertThat(DefaultExecutorProvider.getDefaultExecutorService()).isNotNull();
+    }
+
+    @Test
+    void contextAwareExecutor_wraps_tasks_with_captured_context() throws Exception {
+        AtomicBoolean contextApplied = new AtomicBoolean(false);
+        CountDownLatch latch = new CountDownLatch(1);
+
+        ExecutorProvider provider = new ExecutorProvider() {
+            @Override
+            public Executor executor() {
+                return null;
+            }
+
+            @Override
+            public CapturedContext captureContext() {
+                return task -> () -> {
+                    contextApplied.set(true);
+                    try {
+                        task.run();
+                    } finally {
+                        latch.countDown();
+                    }
+                };
+            }
+        };
+        ExecutorProvider.set(provider);
+
+        Executor contextAware = DefaultExecutorProvider.contextAwareExecutor();
+        contextAware.execute(() -> {});
+
+        assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(contextApplied).isTrue();
+    }
+
+    @Test
+    void contextAwareExecutor_delegates_directly_without_provider() {
+        AtomicBoolean delegateUsed = new AtomicBoolean(false);
+        Executor delegate = task -> {
+            delegateUsed.set(true);
+            task.run();
+        };
+
+        Executor contextAware = DefaultExecutorProvider.contextAwareExecutor(delegate);
+        contextAware.execute(() -> {});
+
+        assertThat(delegateUsed).isTrue();
+    }
+
+    @Test
+    void contextAwareExecutor_wraps_on_custom_delegate() throws Exception {
+        AtomicReference<String> threadNameOnTask = new AtomicReference<>();
+        AtomicBoolean contextApplied = new AtomicBoolean(false);
+        CountDownLatch latch = new CountDownLatch(1);
+
+        ExecutorProvider provider = new ExecutorProvider() {
+            @Override
+            public Executor executor() {
+                return null;
+            }
+
+            @Override
+            public CapturedContext captureContext() {
+                return task -> () -> {
+                    contextApplied.set(true);
+                    task.run();
+                };
+            }
+        };
+        ExecutorProvider.set(provider);
+
+        ExecutorService custom = Executors.newSingleThreadExecutor();
+        try {
+            Executor contextAware = DefaultExecutorProvider.contextAwareExecutor(custom);
+            contextAware.execute(() -> {
+                threadNameOnTask.set(Thread.currentThread().getName());
+                latch.countDown();
+            });
+
+            assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(contextApplied).isTrue();
+            assertThat(threadNameOnTask.get()).isNotEqualTo(Thread.currentThread().getName());
+        } finally {
+            custom.shutdownNow();
+        }
     }
 }
