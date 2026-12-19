@@ -8,6 +8,7 @@ import static dev.langchain4j.internal.Utils.copy;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.model.chat.Capability.RESPONSE_FORMAT_JSON_SCHEMA;
 import static dev.langchain4j.model.google.genai.GoogleGenAiClientFactory.DEFAULT_TIMEOUT;
+import static dev.langchain4j.model.google.genai.GoogleGenAiClientFactory.NO_SDK_RETRIES;
 
 import com.google.auth.oauth2.GoogleCredentials;
 import com.google.genai.Client;
@@ -108,7 +109,8 @@ public class GoogleGenAiChatModel implements ChatModel {
                         getOrDefault(builder.timeout, DEFAULT_TIMEOUT),
                         builder.customHeaders,
                         builder.apiEndpoint,
-                        builder.apiVersion);
+                        builder.apiVersion,
+                        NO_SDK_RETRIES);
 
         ChatRequestParameters commonParameters =
                 getOrDefault(builder.defaultRequestParameters, DefaultChatRequestParameters.EMPTY);
@@ -301,6 +303,11 @@ public class GoogleGenAiChatModel implements ChatModel {
          * Gemini Developer API), while the client that this builder creates uses {@link #apiVersion(String)}
          * ({@code v1beta} by default). Some features and model aliases are available on {@code v1beta} only: set
          * {@code HttpOptions.builder().apiVersion("v1beta")} on your client to use them.
+         *
+         * <p>
+         * Uses the supplied client as configured, including its SDK retry policy.
+         * SDK retries can run in addition to {@link #maxRetries(Integer)}. Disable retries in the
+         * client's {@code HttpRetryOptions}, or set {@code maxRetries(0)} here, to use only one retry policy.
          *
          * @param client the pre-configured client
          * @return {@code this}
@@ -559,9 +566,14 @@ public class GoogleGenAiChatModel implements ChatModel {
         }
 
         /**
-         * Sets the number of times to retry a request on transient errors (e.g. rate limits, server errors).
-         * <p>
-         * Defaults to {@code 2}.
+         * Sets the maximum number of retries of an SDK operation on transient errors.
+         * The default is {@code 2}; {@code 0} disables framework retries.
+         * SDK retries are disabled on clients created by this builder, so an operation is attempted
+         * at most {@code maxRetries + 1} times. A client supplied via {@link #client(Client)} retains
+         * its own retry policy, which can add attempts.
+         * Automatic continuation can make several HTTP requests in one SDK operation.
+         * An explicit request retry policy set by {@link #generateContentConfigCustomizer(Consumer)}
+         * also takes precedence over the client's SDK retry settings.
          *
          * @param maxRetries the maximum number of retry attempts
          * @return {@code this}
