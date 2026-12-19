@@ -34,8 +34,8 @@ class ToolExceptionErrorCodeTest {
 
     @Test
     void should_keep_accepting_int_error_codes() {
-        assertThat(new ToolExecutionException("boom", 42).errorCode()).isEqualTo(42L);
-        assertThat(new ToolArgumentsException("bad input", 42).errorCode()).isEqualTo(42L);
+        assertThat(new ToolExecutionException("boom", 42).errorCode()).isEqualTo(42);
+        assertThat(new ToolArgumentsException("bad input", 42).errorCode()).isEqualTo(42);
         assertThat(new ToolExecutionException("boom", (Integer) null).errorCode())
                 .isNull();
         assertThat(new ToolArgumentsException("bad input", (Integer) null).errorCode())
