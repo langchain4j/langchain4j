@@ -49,4 +49,27 @@ public class MarkdownDocumentParserTest {
 
         assertThat(document.text()).contains("café").contains("한글").contains("🚀");
     }
+
+    @Test
+    void should_ignore_utf8_byte_order_mark() {
+
+        DocumentParser parser = new MarkdownDocumentParser();
+        InputStream withBom = new ByteArrayInputStream("\uFEFF# Title\n\nSome *text*.".getBytes(UTF_8));
+        InputStream withoutBom = new ByteArrayInputStream("# Title\n\nSome *text*.".getBytes(UTF_8));
+
+        Document document = parser.parse(withBom);
+
+        assertThat(document.text()).isEqualTo(parser.parse(withoutBom).text());
+        assertThat(document.text()).isEqualTo("Title\nSome text.");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\uFEFF", "\uFEFF \n\t "})
+    void should_throw_BlankDocumentException_when_only_byte_order_mark_and_whitespace(String markdown) {
+
+        DocumentParser parser = new MarkdownDocumentParser();
+        InputStream inputStream = new ByteArrayInputStream(markdown.getBytes(UTF_8));
+
+        assertThatThrownBy(() -> parser.parse(inputStream)).isExactlyInstanceOf(BlankDocumentException.class);
+    }
 }
