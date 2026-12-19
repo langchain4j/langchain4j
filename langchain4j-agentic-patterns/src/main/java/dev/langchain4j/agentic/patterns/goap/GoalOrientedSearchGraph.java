@@ -46,9 +46,12 @@ public class GoalOrientedSearchGraph {
             // no agent produces the goal
             return List.of();
         }
-        List<Node> nodesPath = DependencyGraphSearch.search(
-                goalNode,
-                preconditions.stream().map(nodes::get).filter(Objects::nonNull).toList());
+        List<Node> startNodes =
+                preconditions.stream().map(nodes::get).filter(Objects::nonNull).toList();
+        if (startNodes.isEmpty()) {
+            return List.of();
+        }
+        List<Node> nodesPath = DependencyGraphSearch.search(goalNode, startNodes);
 
         if (nodesPath == null) {
             return List.of();
