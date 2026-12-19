@@ -92,6 +92,10 @@ When a resumed future or publisher is canceled after its start event, listeners 
 - Cancellation during input validation prevents entry into the tool executor and the follow-up request. A callback or guardrail may already have run.
 - A claimed resume canceled before dispatch uses the incomplete-call text for unanswered calls. A call skipped during execution without a recorded result uses `ToolService.cancelledResultMessage`. Denials, rejections and other recorded results keep their text. A tool that ran and threw `CancellationException` keeps its own error result.
 - During publisher output validation, cancellation used to leave an unanswered call and report `java.util.concurrent.CancellationException` in the compensation event. Memory and the event now say “The invocation was canceled after this tool was executed, before its result was validated”. Only the undo action receives the raw result. TokenStream keeps the validated result when synchronous validation finishes.
+- Cancelling from `beforeToolExecution` now prevents that tool from starting, matching the `TokenStream.cancel()` contract ("starts no further tool"). In 1.25.0 the tool still ran after the callback cancelled. `AiServiceInvocationEventsTest.should_fire_one_terminal_event_when_token_stream_is_cancelled_between_tool_rounds` was updated accordingly: it now asserts that the tool did not run.
+- For `CompletableFuture` and `Flow.Publisher` invocations with `compensateOnToolErrors`, chat memory after a cancellation now keeps rollback notes for the cancelled round. In 1.25.0 those results were absent. `AiServiceToolCompensationTest` assertions for this case were updated.
+
+#6711: the `NullPointerException` on `compensableExecutions` can no longer occur because `AsyncToolLoop` is gone. The #6711 reproducer's expectations that the loop waits for a started tool to finish and for the asynchronous rollback before reporting cancellation no longer hold on the deprecated `executeInferenceAndToolsLoopAsync` bridge: its future is done as soon as `cancel()` takes effect, and the rollback finishes afterwards. #6711 remains open and is not addressed by this PR.
 
 ## Inherited limitations
 
