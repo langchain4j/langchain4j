@@ -1620,6 +1620,32 @@ class SqlFilterParserTest {
                         .and(metadataKey(key).isLessThanOrEqualTo(2L))));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"\"year\"", "`year`"})
+    void should_parse_quoted_identifier_as_key_without_quotes(String quotedKey) {
+
+        assertThat(parser.parse(quotedKey + " > 2000"))
+                .isEqualTo(metadataKey("year").isGreaterThan(2000L));
+        assertThat(parser.parse("SELECT * FROM movies WHERE " + quotedKey + " = 2000"))
+                .isEqualTo(metadataKey("year").isEqualTo(2000L));
+        assertThat(parser.parse(quotedKey + " IN (2000, 2001)"))
+                .isEqualTo(metadataKey("year").isIn(2000L, 2001L));
+        assertThat(parser.parse(quotedKey + " BETWEEN 2000 AND 2010"))
+                .isEqualTo(metadataKey("year")
+                        .isGreaterThanOrEqualTo(2000L)
+                        .and(metadataKey("year").isLessThanOrEqualTo(2010L)));
+        assertThat(parser.parse("movies." + quotedKey + " > 2000"))
+                .isEqualTo(metadataKey("year").isGreaterThan(2000L));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\"release date\"", "`release date`"})
+    void should_parse_quoted_identifier_with_space_as_key_without_quotes(String quotedKey) {
+
+        assertThat(parser.parse("YEAR(" + quotedKey + ") = 2000"))
+                .isEqualTo(metadataKey("release date").isEqualTo(2000L));
+    }
+
     @Test
     void should_parse_IN_followed_by_other_conditions() {
 
