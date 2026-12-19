@@ -21,6 +21,7 @@ import dev.langchain4j.http.client.sse.ServerSentEventListener;
 import dev.langchain4j.http.client.sse.ServerSentEventParser;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.net.SocketTimeoutException;
 import java.util.HashMap;
 import java.util.List;
@@ -101,13 +102,13 @@ public class OkHttpClient implements HttpClient {
                         future.complete(fromOkHttpResponse(response));
                     }
                 } catch (Exception e) {
-                    future.completeExceptionally(e);
+                    future.completeExceptionally(mapTimeoutException(e));
                 }
             }
 
             @Override
             public void onFailure(Call call, IOException e) {
-                future.completeExceptionally(e instanceof SocketTimeoutException ? new TimeoutException(e) : e);
+                future.completeExceptionally(mapTimeoutException(e));
             }
         });
 
@@ -229,26 +230,61 @@ public class OkHttpClient implements HttpClient {
                     ignoringExceptions(() -> listener.onOpen(successResponse));
 
                     try (InputStream inputStream = getInputStream(response)) {
-                        parser.parse(inputStream, listener);
+                        parser.parse(inputStream, wrapTimeoutMappingListener(listener));
                         ignoringExceptions(listener::onClose);
                     } catch (Exception e) {
-                        ignoringExceptions(() -> listener.onError(e));
+                        ignoringExceptions(() -> listener.onError(mapTimeoutException(e)));
                     }
                 } catch (Exception e) {
-                    ignoringExceptions(() -> listener.onError(e));
+                    ignoringExceptions(() -> listener.onError(mapTimeoutException(e)));
                 }
             }
 
             @Override
             public void onFailure(Call call, IOException e) {
-                if (e instanceof SocketTimeoutException) {
-                    ignoringExceptions(() -> listener.onError(new TimeoutException(e)));
-                } else {
-                    ignoringExceptions(() -> listener.onError(e));
-                }
+                ignoringExceptions(() -> listener.onError(mapTimeoutException(e)));
             }
         });
         return call;
+    }
+
+    private static ServerSentEventListener wrapTimeoutMappingListener(ServerSentEventListener delegate) {
+        return new ServerSentEventListener() {
+            @Override
+            public void onOpen(SuccessfulHttpResponse response) {
+                delegate.onOpen(response);
+            }
+
+            @Override
+            public void onEvent(ServerSentEvent event) {
+                delegate.onEvent(event);
+            }
+
+            @Override
+            public void onEvent(ServerSentEvent event, ServerSentEventContext context) {
+                delegate.onEvent(event, context);
+            }
+
+            @Override
+            public void onError(Throwable throwable) {
+                delegate.onError(mapTimeoutException(throwable));
+            }
+
+            @Override
+            public void onClose() {
+                delegate.onClose();
+            }
+        };
+    }
+
+    private static Throwable mapTimeoutException(Throwable throwable) {
+        if (throwable instanceof SocketTimeoutException) {
+            return new TimeoutException(throwable);
+        }
+        if (throwable instanceof UncheckedIOException && throwable.getCause() instanceof SocketTimeoutException) {
+            return new TimeoutException(throwable.getCause());
+        }
+        return throwable;
     }
 
     private InputStream getInputStream(Response response) {
