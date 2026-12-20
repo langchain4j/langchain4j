@@ -1,11 +1,10 @@
 package dev.langchain4j.model.mistralai.internal.api;
 
+import static com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL;
+
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
-
 import java.util.Objects;
-
-import static com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL;
 
 @JsonInclude(NON_NULL)
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -33,8 +32,6 @@ public class MistralAiImageBase64Content extends MistralAiMessageContent {
 
     @Override
     public String toString() {
-        return "MistralAiImageBase64Content{" + "imageUrl="
-                + imageUrl + ", type='"
-                + type + '\'' + '}';
+        return "MistralAiImageBase64Content{" + "imageUrl=" + imageUrl + ", type='" + type + '\'' + '}';
     }
 }
