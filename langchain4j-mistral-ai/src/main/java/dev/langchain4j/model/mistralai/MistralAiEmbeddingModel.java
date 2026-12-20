@@ -2,6 +2,7 @@ package dev.langchain4j.model.mistralai;
 
 import static dev.langchain4j.internal.RetryUtils.withRetryMappingExceptions;
 import static dev.langchain4j.internal.Utils.getOrDefault;
+import static dev.langchain4j.internal.Utils.isNullOrEmpty;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.model.mistralai.internal.mapper.MistralAiMapper.tokenUsageFrom;
 import static dev.langchain4j.spi.ServiceHelper.loadFactories;
@@ -58,6 +59,10 @@ public class MistralAiEmbeddingModel extends DimensionAwareEmbeddingModel {
      */
     @Override
     public Response<List<Embedding>> embedAll(List<TextSegment> textSegments) {
+
+        if (isNullOrEmpty(textSegments)) {
+            return Response.from(List.of());
+        }
 
         MistralAiEmbeddingRequest request = MistralAiEmbeddingRequest.builder()
                 .model(modelName)
