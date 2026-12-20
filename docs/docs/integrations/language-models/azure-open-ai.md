@@ -73,6 +73,10 @@ ChatModel model = AzureOpenAiChatModel.builder()
 This will create an instance of `AzureOpenAiChatModel` with the specified endpoint, API key and deployment name.
 Other parameters can be customized by providing values in the builder.
 
+If the deployment name matches the Azure model name, both `AzureOpenAiChatModel` and
+`AzureOpenAiStreamingChatModel` accept `.deploymentNameFromModel(AzureOpenAiChatModelName.GPT_4_O)`
+as shorthand for `.deploymentName("gpt-4o")`. For a custom deployment name, use `.deploymentName(String)`.
+
 ### Spring Boot
 
 Add to the `application.properties`:
