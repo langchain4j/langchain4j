@@ -67,6 +67,9 @@ abstract class PojoCollectionOutputParser<T, CT extends Collection<T>> implement
 
     @Override
     public String formatInstructions() {
-        throw new IllegalStateException();
+        // same shape as jsonSchema(), which parse() also accepts
+        return "\nYou must answer strictly in the following JSON format: {\n"
+                + "\"values\": (type: array of " + parser.arrayItemDescription(type()) + ")\n"
+                + "}";
     }
 }
