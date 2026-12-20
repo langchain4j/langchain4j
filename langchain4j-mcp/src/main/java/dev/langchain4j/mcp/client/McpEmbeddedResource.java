@@ -8,6 +8,7 @@ import dev.langchain4j.data.message.ImageContent;
 import dev.langchain4j.data.message.PdfFileContent;
 import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.data.message.VideoContent;
+
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Locale;
@@ -51,7 +52,8 @@ public final class McpEmbeddedResource implements McpPromptContent {
                 return PdfFileContent.from(blobResource.blob(), mimeType);
             }
             if (mimeType.startsWith("text/")) {
-                String text = new String(Base64.getDecoder().decode(blobResource.blob()), StandardCharsets.UTF_8);
+                String text =
+                        new String(Base64.getDecoder().decode(blobResource.blob()), StandardCharsets.UTF_8);
                 return TextContent.from(text);
             }
         }
