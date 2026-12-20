@@ -8,7 +8,6 @@ import dev.langchain4j.data.message.ImageContent;
 import dev.langchain4j.data.message.PdfFileContent;
 import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.data.message.VideoContent;
-
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Locale;
@@ -76,8 +75,12 @@ public final class McpEmbeddedResource implements McpPromptContent {
 
     @Override
     public boolean equals(Object obj) {
-        if (obj == this) return true;
-        if (obj == null || obj.getClass() != this.getClass()) return false;
+        if (obj == this) {
+            return true;
+        }
+        if (obj == null || obj.getClass() != this.getClass()) {
+            return false;
+        }
         var that = (McpEmbeddedResource) obj;
         return Objects.equals(this.resource, that.resource);
     }
@@ -89,7 +92,6 @@ public final class McpEmbeddedResource implements McpPromptContent {
 
     @Override
     public String toString() {
-        return "McpEmbeddedResource[" +
-                "resource=" + resource + ']';
+        return "McpEmbeddedResource[resource=" + resource + ']';
     }
 }
