@@ -64,7 +64,8 @@ class McpEmbeddedResourceTest {
     void textBlobIsDecodedAsUtf8TextContent() {
         String blob = Base64.getEncoder().encodeToString("héllo".getBytes(StandardCharsets.UTF_8));
 
-        var content = blobResource("file:///notes.txt", blob, "text/plain; charset=UTF-8").toContent();
+        var content = blobResource("file:///notes.txt", blob, "text/plain; charset=UTF-8")
+                .toContent();
 
         assertThat(content).isInstanceOf(TextContent.class);
         assertThat(((TextContent) content).text()).isEqualTo("héllo");
@@ -99,8 +100,7 @@ class McpEmbeddedResourceTest {
 
     @Test
     void textResourceStillBecomesTextContent() {
-        var resource =
-                new McpEmbeddedResource(new McpTextResourceContents("file:///notes.txt", "hello", "text/plain"));
+        var resource = new McpEmbeddedResource(new McpTextResourceContents("file:///notes.txt", "hello", "text/plain"));
 
         var content = resource.toContent();
 
