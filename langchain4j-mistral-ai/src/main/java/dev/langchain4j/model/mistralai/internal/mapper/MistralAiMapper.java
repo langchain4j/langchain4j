@@ -245,6 +245,8 @@ public class MistralAiMapper {
             return MistralAiParameters.builder()
                     .properties(toMap(parameters.properties()))
                     .required(parameters.required())
+                    // a recursive parameter type refers to its definition with "$ref": "#/$defs/..."
+                    .defs(parameters.definitions().isEmpty() ? null : toMap(parameters.definitions()))
                     .build();
         } else {
             return MistralAiParameters.builder().build();

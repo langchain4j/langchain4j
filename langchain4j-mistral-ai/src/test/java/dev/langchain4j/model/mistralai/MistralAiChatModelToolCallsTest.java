@@ -2,6 +2,8 @@ package dev.langchain4j.model.mistralai;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.http.client.MockHttpClient;
@@ -9,8 +11,11 @@ import dev.langchain4j.http.client.MockHttpClientBuilder;
 import dev.langchain4j.http.client.SuccessfulHttpResponse;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.model.chat.request.json.JsonArraySchema;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
+import dev.langchain4j.model.chat.request.json.JsonReferenceSchema;
 import dev.langchain4j.model.chat.response.ChatResponse;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class MistralAiChatModelToolCallsTest {
@@ -190,5 +195,100 @@ class MistralAiChatModelToolCallsTest {
         // then
         assertThat(response.aiMessage().text()).isEqualTo("Bonjour, comment puis-je vous aider ?");
         assertThat(response.aiMessage().hasToolExecutionRequests()).isFalse();
+    }
+
+    @Test
+    void should_send_definitions_referenced_by_tool_parameters() throws Exception {
+        // given - a recursive tool parameter type refers to its own definition with "$ref": "#/$defs/..."
+        MockHttpClient mockHttpClient = MockHttpClient.thatAlwaysResponds(
+                SuccessfulHttpResponse.builder().statusCode(200).body("""
+                        {
+                            "id": "1",
+                            "model": "mistral-small-latest",
+                            "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}]
+                        }
+                        """).build());
+
+        ChatModel model = MistralAiChatModel.builder()
+                .httpClientBuilder(new MockHttpClientBuilder(mockHttpClient))
+                .apiKey("test-api-key")
+                .modelName("mistral-small-latest")
+                .build();
+
+        ToolSpecification saveTree = ToolSpecification.builder()
+                .name("save_tree")
+                .parameters(JsonObjectSchema.builder()
+                        .addProperty(
+                                "tree",
+                                JsonReferenceSchema.builder().reference("node").build())
+                        .required("tree")
+                        .definitions(Map.of(
+                                "node",
+                                JsonObjectSchema.builder()
+                                        .addStringProperty("name")
+                                        .addProperty(
+                                                "children",
+                                                JsonArraySchema.builder()
+                                                        .items(JsonReferenceSchema.builder()
+                                                                .reference("node")
+                                                                .build())
+                                                        .build())
+                                        .required("name")
+                                        .build()))
+                        .build())
+                .build();
+
+        // when
+        model.chat(ChatRequest.builder()
+                .messages(UserMessage.from("Save the tree"))
+                .toolSpecifications(saveTree)
+                .build());
+
+        // then
+        JsonNode parameters =
+                new ObjectMapper().readTree(mockHttpClient.request().body()).at("/tools/0/function/parameters");
+        assertThat(parameters.at("/properties/tree/$ref").asText()).isEqualTo("#/$defs/node");
+        assertThat(parameters.at("/$defs/node/type").asText()).isEqualTo("object");
+        assertThat(parameters.at("/$defs/node/properties/children/items/$ref").asText())
+                .isEqualTo("#/$defs/node");
+    }
+
+    @Test
+    void should_not_send_definitions_when_tool_parameters_have_none() throws Exception {
+        // given
+        MockHttpClient mockHttpClient = MockHttpClient.thatAlwaysResponds(
+                SuccessfulHttpResponse.builder().statusCode(200).body("""
+                        {
+                            "id": "1",
+                            "model": "mistral-small-latest",
+                            "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}]
+                        }
+                        """).build());
+
+        ChatModel model = MistralAiChatModel.builder()
+                .httpClientBuilder(new MockHttpClientBuilder(mockHttpClient))
+                .apiKey("test-api-key")
+                .modelName("mistral-small-latest")
+                .build();
+
+        ToolSpecification getWeather = ToolSpecification.builder()
+                .name("get_weather")
+                .parameters(JsonObjectSchema.builder()
+                        .addStringProperty("city")
+                        .required("city")
+                        .build())
+                .build();
+
+        // when
+        model.chat(ChatRequest.builder()
+                .messages(UserMessage.from("Weather in Paris?"))
+                .toolSpecifications(getWeather)
+                .build());
+
+        // then
+        JsonNode parameters =
+                new ObjectMapper().readTree(mockHttpClient.request().body()).at("/tools/0/function/parameters");
+        assertThat(parameters.has("$defs")).isFalse();
+        assertThat(parameters.at("/properties/city/type").asText()).isEqualTo("string");
     }
 }
