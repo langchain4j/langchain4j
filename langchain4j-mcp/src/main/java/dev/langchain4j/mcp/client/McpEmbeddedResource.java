@@ -51,14 +51,12 @@ public final class McpEmbeddedResource implements McpPromptContent {
                 return PdfFileContent.from(blobResource.blob(), mimeType);
             }
             if (mimeType.startsWith("text/")) {
-                String text =
-                        new String(Base64.getDecoder().decode(blobResource.blob()), StandardCharsets.UTF_8);
+                String text = new String(Base64.getDecoder().decode(blobResource.blob()), StandardCharsets.UTF_8);
                 return TextContent.from(text);
             }
         }
-        throw new UnsupportedOperationException(
-                "Representing blob embedded resource '" + blobResource.uri() + "' with MIME type '"
-                        + blobResource.mimeType() + "' as Content is currently not supported");
+        throw new UnsupportedOperationException("Representing blob embedded resource '" + blobResource.uri()
+                + "' with MIME type '" + blobResource.mimeType() + "' as Content is currently not supported");
     }
 
     private static String normalizeMimeType(String mimeType) {
