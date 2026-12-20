@@ -29,23 +29,23 @@ class OpenAiResponsesReplayItemsTest {
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
     private static final String OUTPUT = """
-            [
-              {"type":"reasoning","id":"rs_a","summary":[],"encrypted_content":"ciphertext-A"},
-              {"type":"function_call","id":"fc_a","call_id":"call_a","name":"lookup","arguments":"{}"},
-              {"type":"reasoning","id":"rs_b","summary":[],"encrypted_content":"ciphertext-B"},
-              {"type":"function_call","id":"fc_b","call_id":"call_b","name":"ask","arguments":"{}"}
-            ]
-            """;
+        [
+          {"type":"reasoning","id":"rs_a","summary":[],"encrypted_content":"ciphertext-A"},
+          {"type":"function_call","id":"fc_a","call_id":"call_a","name":"lookup","arguments":"{}"},
+          {"type":"reasoning","id":"rs_b","summary":[],"encrypted_content":"ciphertext-B"},
+          {"type":"function_call","id":"fc_b","call_id":"call_b","name":"ask","arguments":"{}"}
+        ]
+        """;
 
     private static final String RESPONSE = """
-            {
-              "id": "resp_test",
-              "model": "gpt-5.4-mini",
-              "object": "response",
-              "status": "completed",
-              "output": %s
-            }
-            """.formatted(OUTPUT);
+        {
+          "id": "resp_test",
+          "model": "gpt-5.4-mini",
+          "object": "response",
+          "status": "completed",
+          "output": %s
+        }
+        """.formatted(OUTPUT);
 
     @Test
     void should_replay_interleaved_items_in_order__synchronous() throws Exception {
@@ -58,9 +58,8 @@ class OpenAiResponsesReplayItemsTest {
                 .modelName("gpt-5.4-mini")
                 .build();
 
-        AiMessage aiMessage = model.chat(ChatRequest.builder()
-                        .messages(UserMessage.from("Hi"))
-                        .build())
+        AiMessage aiMessage = model.chat(
+                        ChatRequest.builder().messages(UserMessage.from("Hi")).build())
                 .aiMessage();
 
         assertThat(aiMessage.attribute("encrypted_reasoning", String.class)).isEqualTo("ciphertext-A");
@@ -68,19 +67,20 @@ class OpenAiResponsesReplayItemsTest {
 
         model.chat(nextRequest(aiMessage));
 
-        assertReplayOrder(OBJECT_MAPPER.readTree(mockHttpClient.requests().get(1).body()));
+        assertReplayOrder(
+                OBJECT_MAPPER.readTree(mockHttpClient.requests().get(1).body()));
     }
 
     @Test
     void should_replay_interleaved_items_in_order__streaming() throws Exception {
-        MockHttpClient streamingClient = MockHttpClient.thatAlwaysResponds(List.of(
-                event("""
-                        {"type":"response.output_item.done","output_index":1,"item":{"type":"function_call","id":"fc_a","call_id":"call_a","name":"lookup","arguments":"{}"}}"""),
-                event("""
-                        {"type":"response.output_item.done","output_index":3,"item":{"type":"function_call","id":"fc_b","call_id":"call_b","name":"ask","arguments":"{}"}}"""),
-                event("""
-                        {"type":"response.completed","response":{"id":"resp_test","model":"gpt-5.4-mini","status":"completed","output":%s}}"""
-                        .formatted(OUTPUT))));
+        MockHttpClient streamingClient =
+                MockHttpClient.thatAlwaysResponds(List.of(event("""
+                    {"type":"response.output_item.done","output_index":1,"item":{"type":"function_call","id":"fc_a","call_id":"call_a","name":"lookup","arguments":"{}"}}\
+                    """), event("""
+                        {"type":"response.output_item.done","output_index":3,"item":{"type":"function_call","id":"fc_b","call_id":"call_b","name":"ask","arguments":"{}"}}\
+                        """), event("""
+                            {"type":"response.completed","response":{"id":"resp_test","model":"gpt-5.4-mini","status":"completed","output":%s}}\
+                            """.formatted(OUTPUT))));
 
         CompletableFuture<ChatResponse> future = new CompletableFuture<>();
         OpenAiResponsesStreamingChatModel.builder()

@@ -222,8 +222,8 @@ public class AiMessage implements ChatMessage {
     /** Attribute values that may carry encrypted reasoning are not shown in diagnostic strings. */
     private Map<String, Object> attributesForDiagnostics() {
         Map<String, Object> result = new LinkedHashMap<>();
-        attributes.forEach((key, value) -> result.put(
-                key, key.contains("encrypted") || key.contains("responses_output_items") ? "***" : value));
+        attributes.forEach((key, value) ->
+                result.put(key, key.contains("encrypted") || key.contains("responses_output_items") ? "***" : value));
         return result;
     }
 

@@ -950,7 +950,8 @@ class OpenAiResponsesClient {
         } else {
             throw new UnsupportedFeatureException(
                     "Unsupported message type: " + msg.getClass().getName()
-                            + ". Only SystemMessage, UserMessage, AiMessage, and ToolExecutionResultMessage are supported.");
+                            + ". Only SystemMessage, UserMessage, AiMessage, and ToolExecutionResultMessage are"
+                            + " supported.");
         }
     }
 
@@ -1088,7 +1089,8 @@ class OpenAiResponsesClient {
             if (!(jsonSchema.rootElement() instanceof JsonObjectSchema
                     || jsonSchema.rootElement() instanceof JsonRawSchema)) {
                 throw new IllegalArgumentException(
-                        "For OpenAI, the root element of the JSON Schema must be either a JsonObjectSchema or a JsonRawSchema, but it was: "
+                        "For OpenAI, the root element of the JSON Schema must be either a JsonObjectSchema or a"
+                                + " JsonRawSchema, but it was: "
                                 + jsonSchema.rootElement().getClass());
             }
 
