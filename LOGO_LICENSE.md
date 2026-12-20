@@ -2,6 +2,8 @@
 
 The LangChain4j logo (a cup of coffee with a parrot next to it) is a trademark of the LangChain4j project.
 
+Logo files: [with background](docs/static/img/langcahin4j_logo.png), [transparent](docs/static/img/langchain4j_logo_transparent.png).
+
 We want the community to freely use the logo in ways that support adoption,
 learning, and discussion of LangChain4j.
 

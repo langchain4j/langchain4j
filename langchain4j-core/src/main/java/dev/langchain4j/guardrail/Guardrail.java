@@ -6,8 +6,8 @@ import dev.langchain4j.internal.AsyncNotSupported;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * A guardrail is a rule that is applied when interacting with an LLM either to the input (the user message) or to the
- * output of the model to ensure that they are safe and meet the expectations of the model.
+ * A guardrail is a rule that is applied when interacting with an LLM: to the input (the user message), to the output of
+ * the model, or to the calls of tools and their results, to ensure that they are safe and meet expectations.
  *
  * @param <P>
  *            The type of the {@link GuardrailRequest}
@@ -28,7 +28,8 @@ public interface Guardrail<P extends GuardrailRequest, R extends GuardrailResult
     }
 
     /**
-     * Validate the interaction between the model and the user in one of the two directions.
+     * Validate the interaction between the model and the user, or between the model and a tool, in one of the two
+     * directions.
      *
      * @param request
      *            The parameters of the request or the response to be validated

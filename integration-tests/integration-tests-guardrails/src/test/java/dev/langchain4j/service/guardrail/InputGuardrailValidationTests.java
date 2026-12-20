@@ -27,6 +27,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.Test;
 
 class InputGuardrailValidationTests extends BaseGuardrailTests {
@@ -75,9 +76,13 @@ class InputGuardrailValidationTests extends BaseGuardrailTests {
 
     @Test
     void koStreaming() {
-        assertThatExceptionOfType(InputGuardrailException.class)
-                .isThrownBy(() -> aiService.koStream("2"))
-                .withMessageContaining("KO");
+        List<Throwable> errors = new CopyOnWriteArrayList<>();
+
+        aiService.koStream("2").onPartialResponse(token -> {}).onError(errors::add).start();
+
+        assertThat(errors).singleElement().satisfies(error -> assertThat(error)
+                .isInstanceOf(InputGuardrailException.class)
+                .hasMessageContaining("KO"));
 
         var koGuardrail = SingletonClassInstanceFactory.getInstance(KOGuardrail.class);
         assertThat(koGuardrail.spy()).isEqualTo(1);

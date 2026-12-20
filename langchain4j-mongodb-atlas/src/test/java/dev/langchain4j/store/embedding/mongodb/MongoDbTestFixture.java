@@ -55,7 +55,7 @@ final class MongoDbTestFixture {
 
     private static MongoDBAtlasLocalContainer getContainer() {
         if (mongodb == null) {
-            mongodb = new MongoDBAtlasLocalContainer("mongodb/mongodb-atlas-local:7.0.9");
+            mongodb = new MongoDBAtlasLocalContainer("mongodb/mongodb-atlas-local:8.0.40");
             mongodb.start();
         }
         return mongodb;
@@ -88,7 +88,9 @@ final class MongoDbTestFixture {
     private MongoDbEmbeddingStore.Builder getDefaultMongoDbEmbeddingStoreBuilder() {
         IndexMapping indexMapping = IndexMapping.builder()
                 .dimension(EMBEDDING_MODEL.dimension())
-                .metadataFieldNames(Sets.newHashSet("test-key"))
+                .metadataFieldNames(Sets.newHashSet(
+                        // keys used in the search filters of the tests
+                        "test-key", "userId", "key", "key2", "name", "name2", "age", "age2", "city", "country"))
                 .build();
         return MongoDbEmbeddingStore.builder()
                 .fromClient(client)

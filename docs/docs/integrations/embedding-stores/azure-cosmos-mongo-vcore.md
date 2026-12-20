@@ -27,7 +27,7 @@ You can use Azure CosmosDB Mongo vCore with LangChain4j in plain Java or Spring 
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-azure-cosmos-mongo-vcore</artifactId>
-    <version>1.24.0-beta34</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -39,7 +39,7 @@ You can use Azure CosmosDB Mongo vCore with LangChain4j in plain Java or Spring 
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-azure-cosmos-mongo-vcore-spring-boot-starter</artifactId>
-    <version>${latest version here}</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 

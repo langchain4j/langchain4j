@@ -34,7 +34,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -219,19 +218,6 @@ class StreamableHttpMcpTransportDiscoveryTest {
     }
 
     private static void start(StreamableHttpMcpTransport transport) {
-        transport.start(new McpOperationHandler(
-                new ConcurrentHashMap<>(),
-                List::of,
-                transport,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null));
+        transport.start(McpOperationHandler.builder().transport(transport).build());
     }
 }

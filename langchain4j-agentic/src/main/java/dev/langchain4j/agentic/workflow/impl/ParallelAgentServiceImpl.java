@@ -16,7 +16,8 @@ public class ParallelAgentServiceImpl<T> extends AbstractServiceBuilder<T, Paral
         implements ParallelAgentService<T> {
 
     public ParallelAgentServiceImpl(Class<T> agentServiceClass, Method agenticMethod) {
-        this(agentServiceClass, agenticMethod, List.of());
+        super(agentServiceClass, agenticMethod);
+        configureParallel(AgentHelpers.staticOnly(agentServiceClass));
     }
 
     /**
@@ -24,8 +25,13 @@ public class ParallelAgentServiceImpl<T> extends AbstractServiceBuilder<T, Paral
      *        with the static methods of its type
      */
     public ParallelAgentServiceImpl(Class<T> agentServiceClass, Method agenticMethod, List<Object> helperObjects) {
-        super(agentServiceClass, agenticMethod);
-        configureParallel(AgentHelpers.of(agentServiceClass, helperObjects));
+        this(agentServiceClass, agenticMethod);
+        helperObjects(helperObjects);
+    }
+
+    @Override
+    protected void applyHelperObjects(List<Object> helperObjects) {
+        configureParallel(AgentHelpers.instanceOnly(agentServiceClass, helperObjects));
     }
 
     @Override

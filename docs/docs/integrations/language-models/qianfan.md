@@ -18,23 +18,11 @@ You can use DashScope with LangChain4j in plain Java or Spring Boot applications
 Since `1.0.0-alpha1`, `langchain4j-qianfan` has migrated to `langchain4j-community` and is renamed to `langchain4j-community-qianfan`.
 :::
 
-Before `1.0.0-alpha1`:
-
-```xml
-<dependency>
-    <groupId>dev.langchain4j</groupId>
-    <artifactId>langchain4j-qianfan</artifactId>
-    <version>${previous version here}</version>
-</dependency>
-```
-
-`1.0.0-alpha1` and later:
-
 ```xml
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-community-qianfan</artifactId>
-    <version>${latest version here}</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -45,25 +33,12 @@ Since `1.0.0-alpha1`, `langchain4j-qianfan-spring-boot-starter` has migrated to 
 to `langchain4j-community-qianfan-spring-boot-starter`.
 :::
 
-Before `1.0.0-alpha1`:
-
-```xml
-
-<dependency>
-    <groupId>dev.langchain4j</groupId>
-    <artifactId>langchain4j-qianfan-spring-boot-starter</artifactId>
-    <version>${previous version here}</version>
-</dependency>
-```
-
-`1.0.0-alpha1` and later:
-
 ```xml
 
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-community-qianfan-spring-boot-starter</artifactId>
-    <version>${latest version here}</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -72,13 +47,15 @@ Or, you can use BOM to manage dependencies consistently:
 ```xml
 
 <dependencyManagement>
-    <dependency>
-        <groupId>dev.langchain4j</groupId>
-        <artifactId>langchain4j-community-bom</artifactId>
-        <version>${latest version here}</version>
-        <type>pom</type>
-        <scope>import</scope>
-    </dependency>
+    <dependencies>
+        <dependency>
+            <groupId>dev.langchain4j</groupId>
+            <artifactId>langchain4j-community-bom</artifactId>
+            <version>1.25.0-beta35</version>
+            <type>pom</type>
+            <scope>import</scope>
+        </dependency>
+    </dependencies>
 </dependencyManagement>
 ```
 
@@ -308,7 +285,7 @@ LangChain4j has an "Easy RAG" feature that makes it as easy as possible to get s
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-easy-rag</artifactId>
-    <version>1.24.0-beta34</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 - Use
