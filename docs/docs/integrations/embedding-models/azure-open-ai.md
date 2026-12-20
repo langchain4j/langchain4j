@@ -53,9 +53,13 @@ EmbeddingModel model = AzureOpenAiEmbeddingModel.builder()
         .apiKey(System.getenv("AZURE_OPENAI_KEY"))
         .deploymentName("text-embedding-3-small")
         .endpoint("https://langchain4j.openai.azure.com/")
-        ...
+        .maxSegmentsPerBatch(8)
         .build();
 ```
+
+`embedAll` sends up to 16 text segments per request by default.
+Set `maxSegmentsPerBatch` to a positive value that fits your deployment's limits.
+For example, with a batch size of 8, 19 segments are sent in three requests (8, 8, and 3).
 
 ### Spring Boot
 Add to the `application.properties`:
