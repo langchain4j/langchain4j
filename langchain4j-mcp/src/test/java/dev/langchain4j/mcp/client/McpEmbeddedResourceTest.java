@@ -8,6 +8,7 @@ import dev.langchain4j.data.message.ImageContent;
 import dev.langchain4j.data.message.PdfFileContent;
 import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.data.message.VideoContent;
+
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import org.junit.jupiter.api.Test;
@@ -99,7 +100,8 @@ class McpEmbeddedResourceTest {
 
     @Test
     void textResourceStillBecomesTextContent() {
-        var resource = new McpEmbeddedResource(new McpTextResourceContents("file:///notes.txt", "hello", "text/plain"));
+        var resource =
+                new McpEmbeddedResource(new McpTextResourceContents("file:///notes.txt", "hello", "text/plain"));
 
         var content = resource.toContent();
 
