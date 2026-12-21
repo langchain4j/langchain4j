@@ -46,5 +46,18 @@ public enum CompensationReason {
      *
      * @since 1.25.0
      */
-    TOOL_OUTPUT_GUARDRAIL_FAILED
+    TOOL_OUTPUT_GUARDRAIL_FAILED,
+
+    /**
+     * The response of the model was cut off by the output token limit while it requested tool calls, so the AI Service
+     * refused its tool calls and failed the invocation with a {@code ResponseTruncatedException}. In the modes that
+     * start a tool while the response is still streaming (a {@code TokenStream} with concurrent tool execution, or an
+     * AI Service that returns a {@code Flow.Publisher}), the complete tool calls of the response can already have run:
+     * this tool was one of them and had executed successfully, so it was rolled back (or its rollback was attempted,
+     * when the compensating action failed). The tools of the earlier tool-calling rounds are kept. When a tool of the
+     * cut-off response failed, the reason is the one of that failure instead.
+     *
+     * @since 1.26.0
+     */
+    RESPONSE_TRUNCATED
 }

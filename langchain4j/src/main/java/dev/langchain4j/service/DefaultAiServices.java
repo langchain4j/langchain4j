@@ -6,6 +6,7 @@ import static dev.langchain4j.agent.tool.ReturnBehavior.IMMEDIATE_IF_LAST;
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.Exceptions.illegalArgument;
+import static dev.langchain4j.internal.Exceptions.restoreInterruptIfInterrupted;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.Utils.isNullOrEmpty;
@@ -76,7 +77,6 @@ import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolService;
 import dev.langchain4j.service.tool.ToolServiceContext;
 import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
-import dev.langchain4j.service.tool.policy.ToolApprovalStateException;
 import dev.langchain4j.service.tool.policy.ToolApprovalMarker;
 import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
 import dev.langchain4j.service.tool.policy.ToolCallPolicyUtils;
@@ -235,27 +235,34 @@ class DefaultAiServices<T> extends AiServices<T> {
                             return invokeImplementedByProxy(proxy, method, args);
                         }
 
-                        // TODO do it once, when creating AI Service?
-                        validateParameters(context.aiServiceClass, method);
+                        InvocationContext invocationContext;
+                        try {
+                            // TODO do it once, when creating AI Service?
+                            validateParameters(context.aiServiceClass, method);
 
-                        InvocationParameters invocationParameters = findArgumentOfType(
-                                        InvocationParameters.class, args, method.getParameters())
-                                .orElseGet(InvocationParameters::new);
+                            InvocationParameters invocationParameters = findArgumentOfType(
+                                            InvocationParameters.class, args, method.getParameters())
+                                    .orElseGet(InvocationParameters::new);
 
-                        InvocationContext invocationContext = InvocationContext.builder()
-                                .invocationId(UUID.randomUUID())
-                                .parentInvocationId(CurrentInvocation.invocationId())
-                                .interfaceName(context.aiServiceClass.getName())
-                                .methodName(method.getName())
-                                .methodReturnType(method.getGenericReturnType())
-                                .methodArguments(args != null ? Arrays.asList(args) : List.of())
-                                .chatMemoryId(findMemoryId(method, args).orElse(ChatMemoryService.DEFAULT))
-                                .defaultRequestParameters(determineChatRequestParameters(context))
-                                .modelProvider(determineModelProvider(context))
-                                .invocationParameters(invocationParameters)
-                                .managedParameters(LangChain4jManaged.current())
-                                .timestampNow()
-                                .build();
+                            invocationContext = InvocationContext.builder()
+                                    .invocationId(UUID.randomUUID())
+                                    .parentInvocationId(CurrentInvocation.invocationId())
+                                    .interfaceName(context.aiServiceClass.getName())
+                                    .methodName(method.getName())
+                                    .methodReturnType(method.getGenericReturnType())
+                                    .methodArguments(args != null ? Arrays.asList(args) : List.of())
+                                    .chatMemoryId(findMemoryId(method, args).orElse(ChatMemoryService.DEFAULT))
+                                    .defaultRequestParameters(determineChatRequestParameters(context))
+                                    .modelProvider(determineModelProvider(context))
+                                    .invocationParameters(invocationParameters)
+                                    .managedParameters(LangChain4jManaged.current())
+                                    .timestampNow()
+                                    .build();
+                        } catch (VirtualMachineError e) {
+                            throw e;
+                        } catch (Throwable t) {
+                            return asNonBlockingFailure(method, t).orElseThrow(() -> t);
+                        }
                         try {
                             InvocationContext withCapturedContext =
                                     CapturedContextSupport.captureInto(invocationContext.toBuilder()).build();
@@ -267,13 +274,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                                 TerminalEvents.fireError(context.eventListenerRegistrar, invocationContext, t);
                                 return null;
                             });
-                            if (t instanceof Exception) {
-                                Optional<Object> asyncFailure = asAsyncOrReactiveFailure(method, t);
-                                if (asyncFailure.isPresent()) {
-                                    return asyncFailure.get();
-                                }
-                            }
-                            throw t;
+                            return asNonBlockingFailure(method, t).orElseThrow(() -> t);
                         }
                     }
 
@@ -281,16 +282,21 @@ class DefaultAiServices<T> extends AiServices<T> {
                      * If {@code method} returns an asynchronous ({@code CompletableFuture}/{@code CompletionStage} or an
                      * adapted type) or reactive ({@code Flow.Publisher} or an adapted type) value, wraps {@code error}
                      * into a matching already-failed future / immediately-failing publisher so a synchronous prologue
-                     * failure is delivered through the returned value rather than thrown. A {@link TokenStream} (or an
-                     * adapted type) gets the same only for a {@link ToolApprovalStateException}: its error handler
-                     * receives it on {@link TokenStream#start()}. Returns empty for other synchronous return types (the
-                     * caller then rethrows) and for a reactive stream of an unsupported element type (a configuration
-                     * error, left to surface synchronously).
+                     * failure, configuration errors included, is delivered through the returned value rather than
+                     * thrown. A {@link TokenStream} (or an adapted type) gets the same: its error handler receives the
+                     * failure on {@link TokenStream#start()}. Returns empty for other synchronous return types (the
+                     * caller then rethrows) and for a reactive stream of an unsupported element type: no publisher of
+                     * that type can be built, so this configuration error surfaces synchronously.
                      */
-                    private Optional<Object> asAsyncOrReactiveFailure(Method method, Throwable error) {
-                        if (error instanceof IllegalConfigurationException) {
-                            return Optional.empty();
+                    private Optional<Object> asNonBlockingFailure(Method method, Throwable error) {
+                        Optional<Object> failure = nonBlockingFailure(method, error);
+                        if (failure.isPresent()) {
+                            restoreInterruptIfInterrupted(error);
                         }
+                        return failure;
+                    }
+
+                    private Optional<Object> nonBlockingFailure(Method method, Throwable error) {
                         Type declaredReturnType =
                                 context.returnType != null ? context.returnType : method.getGenericReturnType();
                         CompletableFutureAdapter completableFutureAdapter =
@@ -318,10 +324,9 @@ class DefaultAiServices<T> extends AiServices<T> {
                                 // Unsupported element type is a configuration error; let it surface synchronously.
                                 return Optional.empty();
                             }
-                            Flow.Publisher<AiServiceStreamingEvent> failingEvents = subscriber -> {
-                                subscriber.onSubscribe(NOOP_SUBSCRIPTION);
-                                subscriber.onError(error);
-                            };
+                            Flow.Publisher<AiServiceStreamingEvent> failingEvents = subscriber -> CurrentInvocation.runWithout(
+                                    () -> InternalFlowUtils.<AiServiceStreamingEvent>failedPublisher(error)
+                                            .subscribe(subscriber));
                             // No text to hold back for output guardrails, and the guardrail lookup may be what failed
                             Flow.Publisher<?> mapped = elementType == AiServiceStreamingEvent.class
                                     ? failingEvents
@@ -331,9 +336,8 @@ class DefaultAiServices<T> extends AiServices<T> {
                                     publisherAdapter != null ? publisherAdapter.fromPublisher(returnType, mapped) : mapped);
                         }
 
-                        if (error instanceof ToolApprovalStateException stateError
-                                && (returnType == TokenStream.class || canAdaptTokenStreamTo(returnType))) {
-                            TokenStream failed = new FailedTokenStream(stateError);
+                        if (returnType == TokenStream.class || canAdaptTokenStreamTo(returnType)) {
+                            TokenStream failed = new FailedTokenStream(error);
                             return Optional.of(returnType == TokenStream.class ? failed : adapt(failed, returnType));
                         }
 

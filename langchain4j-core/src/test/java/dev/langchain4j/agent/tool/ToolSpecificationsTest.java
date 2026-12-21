@@ -961,4 +961,38 @@ class ToolSpecificationsTest implements WithAssertions {
 
         assertThat(spec.parameters().properties()).containsOnlyKeys("city");
     }
+
+    static class HintedTools {
+
+        @Tool(value = "Returns the balance", hints = {ToolHint.READ_ONLY, ToolHint.CLOSED_WORLD})
+        String balance(String accountId) {
+            return "100";
+        }
+
+        @Tool("Returns the balance")
+        String balanceWithoutHints(String accountId) {
+            return "100";
+        }
+    }
+
+    @Test
+    void hints_are_empty_by_default_and_keep_their_order() throws NoSuchMethodException {
+        Method hinted = HintedTools.class.getDeclaredMethod("balance", String.class);
+        Method notHinted = HintedTools.class.getDeclaredMethod("balanceWithoutHints", String.class);
+
+        assertThat(hinted.getAnnotation(Tool.class).hints()).containsExactly(ToolHint.READ_ONLY, ToolHint.CLOSED_WORLD);
+        assertThat(notHinted.getAnnotation(Tool.class).hints()).isEmpty();
+    }
+
+    @Test
+    void hints_are_not_part_of_the_tool_specification() throws NoSuchMethodException {
+        ToolSpecification hinted =
+                ToolSpecifications.toolSpecificationFrom(HintedTools.class.getDeclaredMethod("balance", String.class));
+        ToolSpecification notHinted = ToolSpecifications.toolSpecificationFrom(
+                HintedTools.class.getDeclaredMethod("balanceWithoutHints", String.class));
+
+        assertThat(hinted.metadata()).isEmpty();
+        assertThat(hinted.parameters()).isEqualTo(notHinted.parameters());
+        assertThat(hinted.description()).isEqualTo(notHinted.description());
+    }
 }

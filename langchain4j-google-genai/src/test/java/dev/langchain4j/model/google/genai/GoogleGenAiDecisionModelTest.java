@@ -1191,6 +1191,9 @@ class GoogleGenAiDecisionModelTest {
         String frustration = "\"q2\": {\"type\": \"score\", \"score\": 1.0, \"confidence\": 0.9}";
         return List.of(
                 Arguments.of("{}", "no answer to question 'urgent' (key 'q0')"),
+                Arguments.of(
+                        answers(urgent, frustration, "\"q1\": {\"type\": \"choice\", \"choice\": \" \", \"confidence\": 0.9}"),
+                        "The response of the Gemini Decisions API is invalid"),
                 Arguments.of(answers(urgent, frustration), "no answer to question 'team' (key 'q1')"),
                 Arguments.of(
                         answers(

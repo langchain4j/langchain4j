@@ -255,6 +255,13 @@
             "allowedVersions": "(,4)"
         },
         {
+            // later versions break metadata filters of SqlFilterParser: 5.3 reads "a IN (1, 2) AND b = 3" as one IN,
+            // 5.4 reads the keys year, month, day, hour, minute and second as date units (and loses their case) and
+            // fails on "key NOT BETWEEN ..."; lift this cap once SqlFilterParserTest passes on a later version
+            "matchPackageNames": ["com.github.jsqlparser:jsqlparser"],
+            "allowedVersions": "(,5.3)"
+        },
+        {
             // the Milvus tests pin one image per server major version; a new major gets its own entry instead
             "matchDatasources": ["docker"],
             "matchPackageNames": ["milvusdb/milvus"],

@@ -2,11 +2,13 @@ package dev.langchain4j.mcp.transport.stdio;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -123,6 +125,121 @@ class JsonRpcIoHandlerTest {
 
         // then: reader thread exits
         assertThat(thread.isAlive()).isFalse();
+    }
+
+    @Test
+    void should_propagate_io_exception_when_output_stream_fails_on_submit() {
+        ByteArrayInputStream in = new ByteArrayInputStream(new byte[0]);
+        OutputStream failingOut = new OutputStream() {
+            @Override
+            public void write(int b) throws IOException {
+                throw new IOException("Broken pipe");
+            }
+
+            @Override
+            public void write(byte[] b, int off, int len) throws IOException {
+                throw new IOException("Broken pipe");
+            }
+        };
+        JsonRpcIoHandler handler = new JsonRpcIoHandler(in, failingOut, ignored -> {}, false);
+
+        assertThatThrownBy(() -> handler.submit("{\"x\":1}"))
+                .isInstanceOf(IOException.class)
+                .hasMessage("Broken pipe");
+    }
+
+    @Test
+    void should_propagate_io_exception_when_output_stream_flush_fails_on_submit() {
+        ByteArrayInputStream in = new ByteArrayInputStream(new byte[0]);
+        OutputStream failingFlushOut = new OutputStream() {
+            @Override
+            public void write(int b) {}
+
+            @Override
+            public void flush() throws IOException {
+                throw new IOException("Broken pipe");
+            }
+        };
+        JsonRpcIoHandler handler = new JsonRpcIoHandler(in, failingFlushOut, ignored -> {}, false);
+
+        assertThatThrownBy(() -> handler.submit("{\"x\":1}"))
+                .isInstanceOf(IOException.class)
+                .hasMessage("Broken pipe");
+    }
+
+    @Test
+    void should_throw_io_exception_when_submitting_after_close() throws Exception {
+        ByteArrayInputStream in = new ByteArrayInputStream(new byte[0]);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        JsonRpcIoHandler handler = new JsonRpcIoHandler(in, out, ignored -> {}, false);
+        handler.close();
+
+        assertThatThrownBy(() -> handler.submit("{\"x\":1}"))
+                .isInstanceOf(IOException.class)
+                .hasMessage("JsonRpcIoHandler is closed");
+        assertThat(out.toByteArray()).isEmpty();
+    }
+
+    @Test
+    void should_still_close_input_when_closing_output_throws() throws Exception {
+        BlockingInputStream in = new BlockingInputStream();
+        OutputStream failingCloseOut = new OutputStream() {
+            @Override
+            public void write(int b) {}
+
+            @Override
+            public void close() throws IOException {
+                throw new IOException("Broken pipe");
+            }
+        };
+        JsonRpcIoHandler handler = new JsonRpcIoHandler(in, failingCloseOut, ignored -> {}, false);
+
+        Thread thread = new Thread(handler);
+        thread.setDaemon(true);
+        thread.start();
+        assertThat(in.readStarted.await(1, TimeUnit.SECONDS)).isTrue();
+
+        assertThatThrownBy(handler::close).isInstanceOf(IOException.class).hasMessage("Broken pipe");
+        thread.join(1000);
+
+        assertThat(thread.isAlive()).isFalse();
+    }
+
+    @Test
+    void should_close_output_before_input_and_suppress_secondary_close_exception() {
+        List<String> closeOrder = new ArrayList<>();
+        InputStream failingIn = new InputStream() {
+            @Override
+            public int read() {
+                return -1;
+            }
+
+            @Override
+            public void close() throws IOException {
+                closeOrder.add("in");
+                throw new IOException("in failed");
+            }
+        };
+        OutputStream failingOut = new OutputStream() {
+            @Override
+            public void write(int b) {}
+
+            @Override
+            public void close() throws IOException {
+                closeOrder.add("out");
+                throw new IOException("out failed");
+            }
+        };
+        JsonRpcIoHandler handler = new JsonRpcIoHandler(failingIn, failingOut, ignored -> {}, false);
+
+        assertThatThrownBy(handler::close)
+                .isInstanceOf(IOException.class)
+                .hasMessage("out failed")
+                .satisfies(error -> assertThat(error.getSuppressed())
+                        .singleElement()
+                        .isInstanceOf(IOException.class)
+                        .satisfies(suppressed -> assertThat(suppressed).hasMessage("in failed")));
+        assertThat(closeOrder).containsExactly("out", "in");
     }
 
     private static class BlockingInputStream extends InputStream {

@@ -1089,7 +1089,7 @@ class GoogleGenAiContentMapperTest {
     }
 
     @Test
-    void should_not_capture_a_thought_signature_from_a_part_that_is_not_the_last() {
+    void should_send_a_thought_signature_back_in_the_part_that_carried_it_when_it_is_not_the_last() {
         byte[] signature = "thinking-signature".getBytes();
         GenerateContentResponse response = GenerateContentResponse.builder()
                 .candidates(List.of(Candidate.builder()
@@ -1109,8 +1109,13 @@ class GoogleGenAiContentMapperTest {
                 .aiMessage();
 
         assertThat(aiMessage.attributes()).doesNotContainKey("thought_signature");
-        assertThat(GoogleGenAiContentMapper.toContent(aiMessage, true).parts().orElseThrow())
-                .allSatisfy(part -> assertThat(part.thoughtSignature()).isEmpty());
+        List<Part> sentParts = GoogleGenAiContentMapper.toContent(aiMessage, true).parts().orElseThrow();
+        assertThat(sentParts).hasSize(2);
+        assertThat(sentParts.get(0).text()).contains("Working it out.");
+        assertThat(sentParts.get(0).thoughtSignature()).hasValueSatisfying(sent -> assertThat(sent)
+                .isEqualTo(signature));
+        assertThat(sentParts.get(1).text()).contains("42");
+        assertThat(sentParts.get(1).thoughtSignature()).isEmpty();
     }
 
     @Test

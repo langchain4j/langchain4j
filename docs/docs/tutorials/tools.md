@@ -765,6 +765,13 @@ The `@Tool` annotation has these fields:
 - `requiresApproval`: when `true`, each call of the tool must be approved, for example by the user, before it runs;
 see [Tool Approval](/tutorials/tool-approval). It is enforced by AI Services built with `AiServices`; the Quarkus
 extension does not support it yet and runs such tools without approval.
+- `hints`: safe claims about what the tool does, such as `ToolHint.READ_ONLY` (the tool only reads),
+`ToolHint.NON_DESTRUCTIVE` (it only adds data) and `ToolHint.CLOSED_WORLD` (it does not reach the outside world).
+A [tool call policy](/tutorials/tool-approval#approval-by-what-a-tool-does-tool-hints) such as
+`ToolCallPolicy.requireApprovalForSideEffects()` uses them to decide which calls run without approval. A tool without
+hints is treated as the worst case. This is the other way round from `requiresApproval`: `requiresApproval` marks
+the tools that must be approved, and hints mark the tools that are safe. Without such a policy, the hints change
+nothing. The hints are not sent to the LLM.
 - `metadata`: a valid JSON string that contains LLM-provider-specific tool metadata entries.
 By default, it is not sent to the LLM provider, you must explicitly specify which metadata keys should be sent
 when creating a `ChatModel`.
@@ -1061,8 +1068,11 @@ the `Executor` is **_not_** used to avoid wasting resources.
 #### When using `StreamingChatModel`:
 - When the LLM calls multiple tools, they are executed concurrently in separate threads
 using the `Executor`.
-Each tool is executed as soon as `StreamingChatResponseHandler.onCompleteToolCall(CompleteToolCall)`
-is called, without waiting for other tools or for the response streaming to complete.
+Each tool is executed without waiting for other tools or for the response streaming to complete:
+once `StreamingChatResponseHandler.onCompleteToolCall(CompleteToolCall)` is called for the next tool call,
+or, for the last tool call, once the response is complete.
+The last tool call waits for the complete response because the output token limit can still cut it off
+(see [Responses Cut Off by the Output Token Limit](#responses-cut-off-by-the-output-token-limit)).
 - When the LLM calls a single tool, it is executed in a separate thread using the `Executor`.
 We cannot execute it in the same thread because, at that point,
 we do not yet know how many tools the LLM will call.
@@ -1234,11 +1244,17 @@ AiServiceTool tool = AiServiceTool.builder()
         .toolExecutor(toolExecutor)
         .build();
 
+List<AiServiceTool> aiServiceTools = List.of(tool);
+
 Assistant assistant = AiServices.builder(Assistant.class)
     .chatModel(chatModel)
-    .tools(List.of(tool))
+    .tools(aiServiceTools)
     .build();
 ```
+
+Declare the list as a `List<AiServiceTool>` before you pass it, as above. Written directly in the call,
+`.tools(List.of(tool))` does not compile: the call is ambiguous, because `tools(...)` also accepts a collection of
+objects with `@Tool` methods.
 
 To guard a programmatic tool, set its [tool guardrails](/tutorials/tool-guardrails#aiservicetool) on the
 `AiServiceTool` builder:
@@ -1262,6 +1278,9 @@ AiServiceTool tool = AiServiceTool.builder()
         .requiresApproval(true)
         .build();
 ```
+
+The [hints](/tutorials/tool-approval#approval-by-what-a-tool-does-tool-hints) of a programmatic tool, the same as
+`@Tool(hints = ...)`, are set with `hints(...)` on the builder, for example `hints(ToolHint.READ_ONLY)`.
 
 When no source is set, the [`ToolSource`](/tutorials/tool-guardrails#telling-the-tools-apart-toolsource) of a
 programmatic tool depends on its executor. A tool whose executor is a `DefaultToolExecutor` gets
@@ -1298,9 +1317,11 @@ AiServiceTool weatherTool = AiServiceTool.builder()
         // ReturnBehavior.TO_LLM by default
         .build();
 
+List<AiServiceTool> aiServiceTools = List.of(bookingTool, closeTool, weatherTool);
+
 Assistant assistant = AiServices.builder(Assistant.class)
     .chatModel(chatModel)
-    .tools(List.of(bookingTool, closeTool, weatherTool))
+    .tools(aiServiceTools)
     .build();
 ```
 
@@ -2147,6 +2168,26 @@ If saving these results fails, the error from the `ChatMemory` is added as a sup
 and some or all of these tool calls are left without a result, so the LLM provider can reject the next call in that
 conversation.
 
+#### Responses Cut Off by the Output Token Limit
+
+If the response of the LLM is cut off by the output token limit (finish reason `LENGTH`) while it requests tool calls,
+the arguments of those calls can be missing or incomplete, and calls the LLM meant to make can be missing.
+The AI Service does not execute the tool calls of such a response.
+It fails with a `ResponseTruncatedException` instead, and the tool calls are not added to the chat memory.
+The exception carries the cut-off response, which you get with `chatResponse()`.
+To avoid it, give the chat model a higher output token limit (for example, `maxOutputTokens`).
+
+In the reactive mode, and in the `TokenStream` mode with `executeToolsConcurrently()`, tools start
+while the response is still streaming, before the finish reason is known.
+The AI Service holds back the latest tool call until the LLM completes the next one or the response is complete,
+so a tool call that was cut off is never executed.
+But tool calls that the LLM completed before the response was cut off can already have run.
+In this case, the message of the exception says so, and the AI Service waits for these tools to end before it fails.
+If [compensation on tool errors](#compensating-tool-actions) is enabled, the AI Service also rolls back
+the ones that succeeded and declare a compensating action, with the reason `RESPONSE_TRUNCATED`.
+The tools of the earlier tool-calling rounds are kept.
+If one of these tools failed, the rollback works as for any other tool error.
+
 ### Compensating Tool Actions
 
 When an AI Service uses multiple tools to accomplish a task, a failure in one tool
@@ -2158,6 +2199,8 @@ account due to insufficient funds, leaving the recipient with extra money.
 To handle this, you can enable **compensation on tool errors**. When enabled,
 if a tool call fails or the call to the AI Service is cancelled, all the tool calls of that AI Service call
 that succeeded and declare a compensating action are automatically undone in reverse order.
+Tools that ran for a response that was cut off by the output token limit are undone too
+(see [Responses Cut Off by the Output Token Limit](#responses-cut-off-by-the-output-token-limit)).
 
 #### Declaring Compensating Actions with `@CompensateFor`
 

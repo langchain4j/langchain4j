@@ -3,6 +3,7 @@ package dev.langchain4j.mcp.client;
 import static dev.langchain4j.mcp.client.McpToolMetadataKeys.*;
 
 import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.internal.JsonSchemaElementJsonUtils;
 import dev.langchain4j.mcp.client.transport.McpJson;
 import dev.langchain4j.model.chat.request.json.JsonAnyOfSchema;
 import dev.langchain4j.model.chat.request.json.JsonArraySchema;
@@ -25,6 +26,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -35,11 +38,31 @@ class ToolSpecificationHelper {
     private static final List<String> HINTS =
             List.of(DESTRUCTIVE_HINT, IDEMPOTENT_HINT, OPEN_WORLD_HINT, READ_ONLY_HINT);
     static final int DEFAULT_MAX_TOOL_SCHEMA_SIZE = 10_000_000;
-    // the metadata key McpToolCallPolicy reads: only McpToolProvider sets it, never the MCP server
+    // the metadata key of trusted tool hints: only McpToolProvider sets it, never the MCP server
     private static final String TRUSTED_TOOL_HINTS = "langchain4j.mcp.trustedToolHints";
     private static final int SCHEMA_NODE_SIZE = 20;
     private static final int MAX_NESTED_REFS = 64;
     private static final int MAX_INLINING_DEPTH = 500;
+
+    private static <T> void applyTypedEnum(
+            Map<String, Object> node,
+            String nodeType,
+            Class<T> valueClass,
+            Predicate<Object> fitsType,
+            Consumer<List<T>> setEnumValues,
+            RefInlining refInlining) {
+        if (!node.containsKey("enum")) {
+            return;
+        }
+        if (node.get("enum") instanceof List<?> values && values.stream().allMatch(fitsType)) {
+            setEnumValues.accept(values.stream().map(valueClass::cast).toList());
+        } else {
+            refInlining.warnOnce(
+                    "Ignoring 'enum' {} while converting a tool input schema: it is not an array of values of type '"
+                            + nodeType + "'",
+                    node.get("enum"));
+        }
+    }
 
     /**
      * Converts the 'tools' element from a ListToolsResult MCP message
@@ -245,18 +268,29 @@ class ToolSpecificationHelper {
                 }
             } else if (nodeType.equals("number")) {
                 JsonNumberSchema.Builder builder = JsonNumberSchema.builder();
+                applyTypedEnum(
+                        node, nodeType, Number.class, Number.class::isInstance, builder::enumValues, refInlining);
                 if (node.containsKey("description")) {
                     builder.description(string(node.get("description")));
                 }
                 return builder.build();
             } else if (nodeType.equals("integer")) {
                 JsonIntegerSchema.Builder builder = JsonIntegerSchema.builder();
+                applyTypedEnum(
+                        node,
+                        nodeType,
+                        Number.class,
+                        JsonSchemaElementJsonUtils::isIntegerValue,
+                        builder::enumValues,
+                        refInlining);
                 if (node.containsKey("description")) {
                     builder.description(string(node.get("description")));
                 }
                 return builder.build();
             } else if (nodeType.equals("boolean")) {
                 JsonBooleanSchema.Builder builder = JsonBooleanSchema.builder();
+                applyTypedEnum(
+                        node, nodeType, Boolean.class, Boolean.class::isInstance, builder::enumValues, refInlining);
                 if (node.containsKey("description")) {
                     builder.description(string(node.get("description")));
                 }
@@ -458,8 +492,8 @@ class ToolSpecificationHelper {
                 return false;
             }
             if (inliningRefs.size() >= MAX_NESTED_REFS) {
-                throw new SchemaTooLargeException("its input schema nests more than " + MAX_NESTED_REFS
-                        + " '$ref' definitions inside 'allOf'");
+                throw new SchemaTooLargeException(
+                        "its input schema nests more than " + MAX_NESTED_REFS + " '$ref' definitions inside 'allOf'");
             }
             inliningRefs.add(refKey);
             return true;

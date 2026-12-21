@@ -2,6 +2,7 @@ package dev.langchain4j.service;
 
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
+import dev.langchain4j.internal.CurrentInvocation;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.PartialResponse;
 import dev.langchain4j.model.chat.response.PartialResponseContext;
@@ -18,18 +19,22 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /**
- * The {@link TokenStream} of an invocation that cannot start, for example because the conversation waits for tool call
- * approvals, the response to resume with is {@code null}, or a tool requires approval that nothing can give:
- * {@link #start()} gives the failure to the error handler, the same way a stream reports a failure while it runs. With
- * {@link #ignoreErrors()}, or without an error handler, {@link #start()} throws it: the AI Service is used in a wrong
- * way, which is not a failure during streaming.
+ * The {@link TokenStream} of an invocation that failed before its stream could start, for example because an input
+ * guardrail failed, the retrieval augmentor failed, a tool provider gave two tools with the same name, or the
+ * conversation waits for tool call approvals: {@link #start()} gives the failure to the error handler, the same way a
+ * stream reports a failure while it runs, and throws what the error handler throws. With {@link #ignoreErrors()},
+ * {@link #start()} throws the failure: nothing can take it. Like any {@link TokenStream}, {@link #start()} throws an
+ * {@link IllegalConfigurationException} instead when not exactly one of {@link #onError(Consumer)} and
+ * {@link #ignoreErrors()} was called; the failure is then added to it as a suppressed exception.
  */
 final class FailedTokenStream implements TokenStream {
 
-    private final RuntimeException failure;
+    private final Throwable failure;
     private Consumer<Throwable> errorHandler;
+    private int onErrorInvoked;
+    private int ignoreErrorsInvoked;
 
-    FailedTokenStream(RuntimeException failure) {
+    FailedTokenStream(Throwable failure) {
         this.failure = ensureNotNull(failure, "failure");
     }
 
@@ -107,21 +112,39 @@ final class FailedTokenStream implements TokenStream {
     @Override
     public TokenStream onError(Consumer<Throwable> errorHandler) {
         this.errorHandler = errorHandler;
+        this.onErrorInvoked++;
         return this;
     }
 
     @Override
     public TokenStream ignoreErrors() {
         this.errorHandler = null;
+        this.ignoreErrorsInvoked++;
         return this;
     }
 
     @Override
     public void start() {
-        if (errorHandler == null) {
-            throw failure;
+        if (onErrorInvoked + ignoreErrorsInvoked != 1) {
+            IllegalConfigurationException wrongSetup = new IllegalConfigurationException(
+                    "One of [onError, ignoreErrors] must be invoked on TokenStream exactly 1 time");
+            wrongSetup.addSuppressed(failure);
+            throw wrongSetup;
         }
-        errorHandler.accept(failure);
+        if (errorHandler == null) {
+            throwUnchecked(failure);
+        }
+        CurrentInvocation.runWithout(() -> errorHandler.accept(failure));
+    }
+
+    private static void throwUnchecked(Throwable failure) {
+        if (failure instanceof RuntimeException runtimeException) {
+            throw runtimeException;
+        }
+        if (failure instanceof Error error) {
+            throw error;
+        }
+        throw new RuntimeException(failure);
     }
 
     @Override

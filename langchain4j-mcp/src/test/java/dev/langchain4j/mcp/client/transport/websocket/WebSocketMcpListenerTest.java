@@ -1,15 +1,18 @@
 package dev.langchain4j.mcp.client.transport.websocket;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import dev.langchain4j.mcp.client.transport.McpOperationHandler;
@@ -17,6 +20,7 @@ import java.net.http.WebSocket;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.slf4j.LoggerFactory;
 
 /**
@@ -99,5 +103,121 @@ class WebSocketMcpListenerTest {
                         .build())
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("maxMessageSize");
+    }
+
+    @Test
+    void should_cancel_pending_operations_and_run_callbacks_in_order_on_error() {
+        Runnable onClose = mock(Runnable.class);
+        Runnable onFailure = mock(Runnable.class);
+        WebSocketMcpListener listener = new WebSocketMcpListener(
+                operationHandler, LoggerFactory.getLogger(WebSocketMcpListenerTest.class), false, onClose, onFailure);
+
+        listener.onError(webSocket, new RuntimeException("connection reset"));
+
+        InOrder inOrder = inOrder(onClose, operationHandler, onFailure);
+        inOrder.verify(onClose).run();
+        inOrder.verify(operationHandler).cancelAllPendingOperations("connection reset");
+        inOrder.verify(onFailure).run();
+    }
+
+    @Test
+    void should_handle_null_callbacks_and_missing_error_message_on_error() {
+        newListenerWithNullCallbacks().onError(webSocket, new IllegalStateException());
+        verify(operationHandler).cancelAllPendingOperations("IllegalStateException");
+
+        newListenerWithNullCallbacks().onError(webSocket, new IllegalStateException("   "));
+        verify(operationHandler, times(2)).cancelAllPendingOperations("IllegalStateException");
+
+        newListenerWithNullCallbacks().onError(webSocket, null);
+        verify(operationHandler).cancelAllPendingOperations("WebSocket error");
+
+        assertThatCode(() -> newListenerWithNullCallbacks().onClose(webSocket, 1000, "bye"))
+                .doesNotThrowAnyException();
+        verify(operationHandler).cancelAllPendingOperations("Status 1000, Reason: bye");
+
+        when(webSocket.sendClose(anyInt(), anyString())).thenReturn(CompletableFuture.completedFuture(webSocket));
+        WebSocketMcpListener sizeLimited = new WebSocketMcpListener(
+                operationHandler, LoggerFactory.getLogger(WebSocketMcpListenerTest.class), false, null, null, 4);
+        assertThatCode(() -> sizeLimited.onText(webSocket, "123456", false)).doesNotThrowAnyException();
+        verify(operationHandler).cancelAllPendingOperations(contains("exceeds the maximum size of 4 bytes"));
+        verify(webSocket).sendClose(1009, "Message too big");
+    }
+
+    @Test
+    void should_ignore_subsequent_error_after_message_too_big() {
+        when(webSocket.sendClose(anyInt(), anyString())).thenReturn(CompletableFuture.completedFuture(webSocket));
+        Runnable onClose = mock(Runnable.class);
+        Runnable onFailure = mock(Runnable.class);
+        WebSocketMcpListener listener = new WebSocketMcpListener(
+                operationHandler,
+                LoggerFactory.getLogger(WebSocketMcpListenerTest.class),
+                false,
+                onClose,
+                onFailure,
+                4);
+
+        listener.onText(webSocket, "123456", false);
+        listener.onError(webSocket, new RuntimeException("socket aborted"));
+
+        verify(onClose, times(1)).run();
+        verify(operationHandler, times(1)).cancelAllPendingOperations(anyString());
+        verifyNoInteractions(onFailure);
+    }
+
+    @Test
+    void should_skip_cancellation_and_failure_when_termination_gate_returns_false() {
+        when(webSocket.sendClose(anyInt(), anyString())).thenReturn(CompletableFuture.completedFuture(webSocket));
+        Runnable onFailure = mock(Runnable.class);
+
+        WebSocketMcpListener onErrorListener = WebSocketMcpListener.withTerminationGate(
+                operationHandler,
+                LoggerFactory.getLogger(WebSocketMcpListenerTest.class),
+                false,
+                () -> false,
+                onFailure,
+                4);
+        onErrorListener.onError(webSocket, new RuntimeException("stale"));
+
+        WebSocketMcpListener onCloseListener = WebSocketMcpListener.withTerminationGate(
+                operationHandler,
+                LoggerFactory.getLogger(WebSocketMcpListenerTest.class),
+                false,
+                () -> false,
+                onFailure,
+                4);
+        onCloseListener.onClose(webSocket, 1000, "stale");
+
+        WebSocketMcpListener tooBigListener = WebSocketMcpListener.withTerminationGate(
+                operationHandler,
+                LoggerFactory.getLogger(WebSocketMcpListenerTest.class),
+                false,
+                () -> false,
+                onFailure,
+                4);
+        tooBigListener.onText(webSocket, "123456", false);
+
+        verify(operationHandler, never()).cancelAllPendingOperations(anyString());
+        verifyNoInteractions(onFailure);
+        verify(webSocket).sendClose(1009, "Message too big");
+    }
+
+    @Test
+    void should_ignore_duplicate_terminal_callbacks() {
+        Runnable onClose = mock(Runnable.class);
+        Runnable onFailure = mock(Runnable.class);
+        WebSocketMcpListener listener = new WebSocketMcpListener(
+                operationHandler, LoggerFactory.getLogger(WebSocketMcpListenerTest.class), false, onClose, onFailure);
+
+        listener.onClose(webSocket, 1000, "normal");
+        listener.onError(webSocket, new RuntimeException("late"));
+
+        verify(onClose, times(1)).run();
+        verify(operationHandler, times(1)).cancelAllPendingOperations("Status 1000, Reason: normal");
+        verifyNoInteractions(onFailure);
+    }
+
+    private WebSocketMcpListener newListenerWithNullCallbacks() {
+        return new WebSocketMcpListener(
+                operationHandler, LoggerFactory.getLogger(WebSocketMcpListenerTest.class), false, null, null);
     }
 }

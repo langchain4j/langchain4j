@@ -12,7 +12,8 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import org.jspecify.annotations.Nullable;
 import dev.langchain4j.agent.tool.ToolSource;
-import dev.langchain4j.mcp.McpToolCallPolicy;
+import dev.langchain4j.service.tool.AiServiceTool;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.mcp.McpToolProvider;
 
 /**
@@ -54,8 +55,9 @@ public interface McpClient extends AutoCloseable {
      * specification, such as {@code readOnlyHint}) can be trusted. The MCP specification says: "clients MUST consider
      * tool annotations to be untrusted unless they come from trusted servers".
      * <p>
-     * {@link McpToolCallPolicy#requireApprovalForSideEffects()} relaxes approval only for the tools of a client that
-     * returns {@code true}: a call of a tool of any other client must be approved, whatever its hints say.
+     * {@link McpToolProvider} turns the hints into the {@link AiServiceTool#hints() hints} of the tools only for a
+     * client that returns {@code true}, so {@link ToolCallPolicy#requireApprovalForSideEffects()} relaxes approval only
+     * for the tools of such a client: a call of a tool of any other client must be approved, whatever its hints say.
      * <p>
      * A client that wraps another client (to add logging or metrics, for example) must delegate this method to the
      * wrapped client: otherwise the default value is used, so the hints of a trusted server are not trusted.
