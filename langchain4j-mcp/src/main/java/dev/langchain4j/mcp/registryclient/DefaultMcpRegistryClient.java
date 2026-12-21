@@ -78,7 +78,7 @@ public class DefaultMcpRegistryClient implements McpRegistryClient {
         Objects.requireNonNull(serverName, "serverName cannot be null");
         HttpRequest httpRequest = HttpRequest.builder()
                 .method(HttpMethod.GET)
-                .url(baseUrl, "/v0/servers/" + URLEncoder.encode(serverName, StandardCharsets.UTF_8))
+                .url(baseUrl, "/v0/servers/" + encode(serverName))
                 .addHeaders(currentHeaders())
                 .build();
         return sendAndProcessResponse(httpRequest, McpGetServerResponse.class);
@@ -140,6 +140,12 @@ public class DefaultMcpRegistryClient implements McpRegistryClient {
         }
         if (!ALLOWED_URL_CHARACTERS.matcher(parameter).matches()) {
             throw new IllegalArgumentException("Parameter contains unsafe characters");
+        }
+        for (String part : parameter.split("/", -1)) {
+            if (part.isEmpty() || part.equals(".") || part.equals("..")) {
+                throw new IllegalArgumentException("Parameter must not contain empty, '.' or '..' path segments: "
+                        + parameter);
+            }
         }
         return URLEncoder.encode(parameter, StandardCharsets.UTF_8);
     }
