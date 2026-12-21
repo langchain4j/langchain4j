@@ -266,6 +266,10 @@ public class DefaultAgenticScope implements AgenticScope {
         });
         agentInvocations.forEach(invocation -> copy.agentInvocations.add(invocation.persistable()));
         copy.context.addAll(context);
+        if (registry == null) {
+            // a loaded scope that no agentic system took yet, like one copied from a store to another
+            takeComputedValuesFromState();
+        }
         computedKeys.forEach((plannerAgentId, keys) -> {
             // without the values written by somebody else, which the loaded scope could not tell from the others
             List<String> computed = new ArrayList<>(keys);
@@ -701,23 +705,34 @@ public class DefaultAgenticScope implements AgenticScope {
      * failure of the starting call does not compensate them.
      */
     public void awaitAsyncAgentsInvokedAgain() {
+        // an agent without an output key leaves no response in the state to find its failure in
+        List<RunningAsyncAgent> withoutOutputKey = runningAsyncAgents.values().stream()
+                .filter(agent -> !agent.invocation().hasOutputKey())
+                .toList();
         awaitRunningAsyncAgents("call the root agent on");
+        withoutOutputKey.forEach(
+                agent -> reportFailureOfAgentInvokedAgain(agent.response(), "'" + agent.agentName() + "'"));
         Map.copyOf(state).forEach((key, value) -> {
-            if (value instanceof AsyncResponse<?> response && response.isFailed() && response.reportFailureOnce()) {
-                try {
-                    response.blockingGet();
-                } catch (RuntimeException e) {
-                    LOG.warn(
-                            "Asynchronous agent producing '{}', invoked again for the previous call on AgenticScope"
-                                    + " '{}', failed",
-                            key,
-                            memoryId,
-                            e);
-                }
+            if (value instanceof AsyncResponse<?> response) {
+                reportFailureOfAgentInvokedAgain(response, "producing '" + key + "'");
             }
         });
         forgetCompensations();
         dropFailedAsyncResponses();
+    }
+
+    private void reportFailureOfAgentInvokedAgain(AsyncResponse<?> response, String agent) {
+        if (response.reportFailureOnce()) {
+            try {
+                response.blockingGet();
+            } catch (RuntimeException e) {
+                LOG.warn(
+                        "Asynchronous agent {}, invoked again for the previous call on AgenticScope '{}', failed",
+                        agent,
+                        memoryId,
+                        e);
+            }
+        }
     }
 
     /**
@@ -1458,13 +1473,21 @@ public class DefaultAgenticScope implements AgenticScope {
     }
 
     /**
+     * Makes the values that a loaded scope holds under the keys recorded as computed the computed ones, as nothing
+     * else can have written them since it was saved.
+     */
+    private void takeComputedValuesFromState() {
+        computedKeys.values().forEach(keys -> keys.forEach(key -> computedValues.computeIfAbsent(key, state::get)));
+    }
+
+    /**
      * Binds this scope to the registry it is registered in, which is the one of the root agent of its agentic
      * system. What an earlier instance recorded of the chat memories is dropped when they are not recorded anymore. The
      * values of a loaded scope whose keys were recorded as computed are the computed ones.
      */
     void attach(AgenticScopeRegistry registry) {
         this.registry = registry;
-        computedKeys.values().forEach(keys -> keys.forEach(key -> computedValues.computeIfAbsent(key, state::get)));
+        takeComputedValuesFromState();
         if (!recordsChatMemories()) {
             chatMemories.clear();
             chatMemoriesRecorded = false;

@@ -1860,7 +1860,7 @@ The supervisor calls its chat model once for each subagent it invokes, and once 
 
 When a supervisor is [resumed](#agenticscope-and-agentic-systems-recoverability) after its model chose an agent and before that agent completed, it invokes that agent without asking the model again, which could choose another one. What the supervisor already did is in the chat memory of its planner, and the default chat memory is lost with the JVM. So a supervisor using the default chat memory saves that conversation with its execution state, at every step, whatever its context generation strategy, and when it is resumed its chat memory, if empty, starts from the saved conversation. While a call of such a supervisor is in progress or suspended, its `AgenticScope` therefore contains its planning conversation, also in the store: it is removed with the execution state when the call ends. The exception is a store that keeps [checkpoints](#checkpoints-rollback-and-fork) and refuses the chat memories in them: the conversation is then not saved, and a supervisor resumed after a restart goes on without it, as one that lost the messages of its own provider does.
 
-A supervisor configured with a `chatMemoryProvider` does not save its conversation: the provider is what has to keep the messages, and a copy in the `AgenticScope` would only repeat them. Use a provider returning chat memories backed by a persistent `ChatMemoryStore` if such a supervisor has to be resumed after a restart. With a provider that lost its messages, the resumed supervisor still invokes the agent that its model had chosen, and then asks the model for the next steps without the conversation up to that point.
+A supervisor configured with a `chatMemoryProvider` does not save its conversation with its execution state: the provider is what has to keep the messages, and a copy in the `AgenticScope` would only repeat them. A store that keeps [checkpoints](#checkpoints-rollback-and-fork) still records it with each checkpoint, like the chat memories of the other agents, unless it refuses the chat memories. Use a provider returning chat memories backed by a persistent `ChatMemoryStore` if such a supervisor has to be resumed after a restart. With a provider that lost its messages, the resumed supervisor still invokes the agent that its model had chosen, and then asks the model for the next steps without the conversation up to that point.
 
 Other customization points for the supervisor agent could be eventually implemented and made available in the future.
 
@@ -4231,7 +4231,7 @@ public interface AgenticScopeCheckpointStore extends AgenticScopeStore {
 }
 ```
 
-`saveCheckpoint` is called in place of `save`: it has to make the given scope the one that `load` returns, and to keep it as that checkpoint. The scope goes on changing after the call, so the store keeps a copy of it, like the JSON returned by `AgenticScopeSerializer.toJson`, and `loadCheckpoint` returns a new instance read from that copy. How many checkpoints are kept, and for how long, is up to the store, which should not discard the one that a scope is being rolled back to, the `source` of the `ROLLED_BACK` checkpoint it is saving, nor a `ROLLED_BACK` checkpoint before the steps that this rollback discarded, which `checkpoints()` would list again, nor a `CALL_FAILED` checkpoint before the ones saved after its `compensatedSince()`, which would no longer be refused. Its `delete` method has to delete them with the scope. Its `checkpoints` method can return them in any order, since `history()` and `checkpoints()` of the scope sort them by their id. The store creates again the checkpoints it lists from what it saved of them:
+`saveCheckpoint` is called in place of `save` for a scope with a memory id, while the scope of an agentic system without a memory id, which is deleted when its call ends, is saved with `save`: it has to make the given scope the one that `load` returns, and to keep it as that checkpoint. The scope goes on changing after the call, so the store keeps a copy of it, like the JSON returned by `AgenticScopeSerializer.toJson`, and `loadCheckpoint` returns a new instance read from that copy. How many checkpoints are kept, and for how long, is up to the store, which should not discard the one that a scope is being rolled back to, the `source` of the `ROLLED_BACK` checkpoint it is saving, nor a `ROLLED_BACK` checkpoint before the steps that this rollback discarded, which `checkpoints()` would list again, nor a `CALL_FAILED` checkpoint before the ones saved after its `compensatedSince()`, which would no longer be refused. Its `delete` method has to delete them with the scope. Its `checkpoints` method can return them in any order, since `history()` and `checkpoints()` of the scope sort them by their id. The store creates again the checkpoints it lists from what it saved of them:
 
 ```java
 AgenticScopeCheckpoint checkpoint = AgenticScopeCheckpoint.builder()
@@ -4424,6 +4424,8 @@ List<CompletableFuture<String>> stories = Stream.of("horror", "noir", "fairy tal
             return styledWriter.writeStoryWithStyle(style, "dragons and wizards", style);
         }))
         .toList();
+
+List<String> otherStyles = stories.stream().map(CompletableFuture::join).toList();
 ```
 
 A fork has:

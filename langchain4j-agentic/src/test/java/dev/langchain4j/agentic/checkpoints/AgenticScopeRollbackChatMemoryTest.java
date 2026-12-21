@@ -216,6 +216,28 @@ class AgenticScopeRollbackChatMemoryTest {
         assertThat(texts(shared.messages())).containsExactly("a message of another user");
     }
 
+    @Test
+    void rollback_does_not_write_a_recorded_conversation_into_the_chat_memory_of_the_invocations_without_memory_id() {
+        InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore();
+        InMemoryChatMemoryStore chatMemoryStore = new InMemoryChatMemoryStore();
+        MockChatModel model = model();
+        Conversation conversation = conversationWith(assistant(model, backedBy(chatMemoryStore)), store);
+        conversation.ask("default", "one");
+        conversation.ask("default", "two");
+        // the same agentic system, after the @MemoryId parameter was removed from the method of its assistant: the
+        // chat memory under the word "default" is now the one of all its invocations
+        chatMemoryStore.updateMessages("default", List.of(UserMessage.from("a message of another user")));
+        AssistantOfEveryone rebuilt = AgenticServices.agentBuilder(AssistantOfEveryone.class)
+                .chatModel(model)
+                .chatMemoryProvider(backedBy(chatMemoryStore))
+                .build();
+        AgenticScope scope = conversationWith(rebuilt, store).getAgenticScope("default");
+
+        scope.rollback(endOfTheFirstCall(scope));
+
+        assertThat(texts(chatMemoryStore.getMessages("default"))).containsExactly("a message of another user");
+    }
+
     static List<Object> memoryIdsThatAreNotStrings() {
         return List.of(42L, 42, UUID.fromString("3f0e6f0a-58a2-4e2b-9a55-2f6f7f0f4a11"));
     }
@@ -861,6 +883,25 @@ class AgenticScopeRollbackChatMemoryTest {
             builder.chatMemoryProvider(chatMemoryProvider);
         }
         return builder.build();
+    }
+
+    @Test
+    void failure_to_record_the_conversation_of_a_supervisor_does_not_fail_its_call() {
+        AgenticScopeCheckpointFailureTest.ChatMemoryStoreFailingAfterTheAnswer chatMemoryStore =
+                new AgenticScopeCheckpointFailureTest.ChatMemoryStoreFailingAfterTheAnswer();
+        Supervisor supervisor = supervisor(
+                plannerModel(),
+                memoryId -> MessageWindowChatMemory.builder()
+                        .id(memoryId)
+                        .maxMessages(20)
+                        .chatMemoryStore(chatMemoryStore)
+                        .build(),
+                new InMemoryAgenticScopeStore());
+
+        supervisor.invoke(MEMORY_ID, "do the work");
+
+        assertThat(chatMemoryStore.failed).isTrue();
+        assertThat(runs).containsExactly("first", "second");
     }
 
     private static long checkpointAfter(AgenticScope scope, String agentName) {

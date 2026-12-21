@@ -9,7 +9,9 @@ import java.util.Optional;
  * history, which {@link AgenticScope#history()} lists, and can be rolled back to a checkpoint or forked from one.
  * <p>
  * For a store of this kind the framework calls {@link #saveCheckpoint} wherever it calls
- * {@link AgenticScopeStore#save} for another one, so each step of an agentic system is one write. When the store
+ * {@link AgenticScopeStore#save} for another one, so each step of an agentic system is one write. The scope of an
+ * agentic system without a memory id, which is deleted when its call ends, is the exception: it is saved with
+ * {@link AgenticScopeStore#save}, and has no history. When the store
  * {@link #checksVersion() checks versions}, that is the {@code saveCheckpoint} taking the expected version.
  * {@link AgenticScopeStore#delete} also deletes the checkpoints of the scope.
  * <p>

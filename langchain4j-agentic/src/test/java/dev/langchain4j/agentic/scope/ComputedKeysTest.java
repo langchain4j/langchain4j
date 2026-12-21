@@ -171,6 +171,17 @@ class ComputedKeysTest {
     }
 
     @Test
+    void computed_keys_of_a_loaded_scope_are_saved_again_before_an_agentic_system_takes_it() {
+        DefaultAgenticScope notAttached =
+                AgenticScopeSerializer.fromJson(AgenticScopeSerializer.toJson(scopeWithAComputedValue()));
+
+        DefaultAgenticScope loaded = savedAndLoaded(notAttached);
+        loaded.forgetComputedKeys(PLANNER);
+
+        assertThat(loaded.state()).containsOnlyKeys("input");
+    }
+
+    @Test
     void writing_to_the_state_before_the_scope_is_saved_or_after_it_is_loaded() {
         DefaultAgenticScope writtenBefore = scopeWithAComputedValue();
         writtenBefore.state().put("key", "written");

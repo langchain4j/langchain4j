@@ -575,9 +575,16 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
      */
     private void recordChatMemory(AgenticScope agenticScope) {
         if (agenticScope instanceof DefaultAgenticScope scope && scope.recordsChatMemories()) {
-            ChatMemory chatMemory = scopedPlannerAgent(agenticScope).getChatMemory(agenticScope.memoryId());
-            if (chatMemory != null) {
-                scope.recordChatMemory(agentId(), supervisorName, agenticScope.memoryId(), chatMemory.messages());
+            try {
+                ChatMemory chatMemory = scopedPlannerAgent(agenticScope).getChatMemory(agenticScope.memoryId());
+                if (chatMemory != null) {
+                    scope.recordChatMemory(agentId(), supervisorName, agenticScope.memoryId(), chatMemory.messages());
+                }
+            } catch (RuntimeException e) {
+                // as for the other agents: the planner agent was asked, and its answer is what the supervisor goes on
+                // with
+                LOG.error(
+                        "Failed to record the chat memory of the supervisor '{}' in its AgenticScope", supervisorName, e);
             }
         }
     }

@@ -348,7 +348,7 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent,
                 || !modelResponse.isOwnedBy(this)
                 || !(managedParameters.get(AgenticScope.class) instanceof DefaultAgenticScope agenticScope)
                 || !agenticScope.recordsChatMemories()
-                || (ChatMemoryService.DEFAULT.equals(chatMemoryId) && !keepsAChatMemoryForEachScope())) {
+                || isSharedByAllScopes(chatMemoryId)) {
             return;
         }
         ChatMemory chatMemory = context.chatMemoryService.getChatMemory(chatMemoryId);
@@ -369,9 +369,9 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent,
         RecordedChatMemory recorded = agenticScope.recordedChatMemory(agentId);
         // a chat memory shared by all the memory ids, as the agent may have been configured since it was recorded,
         // is never given the conversation of one of them
-        if (recorded != null && context.chatMemoryService.hasChatMemoryProvider()) {
-            ChatMemory chatMemory =
-                    context.chatMemoryService.getOrCreateChatMemory(recorded.chatMemoryIdIn(agenticScope));
+        Object chatMemoryId = recorded == null ? null : recorded.chatMemoryIdIn(agenticScope);
+        if (recorded != null && context.chatMemoryService.hasChatMemoryProvider() && !isSharedByAllScopes(chatMemoryId)) {
+            ChatMemory chatMemory = context.chatMemoryService.getOrCreateChatMemory(chatMemoryId);
             if (recorded.messages().isEmpty()) {
                 chatMemory.clear();
             } else {
@@ -403,6 +403,14 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent,
                             + " that are discarded.",
                     name());
         }
+    }
+
+    /**
+     * @return whether the chat memory under this id is the one of the invocations without a memory id, which all the
+     *         scopes share: that id is a word that can also be the memory id of a scope, so it does not tell by itself
+     */
+    private boolean isSharedByAllScopes(Object chatMemoryId) {
+        return ChatMemoryService.DEFAULT.equals(chatMemoryId) && !keepsAChatMemoryForEachScope();
     }
 
     /**
