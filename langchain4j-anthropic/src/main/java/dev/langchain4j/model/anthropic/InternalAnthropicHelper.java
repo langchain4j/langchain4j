@@ -111,6 +111,7 @@ class InternalAnthropicHelper {
     static AnthropicCreateMessageRequest createAnthropicRequest(
             ChatRequest chatRequest,
             AnthropicThinking thinking,
+            String effort,
             boolean sendThinking,
             boolean midConversationSystemMessages,
             AnthropicCacheType cacheType,
@@ -141,7 +142,7 @@ class InternalAnthropicHelper {
                 .topP(chatRequest.topP())
                 .topK(chatRequest.topK())
                 .thinking(thinking)
-                .outputConfig(toAnthropicOutputConfig(chatRequest.responseFormat()))
+                .outputConfig(toAnthropicOutputConfig(chatRequest.responseFormat(), effort))
                 .customParameters(customParameters);
 
         List<AnthropicTool> tools = new ArrayList<>();
@@ -207,13 +208,19 @@ class InternalAnthropicHelper {
         return null;
     }
 
-    public static AnthropicOutputConfig toAnthropicOutputConfig(ResponseFormat responseFormat) {
-        if (responseFormat == null || responseFormat.type() == TEXT || responseFormat.jsonSchema() == null) {
+    public static AnthropicOutputConfig toAnthropicOutputConfig(ResponseFormat responseFormat, String effort) {
+        AnthropicFormat format = toAnthropicFormat(responseFormat);
+        if (format == null && effort == null) {
             return null;
         }
 
-        return AnthropicOutputConfig.builder()
-                .format(AnthropicFormat.fromJsonSchema(responseFormat.jsonSchema()))
-                .build();
+        return AnthropicOutputConfig.builder().format(format).effort(effort).build();
+    }
+
+    private static AnthropicFormat toAnthropicFormat(ResponseFormat responseFormat) {
+        if (responseFormat == null || responseFormat.type() == TEXT || responseFormat.jsonSchema() == null) {
+            return null;
+        }
+        return AnthropicFormat.fromJsonSchema(responseFormat.jsonSchema());
     }
 }

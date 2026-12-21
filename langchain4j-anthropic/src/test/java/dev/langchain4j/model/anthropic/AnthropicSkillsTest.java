@@ -34,6 +34,7 @@ class AnthropicSkillsTest {
         return createAnthropicRequest(
                 chatRequest(),
                 null,
+                null,
                 true,
                 false,
                 NO_CACHE,
@@ -84,6 +85,7 @@ class AnthropicSkillsTest {
         AnthropicCreateMessageRequest request = createAnthropicRequest(
                 chatRequest(),
                 null,
+                null,
                 true,
                 false,
                 NO_CACHE,
@@ -121,6 +123,7 @@ class AnthropicSkillsTest {
 
         AnthropicCreateMessageRequest request = createAnthropicRequest(
                 chatRequest,
+                null,
                 null,
                 true,
                 false,
