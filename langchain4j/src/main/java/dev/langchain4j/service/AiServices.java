@@ -53,19 +53,19 @@ import dev.langchain4j.service.guardrail.InputGuardrails;
 import dev.langchain4j.service.guardrail.OutputGuardrails;
 import dev.langchain4j.service.guardrail.ToolInputGuardrails;
 import dev.langchain4j.service.guardrail.ToolOutputGuardrails;
-import dev.langchain4j.service.tool.policy.ToolCallPolicy;
-import dev.langchain4j.service.tool.policy.ToolCallApprover;
-import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
 import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.BeforeToolExecution;
 import dev.langchain4j.service.tool.DefaultToolExecutor;
 import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
+import dev.langchain4j.service.tool.ToolCompensatingAction;
 import dev.langchain4j.service.tool.ToolErrorHandlerResult;
 import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
-import dev.langchain4j.service.tool.ToolCompensatingAction;
 import dev.langchain4j.service.tool.ToolExecutor;
 import dev.langchain4j.service.tool.ToolProvider;
+import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
+import dev.langchain4j.service.tool.policy.ToolCallApprover;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.service.tool.search.ToolSearchStrategy;
 import dev.langchain4j.spi.services.AiServicesFactory;
 import java.util.Collection;
@@ -1131,8 +1131,10 @@ public abstract class AiServices<T> {
      *
      * @param inputGuardrailsConfig the configuration object that defines input guardrails for the AI service
      * @return the current instance of {@link AiServices} to allow method chaining
+     * @throws IllegalStateException if the guardrail service has already been built: create a new builder instead
      */
     public AiServices<T> inputGuardrailsConfig(InputGuardrailsConfig inputGuardrailsConfig) {
+        ensureGuardrailsCanChange();
         context.guardrailServiceBuilder.inputGuardrailsConfig(inputGuardrailsConfig);
         return this;
     }
@@ -1147,8 +1149,10 @@ public abstract class AiServices<T> {
      *
      * @param outputGuardrailsConfig the configuration object specifying the output guardrails
      * @return the current instance of {@link AiServices} to allow for method chaining
+     * @throws IllegalStateException if the guardrail service has already been built: create a new builder instead
      */
     public AiServices<T> outputGuardrailsConfig(OutputGuardrailsConfig outputGuardrailsConfig) {
+        ensureGuardrailsCanChange();
         context.guardrailServiceBuilder.outputGuardrailsConfig(outputGuardrailsConfig);
         return this;
     }
@@ -1177,8 +1181,10 @@ public abstract class AiServices<T> {
      *                         Can be {@code null}.
      * @param <I> The type of {@link InputGuardrail}
      * @return The instance of {@link AiServices} to allow method chaining.
+     * @throws IllegalStateException if the guardrail service has already been built: create a new builder instead
      */
     public <I extends InputGuardrail> AiServices<T> inputGuardrailClasses(List<Class<? extends I>> guardrailClasses) {
+        ensureGuardrailsCanChange();
         context.guardrailServiceBuilder.inputGuardrailClasses(guardrailClasses);
         return this;
     }
@@ -1207,8 +1213,10 @@ public abstract class AiServices<T> {
      *                         Can be {@code null}.
      * @param <I> The type of {@link InputGuardrail}
      * @return the current instance of {@link AiServices} for chaining further configurations.
+     * @throws IllegalStateException if the guardrail service has already been built: create a new builder instead
      */
     public <I extends InputGuardrail> AiServices<T> inputGuardrailClasses(Class<? extends I>... guardrailClasses) {
+        ensureGuardrailsCanChange();
         context.guardrailServiceBuilder.inputGuardrailClasses(guardrailClasses);
         return this;
     }
@@ -1235,8 +1243,10 @@ public abstract class AiServices<T> {
      *
      * @param guardrails a list of input guardrails, or null if no guardrails are to be set
      * @return the current instance of {@link AiServices} for method chaining
+     * @throws IllegalStateException if the guardrail service has already been built: create a new builder instead
      */
     public <I extends InputGuardrail> AiServices<T> inputGuardrails(List<I> guardrails) {
+        ensureGuardrailsCanChange();
         context.guardrailServiceBuilder.inputGuardrails(guardrails);
         return this;
     }
@@ -1263,8 +1273,10 @@ public abstract class AiServices<T> {
      *
      * @param guardrails an array of input guardrails to set, may be null
      * @return the current instance of {@link AiServices} for chaining
+     * @throws IllegalStateException if the guardrail service has already been built: create a new builder instead
      */
     public <I extends InputGuardrail> AiServices<T> inputGuardrails(I... guardrails) {
+        ensureGuardrailsCanChange();
         context.guardrailServiceBuilder.inputGuardrails(guardrails);
         return this;
     }
@@ -1300,8 +1312,10 @@ public abstract class AiServices<T> {
      *                         define the output guardrails to be applied. Can be null.
      * @param <O> The type of {@link OutputGuardrail}
      * @return the current instance of {@link AiServices}.
+     * @throws IllegalStateException if the guardrail service has already been built: create a new builder instead
      */
     public <O extends OutputGuardrail> AiServices<T> outputGuardrailClasses(List<Class<? extends O>> guardrailClasses) {
+        ensureGuardrailsCanChange();
         context.guardrailServiceBuilder.outputGuardrailClasses(guardrailClasses);
         return this;
     }
@@ -1338,8 +1352,10 @@ public abstract class AiServices<T> {
      *                         Nullable, meaning guardrails can be omitted.
      * @param <O> The type of {@link OutputGuardrail}
      * @return The current instance of {@link AiServices}, enabling method chaining.
+     * @throws IllegalStateException if the guardrail service has already been built: create a new builder instead
      */
     public <O extends OutputGuardrail> AiServices<T> outputGuardrailClasses(Class<? extends O>... guardrailClasses) {
+        ensureGuardrailsCanChange();
         context.guardrailServiceBuilder.outputGuardrailClasses(guardrailClasses);
         return this;
     }
@@ -1373,8 +1389,10 @@ public abstract class AiServices<T> {
      *
      * @param guardrails a list of output guardrails to be applied; can be {@code null}
      * @return the current instance of {@link AiServices} for method chaining
+     * @throws IllegalStateException if the guardrail service has already been built: create a new builder instead
      */
     public <O extends OutputGuardrail> AiServices<T> outputGuardrails(List<O> guardrails) {
+        ensureGuardrailsCanChange();
         context.guardrailServiceBuilder.outputGuardrails(guardrails);
         return this;
     }
@@ -1409,8 +1427,10 @@ public abstract class AiServices<T> {
      * @param guardrails an array of output guardrails to be applied; can be {@code null}
      *                   or contain multiple instances of OutputGuardrail
      * @return the current instance of {@link AiServices} with the specified guardrails applied
+     * @throws IllegalStateException if the guardrail service has already been built: create a new builder instead
      */
     public <O extends OutputGuardrail> AiServices<T> outputGuardrails(O... guardrails) {
+        ensureGuardrailsCanChange();
         context.guardrailServiceBuilder.outputGuardrails(guardrails);
         return this;
     }
@@ -1696,6 +1716,18 @@ public abstract class AiServices<T> {
         if (context.isToolGuardrailServiceBuilt()) {
             throw new IllegalStateException("The tool guardrails of an AiServices builder cannot be changed after"
                     + " build(): the AI services built from it already use them. Create a new builder instead.");
+        }
+    }
+
+    /**
+     * The AI services built from this builder share one guardrail service, created on the first invocation:
+     * a change after that would not reach them, nor the AI services built later.
+     */
+    private void ensureGuardrailsCanChange() {
+        if (context.isGuardrailServiceBuilt()) {
+            throw new IllegalStateException("The guardrails of an AiServices builder cannot be changed after"
+                    + " the guardrail service has been built: the AI services built from it already use them."
+                    + " Create a new builder instead.");
         }
     }
 
