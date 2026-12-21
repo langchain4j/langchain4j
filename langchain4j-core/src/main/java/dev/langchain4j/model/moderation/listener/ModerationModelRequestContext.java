@@ -1,14 +1,13 @@
 package dev.langchain4j.model.moderation.listener;
 
+import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
+
 import dev.langchain4j.Experimental;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.model.ModelProvider;
 import dev.langchain4j.model.moderation.ModerationRequest;
-
 import java.util.Map;
 import java.util.UUID;
-
-import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 /**
  * The moderation model request context.
@@ -28,14 +27,13 @@ public class ModerationModelRequestContext {
      */
     @Deprecated(since = "1.24.0")
     public ModerationModelRequestContext(
-            ModerationRequest moderationRequest,
-            ModelProvider modelProvider,
-            Map<Object, Object> attributes) {
+            ModerationRequest moderationRequest, ModelProvider modelProvider, Map<Object, Object> attributes) {
         this(builder()
                 .moderationRequest(moderationRequest)
                 .modelProvider(modelProvider)
                 .attributes(attributes));
     }
+
     private ModerationModelRequestContext(Builder builder) {
         this.moderationRequest = ensureNotNull(builder.moderationRequest, "moderationRequest");
         this.modelProvider = ensureNotNull(builder.modelProvider, "modelProvider");

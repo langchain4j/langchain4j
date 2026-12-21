@@ -8,30 +8,30 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.spy;
 
 import dev.langchain4j.data.embedding.Embedding;
-import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.data.segment.TextSegment;
+import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.internal.AsyncNotSupported;
 import dev.langchain4j.internal.CurrentInvocation;
 import dev.langchain4j.invocation.InvocationContext;
-import dev.langchain4j.test.mock.MockEmbeddingModel;
-import dev.langchain4j.rag.query.Metadata;
-import java.util.UUID;
-import java.util.concurrent.atomic.AtomicReference;
-import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.model.embedding.EmbeddingModel;
 import dev.langchain4j.model.embedding.request.EmbeddingRequest;
 import dev.langchain4j.model.embedding.response.EmbeddingResponse;
 import dev.langchain4j.model.output.Response;
 import dev.langchain4j.rag.content.Content;
+import dev.langchain4j.rag.query.Metadata;
 import dev.langchain4j.rag.query.Query;
 import dev.langchain4j.store.embedding.EmbeddingMatch;
 import dev.langchain4j.store.embedding.EmbeddingSearchRequest;
 import dev.langchain4j.store.embedding.EmbeddingSearchResult;
 import dev.langchain4j.store.embedding.EmbeddingStore;
+import dev.langchain4j.test.mock.MockEmbeddingModel;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 class EmbeddingStoreContentRetrieverAsyncTest {
@@ -129,8 +129,7 @@ class EmbeddingStoreContentRetrieverAsyncTest {
         AtomicInteger nativeSearchAsyncCalls = new AtomicInteger();
         FakeEmbeddingStore store = new FakeEmbeddingStore() {
             @Override
-            public CompletableFuture<EmbeddingSearchResult<TextSegment>> searchAsync(
-                    EmbeddingSearchRequest request) {
+            public CompletableFuture<EmbeddingSearchResult<TextSegment>> searchAsync(EmbeddingSearchRequest request) {
                 nativeSearchAsyncCalls.incrementAndGet();
                 return java.util.concurrent.CompletableFuture.completedFuture(search(request));
             }
@@ -154,8 +153,7 @@ class EmbeddingStoreContentRetrieverAsyncTest {
                 new java.util.concurrent.CompletableFuture<>();
         FakeEmbeddingStore store = new FakeEmbeddingStore() {
             @Override
-            public CompletableFuture<EmbeddingSearchResult<TextSegment>> searchAsync(
-                    EmbeddingSearchRequest request) {
+            public CompletableFuture<EmbeddingSearchResult<TextSegment>> searchAsync(EmbeddingSearchRequest request) {
                 return pendingSearch;
             }
         };
@@ -207,8 +205,9 @@ class EmbeddingStoreContentRetrieverAsyncTest {
     static class FakeEmbeddingModel implements EmbeddingModel {
         @Override
         public Response<List<Embedding>> embedAll(List<TextSegment> textSegments) {
-            return Response.from(
-                    textSegments.stream().map(s -> Embedding.from(new float[] {1f, 0f, 0f})).toList());
+            return Response.from(textSegments.stream()
+                    .map(s -> Embedding.from(new float[] {1f, 0f, 0f}))
+                    .toList());
         }
     }
 

@@ -295,8 +295,11 @@ public final class RetryUtils {
                                 .formatted(maxRetries - retry, maxRetries),
                         mapped);
                 Executor delayed = CompletableFuture.delayedExecutor(
-                        jitterDelayMillis(retry), TimeUnit.MILLISECONDS, failingOnRejection(result, contextAwareExecutor));
-                delayed.execute(() -> attemptAsync(action, maxRetries, exceptionMapper, retry + 1, result, contextAwareExecutor));
+                        jitterDelayMillis(retry),
+                        TimeUnit.MILLISECONDS,
+                        failingOnRejection(result, contextAwareExecutor));
+                delayed.execute(() ->
+                        attemptAsync(action, maxRetries, exceptionMapper, retry + 1, result, contextAwareExecutor));
             });
         }
     }

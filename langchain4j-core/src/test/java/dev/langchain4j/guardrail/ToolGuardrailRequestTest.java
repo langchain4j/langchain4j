@@ -7,19 +7,19 @@ import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSource;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.Content;
+import dev.langchain4j.data.message.ContentType;
 import dev.langchain4j.data.message.ImageContent;
 import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.exception.ToolArgumentsException;
 import dev.langchain4j.internal.ToolArgumentsParser;
 import dev.langchain4j.invocation.InvocationContext;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import dev.langchain4j.data.message.ContentType;
-import java.util.Arrays;
 
 class ToolGuardrailRequestTest {
 
@@ -111,8 +111,9 @@ class ToolGuardrailRequestTest {
 
     @Test
     void input_memory_id_is_null_safe_and_reachable() {
-        ToolInputGuardrailRequest.Builder builder =
-                ToolInputGuardrailRequest.builder().toolExecutionRequest(EXEC).toolSpecification(SPEC)
+        ToolInputGuardrailRequest.Builder builder = ToolInputGuardrailRequest.builder()
+                .toolExecutionRequest(EXEC)
+                .toolSpecification(SPEC)
                 .toolSource(ToolSource.programmatic());
 
         assertThat(builder.requestParams(paramsWithMemory(null)).build().memoryId())
@@ -216,7 +217,8 @@ class ToolGuardrailRequestTest {
 
     @Test
     void input_arguments_as_map_accepts_lenient_forms() {
-        assertThat(inputWithArguments("{\"foo\":\"bar\",}").toolArgumentsAsMap()).containsEntry("foo", "bar");
+        assertThat(inputWithArguments("{\"foo\":\"bar\",}").toolArgumentsAsMap())
+                .containsEntry("foo", "bar");
         assertThat(inputWithArguments("\"{\\\"foo\\\":\\\"bar\\\"}\"").toolArgumentsAsMap())
                 .containsEntry("foo", "bar");
         assertThat(inputWithArguments("{\"l\":[1,2,],}").toolArgumentsAsMap()).containsEntry("l", List.of(1, 2));

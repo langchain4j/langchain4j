@@ -1,15 +1,14 @@
 package dev.langchain4j.model.chat.listener;
 
+import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
+
 import dev.langchain4j.Experimental;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.model.ModelProvider;
 import dev.langchain4j.model.chat.ChatRequestOptions;
 import dev.langchain4j.model.chat.request.ChatRequest;
-
 import java.util.Map;
 import java.util.UUID;
-
-import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 /**
  * The chat model request context.
@@ -28,11 +27,11 @@ public class ChatModelRequestContext {
      * @deprecated use {@link #builder()} instead
      */
     @Deprecated(since = "1.24.0")
-    public ChatModelRequestContext(ChatRequest chatRequest,
-                                   ModelProvider modelProvider,
-                                   Map<Object, Object> attributes) {
+    public ChatModelRequestContext(
+            ChatRequest chatRequest, ModelProvider modelProvider, Map<Object, Object> attributes) {
         this(builder().chatRequest(chatRequest).modelProvider(modelProvider).attributes(attributes));
     }
+
     private ChatModelRequestContext(Builder builder) {
         this.chatRequest = ensureNotNull(builder.chatRequest, "chatRequest");
         this.modelProvider = builder.modelProvider;

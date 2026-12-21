@@ -1,11 +1,10 @@
 package dev.langchain4j.spi;
 
 import dev.langchain4j.Internal;
-
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.List;
 import java.util.Comparator;
+import java.util.List;
 import java.util.ServiceLoader;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -21,8 +20,7 @@ public class ServiceHelper {
     /**
      * Utility class, no public constructor.
      */
-    private ServiceHelper() {
-    }
+    private ServiceHelper() {}
 
     /**
      * Load the service of a given type with the highest {@link PrioritizedFactory#priority() priority}.

@@ -42,6 +42,7 @@ public class DecisionModelResponseContext {
                 .modelProvider(modelProvider)
                 .attributes(attributes));
     }
+
     private DecisionModelResponseContext(Builder builder) {
         this.decisionResponse = ensureNotNull(builder.decisionResponse, "decisionResponse");
         this.decisionRequest = ensureNotNull(builder.decisionRequest, "decisionRequest");

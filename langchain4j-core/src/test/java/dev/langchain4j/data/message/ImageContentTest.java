@@ -90,16 +90,23 @@ class ImageContentTest implements WithAssertions {
     @Test
     void should_record_whether_the_detail_level_was_given() {
         assertThat(ImageContent.from("http://image.url").detailLevelSpecified()).isFalse();
-        assertThat(ImageContent.from(URI.create("http://image.url")).detailLevelSpecified()).isFalse();
-        assertThat(ImageContent.from("aGVsbG8=", "image/png").detailLevelSpecified()).isFalse();
-        assertThat(ImageContent.from(Image.builder().url("http://image.url").build()).detailLevelSpecified())
+        assertThat(ImageContent.from(URI.create("http://image.url")).detailLevelSpecified())
+                .isFalse();
+        assertThat(ImageContent.from("aGVsbG8=", "image/png").detailLevelSpecified())
+                .isFalse();
+        assertThat(ImageContent.from(Image.builder().url("http://image.url").build())
+                        .detailLevelSpecified())
                 .isFalse();
         assertThat(new ImageContent("http://image.url").detailLevelSpecified()).isFalse();
 
-        assertThat(ImageContent.from("http://image.url", LOW).detailLevelSpecified()).isTrue();
-        assertThat(ImageContent.from(URI.create("http://image.url"), AUTO).detailLevelSpecified()).isTrue();
-        assertThat(ImageContent.from("aGVsbG8=", "image/png", LOW).detailLevelSpecified()).isTrue();
-        assertThat(ImageContent.from(Image.builder().url("http://image.url").build(), LOW).detailLevelSpecified())
+        assertThat(ImageContent.from("http://image.url", LOW).detailLevelSpecified())
+                .isTrue();
+        assertThat(ImageContent.from(URI.create("http://image.url"), AUTO).detailLevelSpecified())
+                .isTrue();
+        assertThat(ImageContent.from("aGVsbG8=", "image/png", LOW).detailLevelSpecified())
+                .isTrue();
+        assertThat(ImageContent.from(Image.builder().url("http://image.url").build(), LOW)
+                        .detailLevelSpecified())
                 .isTrue();
     }
 
@@ -108,18 +115,25 @@ class ImageContentTest implements WithAssertions {
             throws Exception {
         Path imageFile = Files.write(directory.resolve("image.png"), new byte[] {1, 2, 3});
 
-        assertThat(new ImageContent(URI.create("http://image.url")).detailLevelSpecified()).isFalse();
-        assertThat(new ImageContent("aGVsbG8=", "image/png").detailLevelSpecified()).isFalse();
+        assertThat(new ImageContent(URI.create("http://image.url")).detailLevelSpecified())
+                .isFalse();
+        assertThat(new ImageContent("aGVsbG8=", "image/png").detailLevelSpecified())
+                .isFalse();
         assertThat(new ImageContent(Image.builder().url("http://image.url").build()).detailLevelSpecified())
                 .isFalse();
-        assertThat(ImageContent.from(imageFile, "image/png").detailLevelSpecified()).isFalse();
+        assertThat(ImageContent.from(imageFile, "image/png").detailLevelSpecified())
+                .isFalse();
 
-        assertThat(new ImageContent(URI.create("http://image.url"), LOW).detailLevelSpecified()).isTrue();
-        assertThat(new ImageContent("http://image.url", LOW).detailLevelSpecified()).isTrue();
-        assertThat(new ImageContent("aGVsbG8=", "image/png", AUTO).detailLevelSpecified()).isTrue();
+        assertThat(new ImageContent(URI.create("http://image.url"), LOW).detailLevelSpecified())
+                .isTrue();
+        assertThat(new ImageContent("http://image.url", LOW).detailLevelSpecified())
+                .isTrue();
+        assertThat(new ImageContent("aGVsbG8=", "image/png", AUTO).detailLevelSpecified())
+                .isTrue();
         assertThat(new ImageContent(Image.builder().url("http://image.url").build(), LOW).detailLevelSpecified())
                 .isTrue();
-        assertThat(ImageContent.from(imageFile, "image/png", LOW).detailLevelSpecified()).isTrue();
+        assertThat(ImageContent.from(imageFile, "image/png", LOW).detailLevelSpecified())
+                .isTrue();
     }
 
     @Test
@@ -143,7 +157,8 @@ class ImageContentTest implements WithAssertions {
         assertThat(json).isEqualTo(messageToJson(givenLow)).doesNotContain("Specified");
         UserMessage readBack = (UserMessage) messageFromJson(json);
         assertThat(readBack).isEqualTo(notGiven);
-        assertThat(((ImageContent) readBack.contents().get(0)).detailLevelSpecified()).isTrue();
+        assertThat(((ImageContent) readBack.contents().get(0)).detailLevelSpecified())
+                .isTrue();
     }
 
     @Test

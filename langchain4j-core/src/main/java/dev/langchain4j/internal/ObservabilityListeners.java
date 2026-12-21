@@ -108,7 +108,8 @@ public final class ObservabilityListeners {
                     listeners.addAll(providedListeners);
                 }
             } catch (RuntimeException | LinkageError e) {
-                LOG.warn("Failed to get the listeners of {}", provider.getClass().getName(), e);
+                LOG.warn(
+                        "Failed to get the listeners of {}", provider.getClass().getName(), e);
             }
         }
         return listeners;
@@ -130,7 +131,8 @@ public final class ObservabilityListeners {
         }
         List<ObservabilityListenersProvider> all = new ArrayList<>(frameworkProviders);
         Set<String> classNames = new HashSet<>();
-        frameworkProviders.forEach(provider -> classNames.add(provider.getClass().getName()));
+        frameworkProviders.forEach(
+                provider -> classNames.add(provider.getClass().getName()));
         OwnProviders.PROVIDERS.stream()
                 .filter(provider -> !classNames.contains(provider.getClass().getName()))
                 .forEach(all::add);
@@ -154,10 +156,9 @@ public final class ObservabilityListeners {
      */
     public static List<ObservabilityListenersProvider> load(ClassLoader classLoader) {
         List<ObservabilityListenersProvider> providers = new ArrayList<>();
-        Iterator<ServiceLoader.Provider<ObservabilityListenersProvider>> iterator = ServiceLoader.load(
-                        ObservabilityListenersProvider.class, classLoader)
-                .stream()
-                .iterator();
+        Iterator<ServiceLoader.Provider<ObservabilityListenersProvider>> iterator =
+                ServiceLoader.load(ObservabilityListenersProvider.class, classLoader).stream()
+                        .iterator();
         for (int failures = 0; failures < MAX_LOAD_FAILURES; ) {
             try {
                 if (!iterator.hasNext()) {
@@ -180,7 +181,9 @@ public final class ObservabilityListeners {
         if (!providers.isEmpty()) {
             LOG.info(
                     "Using the ObservabilityListenersProviders {}: they receive the content of every model call",
-                    providers.stream().map(provider -> provider.getClass().getName()).toList());
+                    providers.stream()
+                            .map(provider -> provider.getClass().getName())
+                            .toList());
         }
         return List.copyOf(providers);
     }

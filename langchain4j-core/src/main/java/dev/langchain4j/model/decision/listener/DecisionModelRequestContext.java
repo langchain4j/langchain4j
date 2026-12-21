@@ -29,14 +29,13 @@ public class DecisionModelRequestContext {
      */
     @Deprecated(since = "1.24.0")
     public DecisionModelRequestContext(
-            DecisionRequest decisionRequest,
-            ModelProvider modelProvider,
-            Map<Object, Object> attributes) {
+            DecisionRequest decisionRequest, ModelProvider modelProvider, Map<Object, Object> attributes) {
         this(builder()
                 .decisionRequest(decisionRequest)
                 .modelProvider(modelProvider)
                 .attributes(attributes));
     }
+
     private DecisionModelRequestContext(Builder builder) {
         this.decisionRequest = ensureNotNull(builder.decisionRequest, "decisionRequest");
         this.modelProvider = ensureNotNull(builder.modelProvider, "modelProvider");

@@ -1,10 +1,10 @@
 package dev.langchain4j.guardrail;
 
-import dev.langchain4j.model.chat.request.ChatRequest;
-import dev.langchain4j.Experimental;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
+import dev.langchain4j.Experimental;
 import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import java.util.List;
 import java.util.Optional;

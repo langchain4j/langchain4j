@@ -6,9 +6,8 @@ import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.DisabledModelTest;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
-import org.junit.jupiter.api.Test;
-
 import java.util.List;
+import org.junit.jupiter.api.Test;
 
 class DisabledStreamingChatModelTest extends DisabledModelTest<StreamingChatModel> {
 
@@ -23,7 +22,8 @@ class DisabledStreamingChatModelTest extends DisabledModelTest<StreamingChatMode
         UserMessage userMessage = UserMessage.from("Hello");
         // the failure goes to onError, and this handler's onError throws it on the calling thread
         StreamingChatResponseHandler handler = onPartialResponse(token -> {});
-        performAssertion(() -> model.chat(ChatRequest.builder().messages(userMessage).build(), handler));
+        performAssertion(
+                () -> model.chat(ChatRequest.builder().messages(userMessage).build(), handler));
         performAssertion(() -> model.chat(userMessage.singleText(), handler));
         performAssertion(() -> model.chat(List.of(userMessage), handler));
     }

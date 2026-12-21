@@ -224,9 +224,7 @@ public class CustomMimeTypesFileTypeDetector extends FileTypeDetector {
         String mimeTypeFromMappings = lastDotPosition > 0
                 ? mappings.get(fileName.substring(lastDotPosition + 1).toLowerCase(Locale.ROOT))
                 : null;
-        return mimeTypeFromMappings != null
-                ? mimeTypeFromMappings
-                : URLConnection.guessContentTypeFromName(fileName);
+        return mimeTypeFromMappings != null ? mimeTypeFromMappings : URLConnection.guessContentTypeFromName(fileName);
     }
 
     static String extension(Path path) {

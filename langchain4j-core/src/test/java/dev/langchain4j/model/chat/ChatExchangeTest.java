@@ -31,7 +31,9 @@ class ChatExchangeTest {
         ChatExchange exchange = new ChatExchange(null, RESPONSE);
 
         assertThat(exchange.request()).isNull();
-        assertThat(exchange).isEqualTo(new ChatExchange(null, RESPONSE)).isNotEqualTo(new ChatExchange(REQUEST, RESPONSE));
+        assertThat(exchange)
+                .isEqualTo(new ChatExchange(null, RESPONSE))
+                .isNotEqualTo(new ChatExchange(REQUEST, RESPONSE));
     }
 
     @Test

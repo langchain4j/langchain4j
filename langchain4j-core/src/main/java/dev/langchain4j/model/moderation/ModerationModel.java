@@ -1,6 +1,5 @@
 package dev.langchain4j.model.moderation;
 
-import dev.langchain4j.internal.ObservabilityListeners;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.model.ModelProvider.OTHER;
 import static dev.langchain4j.model.moderation.ModerationModelListenerUtils.onError;
@@ -14,6 +13,7 @@ import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.internal.CurrentInvocation;
+import dev.langchain4j.internal.ObservabilityListeners;
 import dev.langchain4j.model.ModelProvider;
 import dev.langchain4j.model.input.Prompt;
 import dev.langchain4j.model.moderation.listener.ModerationModelListener;

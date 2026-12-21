@@ -86,7 +86,8 @@ public final class FieldsInput implements DecisionInput {
             return Collections.unmodifiableList(result);
         }
         throw new IllegalArgumentException("fields can only contain strings, numbers, booleans, nulls, maps and lists, "
-                + "and, as values of a field, Contents or lists of Contents, but contains " + value.getClass().getName());
+                + "and, as values of a field, Contents or lists of Contents, but contains "
+                + value.getClass().getName());
     }
 
     @Override

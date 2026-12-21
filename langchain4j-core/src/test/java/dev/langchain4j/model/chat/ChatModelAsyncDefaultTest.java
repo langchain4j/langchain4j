@@ -1,23 +1,5 @@
 package dev.langchain4j.model.chat;
 
-import dev.langchain4j.exception.AsyncNotSupportedException;
-import dev.langchain4j.data.message.AiMessage;
-import dev.langchain4j.data.message.ChatMessage;
-import dev.langchain4j.data.message.UserMessage;
-import dev.langchain4j.model.chat.listener.ChatModelErrorContext;
-import dev.langchain4j.model.chat.listener.ChatModelListener;
-import dev.langchain4j.model.chat.request.ChatRequest;
-import dev.langchain4j.model.chat.response.ChatResponse;
-import dev.langchain4j.model.chat.response.ChatResponseMetadata;
-import dev.langchain4j.test.mock.MockChatModel;
-import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
-
-import java.time.Duration;
-import java.util.List;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
-
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -30,6 +12,23 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.exception.AsyncNotSupportedException;
+import dev.langchain4j.model.chat.listener.ChatModelErrorContext;
+import dev.langchain4j.model.chat.listener.ChatModelListener;
+import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.chat.response.ChatResponseMetadata;
+import dev.langchain4j.test.mock.MockChatModel;
+import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 class ChatModelAsyncDefaultTest {
 
@@ -51,8 +50,8 @@ class ChatModelAsyncDefaultTest {
     void chatAsync_of_a_blocking_only_model_fails_with_AsyncNotSupportedException() {
         ChatModel model = new BlockingOnlyChatModel();
 
-        CompletableFuture<ChatResponse> future =
-                model.chatAsync(ChatRequest.builder().messages(UserMessage.from("hi")).build());
+        CompletableFuture<ChatResponse> future = model.chatAsync(
+                ChatRequest.builder().messages(UserMessage.from("hi")).build());
 
         // The "not async" signal is an AsyncNotSupportedException (not an opaque RuntimeException), so the
         // asynchronous RAG orchestrators can recognize it and offload or fail loudly. It is delivered through the
@@ -68,8 +67,8 @@ class ChatModelAsyncDefaultTest {
     void doChatAsync_default_returns_a_failed_future() {
         ChatModel model = new BlockingOnlyChatModel();
 
-        CompletableFuture<ChatResponse> future =
-                model.doChatAsync(ChatRequest.builder().messages(UserMessage.from("hi")).build());
+        CompletableFuture<ChatResponse> future = model.doChatAsync(
+                ChatRequest.builder().messages(UserMessage.from("hi")).build());
 
         // The default signals "not async" through the returned future rather than throwing synchronously.
         assertThat(future).isCompletedExceptionally();
@@ -84,7 +83,8 @@ class ChatModelAsyncDefaultTest {
     void chat_of_a_blocking_only_model_still_works() {
         ChatModel model = new BlockingOnlyChatModel();
 
-        ChatResponse response = model.chat(ChatRequest.builder().messages(UserMessage.from("hi")).build());
+        ChatResponse response = model.chat(
+                ChatRequest.builder().messages(UserMessage.from("hi")).build());
 
         assertThat(response.aiMessage().text()).isEqualTo("Berlin");
     }
@@ -137,7 +137,8 @@ class ChatModelAsyncDefaultTest {
         IllegalStateException error = new IllegalStateException("cannot obtain listeners");
         doThrow(error).when(model).listeners();
 
-        assertThat(model.chatAsync(ChatRequest.builder().messages(UserMessage.from("hi")).build()))
+        assertThat(model.chatAsync(
+                        ChatRequest.builder().messages(UserMessage.from("hi")).build()))
                 .failsWithin(Duration.ofSeconds(1))
                 .withThrowableOfType(ExecutionException.class)
                 .havingCause()
@@ -163,8 +164,8 @@ class ChatModelAsyncDefaultTest {
         IllegalStateException error = new IllegalStateException("cannot merge default parameters");
         doThrow(error).when(model).defaultRequestParameters();
 
-        CompletableFuture<ChatResponse> future =
-                model.chatAsync(ChatRequest.builder().messages(UserMessage.from("hi")).build());
+        CompletableFuture<ChatResponse> future = model.chatAsync(
+                ChatRequest.builder().messages(UserMessage.from("hi")).build());
 
         assertThat(future)
                 .failsWithin(Duration.ofSeconds(1))
@@ -180,8 +181,8 @@ class ChatModelAsyncDefaultTest {
         MockChatModel model = spy(MockChatModel.thatResponds("Berlin").withListeners(listener));
         doReturn(null).when(model).doChatAsync(any());
 
-        CompletableFuture<ChatResponse> future =
-                model.chatAsync(ChatRequest.builder().messages(UserMessage.from("hi")).build());
+        CompletableFuture<ChatResponse> future = model.chatAsync(
+                ChatRequest.builder().messages(UserMessage.from("hi")).build());
 
         assertThat(future)
                 .failsWithin(Duration.ofSeconds(1))
@@ -189,7 +190,8 @@ class ChatModelAsyncDefaultTest {
                 .havingCause()
                 .isInstanceOf(IllegalStateException.class)
                 .withMessageContaining("doChatAsync(ChatRequest) returned null");
-        Throwable failure = unwrapCompletionException(future.handle((response, error) -> error).join());
+        Throwable failure = unwrapCompletionException(
+                future.handle((response, error) -> error).join());
         ArgumentCaptor<ChatModelErrorContext> errorContext = ArgumentCaptor.forClass(ChatModelErrorContext.class);
         verify(listener).onRequest(any());
         verify(listener).onError(errorContext.capture());
@@ -204,8 +206,8 @@ class ChatModelAsyncDefaultTest {
         NoClassDefFoundError error = new NoClassDefFoundError("MissingOptionalDependency");
         doThrow(error).when(model).doChatAsync(any());
 
-        CompletableFuture<ChatResponse> future =
-                model.chatAsync(ChatRequest.builder().messages(UserMessage.from("hi")).build());
+        CompletableFuture<ChatResponse> future = model.chatAsync(
+                ChatRequest.builder().messages(UserMessage.from("hi")).build());
 
         assertThat(future)
                 .failsWithin(Duration.ofSeconds(1))
@@ -225,8 +227,8 @@ class ChatModelAsyncDefaultTest {
         IllegalStateException failure = new IllegalStateException("cannot prepare the request");
         doThrow(failure).when(model).chatAsync(any(ChatRequest.class), any(ChatRequestOptions.class));
 
-        CompletableFuture<ChatResponse> future =
-                model.chatAsync(ChatRequest.builder().messages(UserMessage.from("hi")).build());
+        CompletableFuture<ChatResponse> future = model.chatAsync(
+                ChatRequest.builder().messages(UserMessage.from("hi")).build());
 
         assertThat(future)
                 .failsWithin(Duration.ofSeconds(1))
@@ -240,8 +242,8 @@ class ChatModelAsyncDefaultTest {
         MockChatModel model = spy(MockChatModel.thatResponds("Berlin"));
         doReturn(null).when(model).chatAsync(any(ChatRequest.class), any(ChatRequestOptions.class));
 
-        CompletableFuture<ChatResponse> future =
-                model.chatAsync(ChatRequest.builder().messages(UserMessage.from("hi")).build());
+        CompletableFuture<ChatResponse> future = model.chatAsync(
+                ChatRequest.builder().messages(UserMessage.from("hi")).build());
 
         assertThat(future)
                 .failsWithin(Duration.ofSeconds(1))
@@ -258,8 +260,8 @@ class ChatModelAsyncDefaultTest {
         doThrow(error).when(listener).onRequest(any());
         MockChatModel model = spy(MockChatModel.thatResponds("Berlin").withListeners(listener));
 
-        CompletableFuture<ChatResponse> future =
-                model.chatAsync(ChatRequest.builder().messages(UserMessage.from("hi")).build());
+        CompletableFuture<ChatResponse> future = model.chatAsync(
+                ChatRequest.builder().messages(UserMessage.from("hi")).build());
 
         assertThat(future)
                 .failsWithin(Duration.ofSeconds(1))

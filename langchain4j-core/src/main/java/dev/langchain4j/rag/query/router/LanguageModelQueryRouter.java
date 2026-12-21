@@ -124,7 +124,9 @@ public class LanguageModelQueryRouter implements QueryRouter {
             CompletableFuture<ChatResponse> chatFuture = failOnThrow(
                     chatModel,
                     "chatAsync(ChatRequest)",
-                    () -> chatModel.chatAsync(ChatRequest.builder().messages(prompt.toUserMessage()).build()));
+                    () -> chatModel.chatAsync(ChatRequest.builder()
+                            .messages(prompt.toUserMessage())
+                            .build()));
             CompletableFuture<Collection<ContentRetriever>> result = chatFuture
                     .thenApply(response -> parse(response.aiMessage().text()))
                     // Mirror route()'s `catch (Exception)`: a failed LLM call or an unparseable response applies the

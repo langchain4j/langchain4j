@@ -40,7 +40,8 @@ class CapturedContextSupportTest {
     @Test
     void should_run_tasks_with_the_captured_context_on_another_thread() throws Exception {
         ExecutorProvider.set(new CapturingExecutorProvider());
-        InvocationContext invocationContext = withRequestId("request-42", CapturedContextSupportTest::capturingInvocationContext);
+        InvocationContext invocationContext =
+                withRequestId("request-42", CapturedContextSupportTest::capturingInvocationContext);
 
         Executor restoring = CapturedContextSupport.restoringIn(executor, invocationContext);
 
@@ -54,9 +55,11 @@ class CapturedContextSupportTest {
     @Test
     void should_keep_the_captured_context_when_the_invocation_context_is_copied() throws Exception {
         ExecutorProvider.set(new CapturingExecutorProvider());
-        InvocationContext invocationContext = withRequestId("request-42", CapturedContextSupportTest::capturingInvocationContext);
+        InvocationContext invocationContext =
+                withRequestId("request-42", CapturedContextSupportTest::capturingInvocationContext);
 
-        InvocationContext copy = invocationContext.toBuilder().chatMemoryId("another").build();
+        InvocationContext copy =
+                invocationContext.toBuilder().chatMemoryId("another").build();
 
         Executor restoring = CapturedContextSupport.restoringIn(executor, copy);
         assertThat(CompletableFuture.supplyAsync(REQUEST_ID::get, restoring).get(10, SECONDS))
@@ -82,7 +85,8 @@ class CapturedContextSupportTest {
     void should_capture_nothing_without_an_executor_provider() {
         InvocationContext invocationContext = capturingInvocationContext();
 
-        assertThat(CapturedContextSupport.restoringIn(executor, invocationContext)).isSameAs(executor);
+        assertThat(CapturedContextSupport.restoringIn(executor, invocationContext))
+                .isSameAs(executor);
     }
 
     @Test
@@ -92,16 +96,19 @@ class CapturedContextSupportTest {
 
         InvocationContext invocationContext = capturingInvocationContext();
 
-        assertThat(CapturedContextSupport.restoringIn(executor, invocationContext)).isSameAs(executor);
+        assertThat(CapturedContextSupport.restoringIn(executor, invocationContext))
+                .isSameAs(executor);
     }
 
     @Test
     void should_leave_the_executor_unchanged_when_nothing_was_captured() {
         InvocationContext withoutCapturedContext = InvocationContext.builder().build();
 
-        assertThat(CapturedContextSupport.restoringIn(executor, withoutCapturedContext)).isSameAs(executor);
+        assertThat(CapturedContextSupport.restoringIn(executor, withoutCapturedContext))
+                .isSameAs(executor);
         assertThat(CapturedContextSupport.restoringIn(executor, null)).isSameAs(executor);
-        assertThat(CapturedContextSupport.restoringIn(null, withoutCapturedContext)).isNull();
+        assertThat(CapturedContextSupport.restoringIn(null, withoutCapturedContext))
+                .isNull();
     }
 
     @Test

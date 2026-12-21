@@ -21,8 +21,9 @@ class LastChatExchangeTest {
     @Test
     void should_append_last_request_and_response_to_the_failure() {
 
-        LastChatExchange.recordRequest(
-                ChatRequest.builder().messages(UserMessage.from("What is the weather?")).build());
+        LastChatExchange.recordRequest(ChatRequest.builder()
+                .messages(UserMessage.from("What is the weather?"))
+                .build());
         LastChatExchange.recordResponse(
                 ChatResponse.builder().aiMessage(AiMessage.from("It is sunny")).build());
 
@@ -39,8 +40,9 @@ class LastChatExchangeTest {
     @Test
     void should_report_that_there_is_no_response_when_the_llm_call_failed() {
 
-        LastChatExchange.recordRequest(
-                ChatRequest.builder().messages(UserMessage.from("What is the weather?")).build());
+        LastChatExchange.recordRequest(ChatRequest.builder()
+                .messages(UserMessage.from("What is the weather?"))
+                .build());
 
         RuntimeException failure = new RuntimeException("timeout");
 

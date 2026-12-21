@@ -140,9 +140,8 @@ public class ReRankingContentAggregator implements ContentAggregator {
 
             // Re-rank all the fused contents against the query selected by the query selector.
             // Only the scoring call is genuine I/O; the fusion above is CPU-bound and stays synchronous.
-            List<TextSegment> segments = fusedContents.stream()
-                    .map(Content::textSegment)
-                    .collect(Collectors.toList());
+            List<TextSegment> segments =
+                    fusedContents.stream().map(Content::textSegment).collect(Collectors.toList());
 
             ScoringRequest scoringRequest = ScoringRequest.builder()
                     .documents(segments.stream().map(TextSegment::text).collect(Collectors.toList()))
@@ -152,7 +151,8 @@ public class ReRankingContentAggregator implements ContentAggregator {
                     scoringModel, "scoreAsync(ScoringRequest)", () -> scoringModel.scoreAsync(scoringRequest));
             CompletableFuture<List<Content>> result =
                     scoreFuture.thenApply(response -> toReRankedContents(fusedContents, response.scores()));
-            // Link the caller-facing derived stage back to the raw scoring call so cancellation reaches the in-flight I/O.
+            // Link the caller-facing derived stage back to the raw scoring call so cancellation reaches the in-flight
+            // I/O.
             propagateCancellation(result, scoreFuture);
             return result;
         });

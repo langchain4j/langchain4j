@@ -117,7 +117,9 @@ public class DefaultExecutorProvider {
             return null;
         }
         CapturedContext capturedContext = ensureNotNull(
-                provider.captureContext(), "%s.captureContext()", provider.getClass().getName());
+                provider.captureContext(),
+                "%s.captureContext()",
+                provider.getClass().getName());
         return capturedContext == CapturedContext.NONE ? null : capturedContext;
     }
 

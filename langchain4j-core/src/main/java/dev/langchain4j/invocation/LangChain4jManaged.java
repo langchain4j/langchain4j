@@ -1,7 +1,7 @@
 package dev.langchain4j.invocation;
 
-import java.util.Map;
 import dev.langchain4j.Internal;
+import java.util.Map;
 import org.jspecify.annotations.Nullable;
 
 /**

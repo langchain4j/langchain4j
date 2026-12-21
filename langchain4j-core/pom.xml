@@ -113,10 +113,10 @@
                 <executions>
                     <execution>
                         <id>copy-langchain4j-test-sources</id>
-                        <phase>generate-test-sources</phase>
                         <goals>
                             <goal>copy-resources</goal>
                         </goals>
+                        <phase>generate-test-sources</phase>
                         <configuration>
                             <outputDirectory>${project.build.directory}/generated-test-sources/langchain4j-test</outputDirectory>
                             <resources>

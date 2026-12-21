@@ -5,8 +5,8 @@ import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellat
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
-import dev.langchain4j.internal.CurrentInvocation;
 import dev.langchain4j.Experimental;
+import dev.langchain4j.internal.CurrentInvocation;
 import dev.langchain4j.model.chat.Capability;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.ChatRequestOptions;
@@ -104,7 +104,8 @@ public class RoutingChatModel implements ChatModel {
         UUID invocationId = CurrentInvocation.invocationId(options);
         CompletableFuture<String> route = failOnThrow(() -> {
             ensureNotNull(chatRequest, "chatRequest");
-            return CurrentInvocation.callWithIdOrWithout(invocationId, () -> selector.selectAsync(chatRequest, options));
+            return CurrentInvocation.callWithIdOrWithout(
+                    invocationId, () -> selector.selectAsync(chatRequest, options));
         });
         CompletableFuture<ChatResponse> result = new CompletableFuture<>();
         propagateCancellation(result, route);

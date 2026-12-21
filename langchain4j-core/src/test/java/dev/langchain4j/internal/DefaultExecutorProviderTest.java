@@ -157,7 +157,8 @@ class DefaultExecutorProviderTest {
 
             assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
             assertThat(contextApplied).isTrue();
-            assertThat(threadNameOnTask.get()).isNotEqualTo(Thread.currentThread().getName());
+            assertThat(threadNameOnTask.get())
+                    .isNotEqualTo(Thread.currentThread().getName());
         } finally {
             custom.shutdownNow();
         }

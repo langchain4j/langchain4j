@@ -57,7 +57,8 @@ public interface ToolCallDecidedEvent extends AiServiceEvent {
      * @return the tool result text of a {@link Outcome#DENIED} or {@link Outcome#REJECTED} call; {@code null} for an
      * {@link Outcome#ALLOWED} or {@link Outcome#APPROVED} call.
      */
-    @Nullable String toolResultText();
+    @Nullable
+    String toolResultText();
 
     /**
      * Returns why the call had to be approved. It went to whoever approved the call and was never sent to the LLM.
@@ -70,7 +71,8 @@ public interface ToolCallDecidedEvent extends AiServiceEvent {
      * {@link DecidedBy#APPLICATION}, the reason that was shown to your application; {@code null} when nobody gave one,
      * and for a call decided by the policy or the approver, whose reason is in the {@link ToolCallEscalatedEvent}.
      */
-    @Nullable String approvalRequiredReason();
+    @Nullable
+    String approvalRequiredReason();
 
     /**
      * Returns who decided: the tool call policy, the automatic tool call approver, or your application when it resumed

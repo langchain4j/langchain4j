@@ -3,8 +3,8 @@ package dev.langchain4j.guardrail;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import dev.langchain4j.agent.tool.ToolSource;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.agent.tool.ToolSource;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.Content;
 import dev.langchain4j.data.message.ImageContent;
@@ -218,7 +218,8 @@ class ToolGuardrailResultTest {
         assertThat(result.hasRewrittenResult()).isTrue();
         assertThat(result.hasRewrittenContents()).isTrue();
         assertThat(result.successfulText()).isEqualTo("a\nb");
-        assertThat(result.rewrittenContents(request)).containsExactly(new TextContent("a"), IMAGE, new TextContent("b"));
+        assertThat(result.rewrittenContents(request))
+                .containsExactly(new TextContent("a"), IMAGE, new TextContent("b"));
         assertThat(result.rewrittenIsError(request)).isTrue();
     }
 

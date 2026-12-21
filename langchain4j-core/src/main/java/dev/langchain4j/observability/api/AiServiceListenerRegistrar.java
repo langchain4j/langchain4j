@@ -1,11 +1,11 @@
 package dev.langchain4j.observability.api;
 
 import dev.langchain4j.internal.ObservabilityListeners;
-import java.util.Arrays;
-import java.util.ServiceLoader;
 import dev.langchain4j.observability.api.event.AiServiceEvent;
 import dev.langchain4j.observability.api.listener.AiServiceListener;
 import dev.langchain4j.spi.observability.AiServiceListenerRegistrarFactory;
+import java.util.Arrays;
+import java.util.ServiceLoader;
 
 /**
  * A registrar for registering {@link AiServiceListener}s.

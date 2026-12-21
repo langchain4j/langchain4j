@@ -5,8 +5,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.within;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-import dev.langchain4j.model.decision.DecisionModel;
 import dev.langchain4j.exception.LangChain4jException;
+import dev.langchain4j.model.decision.DecisionModel;
 import dev.langchain4j.model.decision.listener.DecisionModelErrorContext;
 import dev.langchain4j.model.decision.listener.DecisionModelListener;
 import dev.langchain4j.model.decision.listener.DecisionModelRequestContext;
@@ -86,7 +86,8 @@ public abstract class AbstractDecisionModelIT {
         DecisionResponse notSpam = model().decide(request("Hi Anna, are we still meeting tomorrow at 10?"));
 
         // relative assertions, so that models of different sizes and calibrations pass
-        assertThat(spam.yesNo("spam").probability()).isGreaterThan(notSpam.yesNo("spam").probability());
+        assertThat(spam.yesNo("spam").probability())
+                .isGreaterThan(notSpam.yesNo("spam").probability());
     }
 
     @Test
@@ -107,8 +108,10 @@ public abstract class AbstractDecisionModelIT {
 
         DecisionResponse response = model().decide(DecisionRequest.builder()
                 .inputFields(Map.of(
-                        "ticket", "I was charged twice this month and nobody answers my emails!",
-                        "customer", Map.of("plan", "enterprise")))
+                        "ticket",
+                        "I was charged twice this month and nobody answers my emails!",
+                        "customer",
+                        Map.of("plan", "enterprise")))
                 .question("team", TEAM)
                 .question("frustration", FRUSTRATION)
                 .question("spam", SPAM)
@@ -142,7 +145,8 @@ public abstract class AbstractDecisionModelIT {
     @Test
     void should_follow_request_instructions() {
 
-        // without the instructions, an outage is a support ticket: the model can only answer "billing" by following them
+        // without the instructions, an outage is a support ticket: the model can only answer "billing" by following
+        // them
         DecisionResponse response = model().decide(DecisionRequest.builder()
                 .instructions("ZX-9 is the name of our invoicing system. "
                         + "Every ticket about ZX-9 goes to the billing team, whatever the problem is.")
@@ -163,7 +167,8 @@ public abstract class AbstractDecisionModelIT {
         DecisionResponse notSpam = model().decideAsync(request("Hi Anna, are we still meeting tomorrow at 10?"))
                 .join();
 
-        assertThat(spam.yesNo("spam").probability()).isGreaterThan(notSpam.yesNo("spam").probability());
+        assertThat(spam.yesNo("spam").probability())
+                .isGreaterThan(notSpam.yesNo("spam").probability());
     }
 
     @Test
@@ -250,17 +255,19 @@ public abstract class AbstractDecisionModelIT {
                 .question("spam", SPAM)
                 .build());
 
-        assertThat(spam.yesNo("spam").probability()).isGreaterThan(notSpam.yesNo("spam").probability());
+        assertThat(spam.yesNo("spam").probability())
+                .isGreaterThan(notSpam.yesNo("spam").probability());
     }
 
     @Test
     void should_decide_on_non_ascii_input() {
 
-        DecisionResponse spam = model().decide(request("Herzlichen Glückwunsch! Sie haben eine Kreuzfahrt gewonnen, "
-                + "klicken Sie hier! 🎉"));
+        DecisionResponse spam = model().decide(request(
+                "Herzlichen Glückwunsch! Sie haben eine Kreuzfahrt gewonnen, " + "klicken Sie hier! 🎉"));
         DecisionResponse notSpam = model().decide(request("Hallo Anna, treffen wir uns morgen um 10 Uhr? – Jörg"));
 
-        assertThat(spam.yesNo("spam").probability()).isGreaterThan(notSpam.yesNo("spam").probability());
+        assertThat(spam.yesNo("spam").probability())
+                .isGreaterThan(notSpam.yesNo("spam").probability());
     }
 
     @Test
@@ -290,13 +297,17 @@ public abstract class AbstractDecisionModelIT {
         ChoiceAnswer team = response.choice("team");
         if (!team.probabilities().isEmpty()) {
             assertThat(team.probabilities()).containsKey(team.value());
-            assertThat(team.probabilities().values().stream().mapToDouble(Double::doubleValue).sum())
+            assertThat(team.probabilities().values().stream()
+                            .mapToDouble(Double::doubleValue)
+                            .sum())
                     .isCloseTo(1.0, within(0.05));
             assertThat(team.margin()).isBetween(0.0, 1.0);
         }
         ScaleAnswer frustration = response.scale("frustration");
         if (!frustration.probabilities().isEmpty()) {
-            assertThat(frustration.probabilities().stream().mapToDouble(Double::doubleValue).sum())
+            assertThat(frustration.probabilities().stream()
+                            .mapToDouble(Double::doubleValue)
+                            .sum())
                     .isCloseTo(1.0, within(0.05));
         }
     }

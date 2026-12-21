@@ -1,15 +1,14 @@
 package dev.langchain4j.model.chat.listener;
 
+import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
+
 import dev.langchain4j.Experimental;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.model.ModelProvider;
 import dev.langchain4j.model.chat.ChatRequestOptions;
 import dev.langchain4j.model.chat.request.ChatRequest;
-
 import java.util.Map;
 import java.util.UUID;
-
-import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 /**
  * The chat model error context.
@@ -29,16 +28,15 @@ public class ChatModelErrorContext {
      * @deprecated use {@link #builder()} instead
      */
     @Deprecated(since = "1.24.0")
-    public ChatModelErrorContext(Throwable error,
-                                 ChatRequest chatRequest,
-                                 ModelProvider modelProvider,
-                                 Map<Object, Object> attributes) {
+    public ChatModelErrorContext(
+            Throwable error, ChatRequest chatRequest, ModelProvider modelProvider, Map<Object, Object> attributes) {
         this(builder()
                 .error(error)
                 .chatRequest(chatRequest)
                 .modelProvider(modelProvider)
                 .attributes(attributes));
     }
+
     private ChatModelErrorContext(Builder builder) {
         this.error = ensureNotNull(builder.error, "error");
         this.chatRequest = ensureNotNull(builder.chatRequest, "chatRequest");

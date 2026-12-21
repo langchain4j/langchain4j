@@ -27,9 +27,8 @@ class StreamingChatModelHelperTest {
 
     @Test
     void should_complete_with_the_terminal_chat_response() {
-        ChatResponse chatResponse = ChatResponse.builder()
-                .aiMessage(AiMessage.from("Hi there!"))
-                .build();
+        ChatResponse chatResponse =
+                ChatResponse.builder().aiMessage(AiMessage.from("Hi there!")).build();
 
         CompletableFuture<ChatResponse> future =
                 StreamingChatModelHelper.chatAsync(modelEmitting(new CompleteResponse(chatResponse)), request());
@@ -52,8 +51,8 @@ class StreamingChatModelHelperTest {
     void should_return_failed_future_when_the_request_is_invalid() {
         List<Throwable> handledErrors = new ArrayList<>();
 
-        CompletableFuture<ChatResponse> future = StreamingChatModelHelper.chatAsync(
-                MockStreamingChatModel.thatResponds("Hi"), null, handledErrors::add);
+        CompletableFuture<ChatResponse> future =
+                StreamingChatModelHelper.chatAsync(MockStreamingChatModel.thatResponds("Hi"), null, handledErrors::add);
 
         assertThat(future)
                 .failsWithin(Duration.ofSeconds(1))
@@ -72,7 +71,8 @@ class StreamingChatModelHelperTest {
         IllegalStateException failure = new IllegalStateException("cannot stream");
         doThrow(failure).when(model).chat(any(ChatRequest.class));
 
-        CompletableFuture<ChatResponse> future = StreamingChatModelHelper.chatAsync(model, request(), handledErrors::add);
+        CompletableFuture<ChatResponse> future =
+                StreamingChatModelHelper.chatAsync(model, request(), handledErrors::add);
 
         assertThat(future)
                 .failsWithin(Duration.ofSeconds(1))
@@ -88,8 +88,8 @@ class StreamingChatModelHelperTest {
         List<Thread> errorHandlerThreads = new CopyOnWriteArrayList<>();
 
         // the mock reports the failure on its own thread
-        CompletableFuture<ChatResponse> future = StreamingChatModelHelper.chatAsync(
-                MockStreamingChatModel.thatFails(failure), request(), error -> {
+        CompletableFuture<ChatResponse> future =
+                StreamingChatModelHelper.chatAsync(MockStreamingChatModel.thatFails(failure), request(), error -> {
                     errorHandlerThreads.add(Thread.currentThread());
                     throw new AssertionError("error handler failed");
                 });
@@ -103,7 +103,9 @@ class StreamingChatModelHelperTest {
     }
 
     private static ChatRequest request() {
-        return ChatRequest.builder().messages(dev.langchain4j.data.message.UserMessage.from("Hi")).build();
+        return ChatRequest.builder()
+                .messages(dev.langchain4j.data.message.UserMessage.from("Hi"))
+                .build();
     }
 
     private static StreamingChatModel modelEmitting(ChatModelStreamingEvent... events) {
