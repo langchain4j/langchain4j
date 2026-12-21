@@ -38,6 +38,11 @@ The implementation was originally done in the [Quarkus LangChain4j extension](ht
 
 Ideally, guardrail implementations should follow the [single responsibility principle](https://en.wikipedia.org/wiki/Single-responsibility_principle), meaning that each guardrail class should validate one thing. Then, chain guardrails together to guard against multiple things.
 
+:::info
+Configure guardrails before the first invocation of an AI service created from the builder. After that, changing the
+guardrail settings on the same builder throws `IllegalStateException`; create a new builder instead.
+:::
+
 The order of guardrails in the chain is important. The first guardrail in the chain to fail will trigger the overall failure. Ensure guardrails that catch the most failures are early in the chain, whereas more specific guardrails that may fail very infrequently are towards the end of the chain.
 
 Guardrails that _rewrite_ the text they validate can be declared anywhere in the chain. They do not need to be declared last in order for their rewrite to reach the caller. See [Rewriting guardrails in a chain](#rewriting-guardrails-in-a-chain) for the details.
