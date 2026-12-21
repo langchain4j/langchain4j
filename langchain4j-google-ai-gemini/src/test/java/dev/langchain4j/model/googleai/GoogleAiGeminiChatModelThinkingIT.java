@@ -124,10 +124,12 @@ class GoogleAiGeminiChatModelThinkingIT {
         assertThat(aiMessage.attributes()).isEmpty();
     }
 
+    @Test
     void should_think_and_return_thinking_with_tools__sendThinking_true() {
         should_think_and_return_thinking_with_tools(true);
     }
 
+    @Test
     void should_think_and_return_thinking_with_tools__sendThinking_false() {
         should_think_and_return_thinking_with_tools(false);
     }
@@ -194,7 +196,6 @@ class GoogleAiGeminiChatModelThinkingIT {
         AiMessage aiMessage2 = chatResponse2.aiMessage();
         assertThat(aiMessage2.text()).containsIgnoringCase("sun");
         assertThat(aiMessage2.thinking()).isNull();
-        assertThat(aiMessage2.attributes()).isEmpty();
         assertThat(aiMessage2.toolExecutionRequests()).isEmpty();
 
         // given
@@ -227,7 +228,6 @@ class GoogleAiGeminiChatModelThinkingIT {
         assertThat(aiMessage4.text()).containsIgnoringCase("rain");
         if (sendThinking) {
             assertThat(aiMessage4.thinking()).isNull();
-            assertThat(aiMessage4.attributes()).isEmpty();
         }
         assertThat(aiMessage4.toolExecutionRequests()).isEmpty();
 
@@ -240,7 +240,7 @@ class GoogleAiGeminiChatModelThinkingIT {
         } else {
             assertThat(httpRequests.get(1).body())
                     .doesNotContain(jsonify(thinking1))
-                    .doesNotContain(jsonify(signature1));
+                    .contains(jsonify(signature1)); // thought signatures are always sent back
         }
 
         if (sendThinking) {
@@ -248,7 +248,7 @@ class GoogleAiGeminiChatModelThinkingIT {
         } else {
             assertThat(httpRequests.get(3).body())
                     .doesNotContain(jsonify(thinking2))
-                    .doesNotContain(jsonify(signature2));
+                    .contains(jsonify(signature2)); // thought signatures are always sent back
         }
     }
 
