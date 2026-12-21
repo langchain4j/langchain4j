@@ -19,7 +19,9 @@ import static org.mockito.Mockito.atLeast;
 
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.common.AbstractStreamingChatModelIT;
+import dev.langchain4j.model.chat.common.ChatResponseAndStreamingMetadata;
 import dev.langchain4j.model.chat.listener.ChatModelListener;
+import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.model.chat.response.ChatResponseMetadata;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
@@ -97,7 +99,7 @@ class OllamaStreamingChatModelIT extends AbstractStreamingChatModelIT {
             .temperature(0.0)
             .logRequests(false) // base64-encoded images are huge in logs
             .logResponses(true)
-            .timeout(ofSeconds(180))
+            .timeout(ofSeconds(300))
             .build();
 
     static final OpenAiStreamingChatModel OPEN_AI_CHAT_MODEL_WITH_TOOLS = OpenAiStreamingChatModel.builder()
@@ -115,7 +117,7 @@ class OllamaStreamingChatModelIT extends AbstractStreamingChatModelIT {
             .temperature(0.0)
             .logRequests(false) // base64-encoded images are huge in logs
             .logResponses(true)
-            .timeout(ofSeconds(180))
+            .timeout(ofSeconds(300))
             .build();
 
     @Override
@@ -126,6 +128,12 @@ class OllamaStreamingChatModelIT extends AbstractStreamingChatModelIT {
     @Override
     protected List<StreamingChatModel> modelsSupportingImageInputs() {
         return List.of(OLLAMA_CHAT_MODEL_WITH_VISION, OPEN_AI_CHAT_MODEL_WITH_VISION);
+    }
+
+    @Override
+    protected ChatResponseAndStreamingMetadata chat(StreamingChatModel chatModel, ChatRequest chatRequest) {
+        // on a CI runner without a GPU, the vision model needs more than the default 120 seconds to describe an image
+        return chat(chatModel, chatRequest, ignored -> {}, 300, true);
     }
 
     @Override
