@@ -9,6 +9,7 @@ import dev.langchain4j.agentic.AgenticServices;
 import dev.langchain4j.agentic.JsonInMemoryAgenticScopeStore;
 import dev.langchain4j.agentic.internal.SuspendedResponse;
 import dev.langchain4j.agentic.observability.AgentListener;
+import dev.langchain4j.agentic.observability.AgentMonitor;
 import dev.langchain4j.agentic.planner.Action;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.InitPlanningContext;
@@ -21,6 +22,7 @@ import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
 import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.V;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.function.Supplier;
@@ -250,7 +252,7 @@ class HumanStepResumeTest {
      * A parallel workflow with a branch that asks a human and then pays, and another one that answers the question
      * once the first is suspended, as a human who answers while the rest of the workflow is still running.
      */
-    private Workflow parallelAnsweredWhileRunning() {
+    private Object parallelAnsweredWhileRunning() {
         CountDownLatch branchSuspended = new CountDownLatch(1);
         Object payment = AgenticServices.sequenceBuilder()
                 .subAgents(human(), step("pay"))
@@ -270,24 +272,129 @@ class HumanStepResumeTest {
             scope.completePendingResponse(scope.pendingResponseIds().iterator().next(), "yes");
             invoked.add("yes");
         });
-        return AgenticServices.parallelBuilder(Workflow.class)
+        return AgenticServices.parallelBuilder()
                 .subAgents(payment, answering)
-                .outputKey("answer")
-                .agenticScopeStore(store)
+                .outputKey("paid")
                 .build();
     }
 
+    /**
+     * The branch that asked is suspended until the other one completes, and nothing is left to answer by then: the
+     * call goes on from the answer, in place of returning suspended to a caller that would find nothing to answer.
+     */
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void answered_while_another_parallel_branch_is_running(boolean restarted) {
-        Workflow workflow = parallelAnsweredWhileRunning();
-        // the branch that asked is suspended, and so is the call, even if the answer arrived before it returned
-        assertThatThrownBy(() -> workflow.run(MEMORY_ID, "in")).isInstanceOf(AgenticSystemSuspendedException.class);
-        assertThat(invoked).containsExactly("ask", "yes");
+    void answered_while_another_parallel_branch_is_running(boolean monitored) {
+        AgentMonitor monitor = new AgentMonitor();
+        var builder = AgenticServices.sequenceBuilder(Workflow.class)
+                .subAgents(parallelAnsweredWhileRunning(), step("ship"))
+                .outputKey("answer")
+                .agenticScopeStore(store);
+        if (monitored) {
+            builder.listener(monitor);
+        }
+        Workflow workflow = builder.build();
 
-        Workflow calledAgain = restarted ? parallelAnsweredWhileRunning() : workflow;
-        assertThat(calledAgain.run(MEMORY_ID, "in")).isEqualTo("yes");
-        assertThat(invoked).containsExactly("ask", "yes", "pay");
+        assertThat(workflow.run(MEMORY_ID, "in")).isEqualTo("yes");
+
+        assertThat(invoked).containsExactly("ask", "yes", "pay", "ship");
+        assertThat(workflow.getAgenticScope(MEMORY_ID).pendingResponseIds()).isEmpty();
+        if (monitored) {
+            assertThat(monitor.successfulExecutions()).hasSize(1);
+            assertThat(monitor.ongoingExecutions()).isEmpty();
+            assertThat(monitor.failedExecutions()).isEmpty();
+        }
+    }
+
+    /**
+     * Invokes its agent and then suspends by itself, with nothing for anybody to answer, as a planner that hands
+     * control back to its caller between two steps: it goes on when it is called again.
+     */
+    public static class YieldingPlanner implements Planner {
+
+        private AgentInstance agent;
+        private boolean yielded;
+
+        @Override
+        public void init(InitPlanningContext initPlanningContext) {
+            agent = initPlanningContext.subagents().get(0);
+        }
+
+        @Override
+        public Action firstAction(PlanningContext planningContext) {
+            return yielded ? done() : call(agent);
+        }
+
+        @Override
+        public Action nextAction(PlanningContext planningContext) {
+            yielded = true;
+            return suspend();
+        }
+
+        @Override
+        public Map<String, Object> executionState() {
+            return Map.of("yielded", yielded);
+        }
+
+        @Override
+        public void restoreExecutionState(Map<String, Object> state) {
+            yielded = Boolean.TRUE.equals(state.get("yielded"));
+        }
+    }
+
+    /** Only a question that was answered in the meantime makes a suspended call go on by itself. */
+    @Test
+    void planner_that_suspends_by_itself_still_returns_to_its_caller() {
+        Object yielding = AgenticServices.plannerBuilder()
+                .subAgents(step("a"))
+                .planner(YieldingPlanner::new)
+                .build();
+        Workflow workflow = AgenticServices.sequenceBuilder(Workflow.class)
+                .subAgents(yielding, step("b"))
+                .output(scope -> "done")
+                .agenticScopeStore(store)
+                .build();
+
+        assertThatThrownBy(() -> workflow.run(MEMORY_ID, "in")).isInstanceOf(AgenticSystemSuspendedException.class);
+        assertThat(invoked).containsExactly("a");
+
+        assertThat(workflow.run(MEMORY_ID, "in")).isEqualTo("done");
+        assertThat(invoked).containsExactly("a", "b");
+    }
+
+    public interface Revision extends AgenticScopeAccess {
+
+        @Agent
+        String revise(@MemoryId String memoryId, @V("answer") String draft);
+    }
+
+    /**
+     * An argument of the call with the name of the key that a human has still to answer under would be taken for
+     * the answer, and an approval given by calling the agent again.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void call_with_an_argument_named_as_the_awaited_answer_is_refused(boolean restarted) {
+        Supplier<Revision> system = () -> AgenticServices.sequenceBuilder(Revision.class)
+                .subAgents(step("a"), human())
+                .outputKey("answer")
+                .agenticScopeStore(store)
+                .build();
+        Revision workflow = system.get();
+        assertThatThrownBy(() -> workflow.revise(MEMORY_ID, "draft")).isInstanceOf(AgenticSystemSuspendedException.class);
+
+        Revision calledAgain = restarted ? system.get() : workflow;
+        assertThatThrownBy(() -> calledAgain.revise(MEMORY_ID, "approved by myself"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("the argument 'answer'")
+                .hasMessageContaining("pending response 'question 2'")
+                .hasMessageContaining("completePendingResponse");
+
+        AgenticScope scope = calledAgain.getAgenticScope(MEMORY_ID);
+        assertThat(scope.pendingResponseIds()).as("still to be answered").containsExactly("question 2");
+        assertThat(invoked).containsExactly("a", "ask");
+        scope.completePendingResponse("question 2", "yes");
+        assertThat(scope.readState("answer")).isEqualTo("yes");
     }
 
     public interface WorkflowWithScope {
