@@ -18,6 +18,7 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
@@ -39,11 +40,14 @@ final class BackpressuredHttpStreamingEventPublisher implements Publisher<HttpSt
     private final HttpClient client;
     private final HttpRequest request;
     private final ServerSentEventParser parser;
+    private final Duration idleTimeout;
 
-    BackpressuredHttpStreamingEventPublisher(HttpClient client, HttpRequest request, ServerSentEventParser parser) {
+    BackpressuredHttpStreamingEventPublisher(
+            HttpClient client, HttpRequest request, ServerSentEventParser parser, Duration idleTimeout) {
         this.client = ensureNotNull(client, "client");
         this.request = ensureNotNull(request, "request");
         this.parser = ensureNotNull(parser, "parser");
+        this.idleTimeout = idleTimeout;
     }
 
     @Override
@@ -58,6 +62,7 @@ final class BackpressuredHttpStreamingEventPublisher implements Publisher<HttpSt
 
         private Subscriber<? super HttpStreamingEvent> downstream;
         private final AtomicInteger draining = new AtomicInteger();
+        private final StreamingIdleWatch idleWatch = new StreamingIdleWatch(idleTimeout, this::fail);
         private CompletableFuture<HttpResponse<Publisher<List<ByteBuffer>>>> future;
         private Subscription bodySubscription;
         private ServerSentEventParser.Incremental incremental;
@@ -109,11 +114,13 @@ final class BackpressuredHttpStreamingEventPublisher implements Publisher<HttpSt
         }
 
         private void responseReceived(HttpResponse<Publisher<List<ByteBuffer>>> response) {
+            boolean watchBody = false;
             try {
                 synchronized (this) {
                     if (!terminated) {
                         statusCode = response.statusCode();
                         if (statusCode >= 200 && statusCode < 300) {
+                            watchBody = true;
                             responseEvent = new HttpResponseReceived(SuccessfulHttpResponse.builder()
                                     .statusCode(statusCode)
                                     .headers(response.headers().map())
@@ -130,6 +137,9 @@ final class BackpressuredHttpStreamingEventPublisher implements Publisher<HttpSt
                 }
             } catch (Throwable throwable) {
                 fail(throwable);
+            }
+            if (watchBody) {
+                idleWatch.start();
             }
             try {
                 response.body().subscribe(this);
@@ -172,6 +182,7 @@ final class BackpressuredHttpStreamingEventPublisher implements Publisher<HttpSt
                 sendFuture = future;
                 body = bodySubscription;
             }
+            idleWatch.stop();
             if (sendFuture != null) {
                 sendFuture.cancel(true);
             }
@@ -198,6 +209,7 @@ final class BackpressuredHttpStreamingEventPublisher implements Publisher<HttpSt
 
         @Override
         public void onNext(List<ByteBuffer> batch) {
+            idleWatch.readCompleted();
             synchronized (this) {
                 if (terminated) {
                     return;
@@ -221,6 +233,7 @@ final class BackpressuredHttpStreamingEventPublisher implements Publisher<HttpSt
 
         @Override
         public void onComplete() {
+            idleWatch.stop();
             synchronized (this) {
                 bodyComplete = true;
             }
@@ -326,6 +339,7 @@ final class BackpressuredHttpStreamingEventPublisher implements Publisher<HttpSt
                 } else if (flush) {
                     storeEvents(incremental.flush());
                 } else {
+                    idleWatch.readStarted();
                     requestBody.request(1);
                 }
             } catch (Throwable throwable) {
