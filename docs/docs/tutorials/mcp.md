@@ -772,6 +772,33 @@ McpClient mcpClient = new DefaultMcpClient.Builder()
     .build();
 ```
 
+## Limits on Paginated Lists
+
+An MCP server can return a long list of tools, resources, resource templates or prompts in pages.
+`DefaultMcpClient` requests the next page as long as the server returns a cursor for it,
+and collects all pages into one list.
+To protect your application from a server that never stops returning pages,
+or that returns more data than fits in memory, each list operation has two limits:
+
+- at most 1,000 pages (`maxListPages`)
+- at most 50,000,000 characters for all pages together (`maxListSize`)
+
+The client also stops when the server returns the same cursor twice, because such a list would never end.
+In all these cases, the list operation fails with an `IllegalResponseException`.
+A list operation must also finish within its timeout, all pages together:
+`toolExecutionTimeout` for the tool list, `resourcesTimeout` for resources and resource templates,
+and `promptsTimeout` for prompts (60 seconds each by default).
+If a server you trust has a very long list, you can raise the limits:
+
+```java
+McpClient mcpClient = new DefaultMcpClient.Builder()
+    .key("MyMCPClient")
+    .transport(transport)
+    .maxListPages(5_000)
+    .maxListSize(200_000_000)
+    .build();
+```
+
 ## MCP Registry client
 
 LangChain4j also offers a separate client implementation that can talk to 
