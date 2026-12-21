@@ -137,7 +137,7 @@ public class AgenticScopeRegistry {
                         .agentName(agentName)
                         .agentId(agentId)
                         .source(source)
-                        .compensatedSince(event == Event.CALL_FAILED ? agenticScope.compensatedSince() : null)
+                        .compensatedSince(endsTheRootCall(event) ? agenticScope.compensatedSince() : null)
                         .createdAt(Instant.now())
                         .build();
         if (!store.checksVersion()) {
@@ -169,6 +169,14 @@ public class AgenticScopeRegistry {
     }
 
     /**
+     * @return whether the given event is the one a call of the root agent ends with, whose checkpoint tells what that
+     *         call compensated
+     */
+    private static boolean endsTheRootCall(Event event) {
+        return event == Event.CALL_ENDED || event == Event.CALL_FAILED;
+    }
+
+    /**
      * @return all the checkpoints that the store holds for the given scope, oldest first, or an empty list when the
      *         scope has no history
      */
@@ -188,6 +196,8 @@ public class AgenticScopeRegistry {
      *         first, or an empty list when the scope has no history
      */
     List<AgenticScopeCheckpoint> checkpoints(DefaultAgenticScope agenticScope) {
+        // read before the history, which tells the same once the call that compensated has ended
+        Long compensatedByRunningCall = agenticScope.compensatedSinceByRunningCall();
         List<AgenticScopeCheckpoint> history = history(agenticScope);
         // they are few, while the history is long: each checkpoint is compared with them only
         List<AgenticScopeCheckpoint> compensations = history.stream()
@@ -200,7 +210,8 @@ public class AgenticScopeRegistry {
             if (checkpoint.id() > lastNotDiscarded) {
                 continue;
             }
-            if (compensatedBy(compensations, checkpoint.id()) == null) {
+            if (compensatedBy(compensations, checkpoint.id()) == null
+                    && (compensatedByRunningCall == null || checkpoint.id() <= compensatedByRunningCall)) {
                 checkpoints.add(checkpoint);
             }
             if (checkpoint.event() == Event.ROLLED_BACK && checkpoint.source() != null) {
@@ -295,8 +306,10 @@ public class AgenticScopeRegistry {
     private DefaultAgenticScope loadCheckpoint(DefaultAgenticScope agenticScope, long checkpointId, String operation) {
         AgenticScopeCheckpointStore checkpointStore = (AgenticScopeCheckpointStore) store;
         AgenticScopeKey key = new AgenticScopeKey(agentId, agenticScope.memoryId());
+        // read before the history, which tells the same once the call that compensated has ended
+        Long compensatedByRunningCall = agenticScope.compensatedSinceByRunningCall();
         Optional<DefaultAgenticScope> loaded = checkpointStore.loadCheckpoint(key, checkpointId);
-        // read after the checkpoint, so that the failure guarding it cannot have been discarded after it was checked
+        // read after the checkpoint, so that the one guarding it cannot have been discarded after it was checked
         List<AgenticScopeCheckpoint> history = history(agenticScope);
         if (loaded.isEmpty() || history.stream().noneMatch(checkpoint -> checkpoint.id() == checkpointId)) {
             throw new IllegalArgumentException("The AgenticScope '" + agenticScope.memoryId()
@@ -304,45 +317,57 @@ public class AgenticScopeRegistry {
                     + history.stream().map(AgenticScopeCheckpoint::id).toList());
         }
         DefaultAgenticScope content = loaded.get();
-        checkNotCompensated(history, checkpointId, operation);
+        checkNotCompensated(history, checkpointId, compensatedByRunningCall, operation);
         content.attach(this);
         return content;
     }
 
     /**
      * Refuses a checkpoint holding the result of an agent whose tools were compensated: the call that goes on from
-     * there would not invoke that agent again, while what its tools did was undone.
+     * there would not invoke that agent again, while what its tools did was undone. The checkpoint that ended the
+     * call tells it, and the scope itself for as long as that call is running.
+     *
+     * @param compensatedByRunningCall what {@link DefaultAgenticScope#compensatedSinceByRunningCall()} returned
      */
     private static void checkNotCompensated(
-            List<AgenticScopeCheckpoint> history, long checkpointId, String operation) {
-        AgenticScopeCheckpoint failure = compensatedBy(history, checkpointId);
-        if (failure != null) {
-            long compensatedSince = failure.compensatedSince();
-            // the scope may have had none, and the store may have discarded it
-            boolean hasOneBeforeTheTools =
-                    history.stream().anyMatch(checkpoint -> checkpoint.id() == compensatedSince);
-            throw new IllegalArgumentException("Cannot " + operation + ": the call that it belongs to failed, at the"
-                    + " checkpoint " + failure.id() + ", and the tools that its agents had called"
-                    + (hasOneBeforeTheTools ? " after the checkpoint " + compensatedSince : "")
-                    + " were compensated. The agents that had completed would not be"
-                    + " invoked again, while what their tools did was undone. Use the checkpoint "
-                    + (hasOneBeforeTheTools
-                            ? compensatedSince + ", saved before those tools were called, or the checkpoint "
-                                    + failure.id() + ","
-                            : failure.id())
-                    + " to start a new call.");
+            List<AgenticScopeCheckpoint> history, long checkpointId, Long compensatedByRunningCall, String operation) {
+        AgenticScopeCheckpoint end = compensatedBy(history, checkpointId);
+        if (end == null && (compensatedByRunningCall == null || checkpointId <= compensatedByRunningCall)) {
+            return;
         }
+        long compensatedSince = end != null ? end.compensatedSince() : compensatedByRunningCall;
+        // the scope may have had none, and the store may have discarded it
+        boolean hasOneBeforeTheTools = history.stream().anyMatch(checkpoint -> checkpoint.id() == compensatedSince);
+        String compensated = "the tools that its agents had called"
+                + (hasOneBeforeTheTools ? " after the checkpoint " + compensatedSince : "")
+                + " were compensated. The agents that had completed would not be"
+                + " invoked again, while what their tools did was undone.";
+        if (end == null) {
+            throw new IllegalArgumentException("Cannot " + operation + ": the call that it belongs to is still"
+                    + " running, and " + compensated
+                    + (hasOneBeforeTheTools
+                            ? " Use the checkpoint " + compensatedSince + ", saved before those tools were called."
+                            : ""));
+        }
+        throw new IllegalArgumentException("Cannot " + operation + ": the call that it belongs to "
+                + (end.event() == Event.CALL_FAILED ? "failed" : "ended") + ", at the checkpoint " + end.id()
+                + ", and " + compensated + " Use the checkpoint "
+                + (hasOneBeforeTheTools
+                        ? compensatedSince + ", saved before those tools were called, or the checkpoint " + end.id()
+                                + ","
+                        : end.id())
+                + " to start a new call.");
     }
 
     /**
-     * @return the checkpoint of the failure that compensated the tools of an agent whose result the given checkpoint
-     *         can hold, or {@code null} when there is none
+     * @return the checkpoint that ended the call that compensated the tools of an agent whose result the given
+     *         checkpoint can hold, or {@code null} when there is none
      */
     private static AgenticScopeCheckpoint compensatedBy(List<AgenticScopeCheckpoint> history, long checkpointId) {
         return history.stream()
-                .filter(failure -> failure.compensatedSince() != null
-                        && failure.compensatedSince() < checkpointId
-                        && checkpointId < failure.id())
+                .filter(end -> end.compensatedSince() != null
+                        && end.compensatedSince() < checkpointId
+                        && checkpointId < end.id())
                 .findFirst()
                 .orElse(null);
     }

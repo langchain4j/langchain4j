@@ -23,7 +23,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * default. When a scope has more, it discards the oldest one saved for an agent, then the oldest one saved for a
  * call of the root agent or for the scope itself (when it was created, suspended, rolled back or forked), and a
  * {@link Event#NAMED named} one only when no other is left. A checkpoint that records a rollback is kept as long as one
- * of the steps that the rollback discarded, and the one of a call that failed and compensated the tools of its agents as
+ * of the steps that the rollback discarded, and the one that ended a call that compensated the tools of its agents as
  * long as one of those that cannot be rolled back to because of it. The checkpoint that a scope is being rolled back to
  * is discarded last of all.
  * <p>

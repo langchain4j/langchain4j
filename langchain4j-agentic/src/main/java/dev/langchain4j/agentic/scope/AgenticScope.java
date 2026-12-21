@@ -302,9 +302,11 @@ public interface AgenticScope extends LangChain4jManaged {
      * that call from there. When the compensating actions of the tools of that call were run, what the agents that
      * had completed did through those tools was undone, while the checkpoint still holds their results and they would
      * not be invoked again: so the checkpoints of that call saved after the first of those tools was executed are
-     * refused. {@link AgenticScopeCheckpoint#compensatedSince()} of the {@link AgenticScopeCheckpoint.Event#CALL_FAILED}
-     * one is the last that can be rolled back to for those agents to run again. The checkpoints of a call that ended
-     * with a result are not refused, also when a tool that failed made it compensate the others before it went on.
+     * refused. The same goes for a call that ended with a result after a tool that failed made it compensate the
+     * others. {@link AgenticScopeCheckpoint#compensatedSince()} of the checkpoint that ended the call,
+     * {@link AgenticScopeCheckpoint.Event#CALL_FAILED} or {@link AgenticScopeCheckpoint.Event#CALL_ENDED}, is the last
+     * that can be rolled back to for those agents to run again. The checkpoints of a call that was suspended after it
+     * compensated its tools are not refused.
      * <p>
      * The rolled back scope is saved before the chat memories are written back. When its store fails to save it, or
      * refuses it, the failure is thrown and nothing has changed: neither this scope, nor its copy in the store, nor
@@ -313,7 +315,10 @@ public interface AgenticScope extends LangChain4jManaged {
      * <p>
      * It waits for the asynchronous agents of the last call that are still running, and cannot be asked for while a
      * call of the root agent is running on this scope, so not by an agent of that call either, nor by an asynchronous
-     * agent that is still running after it, which the rollback would wait for. A rollback and a
+     * agent that is still running after it, which the rollback would wait for. An agent must not roll back the scope
+     * it works on: one that asks for it on the thread it runs on is refused, while what it runs on another thread,
+     * like a tool executed concurrently by an executor, is not recognized as its own and waits for it forever. A
+     * rollback and a
      * call of the root agent that starts at the same time are not excluded from each other, as an eviction and a
      * call are not: the caller has to start the next call once the rollback has returned. It does not wait for a
      * {@code TokenStream} that the last call returned and that is still open, whose agent adds its answer to the
@@ -321,9 +326,10 @@ public interface AgenticScope extends LangChain4jManaged {
      *
      * @param checkpointId the {@link AgenticScopeCheckpoint#id() id} of the checkpoint to roll back to
      * @throws IllegalArgumentException if the store of this scope holds no checkpoint with that id, or if it was
-     *         saved by a call that failed, after the first of the tools that were then compensated
+     *         saved by a call that compensated its tools, after the first of them
      * @throws IllegalStateException if this scope has no history, see {@link #history()}, was evicted, or has a
-     *         call of its root agent running, or if one of its asynchronous agents still running asks for it
+     *         call of its root agent running, or if one of its asynchronous agents still running asks for it on the
+     *         thread it runs on
      * @throws UnsupportedOperationException if this implementation of {@code AgenticScope} has no checkpoints at all,
      *         which is what this default method throws
      */
@@ -341,7 +347,8 @@ public interface AgenticScope extends LangChain4jManaged {
      * {@link #rollback(long)}, independently from this scope: the two can then be given different inputs and their
      * results compared. The new scope has its own history, which starts with a
      * {@link AgenticScopeCheckpoint.Event#FORKED} checkpoint. A checkpoint that a rollback refuses, because the tools
-     * of the agents whose results it holds were compensated, is refused here too.
+     * of the agents whose results it holds were compensated, is refused here too, also while the call that
+     * compensated them is still running.
      * <p>
      * What the agents hold outside the scope and their chat memories is not copied: the new scope shares with this
      * one a task waited for on a remote agent, and the chat memory of an agent whose method has no {@code @MemoryId}
@@ -358,7 +365,7 @@ public interface AgenticScope extends LangChain4jManaged {
      *        under it, like the ones left there by a scope that was evicted: they are replaced or deleted
      * @return the new scope
      * @throws IllegalArgumentException if the store of this scope holds no checkpoint with that id, it was saved by
-     *         a call that failed, after the first of the tools that were then compensated, the new memory id is
+     *         a call that compensated its tools, after the first of them, the new memory id is
      *         {@code null}, or the agentic system already has a scope with it
      * @throws IllegalStateException if this scope has no history, see {@link #history()}, or was evicted
      * @throws UnsupportedOperationException if this implementation of {@code AgenticScope} has no checkpoints at all,

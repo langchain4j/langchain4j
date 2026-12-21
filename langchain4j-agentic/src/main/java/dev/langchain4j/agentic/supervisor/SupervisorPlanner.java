@@ -110,6 +110,10 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
     private final Set<String> unavailableSubagents = new HashSet<>();
     private String supervisorName;
 
+    // The agent id of the supervisor of this planner, asked for when it is needed: a planner is created before its
+    // supervisor is given its id among the agents of the agentic system
+    private final Supplier<String> supervisorAgentId;
+
     private String request;
 
     /**
@@ -118,6 +122,8 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
      *
      * @param subagentsDescriptionsChecked whether the subagents have already been checked for a missing description,
      *        shared by the planners of all the invocations of the same supervisor
+     * @param supervisorAgentId the agent id of the supervisor, which tells its planner agent and its conversation
+     *        from the ones of another supervisor of the same agentic system
      * @throws IllegalConfigurationException if {@code contextStrategy} requires summarization (any
      *         strategy other than {@link SupervisorContextStrategy#CHAT_MEMORY}) and
      *         {@code contextSummarizer} is {@code null}
@@ -132,7 +138,8 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
             String outputKey,
             Function<AgenticScope, Object> output,
             Context.ContextSummarizer contextSummarizer,
-            AtomicBoolean subagentsDescriptionsChecked) {
+            AtomicBoolean subagentsDescriptionsChecked,
+            Supplier<String> supervisorAgentId) {
         if (contextStrategy != SupervisorContextStrategy.CHAT_MEMORY && contextSummarizer == null) {
             throw new IllegalConfigurationException(
                     "A ContextSummarizer is required for the " + contextStrategy + " context strategy.");
@@ -147,6 +154,7 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
         this.outputKey = outputKey;
         this.output = output;
         this.subagentsDescriptionsChecked = subagentsDescriptionsChecked;
+        this.supervisorAgentId = supervisorAgentId;
     }
 
     @Override
@@ -643,8 +651,12 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
         return conversationToRestore != null ? conversationToRestore : savedConversation;
     }
 
+    /**
+     * @return what the planner agent is kept under in the scope, and its chat memory recorded: the supervisors of an
+     *         agentic system can write to the same output key, or to none, so only their agent id tells them apart
+     */
     private String agentId() {
-        return outputKey + "@Supervisor";
+        return supervisorAgentId.get() + "@Supervisor";
     }
 
     @Override

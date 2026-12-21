@@ -746,6 +746,8 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         private static final String DONE_KEY = "__done";
         private static final String RESULT_KEY = "__result";
         private static final String CALL_STARTED_KEY = "__callStarted";
+        // where 1.25.0 saved the ids of the asynchronous subagents that were still running
+        private static final String PENDING_ASYNC_AGENTS_OF_1_25_KEY = "__pendingAsyncAgents";
 
         private final Planner planner;
         private final DefaultAgenticScope agenticScope;
@@ -769,6 +771,7 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         @SuppressWarnings("unchecked")
         public Object loop() {
             Map<String, Object> savedState = agenticScope.readState(executionStateId(), Map.of());
+            warnAboutAsyncAgentsSavedBy125(savedState);
             if (savedState.containsKey(CALL_STARTED_KEY)) {
                 // it only tells that the call had started, which the caller of this loop needs to know: there is
                 // nothing to restore
@@ -868,6 +871,33 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                     .filter(a -> !completedAgentIds.contains(a.agentId()))
                     .toList();
             return remaining.isEmpty() ? planner.done() : new Action.AgentCallAction(remaining);
+        }
+
+        /**
+         * A scope saved by 1.25.0 only names the asynchronous subagents that were still running, in the state of
+         * their planner, and that version invoked them again when it resumed the call. This one records their
+         * invocations in the scope with their arguments, which that scope does not have, so they are not invoked
+         * again and nothing writes their results: the call that is resumed is told why it does not find them.
+         */
+        private void warnAboutAsyncAgentsSavedBy125(Map<String, Object> savedState) {
+            if (savedState.get(PENDING_ASYNC_AGENTS_OF_1_25_KEY) instanceof List<?> pendingAgentIds) {
+                List<String> lost = subagents.stream()
+                        .filter(subagent -> pendingAgentIds.contains(subagent.agentId())
+                                && !agenticScope.state().containsKey(subagent.outputKey()))
+                        .map(subagent -> "'" + subagent.name() + "' (output key '" + subagent.outputKey() + "')")
+                        .toList();
+                if (!lost.isEmpty()) {
+                    LOG.warn(
+                            "AgenticScope '{}' was saved by LangChain4j 1.25.0 while the asynchronous agents {} of"
+                                    + " '{}' were still running. Their invocations are not in a scope saved by that"
+                                    + " version, so they are not invoked again by the call that is resumed, and their"
+                                    + " output keys have no value: write those values to the scope before the call"
+                                    + " reads them, or evict the scope and start the call again.",
+                            agenticScope.memoryId(),
+                            lost,
+                            name);
+                }
+            }
         }
 
         private void restoreCompletedAgents(Map<String, Object> savedState) {

@@ -145,10 +145,11 @@ public class DefaultAgenticScope implements AgenticScope {
     private transient volatile Long compensatedSince;
 
     /**
-     * Whether the checkpoint of the failed root call that compensated its tools could not be saved: the only thing
-     * telling that the checkpoints of that call cannot be gone back to, see {@link #saveFailureNotSavedYet()}.
+     * What the last root call ended with, when it compensated its tools and its checkpoint could not be saved: the
+     * only thing telling that the checkpoints of that call cannot be gone back to, see {@link #saveEndNotSavedYet()}.
+     * {@code null} otherwise.
      */
-    private transient volatile boolean failureNotSaved;
+    private transient volatile Event endNotSaved;
 
     private static final Function<ErrorContext, ErrorRecoveryResult> DEFAULT_ERROR_RECOVERY =
             errorContext -> ErrorRecoveryResult.throwException();
@@ -604,7 +605,7 @@ public class DefaultAgenticScope implements AgenticScope {
     public void rootCallStarted() {
         rootCallsRunning.incrementAndGet();
         awaitRunningAsyncAgents("call the root agent on");
-        saveFailureNotSavedYet();
+        saveEndNotSavedYet();
         forgetCompensations();
         dropFailedAsyncResponses();
         dropOvertakenAsyncInvocations();
@@ -828,11 +829,12 @@ public class DefaultAgenticScope implements AgenticScope {
                 // again by the next call if this instance is lost before they complete
                 withReadLock(pendingAsyncInvocations::clear);
             }
+            Event end = failed ? Event.CALL_FAILED : Event.CALL_ENDED;
             try {
-                flush(failed ? Event.CALL_FAILED : Event.CALL_ENDED, null, null, null, null);
+                flush(end, null, null, null, null);
             } catch (RuntimeException e) {
-                // only now, so that nobody takes a failure that is being saved for one to save again
-                failureNotSaved = failed && compensatedSince != null;
+                // only now, so that nobody takes an end that is being saved for one to save again
+                endNotSaved = compensatedSince != null ? end : null;
                 throw e;
             }
         }
@@ -841,21 +843,22 @@ public class DefaultAgenticScope implements AgenticScope {
     }
 
     /**
-     * Saves the failure of the last root call, when it compensated its tools and its store did not take the checkpoint
+     * Saves the end of the last root call, when it compensated its tools and its store did not take the checkpoint
      * telling so: without it, the checkpoints of that call would be listed and gone back to, while what the tools of
      * their agents did was undone. Called before the history of this scope is read or used and before the next root
      * call, so it fails them for as long as the store does not take the checkpoint. An instance that is lost before
      * then, as in a crash, leaves no trace of the compensation.
      */
-    private void saveFailureNotSavedYet() {
-        if (!failureNotSaved) {
+    private void saveEndNotSavedYet() {
+        if (endNotSaved == null) {
             return;
         }
         lock.writeLock().lock();
         try {
-            if (failureNotSaved) {
-                flush(Event.CALL_FAILED, null, null, null, null);
-                failureNotSaved = false;
+            Event end = endNotSaved;
+            if (end != null) {
+                flush(end, null, null, null, null);
+                endNotSaved = null;
                 forgetCompensations();
             }
         } finally {
@@ -1007,7 +1010,7 @@ public class DefaultAgenticScope implements AgenticScope {
     @Override
     public List<AgenticScopeCheckpoint> checkpoints() {
         AgenticScopeRegistry registry = this.registry;
-        saveFailureNotSavedYet();
+        saveEndNotSavedYet();
         // the store holds the history of the memory id, which is the one of another scope once this one was evicted
         return registry == null || evicted ? List.of() : registry.checkpoints(this);
     }
@@ -1015,7 +1018,7 @@ public class DefaultAgenticScope implements AgenticScope {
     @Override
     public List<AgenticScopeCheckpoint> history() {
         AgenticScopeRegistry registry = this.registry;
-        saveFailureNotSavedYet();
+        saveEndNotSavedYet();
         return registry == null || evicted ? List.of() : registry.history(this);
     }
 
@@ -1063,7 +1066,7 @@ public class DefaultAgenticScope implements AgenticScope {
                     + " agentic system keeps them, which is an AgenticScopeCheckpointStore, like the"
                     + " InMemoryAgenticScopeStore.");
         }
-        saveFailureNotSavedYet();
+        saveEndNotSavedYet();
     }
 
     /**
@@ -1465,6 +1468,15 @@ public class DefaultAgenticScope implements AgenticScope {
 
     Long compensatedSince() {
         return compensatedSince;
+    }
+
+    /**
+     * @return what {@link #compensatedSince()} is while the root call that compensated is running on this scope,
+     *         {@code null} otherwise: the checkpoints of that call saved after that one cannot be gone back to, which
+     *         only this instance tells until the call ends and its checkpoint is saved
+     */
+    Long compensatedSinceByRunningCall() {
+        return rootCallsRunning.get() > 0 ? compensatedSince : null;
     }
 
     private void forgetCompensations() {

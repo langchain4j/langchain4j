@@ -85,10 +85,11 @@ public final class AgenticScopeCheckpoint {
     }
 
     /**
-     * Tells, for a {@link Event#CALL_FAILED} checkpoint, that the compensating actions of tools that the agents of
-     * that call had executed were run. The checkpoints saved after the returned one and before this one can hold the
-     * results of those agents, whose effects were undone, so the scope is neither rolled back to them nor forked from
-     * them: see {@link AgenticScope#rollback(long)}.
+     * Tells, for the checkpoint that ended a call of the root agent, {@link Event#CALL_ENDED} or
+     * {@link Event#CALL_FAILED}, that the compensating actions of tools that the agents of that call had executed
+     * were run. The checkpoints saved after the returned one and before this one can hold the results of those
+     * agents, whose effects were undone, so the scope is neither rolled back to them nor forked from them: see
+     * {@link AgenticScope#rollback(long)}.
      *
      * @return the id of the last checkpoint saved before the first of those tools was executed, 0 when the scope had
      *         none, because it was last saved before its store kept checkpoints, or {@code null} when no tool was

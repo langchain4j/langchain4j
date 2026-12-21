@@ -1083,6 +1083,47 @@ public class CrossAgentCompensationTest {
                 .containsExactly("credit:100", "uncredit:100", "credit:100", "uncredit:100");
     }
 
+    /**
+     * A tool that fails compensates the others at once, also when its error is sent to the LLM and the call ends with
+     * a result: the checkpoints of that call hold the results of agents whose tools were undone, as the ones of a
+     * call that failed do.
+     */
+    @Test
+    void should_refuse_a_rollback_to_the_result_of_an_agent_whose_tool_was_compensated_by_a_call_that_ended_with_a_result() {
+        compensationLog.clear();
+        CheckpointedAgent agent = AgenticServices.<CheckpointedAgent>sequenceBuilder(CheckpointedAgent.class)
+                .subAgents(
+                        AgenticServices.nonAiAgentBuilder(scope -> "checked")
+                                .name("check")
+                                .outputKey("check")
+                                .build(),
+                        creditAgentBuilder().build(),
+                        agentWithFailingTool())
+                .compensateOnError(true)
+                .agenticScopeStore(new InMemoryAgenticScopeStore())
+                .build();
+
+        agent.run("memory", "test");
+
+        assertThat(compensationLog).containsExactly("credit:100", "uncredit:100");
+        AgenticScope scope = agent.getAgenticScope("memory");
+        assertThat(scope.history())
+                .extracting(AgenticScopeCheckpoint::agentName)
+                .containsExactly(null, "check", "creditAgent", "failingToolAgent", null);
+        AgenticScopeCheckpoint end = scope.history().get(4);
+        assertThat(end.event()).isEqualTo(AgenticScopeCheckpoint.Event.CALL_ENDED);
+        assertThat(end.compensatedSince()).isEqualTo(scope.history().get(1).id());
+        assertThatThrownBy(() -> scope.rollback(scope.history().get(2).id()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("were compensated");
+
+        scope.rollback(end.compensatedSince());
+        agent.run("memory", "test");
+        assertThat(compensationLog)
+                .as("the credit is made again")
+                .containsExactly("credit:100", "uncredit:100", "credit:100", "uncredit:100");
+    }
+
     // ----- Declarative annotation test -----
 
     public interface DeclarativeCreditAgent {

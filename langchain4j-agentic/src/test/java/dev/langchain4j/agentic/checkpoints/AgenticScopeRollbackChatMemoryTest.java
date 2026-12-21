@@ -47,6 +47,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * The chat memory that an agent keeps for a scope follows the rollback of that scope: it is recorded in the scope
@@ -1023,6 +1025,81 @@ class AgenticScopeRollbackChatMemoryTest {
         workflow.invoke(MEMORY_ID, "do the work");
         assertThat(runs).containsExactly("second");
         assertThat(conversation(model.requests().get(4))).isEqualTo(conversationOfTheLastDecision);
+    }
+
+    /**
+     * The model of a supervisor that invokes the first of the given agents, then the second one, then completes.
+     */
+    private static MockChatModel plannerModel(String first, String second) {
+        return MockChatModel.thatResponds(request -> {
+                    String lastUserMessage = lastUserMessage(request);
+                    if (lastUserMessage.contains(second + "-done")) {
+                        return AiMessage.from("{\"agentName\": \"done\", \"arguments\": {\"response\": \"all done\"}}");
+                    }
+                    if (lastUserMessage.contains(first + "-done")) {
+                        return AiMessage.from("{\"agentName\": \"" + second + "\", \"arguments\": {}}");
+                    }
+                    return AiMessage.from("{\"agentName\": \"" + first + "\", \"arguments\": {}}");
+                })
+                .thenRepeats();
+    }
+
+    private Object nestedSupervisor(MockChatModel model, String outputKey, String first, String second) {
+        return AgenticServices.supervisorBuilder()
+                .chatModel(model)
+                .responseStrategy(SupervisorResponseStrategy.LAST)
+                .contextGenerationStrategy(SupervisorContextStrategy.CHAT_MEMORY)
+                .subAgents(worker(first), worker(second))
+                .outputKey(outputKey)
+                .build();
+    }
+
+    /**
+     * Nothing but its agent id tells a supervisor from another one of the same agentic system: they can write to the
+     * same output key, or to none.
+     */
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = "supervised")
+    void supervisors_of_the_same_system_have_each_their_own_conversation_rolled_back(String outputKey) {
+        MockChatModel modelOfTheFirst = plannerModel("first", "second");
+        MockChatModel modelOfTheSecond = plannerModel("third", "fourth");
+        Supervisor workflow = AgenticServices.sequenceBuilder(Supervisor.class)
+                .subAgents(
+                        nestedSupervisor(modelOfTheFirst, outputKey, "first", "second"),
+                        nestedSupervisor(modelOfTheSecond, outputKey, "third", "fourth"))
+                .output(scope -> "done")
+                .agenticScopeStore(new InMemoryAgenticScopeStore())
+                .build();
+
+        workflow.invoke(MEMORY_ID, "do the work");
+
+        assertThat(runs).containsExactly("first", "second", "third", "fourth");
+        assertThat(modelOfTheFirst.requests()).as("each one asks its own model").hasSize(3);
+        assertThat(modelOfTheSecond.requests()).hasSize(3);
+        List<String> lastDecisionOfTheFirst = conversation(modelOfTheFirst.requests().get(2));
+        List<String> lastDecisionOfTheSecond = conversation(modelOfTheSecond.requests().get(2));
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+        runs.clear();
+
+        // the second supervisor had chosen its second agent, and the first one was done
+        scope.rollback(checkpointAfter(scope, "third"));
+
+        workflow.invoke(MEMORY_ID, "do the work");
+        assertThat(runs).containsExactly("fourth");
+        assertThat(modelOfTheFirst.requests()).hasSize(3);
+        assertThat(conversation(modelOfTheSecond.requests().get(3))).isEqualTo(lastDecisionOfTheSecond);
+        runs.clear();
+
+        // the first supervisor had chosen its second agent, and the second one had not started
+        scope.rollback(checkpointAfter(scope, "first"));
+
+        workflow.invoke(MEMORY_ID, "do the work");
+        assertThat(runs).containsExactly("second", "third", "fourth");
+        assertThat(conversation(modelOfTheFirst.requests().get(3))).isEqualTo(lastDecisionOfTheFirst);
+        assertThat(conversation(modelOfTheSecond.requests().get(4)))
+                .as("the second supervisor starts its conversation again")
+                .isEqualTo(conversation(modelOfTheSecond.requests().get(0)));
     }
 
     @Test

@@ -24,9 +24,10 @@ import java.util.Optional;
  * {@link AgenticScopeCheckpoint#source() source} names: the scope is rolled back to that one again when a chat memory
  * could not be written the first time. And it should not discard a {@code ROLLED_BACK} checkpoint before the ones
  * saved between its source and itself: without it nothing tells that the rollback discarded those steps, and
- * {@link AgenticScope#checkpoints()} lists them again. The same goes for a
- * {@link AgenticScopeCheckpoint.Event#CALL_FAILED} checkpoint and the ones saved between its
- * {@link AgenticScopeCheckpoint#compensatedSince()} and itself: without it the scope can be rolled back to them.
+ * {@link AgenticScope#checkpoints()} lists them again. The same goes for the checkpoint that ended a call,
+ * {@link AgenticScopeCheckpoint.Event#CALL_ENDED} or {@link AgenticScopeCheckpoint.Event#CALL_FAILED}, and the ones
+ * saved between its {@link AgenticScopeCheckpoint#compensatedSince()} and itself: without it the scope can be rolled
+ * back to them.
  * <p>
  * The ids of the checkpoints are counted by each instance of a scope. Two instances of an application working on the
  * same scope at once can give the same id to different checkpoints, unless the store
@@ -110,7 +111,7 @@ public interface AgenticScopeCheckpointStore extends AgenticScopeStore {
      * framework: the {@link AgenticScopeCheckpoint#source()} of a rollback tells which steps it discarded, and
      * {@link AgenticScopeCheckpoint#compensatedSince()} is what makes a rollback or a fork refuse the checkpoints
      * holding the results of agents whose tools were compensated: without it, or once the store discarded the
-     * {@link AgenticScopeCheckpoint.Event#CALL_FAILED} checkpoint having it, they are not refused.
+     * checkpoint having it, which is the one that ended their call, they are not refused.
      *
      * @param key the key of a scope
      * @return the checkpoints that the store still holds for that scope, in any order, since the framework sorts them
