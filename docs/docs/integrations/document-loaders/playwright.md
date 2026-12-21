@@ -63,3 +63,5 @@ public class MoliPlaywrightExample {
     }
 }
 ```
+
+> **Note:** For pages that load content asynchronously after the page load event, `PlaywrightDocumentLoader` may return before the desired content is available. In such cases, consider using Playwright directly to wait for the content before retrieving the rendered HTML.
