@@ -18,11 +18,11 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.model.anthropic.internal.client.Json.fromJson;
 import static dev.langchain4j.model.anthropic.internal.client.Json.toJson;
 import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.SERVER_TOOL_RESULTS_KEY;
+import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toCacheDiagnostics;
+import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toFinishReason;
 import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toText;
 import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toThinking;
 import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toThinkingAttributes;
-import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toCacheDiagnostics;
-import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toFinishReason;
 import static java.util.Collections.synchronizedList;
 
 import dev.langchain4j.Internal;
@@ -46,6 +46,7 @@ import dev.langchain4j.internal.ExceptionMapper;
 import dev.langchain4j.internal.MappingTrackingStreamingChatResponseHandler;
 import dev.langchain4j.internal.ToolCallBuilder;
 import dev.langchain4j.model.anthropic.AnthropicChatResponseMetadata;
+import dev.langchain4j.model.anthropic.AnthropicModelLifecycle;
 import dev.langchain4j.model.anthropic.AnthropicServerToolResult;
 import dev.langchain4j.model.anthropic.AnthropicTokenUsage;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicBatch;
@@ -64,16 +65,16 @@ import dev.langchain4j.model.anthropic.internal.api.AnthropicStreamingData;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicStreamingException;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicUsage;
 import dev.langchain4j.model.anthropic.internal.api.MessageTokenCountResponse;
+import dev.langchain4j.model.chat.response.ChatModelStreamingEvent;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.ChatResponseMetadata;
 import dev.langchain4j.model.chat.response.CompleteToolCall;
 import dev.langchain4j.model.chat.response.PartialToolCall;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
-import dev.langchain4j.model.chat.response.ChatModelStreamingEvent;
 import dev.langchain4j.model.chat.response.StreamingHandle;
-import dev.langchain4j.reactive.streaming.TubeBackedStreamingChatResponseHandler;
-import dev.langchain4j.reactive.streaming.HttpStreamingChatPublisher;
 import dev.langchain4j.model.output.FinishReason;
+import dev.langchain4j.reactive.streaming.HttpStreamingChatPublisher;
+import dev.langchain4j.reactive.streaming.TubeBackedStreamingChatResponseHandler;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -268,7 +269,8 @@ public class DefaultAnthropicClient extends AnthropicClient {
      * without ever parking a thread.
      */
     @Override
-    public CompletableFuture<ParsedAndRawResponse> createMessageWithRawResponseAsync(AnthropicCreateMessageRequest request) {
+    public CompletableFuture<ParsedAndRawResponse> createMessageWithRawResponseAsync(
+            AnthropicCreateMessageRequest request) {
         HttpRequest httpRequest = toHttpRequest(toJson(request), "messages");
         return httpClient.executeAsync(httpRequest).thenApply(rawResponse -> {
             AnthropicCreateMessageResponse parsedResponse =
@@ -653,7 +655,10 @@ public class DefaultAnthropicClient extends AnthropicClient {
                     contentBlock.id = completeToolCall.toolExecutionRequest().id();
 
                     if (argumentsFromStart
-                            || completeToolCall.toolExecutionRequest().arguments().equals("{}")) {
+                            || completeToolCall
+                                    .toolExecutionRequest()
+                                    .arguments()
+                                    .equals("{}")) {
                         PartialToolCall partialToolRequest = PartialToolCall.builder()
                                 .index(completeToolCall.index())
                                 .id(completeToolCall.toolExecutionRequest().id())
@@ -782,9 +787,7 @@ public class DefaultAnthropicClient extends AnthropicClient {
 
         HttpRequest httpRequest = toHttpRequest(toJson(request), "messages");
         return HttpStreamingChatPublisher.create(
-                bufferSize,
-                () -> httpClient.stream(httpRequest, new DefaultServerSentEventParser()),
-                tube -> {
+                bufferSize, () -> httpClient.stream(httpRequest, new DefaultServerSentEventParser()), tube -> {
                     ServerSentEventListener eventListener =
                             buildStreamingEventListener(new TubeBackedStreamingChatResponseHandler(tube), options);
                     return new HttpStreamingChatPublisher.Sink() {
@@ -829,19 +832,37 @@ public class DefaultAnthropicClient extends AnthropicClient {
     }
 
     /**
-     * Lists available models from the Anthropic API.
+     * Lists one page of the available models from the Anthropic API.
      *
      * <p>Sends a GET request to the {@code /models} endpoint to retrieve
      * information about available Claude models.</p>
      *
-     * @return the response containing the list of available models
+     * @param limit the maximum number of models per page, or {@code null} for the API default
+     * @param afterId the ID of the last model of the previous page, or {@code null} for the first page
+     * @param lifecycles the lifecycle stages to list, or {@code null} for the API default
+     * @return the response containing the page of available models
      * @throws RuntimeException if the HTTP request fails or the response cannot be parsed
      */
     @Override
-    public AnthropicModelsListResponse listModels() {
+    public AnthropicModelsListResponse listModels(
+            Integer limit, String afterId, List<AnthropicModelLifecycle> lifecycles) {
+        List<String> queryParams = new ArrayList<>();
+        if (lifecycles != null) {
+            lifecycles.forEach(lifecycle -> queryParams.add("lifecycle%5B%5D=" + lifecycle));
+        }
+        if (limit != null) {
+            queryParams.add("limit=" + limit);
+        }
+        if (isNotNullOrBlank(afterId)) {
+            queryParams.add("after_id=" + afterId);
+        }
+        StringBuilder path = new StringBuilder("models");
+        if (!queryParams.isEmpty()) {
+            path.append('?').append(String.join("&", queryParams));
+        }
         HttpRequest httpRequest = HttpRequest.builder()
                 .method(GET)
-                .url(baseUrl, "models")
+                .url(baseUrl, path.toString())
                 .addHeader("x-api-key", apiKey)
                 .addHeader("anthropic-version", version)
                 .addHeaders(customHeadersSupplier.get())
