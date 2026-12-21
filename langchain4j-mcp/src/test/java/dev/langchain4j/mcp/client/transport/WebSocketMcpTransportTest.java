@@ -21,7 +21,6 @@ import java.net.http.WebSocket;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Base64;
-import java.util.Collections;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -280,20 +279,7 @@ class WebSocketMcpTransportTest {
             CountDownLatch cancelled = new CountDownLatch(1);
             AtomicReference<String> cancelReason = new AtomicReference<>();
             McpOperationHandler handler =
-                    new McpOperationHandler(
-                            new ConcurrentHashMap<>(),
-                            Collections::emptyList,
-                            transport,
-                            msg -> {},
-                            () -> {},
-                            () -> {},
-                            () -> {},
-                            uri -> {},
-                            null,
-                            () -> {},
-                            () -> {},
-                            (id, reason) -> {},
-                            (id, message) -> {}) {
+                    new McpOperationHandler(McpOperationHandler.builder().transport(transport)) {
                         @Override
                         public synchronized void cancelAllPendingOperations(String reason) {
                             super.cancelAllPendingOperations(reason);
@@ -322,20 +308,10 @@ class WebSocketMcpTransportTest {
 
     private static McpOperationHandler operationHandler(
             Map<Long, CompletableFuture<String>> pending, McpTransport transport) {
-        return new McpOperationHandler(
-                pending,
-                Collections::emptyList,
-                transport,
-                msg -> {},
-                () -> {},
-                () -> {},
-                () -> {},
-                uri -> {},
-                null,
-                () -> {},
-                () -> {},
-                (id, reason) -> {},
-                (id, message) -> {});
+        return McpOperationHandler.builder()
+                .pendingOperations(pending)
+                .transport(transport)
+                .build();
     }
 
     private static WebSocketMcpTransport transportConnectingTo(ServerSocket server) {
