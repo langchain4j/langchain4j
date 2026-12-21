@@ -138,7 +138,7 @@ ChatModel model = OpenAiChatModel.builder()
         .maxTokens(1024)
         .build();
 ```
-Model names take the form `provider/model`, for example `anthropic/claude-sonnet-5-5`. A name without a provider prefix is rejected with HTTP 400. Set `maxTokens` rather than `maxCompletionTokens`, since some models only honour `max_tokens`. Hopscotch does not serve embeddings, so use another provider for `EmbeddingModel`.
+Model names take the form `provider/model`, for example `anthropic/claude-sonnet-5-5`. A name without a provider prefix is rejected with HTTP 400. Set `maxTokens` rather than `maxCompletionTokens`, since some models only honour `max_tokens`. This example covers chat models. Hopscotch also serves embeddings at `/v1/embeddings` (for example `cohere/embed-english-v3.0`), but this section does not cover `EmbeddingModel`.
 You can find available model names on the [Hopscotch models page](https://docs.hopscotchlabs.ai/features/models) and setup notes in the [Hopscotch integrations guide](https://docs.hopscotchlabs.ai/integrations/overview).
 
 ## Groq
