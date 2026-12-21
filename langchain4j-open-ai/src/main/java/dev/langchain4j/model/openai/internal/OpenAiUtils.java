@@ -456,7 +456,9 @@ public class OpenAiUtils {
 
     public static String noChoicesErrorMessage(SuccessfulHttpResponse rawHttpResponse) {
         String providerErrorMessage = rawHttpResponse == null ? null : providerErrorMessageFrom(rawHttpResponse.body());
-        return providerErrorMessage != null ? "Chat completion failed: " + providerErrorMessage : NO_CHOICES_ERROR_MESSAGE;
+        return providerErrorMessage != null
+                ? "Chat completion failed: " + providerErrorMessage
+                : NO_CHOICES_ERROR_MESSAGE;
     }
 
     /**
