@@ -25,7 +25,7 @@ class GoogleGenAiStreamingChatModelThinkingIT {
         return GoogleGenAiStreamingChatModel.builder()
                 .apiKey(GOOGLE_AI_GEMINI_API_KEY)
                 .modelName(MODEL_NAME)
-                .thinkingBudget(1024)
+                .thinkingLevel("HIGH")
                 .includeThoughts(true);
     }
 
