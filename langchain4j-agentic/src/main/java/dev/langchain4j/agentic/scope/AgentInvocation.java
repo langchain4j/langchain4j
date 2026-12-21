@@ -44,14 +44,22 @@ public record AgentInvocation(
     }
 
     /**
-     * This invocation as it can be persisted: the output of an asynchronous agent that failed, which rethrows that
-     * failure when read, is replaced by {@value DelayedResponse#FAILED}.
+     * This invocation as it can be persisted: the output of an asynchronous agent is replaced by what it is at this
+     * moment, which is its result, {@value DelayedResponse#PENDING} while it is running, or
+     * {@value DelayedResponse#FAILED} when it failed, since a failed response rethrows that failure when read. It is
+     * taken now, and not when the copy is written, so that an agent failing in between cannot fail the save.
      */
     AgentInvocation persistable() {
-        if (output instanceof AsyncResponse<?> asyncResponse && asyncResponse.isFailed()) {
-            return new AgentInvocation(agentType, agentName, agentId, input, DelayedResponse.FAILED, skipReason);
+        if (!(output instanceof AsyncResponse<?> asyncResponse)) {
+            return this;
         }
-        return this;
+        Object persistableOutput;
+        try {
+            persistableOutput = asyncResponse.result();
+        } catch (RuntimeException e) {
+            persistableOutput = DelayedResponse.FAILED;
+        }
+        return new AgentInvocation(agentType, agentName, agentId, input, persistableOutput, skipReason);
     }
 
     @Override

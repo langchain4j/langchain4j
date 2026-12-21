@@ -1,5 +1,6 @@
 package dev.langchain4j.agentic.agent;
 
+import static dev.langchain4j.agentic.internal.AgentUtil.MEMORY_ID_ARG_NAME;
 import static dev.langchain4j.agentic.observability.ComposedAgentListener.composeWithInherited;
 import static dev.langchain4j.agentic.observability.ComposedAgentListener.listenerOfType;
 import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.afterAgentInvocation;
@@ -13,6 +14,7 @@ import static dev.langchain4j.agentic.scope.DefaultAgenticScope.ephemeralAgentic
 import dev.langchain4j.Internal;
 import dev.langchain4j.agentic.internal.AgentModelResponse;
 import dev.langchain4j.agentic.internal.AgenticScopeOwner;
+import dev.langchain4j.agentic.internal.ChatMemoryRestorer;
 import dev.langchain4j.agentic.internal.CrossAgentCompensation;
 import dev.langchain4j.agentic.internal.CurrentAgentInvocation;
 import dev.langchain4j.agentic.internal.InternalAgent;
@@ -28,10 +30,13 @@ import dev.langchain4j.agentic.planner.AgenticSystemTopology;
 import dev.langchain4j.agentic.planner.Planner;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
+import dev.langchain4j.agentic.scope.RecordedChatMemory;
+import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.invocation.LangChain4jManaged;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.observability.api.AiServiceListenerRegistrar;
+import dev.langchain4j.observability.api.event.AiServiceCompletedEvent;
 import dev.langchain4j.observability.api.event.AiServiceEvent;
 import dev.langchain4j.observability.api.event.AiServiceResponseReceivedEvent;
 import dev.langchain4j.observability.api.listener.AiServiceListener;
@@ -47,11 +52,12 @@ import java.lang.reflect.Type;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-public class AgentInvocationHandler implements InvocationHandler, InternalAgent {
+public class AgentInvocationHandler implements InvocationHandler, InternalAgent, ChatMemoryRestorer {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(AgentInvocationHandler.class);
 
@@ -66,6 +72,8 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent 
     private InternalAgent parent;
     private AgentListener agentListener;
     private boolean crossAgentCompensationEnabled;
+    // whether the warning about a chat memory shared by all the scopes was logged for this agent
+    private final AtomicBoolean sharedChatMemoryReported = new AtomicBoolean();
 
     public AgentInvocationHandler(
             AiServiceContext context, Object agent, AgentBuilder<?, ?> builder, boolean agenticScopeDependent) {
@@ -321,6 +329,105 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent 
         }
     }
 
+    /**
+     * Records in the scope of the completed invocation the messages that the chat memory of this agent holds, if
+     * that scope has a history. The event is fired once the last message of the invocation is in the chat memory,
+     * for a streaming agent too. Only a chat memory of its own is recorded: one used under the id shared by all the
+     * invocations without a memory id is the same for every scope, so it does not follow one of them. That id is a
+     * word that can also be the memory id of a scope, so it does not tell by itself.
+     */
+    private void recordChatMemory(AiServiceCompletedEvent event) {
+        if (!context.hasChatMemory()) {
+            return;
+        }
+        Map<?, ?> managedParameters = event.invocationContext().managedParameters();
+        Object chatMemoryId = event.invocationContext().chatMemoryId();
+        if (managedParameters == null
+                // an agent called by a tool of an agent of the scope sees that scope, but is not one of its agents
+                || !(managedParameters.get(AgentModelResponse.class) instanceof AgentModelResponse modelResponse)
+                || !modelResponse.isOwnedBy(this)
+                || !(managedParameters.get(AgenticScope.class) instanceof DefaultAgenticScope agenticScope)
+                || !agenticScope.recordsChatMemories()
+                || isSharedByAllScopes(chatMemoryId)) {
+            return;
+        }
+        ChatMemory chatMemory = context.chatMemoryService.getChatMemory(chatMemoryId);
+        if (chatMemory != null) {
+            agenticScope.recordChatMemory(agentId, name(), chatMemoryId, chatMemory.messages());
+        }
+    }
+
+    /**
+     * Makes the chat memory of this agent for the given scope the one recorded in it: its messages become the
+     * recorded ones, and a chat memory that the scope has no record of is cleared and forgotten. The chat memory is
+     * the one under the memory id of the scope, as that scope has it now and not as it was saved with the record,
+     * unless the invocation used another id, which is then the recorded one. It is reached through the chat memory
+     * service of the AI service, which also creates it, when the agent was never invoked for that id in this JVM.
+     */
+    @Override
+    public void restoreChatMemory(DefaultAgenticScope agenticScope) {
+        RecordedChatMemory recorded = agenticScope.recordedChatMemory(agentId);
+        // a chat memory shared by all the memory ids, as the agent may have been configured since it was recorded,
+        // is never given the conversation of one of them
+        Object chatMemoryId = recorded == null ? null : recorded.chatMemoryIdIn(agenticScope);
+        if (recorded != null && context.chatMemoryService.hasChatMemoryProvider() && !isSharedByAllScopes(chatMemoryId)) {
+            ChatMemory chatMemory = context.chatMemoryService.getOrCreateChatMemory(chatMemoryId);
+            if (recorded.messages().isEmpty()) {
+                chatMemory.clear();
+            } else {
+                chatMemory.set(recorded.messages());
+            }
+            return;
+        }
+        if (keepsAChatMemoryForEachScope()) {
+            if (agenticScope.hasAllItsChatMemories()) {
+                // created when this JVM does not have it, so that what a store kept of it is deleted too
+                context.chatMemoryService
+                        .getOrCreateChatMemory(agenticScope.memoryId())
+                        .clear();
+                context.chatMemoryService.evictChatMemory(agenticScope.memoryId());
+            } else {
+                LOGGER.warn(
+                        "The chat memory of the agent '{}' for the AgenticScope '{}' is left as it is: the scope was"
+                                + " created when its store did not record the chat memories, so nothing tells which"
+                                + " messages the agent had at that checkpoint.",
+                        name(),
+                        agenticScope.memoryId());
+            }
+        } else if (context.chatMemoryService.getChatMemory(ChatMemoryService.DEFAULT) != null
+                && sharedChatMemoryReported.compareAndSet(false, true)) {
+            LOGGER.warn(
+                    "The chat memory of the agent '{}' is not bound to an AgenticScope: its method has no @MemoryId"
+                            + " parameter, or it was given a single chat memory, so all the scopes share it. It does"
+                            + " not follow the rollback or the fork of a scope, and keeps the messages of the steps"
+                            + " that are discarded.",
+                    name());
+        }
+    }
+
+    /**
+     * @return whether the chat memory under this id is the one of the invocations without a memory id, which all the
+     *         scopes share: that id is a word that can also be the memory id of a scope, so it does not tell by itself
+     */
+    private boolean isSharedByAllScopes(Object chatMemoryId) {
+        return ChatMemoryService.DEFAULT.equals(chatMemoryId) && !keepsAChatMemoryForEachScope();
+    }
+
+    /**
+     * @return whether the chat memory of this agent is another one for each scope, under the memory id of the scope:
+     *         its method has a {@code @MemoryId} parameter, which is given that id, and a provider creates it
+     */
+    private boolean keepsAChatMemoryForEachScope() {
+        // asked of the AI service and not of the builder, which an integration providing the chat memories leaves out
+        return context.chatMemoryService.hasChatMemoryProvider()
+                && arguments().stream().anyMatch(argument -> MEMORY_ID_ARG_NAME.equals(argument.name()));
+    }
+
+    @Override
+    public List<ChatMemoryRestorer> chatMemoryRestorers(DefaultAgenticScope agenticScope) {
+        return context.hasChatMemory() ? List.of(this) : List.of();
+    }
+
     private class ForwardingRegistrar implements AiServiceListenerRegistrar {
 
         private final AiServiceListenerRegistrar delegate;
@@ -344,6 +451,14 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent 
             try {
                 delegate.fireEvent(event);
             } finally {
+                if (event instanceof AiServiceCompletedEvent completed) {
+                    try {
+                        recordChatMemory(completed);
+                    } catch (RuntimeException e) {
+                        // as when the scope cannot be saved afterwards: the invocation itself succeeded
+                        LOGGER.error("Failed to record the chat memory of the agent '{}' in its AgenticScope", name(), e);
+                    }
+                }
                 onAgentAiServiceEvent(agentListener, AgentInvocationHandler.this, event);
             }
         }

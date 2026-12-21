@@ -2,6 +2,7 @@ package dev.langchain4j.agentic.observability;
 
 import dev.langchain4j.Internal;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Iterator;
@@ -122,6 +123,12 @@ public class ComposedAgentListener implements AgentListener {
     @Override
     public void onAgenticSystemSuspended(final AgenticScope agenticScope) {
         notifyEachInReverse(listener -> listener.onAgenticSystemSuspended(agenticScope));
+    }
+
+    @Override
+    public void afterAgenticScopeRolledBack(
+            final AgenticScope agenticScope, final AgenticScopeCheckpoint checkpoint) {
+        notifyEach(listener -> listener.afterAgenticScopeRolledBack(agenticScope, checkpoint));
     }
 
     private void notifyEach(Consumer<AgentListener> notification) {

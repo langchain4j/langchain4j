@@ -13,12 +13,16 @@ import dev.langchain4j.agentic.observability.AgentResponse;
 import dev.langchain4j.agentic.planner.AgentArgument;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticScopeConflictException;
 import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
+import dev.langchain4j.agentic.scope.PendingAsyncInvocation;
+import dev.langchain4j.internal.Utils;
 import dev.langchain4j.invocation.LangChain4jManaged;
 import dev.langchain4j.service.ParameterNameResolver;
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -28,6 +32,44 @@ public interface AgentInvoker extends AgentInstance, InternalAgent {
     Method method();
 
     AgentInvocationArguments toInvocationArguments(AgenticScope agenticScope) throws MissingArgumentException;
+
+    /**
+     * Tells whether the arguments of an asynchronous invocation of this agent are recorded with the scope, so that
+     * the agent runs on them if the invocation is lost and made again, instead of on what the scope holds by then.
+     * This is the case of an agent whose method receives its arguments. An agent that is given the scope, or its
+     * whole state, reads it itself, so there is nothing to record: it is invoked again on the scope as it is.
+     */
+    default boolean replaysRecordedArguments() {
+        return false;
+    }
+
+    /**
+     * Builds the arguments of an invocation from the ones recorded for an earlier invocation of this agent, see
+     * {@link #replaysRecordedArguments()}. What was not recorded, like the memory id, is read from the scope.
+     */
+    default AgentInvocationArguments toInvocationArguments(
+            AgenticScope agenticScope, Map<String, Object> recordedArguments) throws MissingArgumentException {
+        return toInvocationArguments(agenticScope);
+    }
+
+    /**
+     * The record of an asynchronous invocation of this invoker, which the scope keeps and saves while the agent
+     * runs, so that the invocation is made again if it is lost: see {@link PendingAsyncInvocation}. The agent to
+     * invoke again is this one, which is found in the tree of the agentic system by its id.
+     *
+     * @param arguments the arguments of the invocation, by name
+     */
+    default PendingAsyncInvocation asyncInvocation(Map<String, Object> arguments, boolean compensated, long order) {
+        return new PendingAsyncInvocation(
+                Utils.randomUUID(),
+                agentId(),
+                agentId(),
+                name(),
+                outputKey(),
+                replaysRecordedArguments() ? new HashMap<>(arguments) : null,
+                compensated,
+                order);
+    }
 
     /**
      * Invokes the agent, reports the invocation to its listeners with the response of the model it called, and
@@ -76,6 +118,13 @@ public interface AgentInvoker extends AgentInstance, InternalAgent {
             if (cause instanceof AgenticSystemSuspendedException suspended) {
                 throw suspended;
             }
+            if (cause instanceof AgenticScopeConflictException conflict) {
+                // a nested agentic system could not save the scope, which another instance saved in the meantime:
+                // the call stops, and this is no failure of the agent for an error handler to recover from. The
+                // listeners are told, since they were told that the agent was invoked
+                agentError(listener, agenticScope, this, args.namedArgs(), conflict);
+                throw conflict;
+            }
             AgentInvocationException invocationException =
                     new AgentInvocationException("Failed to invoke agent method: " + method(), e);
             agentError(listener, agenticScope, this, args.namedArgs(), invocationException);
@@ -87,8 +136,8 @@ public interface AgentInvoker extends AgentInstance, InternalAgent {
 
     /**
      * The {@link LangChain4jManaged} parameters of this invocation: the scope and the model response holder.
-     * An invoker that runs a copy of another agent, like {@link MapperAgentInvoker}, overrides this to also
-     * register itself as the {@link CurrentAgentInvocation}.
+     * An invoker that runs a copy of another agent, like {@link MapperAgentInvoker}, or invokes one again, like
+     * {@link ReplayedAgentInvoker}, overrides this to also register itself as the {@link CurrentAgentInvocation}.
      */
     default Map<Class<? extends LangChain4jManaged>, LangChain4jManaged> managedParameters(
             DefaultAgenticScope agenticScope, AgentModelResponse modelResponse, boolean compensated) {

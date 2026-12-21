@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.langchain4j.agentic.Agent;
 import dev.langchain4j.agentic.AgenticServices;
+import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint;
 import dev.langchain4j.agentic.scope.AgenticScopeConflictException;
 import dev.langchain4j.agentic.scope.AgenticScopeKey;
 import dev.langchain4j.agentic.scope.AgenticScopeRegistry;
@@ -82,6 +83,11 @@ class ConcurrentResumeTest {
         public Set<AgenticScopeKey> getAllKeys() {
             return json.keySet();
         }
+    }
+
+    /** Saves the scope through the registry it was created in or loaded from, as a step of an agentic system does. */
+    private static void save(DefaultAgenticScope scope) {
+        scope.save(AgenticScopeCheckpoint.Event.AGENT_COMPLETED, null, null);
     }
 
     @Test
@@ -167,10 +173,10 @@ class ConcurrentResumeTest {
         assertThat(scope.version()).isEqualTo(1);
 
         failNext.set(true);
-        assertThatThrownBy(() -> registry.update(scope)).hasMessage("store down");
+        assertThatThrownBy(() -> save(scope)).hasMessage("store down");
         assertThat(scope.version()).isEqualTo(1);
 
-        registry.update(scope);
+        save(scope);
         assertThat(scope.version()).isEqualTo(2);
         assertThat(registry.getInMemory("id")).isSameAs(scope);
     }
@@ -185,8 +191,8 @@ class ConcurrentResumeTest {
         DefaultAgenticScope firstScope = first.get("id");
         DefaultAgenticScope secondScope = second.get("id");
 
-        first.update(firstScope);
-        assertThatThrownBy(() -> second.update(secondScope))
+        save(firstScope);
+        assertThatThrownBy(() -> save(secondScope))
                 .isInstanceOf(AgenticScopeConflictException.class)
                 .isInstanceOf(LangChain4jException.class);
         assertThat(second.getInMemory("id")).isNull();
@@ -210,7 +216,7 @@ class ConcurrentResumeTest {
         };
         AgenticScopeRegistry registry = new AgenticScopeRegistry("agent", store);
         DefaultAgenticScope scope = registry.create("id");
-        registry.update(scope);
+        save(scope);
 
         assertThat(scope.version()).isZero();
         assertThat(registry.getInMemory("id")).isSameAs(scope);
