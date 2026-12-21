@@ -50,8 +50,7 @@ public class ToolResultClearingChatMemory implements ChatMemory {
 
     private ToolResultClearingChatMemory(Builder builder) {
         this.delegate = ensureNotNull(builder.delegate, "delegate");
-        this.keepLastResults = ensureGreaterThanZero(
-                getOrDefault(builder.keepLastResults, 3), "keepLastResults");
+        this.keepLastResults = ensureGreaterThanZero(getOrDefault(builder.keepLastResults, 3), "keepLastResults");
         this.placeholder = getOrDefault(builder.placeholder, DEFAULT_PLACEHOLDER);
         this.excludeTools = builder.excludeTools != null
                 ? Collections.unmodifiableSet(new HashSet<>(builder.excludeTools))
@@ -101,8 +100,7 @@ public class ToolResultClearingChatMemory implements ChatMemory {
     List<ChatMessage> clearOldToolResults(List<ChatMessage> messages) {
         int toolResultCount = 0;
         for (ChatMessage msg : messages) {
-            if (msg instanceof ToolExecutionResultMessage toolResult
-                    && !excludeTools.contains(toolResult.toolName())) {
+            if (msg instanceof ToolExecutionResultMessage toolResult && !excludeTools.contains(toolResult.toolName())) {
                 toolResultCount++;
             }
         }

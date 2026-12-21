@@ -155,14 +155,11 @@ class ToolResultClearingChatMemoryTest {
 
     @Test
     void should_delegate_id() {
-        ChatMemory delegate = MessageWindowChatMemory.builder()
-                .id("test-id")
-                .maxMessages(100)
-                .build();
+        ChatMemory delegate =
+                MessageWindowChatMemory.builder().id("test-id").maxMessages(100).build();
 
-        ChatMemory memory = ToolResultClearingChatMemory.builder()
-                .delegate(delegate)
-                .build();
+        ChatMemory memory =
+                ToolResultClearingChatMemory.builder().delegate(delegate).build();
 
         assertThat(memory.id()).isEqualTo("test-id");
     }
@@ -171,9 +168,8 @@ class ToolResultClearingChatMemoryTest {
     void should_delegate_clear() {
         ChatMemory delegate = MessageWindowChatMemory.withMaxMessages(100);
 
-        ChatMemory memory = ToolResultClearingChatMemory.builder()
-                .delegate(delegate)
-                .build();
+        ChatMemory memory =
+                ToolResultClearingChatMemory.builder().delegate(delegate).build();
 
         memory.add(UserMessage.from("hello"));
         assertThat(memory.messages()).hasSize(1);
@@ -189,11 +185,10 @@ class ToolResultClearingChatMemoryTest {
     }
 
     private static AiMessage aiWithToolCall(String id) {
-        return AiMessage.from(
-                ToolExecutionRequest.builder()
-                        .id(id)
-                        .name("search")
-                        .arguments("{}")
-                        .build());
+        return AiMessage.from(ToolExecutionRequest.builder()
+                .id(id)
+                .name("search")
+                .arguments("{}")
+                .build());
     }
 }
