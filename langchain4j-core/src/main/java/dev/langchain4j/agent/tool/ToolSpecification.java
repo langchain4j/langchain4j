@@ -220,7 +220,7 @@ public class ToolSpecification {
         /**
          * Replaces the metadata with a shallow copy of the supplied map.
          *
-         * @param metadata
+         * @param metadata the metadata to copy, or {@code null} to clear all entries
          * @return {@code this}
          */
         public Builder metadata(Map<String, Object> metadata) {

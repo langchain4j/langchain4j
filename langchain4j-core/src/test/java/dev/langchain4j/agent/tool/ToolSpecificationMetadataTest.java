@@ -8,6 +8,20 @@ import org.junit.jupiter.api.Test;
 class ToolSpecificationMetadataTest implements WithAssertions {
 
     @Test
+    void null_metadata_clears_previous_entries() {
+        var builder = ToolSpecification.builder().name("search").addMetadata("limit", 5);
+
+        assertThat(builder.metadata(null).build().metadata()).isEmpty();
+    }
+
+    @Test
+    void can_add_metadata_after_null() {
+        var builder = ToolSpecification.builder().name("search").metadata(null);
+
+        assertThat(builder.addMetadata("limit", 5).build().metadata()).containsOnly(entry("limit", 5));
+    }
+
+    @Test
     void can_extend_immutable_metadata() {
         ToolSpecification tool = ToolSpecification.builder()
                 .name("search")
