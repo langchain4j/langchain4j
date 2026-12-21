@@ -1,5 +1,6 @@
 package dev.langchain4j.agentic.patterns.p2p;
 
+import static dev.langchain4j.agentic.internal.AgentUtil.hasSuspendedResponses;
 import static dev.langchain4j.agentic.patterns.p2p.P2PAgent.P2P_REQUEST_KEY;
 import static java.util.stream.Collectors.toMap;
 
@@ -100,7 +101,9 @@ public class P2PPlanner implements Planner {
 
     @Override
     public Action nextAction(PlanningContext planningContext) {
-        if (terminated(planningContext.agenticScope())) {
+        boolean suspended = hasSuspendedResponses(planningContext.agenticScope());
+        // the exit condition can depend on the answer, so it is tested when the system is resumed
+        if (!suspended && terminated(planningContext.agenticScope())) {
             return done();
         }
 
@@ -114,7 +117,7 @@ public class P2PPlanner implements Planner {
             }
         }
 
-        return nextCallAction(planningContext);
+        return suspended ? suspend() : nextCallAction(planningContext);
     }
 
     private Action nextCallAction(PlanningContext planningContext) {

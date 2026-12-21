@@ -1,0 +1,380 @@
+package dev.langchain4j.agentic.patterns;
+
+import static java.util.concurrent.TimeUnit.SECONDS;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
+
+import dev.langchain4j.agentic.Agent;
+import dev.langchain4j.agentic.AgenticServices;
+import dev.langchain4j.agentic.JsonInMemoryAgenticScopeStore;
+import dev.langchain4j.agentic.internal.SuspendedResponse;
+import dev.langchain4j.agentic.patterns.bdi.BDIPlanner;
+import dev.langchain4j.agentic.patterns.bdi.Desire;
+import dev.langchain4j.agentic.patterns.blackboard.BlackboardPlanner;
+import dev.langchain4j.agentic.patterns.goap.GoalOrientedPlanner;
+import dev.langchain4j.agentic.patterns.p2p.P2PPlanner;
+import dev.langchain4j.agentic.planner.Planner;
+import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticScopeAccess;
+import dev.langchain4j.agentic.scope.AgenticScopeStore;
+import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
+import dev.langchain4j.agentic.workflow.HumanInTheLoop;
+import dev.langchain4j.service.MemoryId;
+import dev.langchain4j.service.V;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+/**
+ * A pattern suspended by a human step that is its last one asks the question once, and tests its conditions, which can
+ * read the answer, only when the answer is there.
+ */
+// on a thread of their own, since the one waiting for a human cannot be interrupted
+@Timeout(value = 20, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+class PatternsHumanStepTest {
+
+    private static final String MEMORY_ID = "human-step";
+
+    public interface Workflow extends AgenticScopeAccess {
+
+        @Agent
+        String run(@MemoryId String memoryId, @V("input") String input);
+    }
+
+    public static class Drafter {
+
+        private final List<String> invoked;
+
+        Drafter(List<String> invoked) {
+            this.invoked = invoked;
+        }
+
+        @Agent(name = "drafter", outputKey = "draft")
+        public String draft(@V("input") String input) {
+            invoked.add("draft");
+            return "draft of " + input;
+        }
+    }
+
+    public static class Reviewer {
+
+        private final List<String> invoked;
+        private final Supplier<AgenticScope> scope;
+
+        Reviewer(List<String> invoked, Supplier<AgenticScope> scope) {
+            this.invoked = invoked;
+            this.scope = scope;
+        }
+
+        /** Answers the question of the human step running beside it, as a human who is faster than this agent. */
+        @Agent(name = "reviewer", outputKey = "review")
+        public String review(@V("draft") String draft) {
+            await().atMost(10, SECONDS).until(() -> !scope.get().pendingResponseIds().isEmpty());
+            scope.get().completePendingResponse("question", "yes");
+            invoked.add("yes");
+            return "reviewed";
+        }
+    }
+
+    public static class Publisher {
+
+        private final List<String> invoked;
+
+        Publisher(List<String> invoked) {
+            this.invoked = invoked;
+        }
+
+        @Agent(name = "publisher", outputKey = "published")
+        public String publish(@V("answer") String answer, @V("review") String review) {
+            invoked.add("publish");
+            return answer + ", " + review;
+        }
+    }
+
+    private final List<String> invoked = new CopyOnWriteArrayList<>();
+
+    static Stream<Arguments> patterns() {
+        return Stream.of(
+                        Map.entry("goal oriented", (Supplier<Planner>) GoalOrientedPlanner::new),
+                        Map.entry("blackboard", (Supplier<Planner>)
+                                () -> new BlackboardPlanner(PatternsHumanStepTest::approved)),
+                        Map.entry("peer to peer", (Supplier<Planner>)
+                                () -> new P2PPlanner(10, PatternsHumanStepTest::approved)),
+                        Map.entry("bdi", (Supplier<Planner>) () -> new BDIPlanner(List.of(Desire.of(
+                                "approval",
+                                1,
+                                scope -> true,
+                                PatternsHumanStepTest::approved,
+                                Drafter.class,
+                                HumanInTheLoop.class)))))
+                .flatMap(pattern -> Stream.of(false, true)
+                        .map(restarted -> Arguments.of(pattern.getKey(), pattern.getValue(), restarted)));
+    }
+
+    private static void awaitUninterruptibly(CountDownLatch latch) {
+        try {
+            assertThat(latch.await(10, SECONDS)).isTrue();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static boolean approved(AgenticScope scope) {
+        return "yes".equals(scope.readState("answer"));
+    }
+
+    private Workflow workflow(Supplier<Planner> planner, AgenticScopeStore store) {
+        return AgenticServices.plannerBuilder(Workflow.class)
+                .subAgents(
+                        new Drafter(invoked),
+                        AgenticServices.humanInTheLoopBuilder()
+                                .description("Approves the draft")
+                                .inputKey(String.class, "draft")
+                                .outputKey("answer")
+                                .responseProvider(scope -> {
+                                    invoked.add("ask");
+                                    return new SuspendedResponse<>("question");
+                                })
+                                .build())
+                .outputKey("answer")
+                .planner(planner)
+                .agenticScopeStore(store)
+                .build();
+    }
+
+    @ParameterizedTest(name = "{0}, restarted: {2}")
+    @MethodSource("patterns")
+    void human_step_that_is_the_last_one(String name, Supplier<Planner> planner, boolean restarted) {
+        JsonInMemoryAgenticScopeStore store = new JsonInMemoryAgenticScopeStore();
+        Workflow workflow = workflow(planner, store);
+        assertThatThrownBy(() -> workflow.run(MEMORY_ID, "in")).isInstanceOf(AgenticSystemSuspendedException.class);
+
+        Workflow resumed = restarted ? workflow(planner, store) : workflow;
+        assertThat(resumed.getAgenticScope(MEMORY_ID).completePendingResponse("question", "yes"))
+                .isTrue();
+
+        assertThat(resumed.run(MEMORY_ID, "in")).isEqualTo("yes");
+        assertThat(invoked).containsExactly("draft", "ask");
+    }
+
+    @ParameterizedTest(name = "restarted: {0}")
+    @ValueSource(booleans = {false, true})
+    void blackboard_keeps_its_invocation_limit_when_resumed(boolean restarted) {
+        JsonInMemoryAgenticScopeStore store = new JsonInMemoryAgenticScopeStore();
+        Supplier<Workflow> system = () -> AgenticServices.plannerBuilder(Workflow.class)
+                .subAgents(
+                        new Drafter(invoked),
+                        AgenticServices.humanInTheLoopBuilder()
+                                .description("Approves the draft")
+                                .inputKey(String.class, "draft")
+                                .outputKey("answer")
+                                .responseProvider(scope -> {
+                                    invoked.add("ask");
+                                    return new SuspendedResponse<>("question");
+                                })
+                                .build(),
+                        AgenticServices.nonAiAgentBuilder(scope -> {
+                                    invoked.add("publish");
+                                    return "published";
+                                })
+                                .name("publisher")
+                                .inputKey(String.class, "answer")
+                                .outputKey("published")
+                                .build())
+                .outputKey("published")
+                .planner(() -> new BlackboardPlanner(scope -> false, 2))
+                .agenticScopeStore(store)
+                .build();
+        Workflow workflow = system.get();
+        assertThatThrownBy(() -> workflow.run(MEMORY_ID, "in")).isInstanceOf(AgenticSystemSuspendedException.class);
+
+        Workflow resumed = restarted ? system.get() : workflow;
+        resumed.getAgenticScope(MEMORY_ID).completePendingResponse("question", "yes");
+
+        assertThatThrownBy(() -> resumed.run(MEMORY_ID, "in"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Maximum invocations (2)");
+        assertThat(invoked).containsExactly("draft", "ask");
+    }
+
+    public static class Invalidator {
+
+        private final List<String> invoked;
+
+        Invalidator(List<String> invoked) {
+            this.invoked = invoked;
+        }
+
+        @Agent(name = "invalidator", outputKey = "answer")
+        public String invalidate(@V("input") String input) {
+            invoked.add("invalidate");
+            return "stale";
+        }
+    }
+
+    /**
+     * A desire satisfied by the answer of a human, and then no longer satisfied, asks the human again instead of
+     * going on from the step after the question.
+     */
+    @ParameterizedTest(name = "restarted: {0}")
+    @ValueSource(booleans = {false, true})
+    void bdi_asks_again_when_the_answer_no_longer_satisfies_the_desire(boolean restarted) {
+        JsonInMemoryAgenticScopeStore store = new JsonInMemoryAgenticScopeStore();
+        Supplier<Workflow> system = () -> AgenticServices.plannerBuilder(Workflow.class)
+                .subAgents(
+                        AgenticServices.humanInTheLoopBuilder()
+                                .description("Approves the draft")
+                                .outputKey("answer")
+                                .responseProvider(scope -> {
+                                    invoked.add("ask");
+                                    return new SuspendedResponse<>("question " + invoked.size());
+                                })
+                                .build(),
+                        new Invalidator(invoked))
+                .outputKey("answer")
+                .planner(() -> new BDIPlanner(List.of(
+                        Desire.of("approval", 2, scope -> true, PatternsHumanStepTest::approved, HumanInTheLoop.class),
+                        Desire.of(
+                                "invalidation",
+                                1,
+                                scope -> true,
+                                scope -> invoked.contains("invalidate"),
+                                Invalidator.class))))
+                .agenticScopeStore(store)
+                .build();
+        Workflow workflow = system.get();
+        assertThatThrownBy(() -> workflow.run(MEMORY_ID, "in")).isInstanceOf(AgenticSystemSuspendedException.class);
+
+        Workflow resumed = restarted ? system.get() : workflow;
+        assertThat(resumed.getAgenticScope(MEMORY_ID).completePendingResponse("question 1", "yes"))
+                .isTrue();
+
+        assertThatThrownBy(() -> resumed.run(MEMORY_ID, "in")).isInstanceOf(AgenticSystemSuspendedException.class);
+        assertThat(invoked).containsExactly("ask", "invalidate", "ask");
+        assertThat(resumed.getAgenticScope(MEMORY_ID).pendingResponseIds()).containsExactly("question 3");
+    }
+
+    public static class Checker {
+
+        private final List<String> invoked;
+        private final Supplier<AgenticScope> scope;
+        private final CountDownLatch started;
+
+        Checker(List<String> invoked, Supplier<AgenticScope> scope, CountDownLatch started) {
+            this.invoked = invoked;
+            this.scope = scope;
+            this.started = started;
+        }
+
+        /** Checks the draft, and the first one only once the human was asked to revise it. */
+        @Agent(name = "checker", outputKey = "checked")
+        public String check(@V("draft") String draft) {
+            if (draft.equals("original")) {
+                started.countDown();
+                await().atMost(10, SECONDS).until(() -> !scope.get().pendingResponseIds().isEmpty());
+            }
+            invoked.add("check " + draft);
+            return "checked " + draft;
+        }
+    }
+
+    public static class Notifier {
+
+        private final List<String> invoked;
+
+        Notifier(List<String> invoked) {
+            this.invoked = invoked;
+        }
+
+        @Agent(name = "notifier", outputKey = "notified")
+        public String notify(@V("checked") String checked) {
+            invoked.add("notify " + checked);
+            return "notified";
+        }
+    }
+
+    /**
+     * The peers that completed before the planner suspended are invoked again on resume when the answer activates
+     * them, also beside another peer.
+     */
+    @ParameterizedTest(name = "restarted: {0}")
+    @ValueSource(booleans = {false, true})
+    void peers_that_completed_before_the_suspension_run_again_when_the_answer_activates_them(boolean restarted) {
+        JsonInMemoryAgenticScopeStore store = new JsonInMemoryAgenticScopeStore();
+        AtomicReference<Workflow> workflow = new AtomicReference<>();
+        // the checker reads the original draft before the human replaces it with a pending revision
+        CountDownLatch checkerStarted = new CountDownLatch(1);
+        Supplier<Workflow> system = () -> AgenticServices.plannerBuilder(Workflow.class)
+                .subAgents(
+                        new Checker(invoked, () -> workflow.get().getAgenticScope(MEMORY_ID), checkerStarted),
+                        new Notifier(invoked),
+                        AgenticServices.humanInTheLoopBuilder()
+                                .description("Revises the draft")
+                                .inputKey(String.class, "input")
+                                .outputKey("draft")
+                                .responseProvider(scope -> {
+                                    awaitUninterruptibly(checkerStarted);
+                                    invoked.add("ask");
+                                    return new SuspendedResponse<>("question");
+                                })
+                                .build())
+                .beforeCall(scope -> scope.writeStateIfAbsent("draft", "original"))
+                .outputKey("checked")
+                .planner(() -> new P2PPlanner(10))
+                .agenticScopeStore(store)
+                .build();
+        workflow.set(system.get());
+        assertThatThrownBy(() -> workflow.get().run(MEMORY_ID, "in"))
+                .isInstanceOf(AgenticSystemSuspendedException.class);
+
+        if (restarted) {
+            workflow.set(system.get());
+        }
+        workflow.get().getAgenticScope(MEMORY_ID).completePendingResponse("question", "revised");
+
+        assertThat(workflow.get().run(MEMORY_ID, "in")).isEqualTo("checked revised");
+        assertThat(invoked).contains("check revised");
+    }
+
+    /**
+     * The peers suspend by themselves while a question is unanswered, without any of their agents being suspended, so
+     * they go on as soon as an agent completes and finds the answer.
+     */
+    @Test
+    void peers_go_on_when_the_answer_arrives_while_one_of_them_is_running() {
+        AtomicReference<Workflow> workflow = new AtomicReference<>();
+        workflow.set(AgenticServices.plannerBuilder(Workflow.class)
+                .subAgents(
+                        new Drafter(invoked),
+                        AgenticServices.humanInTheLoopBuilder()
+                                .description("Approves the draft")
+                                .inputKey(String.class, "draft")
+                                .outputKey("answer")
+                                .responseProvider(scope -> {
+                                    invoked.add("ask");
+                                    return new SuspendedResponse<>("question");
+                                })
+                                .build(),
+                        new Reviewer(invoked, () -> workflow.get().getAgenticScope(MEMORY_ID)),
+                        new Publisher(invoked))
+                .outputKey("published")
+                .planner(() -> new P2PPlanner(10, scope -> scope.hasState("published")))
+                .agenticScopeStore(new JsonInMemoryAgenticScopeStore())
+                .build());
+
+        assertThat(workflow.get().run(MEMORY_ID, "in")).isEqualTo("yes, reviewed");
+        assertThat(invoked).containsExactly("draft", "ask", "yes", "publish");
+    }
+}

@@ -132,6 +132,12 @@ public class DefaultAgenticScope implements AgenticScope {
     @JsonInclude(NON_DEFAULT)
     private boolean chatMemoriesRecorded;
 
+    /**
+     * How many of the responses that this scope was waiting for, like the answer of a human-in-the-loop step, were
+     * completed: see {@link #answeredResponses()}.
+     */
+    private final transient AtomicInteger answeredResponses = new AtomicInteger();
+
     private final transient Map<String, Object> agents = new ConcurrentHashMap<>();
     private final transient Map<String, Object> executionContexts = new ConcurrentHashMap<>();
     private final transient List<CompensableExecution> compensableExecutions =
@@ -390,9 +396,20 @@ public class DefaultAgenticScope implements AgenticScope {
         } else {
             old = state.put(key, value);
         }
-        if (old instanceof DeferredResponse<?> pending && !pending.isDone()) {
-            ((DeferredResponse<Object>) pending).complete(value);
+        if (old instanceof DeferredResponse<?> pending
+                && !pending.isDone()
+                && ((DeferredResponse<Object>) pending).complete(value)) {
+            answeredResponses.incrementAndGet();
         }
+    }
+
+    /**
+     * @return how many of the responses that this instance of the scope was waiting for were completed so far: a
+     *         call that is about to return suspended compares it with what it was when it started, to tell whether
+     *         the answer arrived in the meantime
+     */
+    public int answeredResponses() {
+        return answeredResponses.get();
     }
 
     /**
@@ -1538,6 +1555,7 @@ public class DefaultAgenticScope implements AgenticScope {
                     && deferred.responseId().equals(responseId)) {
                 boolean completed = ((DeferredResponse<Object>) deferred).complete(value);
                 if (completed) {
+                    answeredResponses.incrementAndGet();
                     settleState(entry.getKey(), value);
                 }
                 return completed;

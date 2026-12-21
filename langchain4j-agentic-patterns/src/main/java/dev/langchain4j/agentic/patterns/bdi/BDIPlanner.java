@@ -1,5 +1,7 @@
 package dev.langchain4j.agentic.patterns.bdi;
 
+import static dev.langchain4j.agentic.internal.AgentUtil.hasSuspendedResponses;
+
 import dev.langchain4j.agentic.planner.Action;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.AgenticSystemTopology;
@@ -11,6 +13,7 @@ import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -108,6 +111,12 @@ public class BDIPlanner implements Planner {
             agenticScope.recordComputedKeys(plannerAgent.agentId(), dispatchedAgent);
         }
 
+        if (currentDesire != null && hasSuspendedResponses(scope)) {
+            // the desires can depend on the answer, so they are tested when the system is resumed
+            desireProgress.put(currentDesire.name(), intentionCursor + 1);
+            return suspend();
+        }
+
         if (currentDesire != null && !currentDesire.satisfied().test(scope)) {
             boolean preempted = desires.stream()
                     .filter(d -> d.priority() > currentDesire.priority())
@@ -148,9 +157,18 @@ public class BDIPlanner implements Planner {
     }
 
     private Action deliberate(AgenticScope scope) {
-        return desires.stream()
-                .filter(d -> d.achievable().test(scope))
-                .filter(d -> !d.satisfied().test(scope))
+        List<Desire> unsatisfied = new ArrayList<>();
+        for (Desire desire : desires) {
+            if (desire.achievable().test(scope)) {
+                if (desire.satisfied().test(scope)) {
+                    // its intention starts again from its first agent if the desire is no longer satisfied later
+                    desireProgress.remove(desire.name());
+                } else {
+                    unsatisfied.add(desire);
+                }
+            }
+        }
+        return unsatisfied.stream()
                 .max(Comparator.comparingInt(Desire::priority))
                 .map(desire -> {
                     currentDesire = desire;

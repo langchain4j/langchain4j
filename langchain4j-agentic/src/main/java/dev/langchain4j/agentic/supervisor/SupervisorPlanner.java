@@ -1,12 +1,12 @@
 package dev.langchain4j.agentic.supervisor;
 
+import static dev.langchain4j.agentic.internal.AgentUtil.hasSuspendedResponses;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static java.util.stream.Collectors.toMap;
 
 import dev.langchain4j.agentic.internal.ChatMemoryRestorer;
 import dev.langchain4j.agentic.internal.Context;
 import dev.langchain4j.agentic.internal.CurrentPlanningContext;
-import dev.langchain4j.agentic.internal.SuspendedResponse;
 import dev.langchain4j.agentic.planner.Action;
 import dev.langchain4j.agentic.planner.AgentArgument;
 import dev.langchain4j.agentic.agent.AgentUnavailableException;
@@ -240,7 +240,7 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
         if (savedConversation != null) {
             restoreConversation(planningContext.agenticScope());
         }
-        if (nextAgentId != null && !hasIncompleteSuspendedResponse(planningContext.agenticScope())) {
+        if (nextAgentId != null && !hasSuspendedResponses(planningContext.agenticScope())) {
             AgentInstance nextAgent = agents.get(nextAgentId);
             if (nextAgent != null) {
                 return call(nextAgent);
@@ -258,7 +258,7 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
         // planner via onSubagentInvoked. Sequential planners must still advance their cursor here;
         // the supervisor must not call the LLM with lastResponse="<pending:…>" — that burns a turn,
         // pollutes chat memory, and commonly re-selects the same ask-user agent after resume.
-        if (hasIncompleteSuspendedResponse(planningContext.agenticScope())) {
+        if (hasSuspendedResponses(planningContext.agenticScope())) {
             return suspend();
         }
 
@@ -277,11 +277,6 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
                 ? "agent '" + previousInvocation.agentName() + "' was skipped: " + previousInvocation.skipReason()
                 : lastResponse;
         return nextSubagent(planningContext, plannerResponse, lastResponse);
-    }
-
-    private static boolean hasIncompleteSuspendedResponse(AgenticScope agenticScope) {
-        return agenticScope.state().values().stream()
-                .anyMatch(v -> v instanceof SuspendedResponse<?> sr && !sr.isDone());
     }
 
     private static String toCard(AgentInstance agent) {
