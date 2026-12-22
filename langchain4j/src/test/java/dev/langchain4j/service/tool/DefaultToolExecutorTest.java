@@ -1092,8 +1092,7 @@ class DefaultToolExecutorTest implements WithAssertions {
     @Test
     void should_coerce_list_of_strings() throws Exception {
         Method method = ListTool.class.getDeclaredMethod("options", List.class);
-        Object result = coerceArgument(
-                asList("a", "b"), "options", List.class, method.getGenericParameterTypes()[0]);
+        Object result = coerceArgument(asList("a", "b"), "options", List.class, method.getGenericParameterTypes()[0]);
         assertThat(result).isEqualTo(asList("a", "b"));
     }
 
@@ -1130,6 +1129,15 @@ class DefaultToolExecutorTest implements WithAssertions {
                         method.getGenericParameterTypes()[0]))
                 .withMessageContaining("Argument \"options\" is not convertable to java.util.List<java.lang.String>")
                 .withMessageContaining("label");
+    }
+
+    @Test
+    void should_report_invalid_uuid_as_illegal_argument_naming_the_parameter() {
+        assertThatExceptionOfType(IllegalArgumentException.class)
+                .isThrownBy(() -> coerceArgument("not-a-uuid", "orderId", UUID.class, UUID.class))
+                .withMessageContaining("Argument \"orderId\" is not convertable to java.util.UUID")
+                .withMessageContaining("not-a-uuid")
+                .withCauseInstanceOf(IllegalArgumentException.class);
     }
 
     private static class ListTool {

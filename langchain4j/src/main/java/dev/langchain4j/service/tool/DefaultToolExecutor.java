@@ -541,7 +541,11 @@ public class DefaultToolExecutor implements ToolExecutor {
         }
 
         if (parameterClass == UUID.class) {
-            return UUID.fromString(argument.toString());
+            try {
+                return UUID.fromString(argument.toString());
+            } catch (IllegalArgumentException e) {
+                throw notConvertable(argument, parameterName, parameterClass, e);
+            }
         }
 
         if (argument instanceof String) {
@@ -569,7 +573,10 @@ public class DefaultToolExecutor implements ToolExecutor {
         return new IllegalArgumentException(
                 String.format(
                         "Argument \"%s\" is not convertable to %s, got %s: <%s>",
-                        parameterName, targetType.getTypeName(), argument.getClass().getName(), argument),
+                        parameterName,
+                        targetType.getTypeName(),
+                        argument.getClass().getName(),
+                        argument),
                 cause);
     }
 
