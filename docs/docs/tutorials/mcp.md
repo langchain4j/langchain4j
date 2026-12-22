@@ -1212,7 +1212,11 @@ See [Non-blocking and Reactive](/tutorials/non-blocking).
 
 `DefaultMcpClient` maintains an internal cache of MCP tools. Once retrieved, the
 tool list won't be requested again from the MCP server unless the server sends a
-notification that the list has been updated. You can manually clear this cache
+notification that the list has been updated. If the server sends a `ttlMs` caching hint with the tool list
+(MCP 2026-07-28 [caching](https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/caching)),
+the list is fetched again on the first `listTools()` call after that many milliseconds; a `ttlMs` of `0`
+means it is fetched on every call. With a paginated list, the shortest `ttlMs` of its pages counts.
+The list is never refreshed in the background. You can manually clear this cache
 by calling `DefaultMcpClient.evictToolListCache()`. If you prefer to disable
 caching entirely, configure the client as follows:
 
