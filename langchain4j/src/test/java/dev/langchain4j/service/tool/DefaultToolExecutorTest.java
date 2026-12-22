@@ -1088,4 +1088,46 @@ class DefaultToolExecutorTest implements WithAssertions {
                 .extracting(content -> ((TextContent) content).text())
                 .containsExactly("a", "b");
     }
+
+    static class CollectionAndMapTools {
+        @Tool
+        int sumIds(List<Integer> ids) {
+            return ids.stream().mapToInt(Integer::intValue).sum();
+        }
+
+        @Tool
+        String joinMap(Map<String, Integer> scores) {
+            return scores.get("a") + ":" + scores.get("b");
+        }
+    }
+
+    @Test
+    void should_coerce_json_string_to_list_parameter() throws Exception {
+        CollectionAndMapTools tools = new CollectionAndMapTools();
+        DefaultToolExecutor executor =
+                new DefaultToolExecutor(tools, CollectionAndMapTools.class.getDeclaredMethod("sumIds", List.class));
+        ToolExecutionRequest request = ToolExecutionRequest.builder()
+                .name("sumIds")
+                .arguments("{\"arg0\": \"[1, 2, 3]\"}")
+                .build();
+
+        String result = executor.execute(request, "DEFAULT");
+
+        assertThat(result).isEqualTo("6");
+    }
+
+    @Test
+    void should_coerce_json_string_to_map_parameter() throws Exception {
+        CollectionAndMapTools tools = new CollectionAndMapTools();
+        DefaultToolExecutor executor =
+                new DefaultToolExecutor(tools, CollectionAndMapTools.class.getDeclaredMethod("joinMap", Map.class));
+        ToolExecutionRequest request = ToolExecutionRequest.builder()
+                .name("joinMap")
+                .arguments("{\"arg0\": \"{\\\"a\\\": 1, \\\"b\\\": 2}\"}")
+                .build();
+
+        String result = executor.execute(request, "DEFAULT");
+
+        assertThat(result).isEqualTo("1:2");
+    }
 }

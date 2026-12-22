@@ -536,6 +536,9 @@ public class DefaultToolExecutor implements ToolExecutor {
         }
 
         if (Collection.class.isAssignableFrom(parameterClass) || Map.class.isAssignableFrom(parameterClass)) {
+            if (argument instanceof String) {
+                return Json.fromJson(argument.toString(), parameterType);
+            }
             // Conversion to JSON and back is required when parameterType is a POJO
             return Json.fromJson(Json.toJson(argument), parameterType);
         }
