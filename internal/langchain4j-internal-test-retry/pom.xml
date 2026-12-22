@@ -26,6 +26,7 @@
     </scm>
 
     <properties>
+        <automaticModuleNameSource>dev.langchain4j.internaltest.retry</automaticModuleNameSource>
         <java.version>17</java.version>
         <maven.compiler.release>${java.version}</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
@@ -98,6 +99,14 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-jar-plugin</artifactId>
                 <version>3.5.1</version>
+                <configuration>
+                    <archive>
+                        <manifestEntries>
+                            <!-- this module does not inherit from langchain4j-parent, which sets this for all other modules -->
+                            <Automatic-Module-Name>${automaticModuleNameSource}</Automatic-Module-Name>
+                        </manifestEntries>
+                    </archive>
+                </configuration>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
