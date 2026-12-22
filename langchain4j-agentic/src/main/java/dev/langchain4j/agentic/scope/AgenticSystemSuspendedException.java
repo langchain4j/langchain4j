@@ -6,6 +6,12 @@ package dev.langchain4j.agentic.scope;
  * from a HumanInTheLoop agent). The system's state has been checkpointed
  * and the calling thread is released.
  * <p>
+ * It is also thrown by the {@code readState} methods of {@link AgenticScope} when the key holds such a response
+ * that is still to be completed, instead of blocking until the answer is there, also when they are called outside
+ * of a call of the agentic system. {@link AgenticScope#pendingResponseIds()} tells it without an exception. Inside
+ * the agentic system, this is what suspends it when an agent or a condition reads that response: code that reads
+ * the scope there, like an agent action or a condition, lets this exception propagate instead of catching it.
+ * <p>
  * To resume the agentic system:
  * <ol>
  *   <li>Provide the human response via {@link AgenticScope#completePendingResponse(String, Object)}

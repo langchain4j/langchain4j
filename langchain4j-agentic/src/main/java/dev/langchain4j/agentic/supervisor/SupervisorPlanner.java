@@ -254,7 +254,7 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
         }
         if (awaitedAgentId != null) {
             // resumed once the answer that the last agent was waiting for is there: it is the response of that
-            // agent, which the model is told to choose what comes next
+            // agent, which the model receives as the last response to choose what comes next
             AgentInstance awaitedAgent = agents.get(awaitedAgentId);
             awaitedAgentId = null;
             if (awaitedAgent != null && !isNullOrBlank(awaitedAgent.outputKey())) {

@@ -103,6 +103,8 @@ public interface AgenticScope extends LangChain4jManaged {
      *
      * @param key the state key
      * @return the value, or {@code null} if the key is not present
+     * @throws AgenticSystemSuspendedException if the value is a response, like the question of a human-in-the-loop
+     *         step, that is still to be completed
      */
     Object readState(String key);
 
@@ -118,6 +120,8 @@ public interface AgenticScope extends LangChain4jManaged {
      * @param defaultValue the value to return if the key is not present
      * @param <T>          the type of the value
      * @return the value, or {@code defaultValue} if the key is not present
+     * @throws AgenticSystemSuspendedException if the value is a response, like the question of a human-in-the-loop
+     *         step, that is still to be completed
      */
     <T> T readState(String key, T defaultValue);
 
@@ -132,6 +136,8 @@ public interface AgenticScope extends LangChain4jManaged {
      * @param key the typed key class
      * @param <T> the type of the value
      * @return the value, or the key's default value if not present
+     * @throws AgenticSystemSuspendedException if the value is a response, like the question of a human-in-the-loop
+     *         step, that is still to be completed
      */
     <T> T readState(Class<? extends TypedKey<T>> key);
 
@@ -193,7 +199,9 @@ public interface AgenticScope extends LangChain4jManaged {
      * <p>
      * A scope kept in an {@link AgenticScopeStore} is saved with the value before this method returns, so an answer
      * is not lost when the application stops before the agentic system is invoked again. When the store fails, its
-     * exception is thrown, and the response is completed in this instance of the scope anyway.
+     * exception is thrown, and the response is completed in this instance of the scope anyway: calling this method
+     * again then returns {@code false}, and the answer is saved with the next save of the scope. Since it can write
+     * to the store, this method can block the calling thread.
      *
      * @param responseId the unique identifier of the pending response
      * @param value the value to complete the response with, or {@code null} to complete it with no value,

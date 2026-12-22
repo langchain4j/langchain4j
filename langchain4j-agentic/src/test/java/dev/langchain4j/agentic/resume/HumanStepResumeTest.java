@@ -311,6 +311,46 @@ class HumanStepResumeTest {
         assertThat(invoked).containsExactly("ask", "shorter", "ask", "ok");
     }
 
+    /** An activation condition that reads the answer before it is there suspends the system, instead of failing. */
+    @ParameterizedTest(name = "restarted: {0}, slow: {1}")
+    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void asynchronous_followed_by_an_agent_whose_activation_condition_reads_the_answer(
+            boolean restarted, boolean slow) {
+        assertThat(run(
+                        () -> sequence(
+                                asynchronousHuman(slow),
+                                AgenticServices.nonAiAgentBuilder(scope -> invoked.add("approved"))
+                                        .name("approved")
+                                        .outputKey("approved")
+                                        .activationCondition(
+                                                "approved", scope -> "yes".equals(scope.readState("answer")))
+                                        .build()),
+                        restarted,
+                        "yes"))
+                .isEqualTo("yes");
+        assertThat(invoked).containsExactly("ask", "yes", "approved");
+    }
+
+    /** A branch that reads the answer of another branch before it is there is invoked again once it is there. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void branch_of_a_parallel_workflow_reading_the_answer_of_another_branch(boolean restarted) {
+        Object reader = AgenticServices.agentAction(scope -> {
+            while (!scope.hasState("answer")) {
+                sleep(10);
+            }
+            invoked.add("read " + scope.readState("answer"));
+        });
+        assertThat(run(
+                        () -> sequence(AgenticServices.parallelBuilder()
+                                .subAgents(human(), reader)
+                                .build()),
+                        restarted,
+                        "yes"))
+                .isEqualTo("yes");
+        assertThat(invoked).containsExactly("ask", "yes", "read yes");
+    }
+
     public interface Approvals extends AgenticScopeAccess {
 
         @Agent

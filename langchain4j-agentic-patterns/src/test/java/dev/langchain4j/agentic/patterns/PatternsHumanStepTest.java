@@ -482,4 +482,13 @@ class PatternsHumanStepTest {
         assertThat(voteOfTheHuman(() -> voting(VotingStrategy.average(), 4, 6, store), restarted, 8))
                 .isEqualTo(6.0);
     }
+
+    /** A human who answers with no value does not vote: the votes of the other voters are aggregated. */
+    @ParameterizedTest(name = "restarted: {0}")
+    @ValueSource(booleans = {false, true})
+    void voting_does_not_count_a_vote_of_a_human_given_with_no_value(boolean restarted) {
+        JsonInMemoryAgenticScopeStore store = new JsonInMemoryAgenticScopeStore();
+        assertThat(voteOfTheHuman(() -> voting(VotingStrategy.average(), 4, 6, store), restarted, null))
+                .isEqualTo(5.0);
+    }
 }

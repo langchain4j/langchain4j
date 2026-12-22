@@ -1,5 +1,7 @@
 package dev.langchain4j.agentic.planner;
 
+import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
 import java.util.List;
 import java.util.Map;
 
@@ -27,7 +29,7 @@ public interface Planner {
 
     /**
      * Returns the planner's current execution state as a map of serializable values.
-     * This state is persisted to the {@link dev.langchain4j.agentic.scope.AgenticScope} after each
+     * This state is persisted to the {@link AgenticScope} after each
      * agent invocation, enabling the planner to resume from the correct position after a crash.
      * It is also read right after {@link #firstAction(PlanningContext)} of a new invocation, before any agent
      * completed, so that an agentic system among the agents of that first action, which saves the scope at each of
@@ -84,10 +86,9 @@ public interface Planner {
      * Determines the next action to execute based on the result of the previous agent invocation.
      * <p>
      * An agent can leave in the scope a response that suspends the agentic system until somebody completes it with
-     * {@link dev.langchain4j.agentic.scope.AgenticScope#completePendingResponse(String, Object)
-     * completePendingResponse}, like the question of a human-in-the-loop step that is not answered yet. Reading such
+     * {@link AgenticScope#completePendingResponse(String, Object) completePendingResponse}, like the question of a human-in-the-loop step that is not answered yet. Reading such
      * a response from the scope, with one of its {@code readState} methods, throws an
-     * {@link dev.langchain4j.agentic.scope.AgenticSystemSuspendedException AgenticSystemSuspendedException} instead
+     * {@link AgenticSystemSuspendedException} instead
      * of waiting for the answer, also inside a condition given by the user of the planner, like the exit condition
      * of a loop or the goal of a goal oriented pattern.
      * A planner that evaluates such a condition, or that reads the state itself to decide, catches that exception
