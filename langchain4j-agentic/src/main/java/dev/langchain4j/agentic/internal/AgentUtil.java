@@ -52,7 +52,9 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -449,6 +451,21 @@ public class AgentUtil {
                     + " agent without a memory id");
         }
         return memoryId;
+    }
+
+    /**
+     * Throws the suspension of the agentic system that the given failure is, or is caused by, if any, so that it is
+     * not wrapped like other failures. An agent or a condition can read from the scope a response that is still to be
+     * completed, which suspends the system, from inside a function that wraps what it throws, like the one of an
+     * {@code agentAction} or a method invoked by reflection.
+     */
+    public static void rethrowSuspension(Throwable failure) {
+        Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>()); // a cause chain can have a cycle
+        for (Throwable cause = failure; cause != null && seen.add(cause); cause = cause.getCause()) {
+            if (cause instanceof AgenticSystemSuspendedException suspended) {
+                throw suspended;
+            }
+        }
     }
 
     /**

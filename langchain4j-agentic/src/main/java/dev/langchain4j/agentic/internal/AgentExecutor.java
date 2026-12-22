@@ -285,6 +285,7 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
             } catch (AgentInvocationException e) {
                 throw e;
             } catch (Exception e) {
+                AgentUtil.rethrowSuspension(e);
                 AgentInvocationException failure =
                         new AgentInvocationException("Failed to consume TokenStream of agent '" + name() + "'", e);
                 agentError(agentInvoker.listener(), agenticScope, agentInvoker, args.namedArgs(), failure);

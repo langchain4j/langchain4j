@@ -7,6 +7,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import dev.langchain4j.agentic.Agent;
 import dev.langchain4j.agentic.AgenticServices;
 import dev.langchain4j.agentic.JsonInMemoryAgenticScopeStore;
+import dev.langchain4j.agentic.agent.AgentInvocationException;
+import dev.langchain4j.agentic.declarative.ActivationCondition;
 import dev.langchain4j.agentic.internal.SuspendedResponse;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.observability.AgentMonitor;
@@ -20,7 +22,10 @@ import dev.langchain4j.agentic.scope.AgenticScopeAccess;
 import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
 import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
 import dev.langchain4j.service.MemoryId;
+import dev.langchain4j.service.TokenStream;
+import dev.langchain4j.service.UserMessage;
 import dev.langchain4j.service.V;
+import dev.langchain4j.test.mock.MockStreamingChatModel;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -331,6 +336,63 @@ class HumanStepResumeTest {
         assertThat(invoked).containsExactly("ask", "yes", "approved");
     }
 
+    /** What the declarative agents did, which are created from their class and cannot get the list of a test. */
+    private static final List<String> DECLARATIVE_INVOKED = new CopyOnWriteArrayList<>();
+
+    public static class ApprovedIfYes {
+
+        @Agent(outputKey = "approved")
+        public static String approved() {
+            DECLARATIVE_INVOKED.add("approved");
+            return "approved";
+        }
+
+        @ActivationCondition(description = "the answer is yes")
+        public static boolean yes(AgenticScope scope) {
+            return "yes".equals(scope.readState("answer"));
+        }
+    }
+
+    /** The same holds for a declarative activation condition, which is invoked by reflection. */
+    @ParameterizedTest(name = "restarted: {0}, slow: {1}")
+    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void asynchronous_followed_by_an_agent_whose_declarative_activation_condition_reads_the_answer(
+            boolean restarted, boolean slow) {
+        DECLARATIVE_INVOKED.clear();
+        assertThat(run(() -> sequence(asynchronousHuman(slow), ApprovedIfYes.class), restarted, "yes"))
+                .isEqualTo("yes");
+        assertThat(invoked).containsExactly("ask", "yes");
+        assertThat(DECLARATIVE_INVOKED).containsExactly("approved");
+    }
+
+    /** A streaming agent that reads the answer before it is there suspends the system, instead of failing. */
+    @ParameterizedTest(name = "restarted: {0}, slow: {1}")
+    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void asynchronous_followed_by_a_streaming_agent_reading_the_answer(boolean restarted, boolean slow) {
+        MockStreamingChatModel model = MockStreamingChatModel.thatResponds("summary").thenRepeats();
+        assertThat(run(
+                        () -> sequence(
+                                asynchronousHuman(slow),
+                                AgenticServices.agentBuilder(StreamingSummarizer.class)
+                                        .streamingChatModel(model)
+                                        .context(scope -> "The answer is " + scope.readState("answer"))
+                                        .outputKey("summary")
+                                        .build(),
+                                step("after")),
+                        restarted,
+                        "yes"))
+                .isEqualTo("yes");
+        assertThat(invoked).containsExactly("ask", "yes", "after");
+        assertThat(model.requests()).hasSize(1);
+    }
+
+    public interface StreamingSummarizer {
+
+        @UserMessage("Summarize {{input}}")
+        @Agent
+        TokenStream summarize(@V("input") String input);
+    }
+
     /** A branch that reads the answer of another branch before it is there is invoked again once it is there. */
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
@@ -349,6 +411,21 @@ class HumanStepResumeTest {
                         "yes"))
                 .isEqualTo("yes");
         assertThat(invoked).containsExactly("ask", "yes", "read yes");
+    }
+
+    /** The cause chain of a failure is searched for a suspension, and a chain with a cycle fails the call too. */
+    @Test
+    @Timeout(value = 5, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void agent_failing_with_a_cyclic_cause_chain() {
+        RuntimeException first = new RuntimeException("first");
+        RuntimeException second = new RuntimeException("second", first);
+        first.initCause(second);
+        Workflow workflow = sequence(AgenticServices.agentAction(scope -> {
+            throw first;
+        }));
+
+        assertThatThrownBy(() -> workflow.run(MEMORY_ID, "input"))
+                .isInstanceOf(AgentInvocationException.class);
     }
 
     public interface Approvals extends AgenticScopeAccess {

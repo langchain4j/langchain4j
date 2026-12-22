@@ -19,6 +19,7 @@ import dev.langchain4j.agentic.planner.Planner;
 import dev.langchain4j.agentic.planner.PlanningContext;
 import dev.langchain4j.agentic.scope.AgentInvocation;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
 import dev.langchain4j.data.message.Content;
 import dev.langchain4j.exception.AuthenticationException;
 import dev.langchain4j.exception.ModelNotFoundException;
@@ -310,7 +311,13 @@ public class ConfidenceCascadePlanner implements Planner {
                 return suspend();
             }
             // an asynchronous tier: the grade has to wait for its answer
-            answer = planningContext.agenticScope().readState(current.outputKey());
+            try {
+                answer = planningContext.agenticScope().readState(current.outputKey());
+            } catch (AgenticSystemSuspendedException e) {
+                // the asynchronous tier left a question, whose answer will be graded when the cascade is resumed
+                pending = true;
+                return suspend();
+            }
         } else if (DelayedResponse.PENDING.equals(answer)) {
             throw new IllegalStateException("The answer of the tier '" + current.name() + "' is not available yet, "
                     + "but the tier has no output key where ConfidenceCascadePlanner can read it when it arrives: "
