@@ -606,10 +606,16 @@ public class StreamableHttpMcpTransport implements McpTransport {
 
         /**
          * Enables or disables following HTTP redirects (3xx status codes).
-         * When enabled, the transport will automatically follow redirects
-         * using {@link HttpClient.Redirect#NORMAL} policy (always redirect,
+         * Defaults to {@code false}: the transport does not follow redirects, and a 3xx response fails the request.
+         * <p>
+         * When enabled, the request to the redirect target can carry the custom headers of the transport
+         * (for example API keys and the MCP session ID) and, for {@code 307} and {@code 308} responses, the request
+         * body, also when the target is another host. Enable it only for MCP servers you trust.
+         * Redirects are followed with the {@link HttpClient.Redirect#NORMAL} policy (always redirect,
          * except from HTTPS to HTTP).
-         * Defaults to {@code false}.
+         *
+         * @param followRedirects whether to follow HTTP redirects
+         * @return this builder
          */
         public StreamableHttpMcpTransport.Builder followRedirects(boolean followRedirects) {
             this.followRedirects = followRedirects;
