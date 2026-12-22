@@ -1,5 +1,8 @@
 package dev.langchain4j.agentic.workflow.impl;
 
+import static dev.langchain4j.agentic.internal.AgentUtil.awaitAsyncOutputs;
+import static dev.langchain4j.agentic.internal.AgentUtil.hasSuspendedResponses;
+
 import dev.langchain4j.agentic.internal.AgentExecutor;
 import dev.langchain4j.agentic.internal.MapperAgentInvoker;
 import dev.langchain4j.agentic.planner.Action;
@@ -8,6 +11,7 @@ import dev.langchain4j.agentic.planner.AgenticSystemTopology;
 import dev.langchain4j.agentic.planner.InitPlanningContext;
 import dev.langchain4j.agentic.planner.Planner;
 import dev.langchain4j.agentic.planner.PlanningContext;
+import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import java.lang.reflect.Array;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -77,7 +81,7 @@ public class ParallelMapperPlanner implements Planner {
         this.instanceOutputKeys =
                 instances.stream().map(AgentInstance::outputKey).toList();
 
-        return call(instances);
+        return completedCount.get() >= itemCount ? collectResults(planningContext) : call(instances);
     }
 
     private List<?> collectItems(Object collectionObj) {
@@ -104,16 +108,23 @@ public class ParallelMapperPlanner implements Planner {
 
     @Override
     public Action nextAction(PlanningContext planningContext) {
-        if (completedCount.incrementAndGet() >= itemCount) {
-            List<Object> results = new ArrayList<>(itemCount);
-            for (int i = 0; i < itemCount; i++) {
-                String instanceOutputKey = instanceOutputKeys.get(i);
-                results.add(planningContext.agenticScope().readState(instanceOutputKey));
-                planningContext.agenticScope().writeState(instanceOutputKey, null);
-            }
-            return doneWithResults(planningContext, results);
+        return completedCount.incrementAndGet() >= itemCount ? collectResults(planningContext) : done();
+    }
+
+    private Action collectResults(PlanningContext planningContext) {
+        awaitAsyncOutputs(planningContext.agenticScope(), instanceOutputKeys);
+        if (hasSuspendedResponses(planningContext.agenticScope())) {
+            return suspend();
         }
-        return done();
+        List<Object> results = new ArrayList<>(itemCount);
+        for (String key : instanceOutputKeys) {
+            results.add(planningContext.agenticScope().readState(key));
+        }
+        if (planningContext.agenticScope() instanceof DefaultAgenticScope scope) {
+            scope.awaitAsyncOutputSettlement(instanceOutputKeys);
+        }
+        instanceOutputKeys.forEach(key -> planningContext.agenticScope().writeState(key, null));
+        return doneWithResults(planningContext, results);
     }
 
     /**

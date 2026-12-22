@@ -4072,6 +4072,11 @@ The human-in-the-loop step can also be:
 - inside a loop that goes on until the human is satisfied. The exit condition of the loop is evaluated when the workflow is resumed, so it can read the answer.
 - in a branch of a parallel workflow. The agents that are already running in the other branches complete, but no other agent starts until the workflow is resumed. If the answer arrives while other branches are still running, the call does not end as suspended, since there would be nothing left to answer: once those branches completed, it goes on from the answer and invokes the agents that follow the human-in-the-loop step.
 
+When several steps ask questions in parallel, use a distinct response ID for each question.
+You can answer them in any order with `completePendingResponse(id, answer)`.
+Calling the workflow again while questions remain saves the answers already given and suspends again.
+A parallel mapper returns the answers in the order of the input items.
+
 In alternative to `SuspendedResponse`, the human-in-the-loop can return an instance of the `PendingResponse` class to block the calling thread until the human response is provided. In essence:
 
 | Response type | Behavior |

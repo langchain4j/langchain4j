@@ -28,8 +28,8 @@ import dev.langchain4j.agentic.planner.AgentCondition;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.AgenticSystemConfigurationException;
 import dev.langchain4j.agentic.scope.AgenticScope;
-import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.agentic.scope.AgenticScopeAccess;
+import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
 import dev.langchain4j.data.image.Image;
 import dev.langchain4j.data.message.ImageContent;
@@ -431,6 +431,20 @@ public class AgentUtil {
     }
 
     /**
+     * Waits for the providers whose results a planner is about to collect, without waiting for a human
+     * answer returned by a provider. The provider can finish before its invocation is tracked by the scope.
+     */
+    public static void awaitAsyncOutputs(AgenticScope scope, Collection<String> keys) {
+        if (scope instanceof DefaultAgenticScope current) {
+            for (String key : keys) {
+                if (current.state().get(key) instanceof AsyncResponse<?> response) {
+                    current.settleReadValue(key, response, response.blockingGet());
+                }
+            }
+        }
+    }
+
+    /**
      * Builds the arguments for an untyped agent, which receives the whole {@link AgenticScope} state as a single
      * {@link Map}. The map is a filtered copy rather than the state itself: a copy so that the recorded
      * {@link dev.langchain4j.agentic.scope.AgentInvocation#input()} keeps the state as it was at invocation time
@@ -572,9 +586,7 @@ public class AgentUtil {
                 case "float", "java.lang.Float" -> Float.parseFloat(s);
                 case "boolean", "java.lang.Boolean" -> Boolean.parseBoolean(s);
                 default ->
-                    type.isEnum()
-                            ? enumConstant(s, type, argumentName)
-                            : readArgument(s, declaredType, argumentName);
+                    type.isEnum() ? enumConstant(s, type, argumentName) : readArgument(s, declaredType, argumentName);
             };
         }
         if (value instanceof Number n) {
@@ -743,10 +755,7 @@ public class AgentUtil {
         return (T) Proxy.newProxyInstance(
                 agentServiceClass.getClassLoader(),
                 new Class<?>[] {
-                    agentServiceClass,
-                    InternalAgent.class,
-                    AgenticScopeOwner.class,
-                    AgenticScopeAccess.class
+                    agentServiceClass, InternalAgent.class, AgenticScopeOwner.class, AgenticScopeAccess.class
                 },
                 invocationHandler);
     }

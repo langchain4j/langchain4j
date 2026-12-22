@@ -23,6 +23,51 @@ import org.junit.jupiter.api.Test;
 class DefaultAgenticScopeRootCallEndedTest {
 
     @Test
+    void suspension_is_local_to_the_reading_thread_and_does_not_change_pending_responses() throws Exception {
+        DefaultAgenticScope scope = new DefaultAgenticScope(DefaultAgenticScope.Kind.REGISTERED);
+        CountDownLatch reading = new CountDownLatch(1);
+        SuspendedResponse<String> question = new SuspendedResponse<>("approval") {
+            @Override
+            public String blockingGet() {
+                reading.countDown();
+                return super.blockingGet();
+            }
+        };
+        scope.writeState("question", question);
+        scope.rootCallStarted();
+        try {
+            CompletableFuture<Object> reader = CompletableFuture.supplyAsync(() -> scope.readState("question"));
+            assertThat(reading.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThatThrownBy(() -> scope.withSuspensionOnRead(() -> scope.readState("question")))
+                    .isInstanceOf(AgenticSystemSuspendedException.class);
+            assertThat(scope.completePendingResponse("approval", "yes")).isTrue();
+            assertThat(reader.get(5, TimeUnit.SECONDS)).isEqualTo("yes");
+
+            CountDownLatch waiting = new CountDownLatch(1);
+            PendingResponse<String> pending = new PendingResponse<>("short-wait") {
+                @Override
+                public String blockingGet() {
+                    waiting.countDown();
+                    return super.blockingGet();
+                }
+            };
+            scope.writeState("pending", pending);
+            CompletableFuture<Object> result =
+                    CompletableFuture.supplyAsync(() -> scope.withSuspensionOnRead(() -> scope.readState("pending")));
+            try {
+                assertThat(waiting.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThat(scope.completePendingResponse("short-wait", "ok")).isTrue();
+                assertThat(result.get(5, TimeUnit.SECONDS)).isEqualTo("ok");
+            } finally {
+                pending.complete("cleanup");
+            }
+        } finally {
+            question.complete("cleanup");
+            scope.rootCallOver();
+        }
+    }
+
+    @Test
     void resolves_async_state_returning_null_without_throwing() {
         DefaultAgenticScope scope = new DefaultAgenticScope(DefaultAgenticScope.Kind.REGISTERED);
         scope.writeState("nullOutput", new AsyncResponse<>(() -> null));
@@ -164,6 +209,47 @@ class DefaultAgenticScopeRootCallEndedTest {
         } finally {
             AgenticScopePersister.setStore(null);
         }
+    }
+
+    @Test
+    void mapper_waits_for_the_collected_item_to_leave_the_pending_invocations_before_removing_its_output()
+            throws Exception {
+        CountDownLatch submitted = new CountDownLatch(1);
+        CountDownLatch settling = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        DefaultAgenticScope scope = new DefaultAgenticScope(DefaultAgenticScope.Kind.REGISTERED) {
+            @Override
+            void asyncEnded(PendingAsyncInvocation invocation, AsyncResponse<?> response) {
+                settling.countDown();
+                await(release);
+                super.asyncEnded(invocation, response);
+            }
+        };
+        AsyncResponse<String> item = new AsyncResponse<>(() -> {
+            await(submitted);
+            return "mapped";
+        });
+        scope.writeState("item", item);
+        scope.asyncPending(pending("mapper", "item"), item);
+        submitted.countDown();
+        Thread collector = new Thread(() -> {
+            scope.awaitAsyncOutputSettlement(List.of("item"));
+            scope.writeState("item", null);
+        });
+        collector.setDaemon(true);
+        try {
+            await(settling);
+            assertThat(scope.readState("item")).isEqualTo("mapped");
+            collector.start();
+            Awaitility.await().atMost(5, TimeUnit.SECONDS).until(() -> collector.getState() == Thread.State.WAITING);
+            assertThat(scope.hasState("item")).isTrue();
+        } finally {
+            release.countDown();
+        }
+        collector.join(5_000);
+        assertThat(collector.isAlive()).isFalse();
+        assertThat(scope.hasState("item")).isFalse();
+        assertThat(scope.lostAsyncInvocations()).isEmpty();
     }
 
     @Test
@@ -378,7 +464,9 @@ class DefaultAgenticScopeRootCallEndedTest {
             throw new AgenticSystemSuspendedException(scope);
         });
         scope.writeState("fix", response);
-        Awaitility.await().atMost(10, TimeUnit.SECONDS).until(() -> !scope.pendingResponseIds().isEmpty());
+        Awaitility.await()
+                .atMost(10, TimeUnit.SECONDS)
+                .until(() -> !scope.pendingResponseIds().isEmpty());
 
         // the agent left its pending response just before completing, in time for the root call to suspend on it
         scope.rootCallSuspended(suspensionCounter(suspensions));

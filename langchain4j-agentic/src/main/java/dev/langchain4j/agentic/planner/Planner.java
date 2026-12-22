@@ -1,5 +1,6 @@
 package dev.langchain4j.agentic.planner;
 
+import dev.langchain4j.agentic.scope.AgenticScope;
 import java.util.List;
 import java.util.Map;
 
@@ -23,7 +24,7 @@ import java.util.Map;
  */
 public interface Planner {
 
-    default void init(InitPlanningContext initPlanningContext) { }
+    default void init(InitPlanningContext initPlanningContext) {}
 
     /**
      * Returns the planner's current execution state as a map of serializable values.
@@ -58,7 +59,7 @@ public interface Planner {
      *
      * @param state the previously saved execution state
      */
-    default void restoreExecutionState(Map<String, Object> state) { }
+    default void restoreExecutionState(Map<String, Object> state) {}
 
     /**
      * Returns the first action to execute when the planner starts (or resumes).
@@ -84,11 +85,11 @@ public interface Planner {
      * Determines the next action to execute based on the result of the previous agent invocation.
      * <p>
      * The agent that just completed can have left in the scope a response that suspends the agentic system until
-     * somebody completes it, like the question of a human-in-the-loop step that is not answered yet: a
-     * {@link dev.langchain4j.agentic.internal.SuspendedResponse} that is not done, among the values of the state.
+     * somebody completes it, like the question of a human-in-the-loop step that is not answered yet.
+     * See {@link AgenticScope#pendingResponseIds()}.
      * While the scope holds one, a planner must not evaluate a condition given by its user, like the exit condition
-     * of a loop or the goal of a goal oriented pattern: the condition can read that response, which blocks the
-     * calling thread until the answer arrives instead of suspending the agentic system. The planner returns
+     * of a loop or the goal of a goal oriented pattern: the condition can read that response before
+     * the answer is available. The planner returns
      * {@link #suspend()} instead, and evaluates the condition once it is resumed and the answer is there. A planner
      * that reads nothing of the state to decide has nothing to check: the execution loop suspends the agentic system
      * by itself before it invokes another agent.

@@ -22,6 +22,7 @@ import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
 import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.V;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -149,13 +150,24 @@ class AgentMonitorSuspensionTest {
     // ---- scenario of the issue: root sequence -> HITL ----
 
     public interface Greeter extends AgenticScopeAccess {
-        @SequenceAgent(outputKey = "greeting", subAgents = {AskName.class, Greet.class})
+        @SequenceAgent(
+                outputKey = "greeting",
+                subAgents = {AskName.class, Greet.class})
         ResultWithAgenticScope<String> greet(@MemoryId String id);
 
         @AgentListenerSupplier
         static AgentListener listener() {
             return MONITOR;
         }
+    }
+
+    // AgentInvocation measures suspension with Instant.now(). An immediate resume can fall on
+    // the same clock tick, even when the monitor recorded both transitions correctly.
+    private static void awaitClockTick() {
+        Instant suspended = Instant.now();
+        await().pollInterval(Duration.ofMillis(1))
+                .atMost(5, SECONDS)
+                .until(() -> Instant.now().isAfter(suspended));
     }
 
     @Test
@@ -173,6 +185,7 @@ class AgentMonitorSuspensionTest {
         assertThat(execution.agenticScope().pendingResponseIds()).containsExactly("name");
         assertThat(execution.topLevelInvocations().suspendedDuration()).isGreaterThanOrEqualTo(Duration.ZERO);
 
+        awaitClockTick();
         result = result.completePendingResponse("Mario");
 
         assertThat(result.result()).isEqualTo("Hello Mario");
@@ -191,12 +204,16 @@ class AgentMonitorSuspensionTest {
     // ---- nested scenario: root sequence -> inner sequence -> HITL ----
 
     public interface Inner {
-        @SequenceAgent(outputKey = "greeting", subAgents = {AskName.class, Greet.class})
+        @SequenceAgent(
+                outputKey = "greeting",
+                subAgents = {AskName.class, Greet.class})
         String inner(@V("a") String a);
     }
 
     public interface NestedGreeter {
-        @SequenceAgent(outputKey = "final", subAgents = {StepA.class, Inner.class, StepD.class})
+        @SequenceAgent(
+                outputKey = "final",
+                subAgents = {StepA.class, Inner.class, StepD.class})
         ResultWithAgenticScope<String> greet(@MemoryId String id);
 
         @AgentListenerSupplier
@@ -210,7 +227,9 @@ class AgentMonitorSuspensionTest {
         var result = AgenticServices.createAgenticSystem(NestedGreeter.class).greet("session-2");
         assertThat(result.suspended()).isTrue();
         MonitoredExecution execution = MONITOR.ongoingExecutionFor("session-2");
+        AgentInvocation root = execution.topLevelInvocations();
 
+        awaitClockTick();
         result = result.completePendingResponse("Mario");
 
         assertThat(result.result()).isEqualTo("Hello Mario!");
@@ -218,7 +237,6 @@ class AgentMonitorSuspensionTest {
         assertThat(MONITOR.ongoingExecutions()).isEmpty();
         assertThat(MONITOR.successfulExecutionsFor("session-2")).containsExactly(execution);
 
-        AgentInvocation root = execution.topLevelInvocations();
         assertThat(root.suspendedDuration()).isPositive();
         List<AgentInvocation> rootNested = root.nestedInvocations();
         assertThat(rootNested).extracting(i -> i.agent().name()).containsExactly("a", "inner", "d");
@@ -233,12 +251,17 @@ class AgentMonitorSuspensionTest {
     // ---- loop scenario: the HITL suspends the system at every iteration ----
 
     public interface GreetingLoop {
-        @LoopAgent(outputKey = "b", maxIterations = 2, subAgents = {StepA.class, AskName.class, StepB.class})
+        @LoopAgent(
+                outputKey = "b",
+                maxIterations = 2,
+                subAgents = {StepA.class, AskName.class, StepB.class})
         String loop();
     }
 
     public interface LoopingGreeter {
-        @SequenceAgent(outputKey = "b", subAgents = {GreetingLoop.class})
+        @SequenceAgent(
+                outputKey = "b",
+                subAgents = {GreetingLoop.class})
         ResultWithAgenticScope<String> greet(@MemoryId String id);
 
         @AgentListenerSupplier
@@ -251,12 +274,14 @@ class AgentMonitorSuspensionTest {
     void loop_suspended_at_every_iteration_keeps_a_single_invocation_and_its_iteration_indexes() {
         var result = AgenticServices.createAgenticSystem(LoopingGreeter.class).greet("session-3");
         MonitoredExecution execution = MONITOR.ongoingExecutionFor("session-3");
-        AgentInvocation loop = execution.topLevelInvocations().nestedInvocations().get(0);
+        AgentInvocation loop =
+                execution.topLevelInvocations().nestedInvocations().get(0);
 
         int resumes = 0;
         while (result.suspended()) {
             // the loop invocation waits for the human at every iteration
             assertThat(loop.suspended()).isTrue();
+            awaitClockTick();
             result = result.completePendingResponse("Mario");
             resumes++;
         }
@@ -286,12 +311,16 @@ class AgentMonitorSuspensionTest {
     // ---- parallel scenario: a sibling of the suspended branch does not wait for the human ----
 
     public interface ParallelBlock {
-        @ParallelAgent(outputKey = "c", subAgents = {Inner.class, StepC.class})
+        @ParallelAgent(
+                outputKey = "c",
+                subAgents = {Inner.class, StepC.class})
         String par(@V("a") String a);
     }
 
     public interface ParallelGreeter {
-        @SequenceAgent(outputKey = "final", subAgents = {StepA.class, ParallelBlock.class, StepD.class})
+        @SequenceAgent(
+                outputKey = "final",
+                subAgents = {StepA.class, ParallelBlock.class, StepD.class})
         ResultWithAgenticScope<String> greet(@MemoryId String id);
 
         @AgentListenerSupplier
@@ -306,6 +335,7 @@ class AgentMonitorSuspensionTest {
         assertThat(result.suspended()).isTrue();
         MonitoredExecution execution = MONITOR.ongoingExecutionFor("session-4");
 
+        awaitClockTick();
         result = result.completePendingResponse("Mario");
 
         assertThat(result.result()).isEqualTo("Hello Mario!");
@@ -336,7 +366,9 @@ class AgentMonitorSuspensionTest {
     // ---- resume by invoking the agent method again, without ResultWithAgenticScope ----
 
     public interface PlainGreeter {
-        @SequenceAgent(outputKey = "greeting", subAgents = {AskName.class, Greet.class})
+        @SequenceAgent(
+                outputKey = "greeting",
+                subAgents = {AskName.class, Greet.class})
         String greet(@MemoryId String id);
 
         @AgentListenerSupplier
@@ -356,6 +388,7 @@ class AgentMonitorSuspensionTest {
         MonitoredExecution execution = MONITOR.ongoingExecutionFor("session-5");
         assertThat(execution.suspended()).isTrue();
 
+        awaitClockTick();
         suspended.scope().completePendingResponse("Mario");
         String greeting = greeter.greet("session-5");
 
@@ -378,7 +411,9 @@ class AgentMonitorSuspensionTest {
     }
 
     public interface FailingGreeter {
-        @SequenceAgent(outputKey = "greeting", subAgents = {AskName.class, FailingGreet.class})
+        @SequenceAgent(
+                outputKey = "greeting",
+                subAgents = {AskName.class, FailingGreet.class})
         ResultWithAgenticScope<String> greet(@MemoryId String id);
 
         @AgentListenerSupplier
@@ -393,6 +428,7 @@ class AgentMonitorSuspensionTest {
         assertThat(result.suspended()).isTrue();
         MonitoredExecution execution = MONITOR.ongoingExecutionFor("session-6");
 
+        awaitClockTick();
         assertThatThrownBy(() -> result.completePendingResponse("Mario")).hasRootCauseMessage("boom");
 
         assertThat(MONITOR.failures).isEmpty();
@@ -426,7 +462,9 @@ class AgentMonitorSuspensionTest {
     }
 
     public interface GreeterWithSlowAgent extends AgenticScopeAccess {
-        @SequenceAgent(outputKey = "final", subAgents = {SlowAgent.class, AskName.class, Reader.class})
+        @SequenceAgent(
+                outputKey = "final",
+                subAgents = {SlowAgent.class, AskName.class, Reader.class})
         ResultWithAgenticScope<String> greet(@MemoryId String id);
 
         @AgentListenerSupplier
@@ -437,7 +475,8 @@ class AgentMonitorSuspensionTest {
 
     @Test
     void async_agent_running_during_the_suspension_is_not_marked_as_suspended() {
-        var result = AgenticServices.createAgenticSystem(GreeterWithSlowAgent.class).greet("session-7");
+        var result =
+                AgenticServices.createAgenticSystem(GreeterWithSlowAgent.class).greet("session-7");
         assertThat(result.suspended()).isTrue();
         MonitoredExecution execution = MONITOR.ongoingExecutionFor("session-7");
         AgentInvocation root = execution.topLevelInvocations();
@@ -448,6 +487,7 @@ class AgentMonitorSuspensionTest {
         assertThat(slow.suspended()).isFalse();
 
         SLOW_AGENT_LATCH.countDown();
+        awaitClockTick();
         result = result.completePendingResponse("Mario");
 
         assertThat(result.result()).isEqualTo("slow Mario");
@@ -482,17 +522,23 @@ class AgentMonitorSuspensionTest {
     }
 
     public interface GatedInner {
-        @SequenceAgent(outputKey = "greeting", subAgents = {WaitsForSibling.class, AskName.class, Greet.class})
+        @SequenceAgent(
+                outputKey = "greeting",
+                subAgents = {WaitsForSibling.class, AskName.class, Greet.class})
         String gatedInner();
     }
 
     public interface SlowParallelBlock {
-        @ParallelAgent(outputKey = "c", subAgents = {GatedInner.class, SlowSibling.class})
+        @ParallelAgent(
+                outputKey = "c",
+                subAgents = {GatedInner.class, SlowSibling.class})
         String slowPar();
     }
 
     public interface SlowParallelGreeter {
-        @SequenceAgent(outputKey = "greeting", subAgents = {SlowParallelBlock.class})
+        @SequenceAgent(
+                outputKey = "greeting",
+                subAgents = {SlowParallelBlock.class})
         ResultWithAgenticScope<String> greet(@MemoryId String id);
 
         @AgentListenerSupplier
@@ -503,10 +549,12 @@ class AgentMonitorSuspensionTest {
 
     @Test
     void parallel_sibling_running_during_the_suspension_is_not_recorded_as_suspended() {
-        var result = AgenticServices.createAgenticSystem(SlowParallelGreeter.class).greet("session-8");
+        var result =
+                AgenticServices.createAgenticSystem(SlowParallelGreeter.class).greet("session-8");
         assertThat(result.suspended()).isTrue();
         MonitoredExecution execution = MONITOR.ongoingExecutionFor("session-8");
-        AgentInvocation par = execution.topLevelInvocations().nestedInvocations().get(0);
+        AgentInvocation par =
+                execution.topLevelInvocations().nestedInvocations().get(0);
         AgentInvocation c = par.nestedInvocations().stream()
                 .filter(i -> i.agent().name().equals("c"))
                 .findFirst()
@@ -516,6 +564,7 @@ class AgentMonitorSuspensionTest {
         assertThat(c.suspendedDuration()).isZero();
         assertThat(par.suspended()).isTrue();
 
+        awaitClockTick();
         result = result.completePendingResponse("Mario");
 
         assertThat(result.result()).isEqualTo("Hello Mario");
@@ -537,12 +586,16 @@ class AgentMonitorSuspensionTest {
     }
 
     public interface FailingParallelBlock {
-        @ParallelAgent(outputKey = "c", subAgents = {GatedInner.class, FailingSibling.class})
+        @ParallelAgent(
+                outputKey = "c",
+                subAgents = {GatedInner.class, FailingSibling.class})
         String failingPar();
     }
 
     public interface FailingParallelGreeter {
-        @SequenceAgent(outputKey = "greeting", subAgents = {FailingParallelBlock.class})
+        @SequenceAgent(
+                outputKey = "greeting",
+                subAgents = {FailingParallelBlock.class})
         ResultWithAgenticScope<String> greet(@MemoryId String id);
 
         @AgentListenerSupplier
@@ -576,7 +629,9 @@ class AgentMonitorSuspensionTest {
     }
 
     public interface Router {
-        @ConditionalAgent(outputKey = "greeting", subAgents = {Inner.class, Fallback.class})
+        @ConditionalAgent(
+                outputKey = "greeting",
+                subAgents = {Inner.class, Fallback.class})
         String route(@V("a") String a);
 
         @ActivationCondition(value = Inner.class, description = "the name is not known yet")
@@ -591,7 +646,9 @@ class AgentMonitorSuspensionTest {
     }
 
     public interface RoutedGreeter {
-        @SequenceAgent(outputKey = "greeting", subAgents = {StepA.class, Router.class})
+        @SequenceAgent(
+                outputKey = "greeting",
+                subAgents = {StepA.class, Router.class})
         ResultWithAgenticScope<String> greet(@MemoryId String id);
 
         @AgentListenerSupplier
@@ -607,6 +664,7 @@ class AgentMonitorSuspensionTest {
         assertThat(result.suspended()).isTrue();
         MonitoredExecution execution = MONITOR.ongoingExecutionFor("session-10");
 
+        awaitClockTick();
         result = result.completePendingResponse("Mario");
 
         assertThat(result.result()).isEqualTo("Fallback Mario");
@@ -615,7 +673,8 @@ class AgentMonitorSuspensionTest {
         assertThat(MONITOR.successfulExecutionsFor("session-10")).containsExactly(execution);
         assertThat(execution.ongoingInvocations()).isEmpty();
 
-        AgentInvocation router = execution.topLevelInvocations().nestedInvocations().get(1);
+        AgentInvocation router =
+                execution.topLevelInvocations().nestedInvocations().get(1);
         AgentInvocation inner = router.nestedInvocations().stream()
                 .filter(i -> i.agent().name().equals("inner"))
                 .findFirst()
@@ -648,7 +707,9 @@ class AgentMonitorSuspensionTest {
     }
 
     public interface GatedGreeter {
-        @SequenceAgent(outputKey = "approval", subAgents = {ApprovalGate.class})
+        @SequenceAgent(
+                outputKey = "approval",
+                subAgents = {ApprovalGate.class})
         ResultWithAgenticScope<String> greet(@MemoryId String id);
 
         @AgentListenerSupplier
@@ -667,6 +728,7 @@ class AgentMonitorSuspensionTest {
         assertThat(gate.done()).isFalse();
         assertThat(gate.suspended()).isTrue();
 
+        awaitClockTick();
         result = result.completePendingResponse("Mario");
 
         assertThat(result.result()).isEqualTo("approved by Mario");
@@ -694,7 +756,9 @@ class AgentMonitorSuspensionTest {
     }
 
     public interface DetachedGreeter {
-        @SequenceAgent(outputKey = "a", subAgents = {StepA.class, DetachedApproval.class})
+        @SequenceAgent(
+                outputKey = "a",
+                subAgents = {StepA.class, DetachedApproval.class})
         ResultWithAgenticScope<String> greet(@MemoryId String id);
 
         @AgentListenerSupplier
@@ -714,13 +778,15 @@ class AgentMonitorSuspensionTest {
 
         assertThat(MONITOR.failures).isEmpty();
         assertThat(MONITOR.successfulExecutionsFor("session-12")).hasSize(1);
-        assertThat(MONITOR.successfulExecutionsFor("session-12").get(0).suspended()).isFalse();
+        assertThat(MONITOR.successfulExecutionsFor("session-12").get(0).suspended())
+                .isFalse();
         assertThat(result.agenticScope().pendingResponseIds()).containsExactly("approval");
 
         result.agenticScope().completePendingResponse("approval", "Mario");
         greeter.greet("session-12");
 
-        await().atMost(10, SECONDS).until(() -> MONITOR.successfulExecutionsFor("session-12").size() == 2);
+        await().atMost(10, SECONDS)
+                .until(() -> MONITOR.successfulExecutionsFor("session-12").size() == 2);
         assertThat(MONITOR.failures).isEmpty();
     }
 
@@ -766,7 +832,8 @@ class AgentMonitorSuspensionTest {
     // ---- the scope of a suspended execution is evicted while an asynchronous agent of that execution is running ----
 
     @Test
-    void asynchronous_agent_completing_after_its_suspended_execution_was_dropped_is_ignored() throws InterruptedException {
+    void asynchronous_agent_completing_after_its_suspended_execution_was_dropped_is_ignored()
+            throws InterruptedException {
         GreeterWithSlowAgent greeter = AgenticServices.createAgenticSystem(GreeterWithSlowAgent.class);
         assertThat(greeter.greet("session-14").suspended()).isTrue();
         assertThat(SLOW_AGENT_STARTED.await(10, SECONDS)).isTrue();

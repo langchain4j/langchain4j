@@ -148,6 +148,32 @@ class SupervisorHitlSuspensionTest {
     }
 
     @Test
+    void last_response_is_the_answer_when_the_supervisor_finishes_on_resume() {
+        AgenticScopePersister.setStore(new InMemoryAgenticScopeStore());
+        CountingScriptedChatModel model = new CountingScriptedChatModel("""
+                {"agentName": "askUser", "arguments": {}}
+                """, """
+                {"agentName": "done", "arguments": {}}
+                """);
+        HumanInTheLoop askUser = AgenticServices.humanInTheLoopBuilder()
+                .description("Ask the user for a name")
+                .outputKey("userAnswer")
+                .responseProvider(() -> new SuspendedResponse<>("user-name"))
+                .build();
+        SuspendableSupervisor supervisor = AgenticServices.supervisorBuilder(SuspendableSupervisor.class)
+                .chatModel(model)
+                .responseStrategy(SupervisorResponseStrategy.LAST)
+                .contextGenerationStrategy(SupervisorContextStrategy.CHAT_MEMORY)
+                .subAgents(askUser)
+                .build();
+
+        ResultWithAgenticScope<String> suspended = supervisor.invoke("s1", "Ask for a name");
+        assertThat(suspended.completePendingResponse("user-name", "Alice").result())
+                .isEqualTo("Alice");
+        assertThat(model.calls()).isEqualTo(2);
+    }
+
+    @Test
     void resumed_supervisor_counts_the_planning_calls_made_before_the_suspension() {
         AgenticScopePersister.setStore(new InMemoryAgenticScopeStore());
 
@@ -203,7 +229,8 @@ class SupervisorHitlSuspensionTest {
         assertThat(plannerModel.requests()).hasSize(3);
 
         // the resumed call continues the invocation recorded before the suspension, with the tokens it had spent
-        AgentInvocation invocation = monitor.successfulExecutionsFor("s1").get(0).topLevelInvocations();
+        AgentInvocation invocation =
+                monitor.successfulExecutionsFor("s1").get(0).topLevelInvocations();
         assertThat(invocation.tokenUsage()).contains(new TokenUsage(140, 27));
     }
 }
