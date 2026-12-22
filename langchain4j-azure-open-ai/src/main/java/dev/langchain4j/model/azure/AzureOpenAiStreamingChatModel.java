@@ -483,6 +483,17 @@ public class AzureOpenAiStreamingChatModel implements StreamingChatModel {
             return this;
         }
 
+        /**
+         * Uses the Azure model name as the deployment name. For a custom deployment name,
+         * use {@link #deploymentName(String)} instead.
+         *
+         * @param model the model whose name matches the deployment
+         * @return this builder
+         */
+        public Builder deploymentNameFromModel(AzureOpenAiChatModelName model) {
+            return deploymentName(ensureNotNull(model, "model").modelName());
+        }
+
         public Builder maxTokens(Integer maxTokens) {
             this.maxTokens = maxTokens;
             return this;
