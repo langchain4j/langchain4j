@@ -22,6 +22,7 @@ import dev.langchain4j.agentic.planner.Action;
 import dev.langchain4j.agentic.planner.AgentArgument;
 import dev.langchain4j.agentic.planner.AgentCondition;
 import dev.langchain4j.agentic.planner.AgentInstance;
+import dev.langchain4j.agentic.planner.AgenticSystemConfigurationException;
 import dev.langchain4j.agentic.planner.AgenticSystemTopology;
 import dev.langchain4j.agentic.planner.ChatMemoryAccessProvider;
 import dev.langchain4j.agentic.planner.InitPlanningContext;
@@ -229,9 +230,32 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
     private AgenticScopeRegistry agenticScopeRegistry() {
         if (isRootCall() && agenticScopeRegistry.get() == null) {
             agenticScopeRegistry.compareAndSet(
-                    null, new AgenticScopeRegistry(type.getName(), agenticScopeStore, new RegistryOwner()));
+                    null, new AgenticScopeRegistry(registryId(), agenticScopeStore, new RegistryOwner()));
         }
         return agenticScopeRegistry.get();
+    }
+
+    /**
+     * @return what identifies the scopes of this agentic system in their store, together with their memory ids: the
+     *         name of its type or, for an untyped system, which has the type of all the other ones, its name
+     */
+    private String registryId() {
+        return type == UntypedAgent.class ? name : type.getName();
+    }
+
+    /**
+     * Refuses a call with a memory id of an untyped agentic system that was not given a name, when its scope would
+     * be saved in a store: under the name of its kind, which every other unnamed system of that kind has too, the
+     * two systems would read and overwrite the scope of each other.
+     */
+    private void checkStoredScopesHaveANameOfTheirOwn(AgenticScopeRegistry registry, Object memoryId) {
+        if (type == UntypedAgent.class && name.equals(service.serviceType()) && registry.hasStore()) {
+            throw new AgenticSystemConfigurationException("Cannot invoke the untyped agentic system '" + name
+                    + "' with the memory id '" + memoryId + "': its AgenticScope would be saved in the store under"
+                    + " the name of the system and that memory id, and '" + name + "' is the default name of every"
+                    + " untyped system of its kind. Give the system a name of its own with name(...) on its"
+                    + " builder.");
+        }
     }
 
     /**
@@ -279,6 +303,10 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         @Override
         public Set<String> memoryIdKeys() {
             Set<String> keys = new HashSet<>();
+            if (type == UntypedAgent.class) {
+                // written to the state with the rest of the input
+                keys.add(UntypedAgent.MEMORY_ID_KEY);
+            }
             for (Method method : type.getMethods()) {
                 for (Parameter parameter : method.getParameters()) {
                     if (parameter.isAnnotationPresent(MemoryId.class)) {
@@ -1308,6 +1336,9 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         }
 
         Object memoryId = memoryId(method, args);
+        if (memoryId != null) {
+            checkStoredScopesHaveANameOfTheirOwn(registry, memoryId);
+        }
         DefaultAgenticScope newAgenticScope =
                 memoryId != null ? getOrCreateAgenticScope(registry, memoryId) : createEphemeralAgenticScope(registry);
         return newAgenticScope.withErrorHandler(errorHandler);
@@ -1333,6 +1364,13 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         for (int i = 0; i < parameters.length; i++) {
             if (parameters[i].getAnnotation(MemoryId.class) != null) {
                 return args[i];
+            }
+        }
+        if (method.getDeclaringClass() == UntypedAgent.class) {
+            // an untyped agent has no parameter to annotate: its memory id is an entry of its input
+            Object memoryId = ((Map<String, Object>) args[0]).get(UntypedAgent.MEMORY_ID_KEY);
+            if (memoryId != null) {
+                return memoryId;
             }
         }
         if (defaultMemoryIdSupplier != null) {

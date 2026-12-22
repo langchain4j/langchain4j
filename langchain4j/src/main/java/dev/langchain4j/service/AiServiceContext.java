@@ -74,6 +74,13 @@ public class AiServiceContext {
 
     public BiFunction<ChatRequest, Object, ChatRequest> chatRequestTransformer = (req, memId) -> req;
 
+    /**
+     * Resolves the chat memory id of an invocation from its arguments, when the invoked method has no parameter
+     * annotated with {@link MemoryId}. It is given the arguments of the invocation, {@code null} for a method without
+     * parameters. The invocation uses the default chat memory id when this is not set or returns {@code null}.
+     */
+    public Function<Object[], Object> memoryIdResolver;
+
     protected AiServiceContext(Class<?> aiServiceClass) {
         this.aiServiceClass = aiServiceClass;
         this.guardrailServiceBuilder = GuardrailService.builder(aiServiceClass);

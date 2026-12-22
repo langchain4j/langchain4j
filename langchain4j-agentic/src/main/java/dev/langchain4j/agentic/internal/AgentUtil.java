@@ -63,7 +63,7 @@ import java.util.stream.Stream;
 
 public class AgentUtil {
 
-    public static final String MEMORY_ID_ARG_NAME = "@MemoryId";
+    public static final String MEMORY_ID_ARG_NAME = UntypedAgent.MEMORY_ID_KEY;
     public static final String AGENTIC_SCOPE_ARG_NAME = "@AgenticScope";
     public static final String LOOP_COUNTER_ARG_NAME = "@LoopCounter";
     public static final String INVOCATION_PARAMETERS_ARG_NAME = "@InvocationParameters";
@@ -440,15 +440,22 @@ public class AgentUtil {
      * and does not know of the others. The execution states of the planners, which the framework keeps in the
      * scope for itself, are left out too: they are no input of an agent, and they would otherwise be recorded again
      * with each invocation, and stay in the scope after the call that they belong to.
+     * <p>
+     * The entry of the map under {@link UntypedAgent#MEMORY_ID_KEY} is the memory id of the scope, when the scope
+     * was created for one, and never what the state holds under that key, which any agent can write.
      */
     public static AgentInvocationArguments untypedAgentInvocationArguments(AgenticScope agenticScope) {
         Map<String, Object> args = new HashMap<>();
         for (var entry : agenticScope.state().entrySet()) {
             if (!entry.getKey().startsWith(PlannerBasedInvocationHandler.EXECUTION_STATE_PREFIX)
+                    && !entry.getKey().equals(UntypedAgent.MEMORY_ID_KEY)
                     && !(entry.getValue() instanceof AsyncResponse)
                     && isSerializable(entry.getValue())) {
                 args.put(entry.getKey(), entry.getValue());
             }
+        }
+        if (agenticScope instanceof DefaultAgenticScope scope && scope.hasMemoryId()) {
+            args.put(UntypedAgent.MEMORY_ID_KEY, agenticScope.memoryId());
         }
         return new AgentInvocationArguments(args, new Object[] {args});
     }
