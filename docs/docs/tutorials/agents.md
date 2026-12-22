@@ -772,6 +772,8 @@ When such an agent suspends the agentic system, like an A2A client agent whose r
 - its pending response is left in the `AgenticScope`, as for a synchronous agent, and an agent reading its result suspends the agentic system as usual.
 - when the root call returns without noticing the suspension, it cannot throw the `AgenticSystemSuspendedException` to its caller, so the `onAgenticSystemSuspended` of the listener of the agentic system is notified instead. The next root call on the same memory id resumes from the pending response once it is completed, or suspends again otherwise.
 
+An asynchronous agent can also return the pending response as its result, like a [human-in-the-loop](#human-in-the-loop) step declared `async` whose response provider returns a `SuspendedResponse`. The agentic system then suspends once that response is in the `AgenticScope`, and at the latest where the result of the agent is read, so the agents that do not read it can still be invoked before. In this case the listener is not notified when the root call has already returned: the pending response is found with `pendingResponseIds()`, and the next root call on the same memory id suspends until it is completed.
+
 The `AgenticScope` and the later root calls behave as follows:
 
 - an ephemeral `AgenticScope` is destroyed at the end of the root call as usual, so `beforeAgenticScopeDestroyed` is notified before the events of the asynchronous agents of that scope still running. These agents keep writing their results to it, where the caller can read them through a `ResultWithAgenticScope`.
@@ -1860,6 +1862,8 @@ The supervisor calls its chat model once for each subagent it invokes, and once 
 
 When a supervisor is [resumed](#agenticscope-and-agentic-systems-recoverability) after its model chose an agent and before that agent completed, it invokes that agent without asking the model again, which could choose another one. What the supervisor already did is in the chat memory of its planner, and the default chat memory is lost with the JVM. So a supervisor using the default chat memory saves that conversation with its execution state, at every step, whatever its context generation strategy, and when it is resumed its chat memory, if empty, starts from the saved conversation. While a call of such a supervisor is in progress or suspended, its `AgenticScope` therefore contains its planning conversation, also in the store: it is removed with the execution state when the call ends. The exception is a store that keeps [checkpoints](#checkpoints-rollback-and-fork) and refuses the chat memories in them: the conversation is then not saved, and a supervisor resumed after a restart goes on without it, as one that lost the messages of its own provider does.
 
+When the agent chosen by the model is a [human-in-the-loop](#human-in-the-loop) step that suspends the agentic system, the supervisor does not ask its model while the answer is awaited. When it is resumed the answer is the response of that agent: the model is told it to choose what comes next, and it is what the `LAST` response strategy returns if the supervisor stops there.
+
 A supervisor configured with a `chatMemoryProvider` does not save its conversation with its execution state: the provider is what has to keep the messages, and a copy in the `AgenticScope` would only repeat them. A store that keeps [checkpoints](#checkpoints-rollback-and-fork) still records it with each checkpoint, like the chat memories of the other agents, unless it refuses the chat memories. Use a provider returning chat memories backed by a persistent `ChatMemoryStore` if such a supervisor has to be resumed after a restart. With a provider that lost its messages, the resumed supervisor still invokes the agent that its model had chosen, and then asks the model for the next steps without the conversation up to that point.
 
 Other customization points for the supervisor agent could be eventually implemented and made available in the future.
@@ -2705,6 +2709,8 @@ or provide a completely custom strategy:
 This custom strategy normalizes all votes to uppercase before counting, handling minor formatting differences between agents (e.g. "Positive" vs "POSITIVE").
 
 A voter skipped because of its [activation condition](#activation-conditions), or because it is optional and an argument is missing, doesn't vote, and when all the voters are skipped the `VotingPlanner` returns no result instead of aggregating.
+
+A voter can also be a [human-in-the-loop](#human-in-the-loop) step. The votes are aggregated only when they are all there: while the vote of the human is awaited the voting is suspended, and when it is resumed the answer is counted with the votes of the other voters, which are not invoked again. For this the human-in-the-loop step, like an asynchronous voter, needs an output key, where its vote is read once it is there.
 
 ### Debate agentic pattern
 
@@ -4126,13 +4132,17 @@ try {
 }
 ```
 
-Once the human has answered, complete the response, as the examples below show, and invoke the agent method again with the same memory id: the workflow goes on from the answer. The question is asked only once. If the agent method is invoked again before the answer is there, the workflow suspends again without asking the question again. Only completing the response answers it: an argument of that call with the same name as the output key of the human-in-the-loop step is not taken for the answer, and the call fails with an `IllegalStateException` that tells to complete the response first.
+Once the human has answered, complete the response, as the examples below show, and invoke the agent method again with the same memory id: the workflow goes on from the answer. The question is asked only once. If the agent method is invoked again before the answer is there, the workflow suspends again without asking the question again. Only completing the response answers it: an argument of that call with the same name as the output key of the human-in-the-loop step is not taken for the answer, and the call fails with an `IllegalStateException` that tells to complete the response first. Such a call is refused before it starts, so it changes nothing in the `AgenticScope`.
+
+An answer is saved when it is given: `completePendingResponse` saves a persistent `AgenticScope` to its store before it returns, so the answer is not lost if the application stops before the agent method is invoked again. When several responses are pending, for instance because two human-in-the-loop steps are in different branches of a parallel workflow, each of them can be completed at a different time, and the workflow goes on once they are all completed: a call made before suspends again.
 
 The human-in-the-loop step can also be:
 
 - the last step of the workflow, for instance when the result of the workflow is the approval itself.
 - inside a loop that goes on until the human is satisfied. The exit condition of the loop is evaluated when the workflow is resumed, so it can read the answer.
 - in a branch of a parallel workflow. The agents that are already running in the other branches complete, but no other agent starts until the workflow is resumed. If the answer arrives while other branches are still running, the call does not end as suspended, since there would be nothing left to answer: once those branches completed, it goes on from the answer and invokes the agents that follow the human-in-the-loop step.
+- asynchronous, when it is built with `async(true)`. The question is then left on another thread, while the workflow goes on: it suspends as soon as the question is in the `AgenticScope`, and at the latest where the answer is read, by an agent taking it as an argument or reading it from the scope, by a condition like the exit condition of a loop, or by the output of the workflow. The agents that do not read the answer can therefore be invoked before the workflow suspends, and they are not invoked again when it is resumed.
+- the agent of a parallel mapper, like any agent returning a `SuspendedResponse`, for example one that asks for the approval of each order of a list with a response id made from the order. One question is left for each item, the mapper suspends, and once all the answers are given it returns them in the order of the items.
 
 In alternative to `SuspendedResponse`, the human-in-the-loop can return an instance of the `PendingResponse` class to block the calling thread until the human response is provided. In essence:
 
@@ -4152,6 +4162,8 @@ The user can make this choice at the point where the response is created — in 
 ```
 
 It is advised to use `SuspendedResponse` for long-running interactions (hours/days) where crash resilience matters, and `PendingResponse` for short-lived in-process waits where a background thread will provide the answer shortly.
+
+The same difference applies to whoever reads the answer before it is there. Reading with `readState` a key that holds a `PendingResponse` blocks the calling thread until the response is completed. Reading one that holds a `SuspendedResponse` still to be completed throws an `AgenticSystemSuspendedException` instead: inside the agentic system this is what suspends it when an agent or a condition reads the answer of a question left in the meantime by an agent running in parallel or asynchronously, and in the code of the application it tells that the answer is still awaited, which `pendingResponseIds()` tells without an exception.
 
 If the method's return type is `ResultWithAgenticScope`, no exception is thrown on suspension; instead, the result has `suspended() == true` and `result() == null`. You can then complete the pending response and resume execution in a single call:
 
@@ -4190,7 +4202,7 @@ scope.completePendingResponse("manager-approval", "APPROVED by manager");
 String result = workflow.processOrder("order-12345", "1000 widgets");
 ```
 
-Note that `completePendingResponse` both completes the in-memory future (unblocking any waiting threads) and replaces the state map entry with the resolved value (so it survives serialization). The single-argument overload throws `IllegalStateException` if there is not exactly one deferred response.
+Note that `completePendingResponse` both completes the in-memory future (unblocking any waiting threads) and replaces the state map entry with the resolved value (so it survives serialization), and that it saves a persistent scope with that value. If the store fails its exception is thrown, and the response is completed in that instance of the scope anyway. The single-argument overload throws `IllegalStateException` if there is not exactly one deferred response.
 
 An `AgentMonitor` that was listening when the system was suspended continues the recorded invocations on resume, as explained in the [monitoring](#monitoring) section. A monitor created later, for instance after a restart, records the resumed call as a new execution.
 
@@ -4282,11 +4294,12 @@ Each `AgenticScopeCheckpoint` has an `id`, which is a number growing with each s
 | `SUSPENDED` | after an agent suspended the agentic system, like a human-in-the-loop step returning a `SuspendedResponse`. It holds the pending response. |
 | `CALL_ENDED`, `CALL_FAILED` | when a call of the root agent returned its result, or failed. |
 | `ASYNC_COMPLETED` | when an asynchronous agent, or an agent streaming its answer, completed after the call that invoked it had returned. |
+| `RESPONSE_COMPLETED` | when a pending response was completed with `completePendingResponse`, like the answer of a human-in-the-loop step. It holds the answer in the place of the pending response. |
 | `NAMED` | because `checkpoint(name)` was called. |
 | `ROLLED_BACK` | after it was rolled back. The `source` is the checkpoint it was rolled back to. |
 | `FORKED` | when it was created as a fork. It is the first checkpoint of a fork, and its `source` is the scope and the checkpoint it comes from. |
 
-A history has a cost: every checkpoint is a copy of the whole scope, with all its agent invocations and its context, and one is saved at each step. For this reason the `InMemoryAgenticScopeStore` keeps at most 100 checkpoints for each scope, or the number passed to its constructor or to its builder. When that number is exceeded it discards the oldest checkpoint saved for an agent (`AGENT_COMPLETED`, `AGENT_SKIPPED` and `ASYNC_COMPLETED`), then, when there are none left, the oldest of the ones saved for a call or for the scope itself (`CREATED`, `SUSPENDED`, `CALL_ENDED`, `CALL_FAILED`, `ROLLED_BACK` and `FORKED`), and a named one only when nothing else is left. A `ROLLED_BACK` checkpoint is kept as long as one of the steps that the rollback discarded, so that `checkpoints()` does not list that step again, and the `CALL_ENDED` or `CALL_FAILED` checkpoint of a call that [compensated](#rolling-back-time-travel) the tools of its agents as long as one of those that cannot be rolled back to because of it. The checkpoint that the scope is being rolled back to is kept for last. A checkpoint that was discarded is no longer listed. `evictAgenticScope` deletes the checkpoints together with the scope.
+A history has a cost: every checkpoint is a copy of the whole scope, with all its agent invocations and its context, and one is saved at each step. For this reason the `InMemoryAgenticScopeStore` keeps at most 100 checkpoints for each scope, or the number passed to its constructor or to its builder. When that number is exceeded it discards the oldest checkpoint saved for an agent (`AGENT_COMPLETED`, `AGENT_SKIPPED` and `ASYNC_COMPLETED`), then, when there are none left, the oldest of the ones saved for a call or for the scope itself (`CREATED`, `SUSPENDED`, `RESPONSE_COMPLETED`, `CALL_ENDED`, `CALL_FAILED`, `ROLLED_BACK` and `FORKED`), and a named one only when nothing else is left. A `ROLLED_BACK` checkpoint is kept as long as one of the steps that the rollback discarded, so that `checkpoints()` does not list that step again, and the `CALL_ENDED` or `CALL_FAILED` checkpoint of a call that [compensated](#rolling-back-time-travel) the tools of its agents as long as one of those that cannot be rolled back to because of it. The checkpoint that the scope is being rolled back to is kept for last. A checkpoint that was discarded is no longer listed. `evictAgenticScope` deletes the checkpoints together with the scope.
 
 To keep the checkpoints in a durable storage, implement `AgenticScopeCheckpointStore`, which adds three methods to implement to the ones of `AgenticScopeStore`:
 

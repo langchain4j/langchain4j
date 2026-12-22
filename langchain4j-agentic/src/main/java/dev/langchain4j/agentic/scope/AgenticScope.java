@@ -97,7 +97,9 @@ public interface AgenticScope extends LangChain4jManaged {
     /**
      * Reads the value associated with the given key from the shared state.
      * If the value is a {@link dev.langchain4j.agentic.internal.DelayedResponse}, this method
-     * blocks until the response is available.
+     * blocks until the response is available, unless the response is one that suspends the agentic system until
+     * somebody completes it, like the question of a human-in-the-loop step that is not answered yet: this method
+     * then throws an {@link AgenticSystemSuspendedException} instead of blocking.
      *
      * @param key the state key
      * @return the value, or {@code null} if the key is not present
@@ -108,7 +110,9 @@ public interface AgenticScope extends LangChain4jManaged {
      * Reads the value associated with the given key from the shared state,
      * returning a default value if the key is not present.
      * If the value is a {@link dev.langchain4j.agentic.internal.DelayedResponse}, this method
-     * blocks until the response is available.
+     * blocks until the response is available, unless the response is one that suspends the agentic system until
+     * somebody completes it, like the question of a human-in-the-loop step that is not answered yet: this method
+     * then throws an {@link AgenticSystemSuspendedException} instead of blocking.
      *
      * @param key          the state key
      * @param defaultValue the value to return if the key is not present
@@ -121,7 +125,9 @@ public interface AgenticScope extends LangChain4jManaged {
      * Reads the value associated with the given typed key from the shared state.
      * The key's name and default value are derived from the {@link TypedKey} class.
      * If the value is a {@link dev.langchain4j.agentic.internal.DelayedResponse}, this method
-     * blocks until the response is available.
+     * blocks until the response is available, unless the response is one that suspends the agentic system until
+     * somebody completes it, like the question of a human-in-the-loop step that is not answered yet: this method
+     * then throws an {@link AgenticSystemSuspendedException} instead of blocking.
      *
      * @param key the typed key class
      * @param <T> the type of the value
@@ -184,6 +190,10 @@ public interface AgenticScope extends LangChain4jManaged {
      * Completes a {@link DeferredResponse} stored in this scope's state.
      * This is typically called by an external system (e.g., a REST endpoint) to provide
      * a human's response after a process restart or when using a polling/event-driven model.
+     * <p>
+     * A scope kept in an {@link AgenticScopeStore} is saved with the value before this method returns, so an answer
+     * is not lost when the application stops before the agentic system is invoked again. When the store fails, its
+     * exception is thrown, and the response is completed in this instance of the scope anyway.
      *
      * @param responseId the unique identifier of the pending response
      * @param value the value to complete the response with, or {@code null} to complete it with no value,

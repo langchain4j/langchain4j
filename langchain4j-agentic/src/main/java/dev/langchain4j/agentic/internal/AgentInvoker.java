@@ -115,7 +115,8 @@ public interface AgentInvoker extends AgentInstance, InternalAgent {
             return method().invoke(agent, args.positionalArgs());
         } catch (Exception e) {
             Throwable cause = e instanceof java.lang.reflect.InvocationTargetException ? e.getCause() : e;
-            if (cause instanceof AgenticSystemSuspendedException suspended) {
+            AgenticSystemSuspendedException suspended = suspensionIn(cause);
+            if (suspended != null) {
                 throw suspended;
             }
             if (cause instanceof AgenticScopeConflictException conflict) {
@@ -132,6 +133,20 @@ public interface AgentInvoker extends AgentInstance, InternalAgent {
         } finally {
             LangChain4jManaged.restore(callerParameters);
         }
+    }
+
+    /**
+     * @return the suspension of the agentic system that the given failure of an agent is, or is caused by, if any.
+     *         An agent can read from the scope a response that is still to be completed, which suspends the system,
+     *         from inside a function that wraps what it throws, like the one of an {@code agentAction}
+     */
+    private static AgenticSystemSuspendedException suspensionIn(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof AgenticSystemSuspendedException suspended) {
+                return suspended;
+            }
+        }
+        return null;
     }
 
     /**

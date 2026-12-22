@@ -14,6 +14,8 @@ import dev.langchain4j.agentic.patterns.bdi.Desire;
 import dev.langchain4j.agentic.patterns.blackboard.BlackboardPlanner;
 import dev.langchain4j.agentic.patterns.goap.GoalOrientedPlanner;
 import dev.langchain4j.agentic.patterns.p2p.P2PPlanner;
+import dev.langchain4j.agentic.patterns.voting.VotingPlanner;
+import dev.langchain4j.agentic.patterns.voting.VotingStrategy;
 import dev.langchain4j.agentic.planner.Planner;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.AgenticScopeAccess;
@@ -376,5 +378,108 @@ class PatternsHumanStepTest {
 
         assertThat(workflow.get().run(MEMORY_ID, "in")).isEqualTo("yes, reviewed");
         assertThat(invoked).containsExactly("draft", "ask", "yes", "publish");
+    }
+
+    /**
+     * A peer leaves its question while the planner, which had found no question in the scope, is testing its exit
+     * condition for another peer. The condition reads the answer: the system suspends, instead of waiting for it
+     * with the planner locked, and the peer that had completed is not invoked again when the system is resumed.
+     */
+    @Test
+    void peer_that_leaves_its_question_while_the_exit_condition_is_tested_suspends_the_system() {
+        CountDownLatch conditionTested = new CountDownLatch(1);
+        Workflow workflow = AgenticServices.plannerBuilder(Workflow.class)
+                .subAgents(
+                        new Drafter(invoked),
+                        AgenticServices.humanInTheLoopBuilder()
+                                .description("Approves the publication")
+                                .inputKey(String.class, "input")
+                                .outputKey("answer")
+                                .responseProvider(scope -> {
+                                    awaitUninterruptibly(conditionTested);
+                                    invoked.add("ask");
+                                    return new SuspendedResponse<>("question");
+                                })
+                                .build(),
+                        AgenticServices.nonAiAgentBuilder(scope -> {
+                                    invoked.add("publish");
+                                    return "published, " + scope.readState("answer");
+                                })
+                                .name("publisher")
+                                .inputKey(String.class, "answer")
+                                .outputKey("published")
+                                .build())
+                .outputKey("published")
+                .planner(() -> new P2PPlanner(10, scope -> {
+                    conditionTested.countDown();
+                    // the question arrives now, after the planner checked that the scope was waiting for none
+                    await().atMost(10, SECONDS).until(() -> scope.state().containsKey("answer"));
+                    scope.readState("answer");
+                    return scope.hasState("published");
+                }))
+                .agenticScopeStore(new JsonInMemoryAgenticScopeStore())
+                .build();
+
+        assertThatThrownBy(() -> workflow.run(MEMORY_ID, "in")).isInstanceOf(AgenticSystemSuspendedException.class);
+        assertThat(invoked).containsExactly("draft", "ask");
+
+        workflow.getAgenticScope(MEMORY_ID).completePendingResponse("question", "yes");
+        assertThat(workflow.run(MEMORY_ID, "in")).isEqualTo("published, yes");
+        assertThat(invoked).containsExactly("draft", "ask", "publish");
+    }
+
+    public interface Voting extends AgenticScopeAccess {
+
+        @Agent
+        Object vote(@MemoryId String memoryId, @V("input") String input);
+    }
+
+    /** A voting among two agents, which vote what they are given, and a human. */
+    private static Voting voting(VotingStrategy strategy, Object firstVote, Object secondVote, AgenticScopeStore store) {
+        return AgenticServices.plannerBuilder(Voting.class)
+                .subAgents(
+                        AgenticServices.nonAiAgentBuilder(scope -> firstVote)
+                                .name("first")
+                                .outputKey("firstVote")
+                                .build(),
+                        AgenticServices.nonAiAgentBuilder(scope -> secondVote)
+                                .name("second")
+                                .outputKey("secondVote")
+                                .build(),
+                        AgenticServices.humanInTheLoopBuilder()
+                                .description("Votes")
+                                .outputKey("humanVote")
+                                .responseProvider(scope -> new SuspendedResponse<>("vote"))
+                                .build())
+                .planner(() -> new VotingPlanner(strategy))
+                .agenticScopeStore(store)
+                .build();
+    }
+
+    private static Object voteOfTheHuman(Supplier<Voting> system, boolean restarted, Object vote) {
+        Voting voting = system.get();
+        assertThatThrownBy(() -> voting.vote(MEMORY_ID, "in")).isInstanceOf(AgenticSystemSuspendedException.class);
+        Voting resumed = restarted ? system.get() : voting;
+        resumed.getAgenticScope(MEMORY_ID).completePendingResponse("vote", vote);
+        return resumed.vote(MEMORY_ID, "in");
+    }
+
+    /** The vote of a human is counted once it is given: here it decides the majority. */
+    @ParameterizedTest(name = "restarted: {0}")
+    @ValueSource(booleans = {false, true})
+    void voting_counts_the_vote_of_a_human(boolean restarted) {
+        JsonInMemoryAgenticScopeStore store = new JsonInMemoryAgenticScopeStore();
+        assertThat(voteOfTheHuman(
+                        () -> voting(VotingStrategy.majority(), "approve", "reject", store), restarted, "approve"))
+                .isEqualTo("approve");
+    }
+
+    /** The votes are aggregated only when they are all there, so a strategy never gets a vote that is still awaited. */
+    @ParameterizedTest(name = "restarted: {0}")
+    @ValueSource(booleans = {false, true})
+    void voting_aggregates_the_votes_once_the_human_voted(boolean restarted) {
+        JsonInMemoryAgenticScopeStore store = new JsonInMemoryAgenticScopeStore();
+        assertThat(voteOfTheHuman(() -> voting(VotingStrategy.average(), 4, 6, store), restarted, 8))
+                .isEqualTo(6.0);
     }
 }

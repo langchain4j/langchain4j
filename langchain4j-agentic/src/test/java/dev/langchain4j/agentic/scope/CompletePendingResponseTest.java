@@ -2,7 +2,12 @@ package dev.langchain4j.agentic.scope;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import dev.langchain4j.agentic.JsonInMemoryAgenticScopeStore;
 import dev.langchain4j.agentic.internal.PendingResponse;
+import dev.langchain4j.agentic.internal.SuspendedResponse;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 
 class CompletePendingResponseTest {
@@ -79,5 +84,44 @@ class CompletePendingResponseTest {
 
         assertThat(completed).isFalse();
         assertThat(scope.state()).containsEntry("humanInput", pending);
+    }
+
+    @Test
+    void should_save_a_persistent_scope_with_the_answer() {
+        JsonInMemoryAgenticScopeStore store = new JsonInMemoryAgenticScopeStore();
+        DefaultAgenticScope scope = new AgenticScopeRegistry("root", store).create("memory");
+        scope.writeState("humanInput", new SuspendedResponse<String>("response-1"));
+
+        scope.completePendingResponse("response-1", "yes");
+
+        // what an application that was restarted finds in the store, without any call of the agentic system
+        DefaultAgenticScope loaded = new AgenticScopeRegistry("root", store).get("memory");
+        assertThat(loaded.pendingResponseIds()).isEmpty();
+        assertThat(loaded.readState("humanInput")).isEqualTo("yes");
+    }
+
+    @Test
+    void should_complete_the_response_and_tell_when_the_store_fails() {
+        AtomicBoolean down = new AtomicBoolean();
+        JsonInMemoryAgenticScopeStore store = new JsonInMemoryAgenticScopeStore() {
+            @Override
+            public boolean save(AgenticScopeKey key, DefaultAgenticScope agenticScope) {
+                if (down.get()) {
+                    throw new IllegalStateException("the store is down");
+                }
+                return super.save(key, agenticScope);
+            }
+        };
+        DefaultAgenticScope scope = new AgenticScopeRegistry("root", store).create("memory");
+        SuspendedResponse<String> pending = new SuspendedResponse<>("response-1");
+        scope.writeState("humanInput", pending);
+        down.set(true);
+
+        assertThatThrownBy(() -> scope.completePendingResponse("response-1", "yes"))
+                .hasMessageContaining("the store is down");
+
+        // the caller knows that the answer is not saved, and this instance of the scope has it
+        assertThat(pending.isDone()).isTrue();
+        assertThat(scope.readState("humanInput")).isEqualTo("yes");
     }
 }

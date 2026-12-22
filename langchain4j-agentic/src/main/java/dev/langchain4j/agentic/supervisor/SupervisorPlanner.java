@@ -70,6 +70,7 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
     private static final String LOOP_COUNT_KEY = "loopCount";
     private static final String NEXT_AGENT_KEY = "nextAgent";
     private static final String LAST_RESPONSE_KEY = "lastResponse";
+    private static final String AWAITED_AGENT_KEY = "awaitedAgent";
     private static final String CONVERSATION_KEY = "conversation";
 
     private final int maxAgentsInvocations;
@@ -79,6 +80,11 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
     // The agent that the model chose for the next step, until it completes: saved with the last response, so that a
     // supervisor resumed before it completed invokes it without asking the model again
     private String nextAgentId;
+
+    // The agent that the supervisor invoked last, when the scope is waiting for an answer that it left, like a
+    // human-in-the-loop step: the response of that agent is the answer, which a resumed supervisor reads from its
+    // output key
+    private String awaitedAgentId;
 
     // The conversation of the planner agent as it was saved, in JSON, until it is handed over to the planner agent
     // at the first action: what a resumed supervisor remembers of the steps already done when its chat memory did
@@ -246,6 +252,16 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
                 return call(nextAgent);
             }
         }
+        if (awaitedAgentId != null) {
+            // resumed once the answer that the last agent was waiting for is there: it is the response of that
+            // agent, which the model is told to choose what comes next
+            AgentInstance awaitedAgent = agents.get(awaitedAgentId);
+            awaitedAgentId = null;
+            if (awaitedAgent != null && !isNullOrBlank(awaitedAgent.outputKey())) {
+                Object answer = planningContext.agenticScope().readState(awaitedAgent.outputKey());
+                lastResponse = answer == null ? "" : answer.toString();
+            }
+        }
         return nextAction(planningContext);
     }
 
@@ -258,11 +274,15 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
         // planner via onSubagentInvoked. Sequential planners must still advance their cursor here;
         // the supervisor must not call the LLM with lastResponse="<pending:…>" — that burns a turn,
         // pollutes chat memory, and commonly re-selects the same ask-user agent after resume.
+        dev.langchain4j.agentic.scope.AgentInvocation previousInvocation = planningContext.previousAgentInvocation();
         if (hasSuspendedResponses(planningContext.agenticScope())) {
+            // the response of the agent that was just invoked is read from its output key when the supervisor is
+            // resumed, since it is the answer that the scope is waiting for
+            awaitedAgentId =
+                    previousInvocation == null || previousInvocation.skipped() ? null : previousInvocation.agentId();
             return suspend();
         }
 
-        dev.langchain4j.agentic.scope.AgentInvocation previousInvocation = planningContext.previousAgentInvocation();
         if (previousInvocation != null && !previousInvocation.skipped()) {
             lastResponse = previousInvocation.output() == null
                     ? ""
@@ -662,6 +682,9 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
             state.put(NEXT_AGENT_KEY, nextAgentId);
             state.put(LAST_RESPONSE_KEY, lastResponse);
         }
+        if (awaitedAgentId != null) {
+            state.put(AWAITED_AGENT_KEY, awaitedAgentId);
+        }
         // a chat memory provider set on the builder is what has to keep its messages: the conversation is saved, and
         // so copied into the scope at every step, only for the default chat memory, which is lost with the JVM
         if (chatMemoryProvider == null && !chatMemoriesAreRefused()) {
@@ -684,6 +707,9 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
         }
         if (state.get(LAST_RESPONSE_KEY) instanceof String savedLastResponse) {
             this.lastResponse = savedLastResponse;
+        }
+        if (state.get(AWAITED_AGENT_KEY) instanceof String savedAwaitedAgent) {
+            this.awaitedAgentId = savedAwaitedAgent;
         }
         if (state.get(CONVERSATION_KEY) instanceof String conversation && !chatMemoriesAreRefused()) {
             this.savedConversation = conversation;

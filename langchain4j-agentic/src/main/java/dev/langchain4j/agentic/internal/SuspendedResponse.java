@@ -24,6 +24,10 @@ import com.fasterxml.jackson.annotation.JsonProperty;
  * // Then re-invoke the agent method with the same memory ID
  * }</pre>
  * <p>
+ * Reading from the scope, with {@code readState}, a key that holds this response while it is still to be completed
+ * throws the same exception instead of blocking the calling thread, so an agent that reads it, or a planner testing
+ * a condition that reads it, suspends the agentic system.
+ * <p>
  * Do not call {@link #blockingGet()} (or {@code complete} on a privately cached instance)
  * inside the {@code responseProvider}. That turns this into a thread-blocking wait and
  * bypasses suspension; use {@link PendingResponse} when you intentionally want to block.

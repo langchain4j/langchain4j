@@ -1,5 +1,7 @@
 package dev.langchain4j.agentic.workflow.impl;
 
+import static dev.langchain4j.agentic.internal.AgentUtil.hasSuspendedResponses;
+
 import dev.langchain4j.agentic.internal.AgentExecutor;
 import dev.langchain4j.agentic.internal.MapperAgentInvoker;
 import dev.langchain4j.agentic.planner.Action;
@@ -8,6 +10,8 @@ import dev.langchain4j.agentic.planner.AgenticSystemTopology;
 import dev.langchain4j.agentic.planner.InitPlanningContext;
 import dev.langchain4j.agentic.planner.Planner;
 import dev.langchain4j.agentic.planner.PlanningContext;
+import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
 import java.lang.reflect.Array;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -77,6 +81,10 @@ public class ParallelMapperPlanner implements Planner {
         this.instanceOutputKeys =
                 instances.stream().map(AgentInstance::outputKey).toList();
 
+        if (completedCount.get() >= itemCount) {
+            // resumed once all the instances had completed, while the result of one of them was still awaited
+            return collectResults(planningContext);
+        }
         return call(instances);
     }
 
@@ -104,21 +112,37 @@ public class ParallelMapperPlanner implements Planner {
 
     @Override
     public Action nextAction(PlanningContext planningContext) {
-        if (completedCount.incrementAndGet() >= itemCount) {
-            List<Object> results = new ArrayList<>(itemCount);
-            for (int i = 0; i < itemCount; i++) {
-                String instanceOutputKey = instanceOutputKeys.get(i);
-                results.add(planningContext.agenticScope().readState(instanceOutputKey));
-                planningContext.agenticScope().writeState(instanceOutputKey, null);
-            }
-            return doneWithResults(planningContext, results);
+        return completedCount.incrementAndGet() >= itemCount ? collectResults(planningContext) : done();
+    }
+
+    /**
+     * Collects the results of the instances, which all completed. The result of an instance can be a response that
+     * is still to be completed, like the question of a human-in-the-loop step that is not answered yet: the mapper
+     * then suspends, and collects the results when it is resumed, once the answers are there. The results are left
+     * in the scope until they have all been read, so that none of them is lost when one is still awaited.
+     */
+    private Action collectResults(PlanningContext planningContext) {
+        AgenticScope agenticScope = planningContext.agenticScope();
+        if (hasSuspendedResponses(agenticScope)) {
+            return suspend();
         }
-        return done();
+        List<Object> results = new ArrayList<>(itemCount);
+        try {
+            for (String instanceOutputKey : instanceOutputKeys) {
+                results.add(agenticScope.readState(instanceOutputKey));
+            }
+        } catch (AgenticSystemSuspendedException e) {
+            // an instance running asynchronously left its question while its result was read
+            return suspend();
+        }
+        instanceOutputKeys.forEach(instanceOutputKey -> agenticScope.writeState(instanceOutputKey, null));
+        return doneWithResults(planningContext, results);
     }
 
     /**
      * The number of instances that completed, without which a resumed planner, which is only notified of the
-     * instances that had not completed yet, would never count up to the number of items and build its result.
+     * instances that had not completed yet, would never count up to the number of items and build its result. When
+     * they all completed, the planner was waiting for the result of one of them, and collects them when resumed.
      */
     @Override
     public Map<String, Object> executionState() {

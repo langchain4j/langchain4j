@@ -25,10 +25,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
@@ -65,6 +67,48 @@ class HumanStepResumeTest {
                     return new SuspendedResponse<>("question " + invoked.size());
                 })
                 .build();
+    }
+
+    private Object human(String outputKey, String responseId) {
+        return AgenticServices.humanInTheLoopBuilder()
+                .description("Asks the " + responseId)
+                .outputKey(outputKey)
+                .responseProvider(scope -> {
+                    invoked.add("ask " + responseId);
+                    return new SuspendedResponse<>(responseId);
+                })
+                .build();
+    }
+
+    /**
+     * A human step that asks its question on another thread, so the planner goes on before the question is there.
+     *
+     * @param slow whether the step is still running when the planner goes on, which then finds the question only
+     *        where something reads the answer. Otherwise the question can be there before or after that, and the
+     *        outcome has to be the same in any order
+     */
+    private Object asynchronousHuman(boolean slow) {
+        return AgenticServices.humanInTheLoopBuilder()
+                .description("Approves the draft")
+                .outputKey("answer")
+                .async(true)
+                .responseProvider(scope -> {
+                    if (slow) {
+                        sleep(100);
+                    }
+                    invoked.add("ask");
+                    return new SuspendedResponse<>("question " + invoked.size());
+                })
+                .build();
+    }
+
+    private static void sleep(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
     }
 
     private Workflow sequence(Object... subagents) {
@@ -194,6 +238,300 @@ class HumanStepResumeTest {
                         "two"))
                 .isEqualTo("two");
         assertThat(invoked).containsExactly("draft", "ask", "one", "draft", "ask", "two");
+    }
+
+    public static class Reader {
+
+        private final List<String> invoked;
+
+        Reader(List<String> invoked) {
+            this.invoked = invoked;
+        }
+
+        @Agent(name = "reader", outputKey = "read")
+        public String read(@V("answer") String answer) {
+            invoked.add("read " + answer);
+            return answer;
+        }
+    }
+
+    @ParameterizedTest(name = "restarted: {0}, slow: {1}")
+    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void asynchronous_alone(boolean restarted, boolean slow) {
+        assertThat(run(() -> sequence(asynchronousHuman(slow)), restarted, "yes")).isEqualTo("yes");
+        assertThat(invoked).containsExactly("ask", "yes");
+    }
+
+    @ParameterizedTest(name = "restarted: {0}, slow: {1}")
+    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void asynchronous_followed_by_an_agent_taking_the_answer_as_argument(boolean restarted, boolean slow) {
+        assertThat(run(() -> sequence(asynchronousHuman(slow), new Reader(invoked)), restarted, "yes"))
+                .isEqualTo("yes");
+        assertThat(invoked).containsExactly("ask", "yes", "read yes");
+    }
+
+    @ParameterizedTest(name = "restarted: {0}, slow: {1}")
+    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void asynchronous_followed_by_an_agent_reading_the_answer_from_the_scope(boolean restarted, boolean slow) {
+        assertThat(run(
+                        () -> sequence(
+                                asynchronousHuman(slow),
+                                AgenticServices.agentAction(
+                                        scope -> invoked.add("read " + scope.readState("answer")))),
+                        restarted,
+                        "yes"))
+                .isEqualTo("yes");
+        assertThat(invoked).containsExactly("ask", "yes", "read yes");
+    }
+
+    /** The agent that completed while the question was still to be left is not invoked again by the resumed call. */
+    @ParameterizedTest(name = "restarted: {0}, slow: {1}")
+    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void asynchronous_followed_by_an_agent_that_does_not_read_the_answer(boolean restarted, boolean slow) {
+        assertThat(run(() -> sequence(asynchronousHuman(slow), step("b")), restarted, "yes"))
+                .isEqualTo("yes");
+        assertThat(invoked).containsExactlyInAnyOrder("ask", "yes", "b");
+    }
+
+    @ParameterizedTest(name = "restarted: {0}, slow: {1}")
+    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void asynchronous_in_a_loop_whose_exit_condition_reads_the_answer(boolean restarted, boolean slow) {
+        assertThat(run(
+                        () -> AgenticServices.loopBuilder(Workflow.class)
+                                .subAgents(asynchronousHuman(slow))
+                                .maxIterations(5)
+                                .exitCondition(scope -> "ok".equals(scope.readState("answer")))
+                                .outputKey("answer")
+                                .agenticScopeStore(store)
+                                .build(),
+                        restarted,
+                        "shorter",
+                        "ok"))
+                .isEqualTo("ok");
+        assertThat(invoked).containsExactly("ask", "shorter", "ask", "ok");
+    }
+
+    public interface Approvals extends AgenticScopeAccess {
+
+        @Agent
+        List<String> approve(@MemoryId String memoryId, @V("orders") List<String> orders);
+    }
+
+    /** Asks whether its order is approved. */
+    public static class Approver {
+
+        private final List<String> invoked;
+
+        Approver(List<String> invoked) {
+            this.invoked = invoked;
+        }
+
+        @Agent(name = "approver", outputKey = "approval")
+        public Object approve(@V("order") String order) {
+            invoked.add("ask " + order);
+            return new SuspendedResponse<>("approval of " + order);
+        }
+    }
+
+    /** A mapper whose agent asks a question for each item returns the answers, in the order of the items. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void agent_of_a_parallel_mapper(boolean restarted) {
+        Supplier<Approvals> system = () -> AgenticServices.parallelMapperBuilder(Approvals.class)
+                .subAgents(new Approver(invoked))
+                .itemsProvider("orders")
+                .agenticScopeStore(store)
+                .build();
+        List<String> orders = List.of("a", "b", "c");
+        Approvals approvals = system.get();
+        assertThatThrownBy(() -> approvals.approve(MEMORY_ID, orders))
+                .isInstanceOf(AgenticSystemSuspendedException.class);
+        AgenticScope scope = approvals.getAgenticScope(MEMORY_ID);
+        assertThat(scope.pendingResponseIds())
+                .containsExactlyInAnyOrder("approval of a", "approval of b", "approval of c");
+
+        // a call made when only some of the answers are there suspends again, and asks nothing
+        scope.completePendingResponse("approval of b", "b approved");
+        assertThatThrownBy(() -> approvals.approve(MEMORY_ID, orders))
+                .isInstanceOf(AgenticSystemSuspendedException.class);
+
+        Approvals resumed = restarted ? system.get() : approvals;
+        AgenticScope resumedScope = resumed.getAgenticScope(MEMORY_ID);
+        assertThat(resumedScope.pendingResponseIds()).containsExactlyInAnyOrder("approval of a", "approval of c");
+        resumedScope.completePendingResponse("approval of c", "c approved");
+        resumedScope.completePendingResponse("approval of a", "a approved");
+
+        assertThat(resumed.approve(MEMORY_ID, orders)).containsExactly("a approved", "b approved", "c approved");
+        assertThat(invoked).containsExactlyInAnyOrder("ask a", "ask b", "ask c");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void human_step_as_the_agent_of_a_parallel_mapper(boolean restarted) {
+        AtomicInteger questions = new AtomicInteger();
+        Supplier<Approvals> system = () -> AgenticServices.parallelMapperBuilder(Approvals.class)
+                .subAgents(AgenticServices.humanInTheLoopBuilder()
+                        .description("Approves an order")
+                        .outputKey("approval")
+                        .responseProvider(scope -> {
+                            invoked.add("ask");
+                            return new SuspendedResponse<>("question " + questions.incrementAndGet());
+                        })
+                        .build())
+                .itemsProvider("orders")
+                .agenticScopeStore(store)
+                .build();
+        List<String> orders = List.of("a", "b");
+        Approvals approvals = system.get();
+        assertThatThrownBy(() -> approvals.approve(MEMORY_ID, orders))
+                .isInstanceOf(AgenticSystemSuspendedException.class);
+
+        Approvals resumed = restarted ? system.get() : approvals;
+        AgenticScope scope = resumed.getAgenticScope(MEMORY_ID);
+        assertThat(scope.pendingResponseIds()).containsExactlyInAnyOrder("question 1", "question 2");
+        scope.completePendingResponse("question 1", "answer to question 1");
+        scope.completePendingResponse("question 2", "answer to question 2");
+
+        assertThat(resumed.approve(MEMORY_ID, orders))
+                .containsExactlyInAnyOrder("answer to question 1", "answer to question 2");
+        assertThat(invoked).containsExactly("ask", "ask");
+    }
+
+    /** An answer is in the store as soon as it is given, without waiting for the call that resumes the system. */
+    @Test
+    void answer_given_before_a_restart_is_not_lost() {
+        Supplier<Workflow> system = () -> sequence(step("a"), human(), step("b"));
+        Workflow workflow = system.get();
+        assertThatThrownBy(() -> workflow.run(MEMORY_ID, "in")).isInstanceOf(AgenticSystemSuspendedException.class);
+        workflow.getAgenticScope(MEMORY_ID).completePendingResponse("yes");
+
+        Workflow restarted = system.get();
+        assertThat(restarted.getAgenticScope(MEMORY_ID).pendingResponseIds()).isEmpty();
+        assertThat(restarted.run(MEMORY_ID, "in")).isEqualTo("yes");
+        assertThat(invoked).containsExactly("a", "ask", "b");
+    }
+
+    /**
+     * With two questions, the call made after the first answer suspends again at once, without invoking any agent:
+     * that answer is in the store anyway.
+     */
+    @Test
+    void answer_given_while_another_one_is_awaited_is_not_lost_by_a_restart() {
+        Supplier<Workflow> system = () -> sequence(
+                AgenticServices.parallelBuilder()
+                        .subAgents(human("first", "first question"), human("second", "second question"))
+                        .build(),
+                AgenticServices.agentAction(scope ->
+                        scope.writeState("answer", scope.readState("first") + " and " + scope.readState("second"))));
+        Workflow workflow = system.get();
+        assertThatThrownBy(() -> workflow.run(MEMORY_ID, "in")).isInstanceOf(AgenticSystemSuspendedException.class);
+        workflow.getAgenticScope(MEMORY_ID).completePendingResponse("first question", "one");
+        assertThatThrownBy(() -> workflow.run(MEMORY_ID, "in")).isInstanceOf(AgenticSystemSuspendedException.class);
+
+        Workflow restarted = system.get();
+        AgenticScope scope = restarted.getAgenticScope(MEMORY_ID);
+        assertThat(scope.pendingResponseIds()).containsExactly("second question");
+        assertThat(scope.readState("first")).isEqualTo("one");
+        scope.completePendingResponse("second question", "two");
+
+        assertThat(restarted.run(MEMORY_ID, "in")).isEqualTo("one and two");
+        assertThat(invoked).containsExactlyInAnyOrder("ask first question", "ask second question");
+    }
+
+    public interface AnswerWorkflow extends AgenticScopeAccess {
+
+        @Agent
+        String run(@MemoryId String memoryId, @V("answer") String answer);
+    }
+
+    /**
+     * A call refused because one of its arguments would answer the question does not start, so it drops nothing from
+     * the scope, like the failure of an asynchronous agent, which stays there until the next call starts.
+     */
+    @Test
+    void refused_call_leaves_the_scope_as_it_found_it() {
+        AnswerWorkflow workflow = AgenticServices.sequenceBuilder(AnswerWorkflow.class)
+                .subAgents(
+                        AgenticServices.nonAiAgentBuilder(scope -> {
+                                    throw new IllegalStateException("risk check failed");
+                                })
+                                .name("risk")
+                                .outputKey("risk")
+                                .async(true)
+                                .build(),
+                        human())
+                .outputKey("answer")
+                .agenticScopeStore(store)
+                .build();
+        assertThatThrownBy(() -> workflow.run(MEMORY_ID, "in")).isInstanceOf(AgenticSystemSuspendedException.class);
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+        // waits for the asynchronous agent, and finds its failure
+        assertThatThrownBy(() -> scope.readState("risk")).hasRootCauseMessage("risk check failed");
+
+        assertThatThrownBy(() -> workflow.run(MEMORY_ID, "mine"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("completePendingResponse");
+
+        assertThatThrownBy(() -> scope.readState("risk")).hasRootCauseMessage("risk check failed");
+        assertThat(scope.pendingResponseIds()).hasSize(1);
+        // the call made after the answer resumes: the question is not asked again
+        scope.completePendingResponse("yes");
+        assertThat(workflow.run(MEMORY_ID, "in")).isEqualTo("in");
+        assertThat(invoked).containsExactly("ask");
+    }
+
+    /** Returns a question about its input. */
+    public static class Asker {
+
+        @Agent(name = "asker", outputKey = "answer")
+        public Object ask(@V("input") String input) {
+            return new SuspendedResponse<>("question about " + input);
+        }
+    }
+
+    /** Invokes its agent and records the input of each invocation that it is told of. */
+    private static class InputPlanner implements Planner {
+
+        private final List<Map<String, Object>> inputs;
+        private AgentInstance agent;
+
+        InputPlanner(List<Map<String, Object>> inputs) {
+            this.inputs = inputs;
+        }
+
+        @Override
+        public void init(InitPlanningContext initPlanningContext) {
+            agent = initPlanningContext.subagents().get(0);
+        }
+
+        @Override
+        public Action firstAction(PlanningContext planningContext) {
+            return call(agent);
+        }
+
+        @Override
+        public Action nextAction(PlanningContext planningContext) {
+            inputs.add(planningContext.previousAgentInvocation().input());
+            return done();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void planner_is_given_the_input_of_the_answered_agent(boolean restarted) {
+        List<Map<String, Object>> inputs = new CopyOnWriteArrayList<>();
+        assertThat(run(
+                        () -> AgenticServices.plannerBuilder(Workflow.class)
+                                .subAgents(new Asker())
+                                .planner(() -> new InputPlanner(inputs))
+                                .outputKey("answer")
+                                .agenticScopeStore(store)
+                                .build(),
+                        restarted,
+                        "yes"))
+                .isEqualTo("yes");
+        // when the agent left its question, and when the planner was resumed with the answer
+        assertThat(inputs).containsExactly(Map.of("input", "in"), Map.of("input", "in"));
     }
 
     /** Invokes its agent, and returns what it answered as its result, without reading the scope. */

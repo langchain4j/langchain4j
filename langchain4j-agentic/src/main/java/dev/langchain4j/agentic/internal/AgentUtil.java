@@ -421,9 +421,12 @@ public class AgentUtil {
 
     /**
      * Whether the scope holds a response that is not completed yet and suspends the agentic system, for example an
-     * answer that a human has still to give. While this is true, a planner must not test a condition given by its
-     * user, since the condition could read that response and block the calling thread: the planner returns
-     * {@code suspend()} instead, and tests the condition when the system is resumed.
+     * answer that a human has still to give. While this is true, a planner does not test a condition given by its
+     * user, since the condition could read that response, which throws an
+     * {@link dev.langchain4j.agentic.scope.AgenticSystemSuspendedException AgenticSystemSuspendedException}:
+     * the planner returns {@code suspend()} instead, and tests the condition when the system is resumed. Such a
+     * response can still arrive after this check, from an agent running in parallel or asynchronously, so a planner
+     * also takes that exception, thrown by its condition, as this method returning {@code true}.
      */
     public static boolean hasSuspendedResponses(AgenticScope agenticScope) {
         return agenticScope.state().values().stream()

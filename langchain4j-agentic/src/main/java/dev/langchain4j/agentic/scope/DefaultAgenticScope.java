@@ -543,10 +543,22 @@ public class DefaultAgenticScope implements AgenticScope {
         return readState(keyName(key), keyDefaultValue(key));
     }
 
+    /**
+     * Waits for a value that is not available yet, unless it is one that suspends the agentic system, like the
+     * answer that a human has still to give: nobody can tell when that one will be completed, so reading it suspends
+     * the agentic system instead of blocking the calling thread. The result of an asynchronous agent can be such a
+     * response in turn, which is why the value that was waited for is looked at again.
+     *
+     * @throws AgenticSystemSuspendedException if the value is a response that suspends the agentic system and is
+     *         still to be completed
+     */
     private Object readStateBlocking(String key, Object state) {
-        if (state instanceof DelayedResponse asyncResponse) {
-            state = asyncResponse.blockingGet();
-            settleReadValue(key, asyncResponse, state);
+        while (state instanceof DelayedResponse delayedResponse) {
+            if (suspendsTheSystem(delayedResponse)) {
+                throw new AgenticSystemSuspendedException(this);
+            }
+            state = delayedResponse.blockingGet();
+            settleReadValue(key, delayedResponse, state);
         }
         return state;
     }
@@ -1565,6 +1577,13 @@ public class DefaultAgenticScope implements AgenticScope {
                 if (completed) {
                     answeredResponses.incrementAndGet();
                     settleState(entry.getKey(), value);
+                    if (kind == Kind.PERSISTENT && !cannotBeSavedByThisThread()) {
+                        // an answer is saved when it is given, as the result of an asynchronous agent completing
+                        // between two calls is: the call that resumes the system can be made much later, by an
+                        // application that was restarted in the meantime, or return at once without saving
+                        // anything, when another answer is still awaited
+                        save(Event.RESPONSE_COMPLETED, null, null);
+                    }
                 }
                 return completed;
             }

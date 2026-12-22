@@ -167,6 +167,36 @@ class AgenticScopeCheckpointHistoryTest {
     }
 
     @Test
+    void answer_is_a_checkpoint_and_going_back_before_it_gives_the_question_back() {
+        Workflow workflow = AgenticServices.sequenceBuilder(Workflow.class)
+                .subAgents(
+                        agent("a"),
+                        AgenticServices.humanInTheLoopBuilder()
+                                .description("Asks for an approval")
+                                .outputKey("approval")
+                                .responseProvider(scope -> new SuspendedResponse<>("approval"))
+                                .build())
+                .outputKey("approval")
+                .agenticScopeStore(new InMemoryAgenticScopeStore())
+                .build();
+        assertThatThrownBy(() -> workflow.run(MEMORY_ID, "in")).isInstanceOf(AgenticSystemSuspendedException.class);
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+
+        // saved when it is given, without waiting for the call that resumes the system
+        scope.completePendingResponse("approval", "yes");
+
+        List<AgenticScopeCheckpoint> checkpoints = scope.history();
+        assertThat(checkpoints)
+                .extracting(AgenticScopeCheckpoint::event)
+                .containsExactly(Event.CREATED, Event.AGENT_COMPLETED, Event.SUSPENDED, Event.RESPONSE_COMPLETED);
+
+        scope.rollback(checkpoints.get(2).id());
+        assertThat(scope.pendingResponseIds()).containsExactly("approval");
+        scope.completePendingResponse("approval", "no");
+        assertThat(workflow.run(MEMORY_ID, "in")).isEqualTo("no");
+    }
+
+    @Test
     void failed_call_ends_with_a_checkpoint_of_its_own_kind() {
         Workflow workflow = AgenticServices.sequenceBuilder(Workflow.class)
                 .subAgents(agent("a"), AgenticServices.<Object>nonAiAgentBuilder(scope -> {

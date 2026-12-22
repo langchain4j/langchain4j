@@ -158,6 +158,10 @@ public @interface Agent {
      * When nothing reads the result, the call to the agentic system returns while the agent is still running, and
      * the result or the failure of the agent is then reported only to its {@link AgentListener}. The next call on
      * the same memory id waits for these agents to complete before it starts.
+     * <p>
+     * When the result of the agent is a response that suspends the agentic system until somebody completes it, like
+     * the question of a human-in-the-loop step, the system suspends once that response is there, and at the latest
+     * where the result is read: the agents that do not read it can still be invoked before.
      *
      * @return true if the agent should be invoked in an asynchronous manner, false otherwise.
      */
