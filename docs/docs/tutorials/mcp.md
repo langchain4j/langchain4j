@@ -1302,6 +1302,8 @@ McpRegistryClient client = DefaultMcpRegistryClient.builder()
 ```
 
 If no base URL is provided, the official registry will be used as the default (https://registry.modelcontextprotocol.io).
+The client does not follow HTTP redirects by default. If your registry needs them, call `followRedirects(true)` on the builder,
+and only for registries you trust: the client then also follows redirects to other hosts, and sends its custom headers there.
 Then, to search for MCP servers, use the `registry.listServers(McpServerListRequest)` method. A `McpServerListRequest`
 object can be built using the `McpServerListRequest.Builder` class. The Java API in LangChain4j
 closely mirrors the REST API of MCP registries as described in the official
