@@ -14,8 +14,8 @@ package dev.langchain4j.agentic.scope;
  * <p>
  * To resume the agentic system:
  * <ol>
- *   <li>Provide the human response via {@link AgenticScope#completePendingResponse(String, Object)}
- *       or {@link AgenticScope#writeState(String, Object)}</li>
+ *   <li>Provide the human response via {@link AgenticScope#completePendingResponse(String, Object)}, which also
+ *       saves a persistent scope to its store, or {@link AgenticScope#writeState(String, Object)}</li>
  *   <li>Re-invoke the agent method with the same memory ID</li>
  * </ol>
  */
