@@ -1,6 +1,7 @@
 package dev.langchain4j.model.googleai;
 
 import static dev.langchain4j.JsonTestUtils.jsonify;
+import static java.util.stream.Collectors.joining;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
@@ -17,6 +18,7 @@ import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -236,7 +238,10 @@ class GoogleAiGeminiChatModelThinkingIT {
         assertThat(httpRequests).hasSize(4);
 
         if (sendThinking) {
-            assertThat(httpRequests.get(1).body()).contains(jsonify(thinking1)).contains(jsonify(signature1));
+            // each thought part is sent back as it came, so their texts are compared joined, as in AiMessage.thinking()
+            assertThat(thoughtTextsOfModelContents(httpRequests.get(1).body(), "\n\n"))
+                    .containsExactly(thinking1);
+            assertThat(httpRequests.get(1).body()).contains(jsonify(signature1));
         } else {
             assertThat(httpRequests.get(1).body())
                     .doesNotContain(jsonify(thinking1))
@@ -244,12 +249,36 @@ class GoogleAiGeminiChatModelThinkingIT {
         }
 
         if (sendThinking) {
-            assertThat(httpRequests.get(3).body()).contains(jsonify(thinking2)).contains(jsonify(signature2));
+            List<String> thoughtTexts = thoughtTextsOfModelContents(httpRequests.get(3).body(), "\n\n");
+            assertThat(thoughtTexts).hasSize(3);
+            assertThat(thoughtTexts.get(0)).isEqualTo(thinking1);
+            assertThat(thoughtTexts.get(2)).isEqualTo(thinking2);
+            assertThat(httpRequests.get(3).body()).contains(jsonify(signature2));
         } else {
             assertThat(httpRequests.get(3).body())
                     .doesNotContain(jsonify(thinking2))
                     .contains(jsonify(signature2)); // thought signatures are always sent back
         }
+    }
+
+    /**
+     * Returns, for each content with the "model" role in the given request body, the texts of its thought parts,
+     * joined with the given separator in the order they are sent.
+     */
+    @SuppressWarnings("unchecked")
+    static List<String> thoughtTextsOfModelContents(String requestBody, String separator) {
+        Map<String, Object> request = Json.fromJson(requestBody, Map.class);
+        List<Map<String, Object>> contents = (List<Map<String, Object>>) request.get("contents");
+        return contents.stream()
+                .filter(content -> "model".equals(content.get("role")))
+                .map(content -> ((List<Map<String, Object>>) content.get("parts"))
+                        .stream()
+                        .filter(part -> Boolean.TRUE.equals(part.get("thought"))
+                                && part.get("text") instanceof String text
+                                && !text.isEmpty())
+                        .map(part -> (String) part.get("text"))
+                        .collect(joining(separator)))
+                .toList();
     }
 
     @Test
