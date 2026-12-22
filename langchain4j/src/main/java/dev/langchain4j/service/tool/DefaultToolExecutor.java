@@ -4,7 +4,7 @@ import static dev.langchain4j.agent.tool.ToolSpecifications.toolNameFrom;
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.Exceptions.unwrapRuntimeException;
-import static dev.langchain4j.internal.ToolArgumentsParser.argumentsAsMap;
+import static dev.langchain4j.internal.ToolArgumentsParser.argumentsAsExactMap;
 import static dev.langchain4j.internal.Utils.allConcreteMethods;
 import static dev.langchain4j.internal.Utils.getAnnotatedMethod;
 import static dev.langchain4j.internal.Utils.getOrDefault;
@@ -298,7 +298,7 @@ public class DefaultToolExecutor implements ToolExecutor {
 
     private Object[] prepareArguments(ToolExecutionRequest toolExecutionRequest, InvocationContext context) {
         try {
-            Map<String, Object> argumentsMap = argumentsAsMap(toolExecutionRequest.arguments());
+            Map<String, Object> argumentsMap = argumentsAsExactMap(toolExecutionRequest.arguments());
             return prepareArguments(originalMethod, toolExecutionRequest.name(), argumentsMap, context);
         } catch (Exception e) {
             if (wrapToolArgumentsExceptions) {
@@ -449,7 +449,7 @@ public class DefaultToolExecutor implements ToolExecutor {
         }
         Object jsonParsed;
         try {
-            jsonParsed = Json.fromJson(defaultValue, Object.class);
+            jsonParsed = Json.fromJsonWithBigDecimalsForFloats(defaultValue, Object.class);
         } catch (Exception e) {
             throw new IllegalArgumentException(
                     String.format(
