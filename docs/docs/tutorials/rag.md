@@ -1210,8 +1210,11 @@ DefaultContentInjector.builder()
     .metadataKeysToInclude(List.of("source"))
     .build()
 ```
-In this case, `TextSegment.text()` will be prepended with the "content: " prefix,
-and each value from `Metadata` will be prepended with a key.
+`metadataKeysToInclude` selects the metadata to format **for each segment** inside `{{contents}}`.
+It does not create template variables such as `{{source}}`: each segment can have a different source.
+If a segment has any of the selected keys, the injector prefixes its text with `content: `
+and appends the matching key-value pairs. Otherwise, it includes just the segment text.
+To change how each segment and its metadata appear together, override `format(Content)`.
 The final `UserMessage` will look like this:
 ```
 How can I cancel my reservation?

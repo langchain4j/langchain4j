@@ -236,6 +236,27 @@ class DefaultContentInjectorTest {
                 .build();
     }
 
+    @Test
+    void should_format_selected_metadata_per_segment_inside_the_contents_variable() {
+        ContentInjector injector = DefaultContentInjector.builder()
+                .promptTemplate(PromptTemplate.from("Question: {{userMessage}}\nContext:\n{{contents}}"))
+                .metadataKeysToInclude(List.of("source"))
+                .build();
+        List<Content> contents = List.of(
+                Content.from(TextSegment.from("Bananas are yellow.", Metadata.from("source", "fruit.txt"))),
+                Content.from(TextSegment.from("Bananas are sweet.", Metadata.from("page", "2"))));
+
+        UserMessage injected = (UserMessage) injector.inject(contents, UserMessage.from("What are bananas like?"));
+
+        assertThat(injected.singleText()).isEqualTo("""
+                        Question: What are bananas like?
+                        Context:
+                        content: Bananas are yellow.
+                        source: fruit.txt
+
+                        Bananas are sweet.""");
+    }
+
     @ParameterizedTest
     @MethodSource
     void should_inject_multiple_contents_with_custom_prompt_template(
