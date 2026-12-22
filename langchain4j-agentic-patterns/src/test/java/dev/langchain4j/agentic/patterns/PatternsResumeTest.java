@@ -5,9 +5,11 @@ import static dev.langchain4j.agentic.patterns.decisionscheduler.DecisionSchedul
 import static dev.langchain4j.agentic.patterns.decisionscheduler.DecisionSchedulerPlanner.GOAL_QUESTION_NAME;
 import static dev.langchain4j.agentic.resume.ResumeConformance.assertSoundResume;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
 import dev.langchain4j.agentic.Agent;
 import dev.langchain4j.agentic.AgenticServices;
+import dev.langchain4j.agentic.internal.SuspendedResponse;
 import dev.langchain4j.agentic.patterns.bdi.BDIPlanner;
 import dev.langchain4j.agentic.patterns.bdi.Desire;
 import dev.langchain4j.agentic.patterns.blackboard.BlackboardPlanner;
@@ -18,12 +20,15 @@ import dev.langchain4j.agentic.patterns.decisionscheduler.DecisionSchedulerPlann
 import dev.langchain4j.agentic.patterns.goap.GoalOrientedPlanner;
 import dev.langchain4j.agentic.patterns.p2p.P2PPlanner;
 import dev.langchain4j.agentic.patterns.voting.VotingPlanner;
+import dev.langchain4j.agentic.planner.Action;
 import dev.langchain4j.agentic.planner.AgentArgument;
+import dev.langchain4j.agentic.planner.PlanningContext;
 import dev.langchain4j.agentic.resume.ResumeConformance.AgentRuns;
 import dev.langchain4j.agentic.scope.AgenticScopeKey;
 import dev.langchain4j.agentic.scope.AgenticScopePersister;
 import dev.langchain4j.agentic.scope.AgenticScopeSerializer;
 import dev.langchain4j.agentic.scope.AgenticScopeStore;
+import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.model.decision.request.FieldsInput;
 import dev.langchain4j.model.decision.response.DecisionAnswer;
@@ -40,11 +45,16 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /**
  * Resuming each agentic pattern from every copy of its scope that it saves, as after a crash.
@@ -85,9 +95,7 @@ class PatternsResumeTest {
 
     /** Three agents, each needing the output of the previous one: input, x, y, goal. */
     private static Object[] chain(AgentRuns runs) {
-        return new Object[] {
-            agent(runs, "a", "input", "x"), agent(runs, "b", "x", "y"), agent(runs, "c", "y", "goal")
-        };
+        return new Object[] {agent(runs, "a", "input", "x"), agent(runs, "b", "x", "y"), agent(runs, "c", "y", "goal")};
     }
 
     // ── Goal oriented ──
@@ -264,6 +272,111 @@ class PatternsResumeTest {
 
     // ── Peer-to-peer ──
 
+    private static void awaitCompletion(CountDownLatch completed) {
+        try {
+            assertThat(completed.await(5, TimeUnit.SECONDS)).isTrue();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false, 2", "true, 2", "false, 10", "true, 10"})
+    @Timeout(value = 20, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void parallel_peers_finish_before_checking_the_limit_or_the_answer(boolean humanFirst, int limit) {
+        CountDownLatch firstNotified = new CountDownLatch(1);
+        List<String> invoked = new CopyOnWriteArrayList<>();
+        JsonInMemoryStore store = new JsonInMemoryStore();
+        Supplier<Workflow> system = () -> AgenticServices.plannerBuilder(Workflow.class)
+                .subAgents(
+                        AgenticServices.<String>nonAiAgentBuilder(scope -> {
+                                    if (humanFirst) {
+                                        awaitCompletion(firstNotified);
+                                    }
+                                    invoked.add("work");
+                                    return "done";
+                                })
+                                .name("work")
+                                .inputs(new AgentArgument(String.class, "input"))
+                                .outputKey("workResult")
+                                .build(),
+                        AgenticServices.humanInTheLoopBuilder()
+                                .description("Approve")
+                                .inputKey(String.class, "input")
+                                .outputKey("answer")
+                                .responseProvider(() -> {
+                                    if (!humanFirst) {
+                                        awaitCompletion(firstNotified);
+                                    }
+                                    invoked.add("ask");
+                                    return new SuspendedResponse<>("approval");
+                                })
+                                .build())
+                .outputKey("answer")
+                .planner(() ->
+                        new P2PPlanner(limit, scope -> {
+                            // With the higher limit only the answer can terminate the planner.
+                            assertThat(scope.hasState("answer")).isTrue();
+                            return "yes".equals(scope.readState("answer"));
+                        }) {
+                            @Override
+                            public Action nextAction(PlanningContext context) {
+                                Action action = super.nextAction(context);
+                                firstNotified.countDown();
+                                return action;
+                            }
+                        })
+                .agenticScopeStore(store)
+                .build();
+
+        var suspended = catchThrowableOfType(
+                AgenticSystemSuspendedException.class, () -> system.get().run(MEMORY_ID, "in"));
+        assertThat(suspended.scope().pendingResponseIds()).containsExactly("approval");
+        Workflow restarted = system.get();
+        // The second call loads the checkpoint and must still wait for the same answer.
+        var waiting = catchThrowableOfType(AgenticSystemSuspendedException.class, () -> restarted.run(MEMORY_ID, "in"));
+        assertThat(waiting.scope().completePendingResponse("approval", "yes")).isTrue();
+        assertThat(restarted.run(MEMORY_ID, "in")).isEqualTo("yes");
+        assertThat(invoked).containsExactlyElementsOf(humanFirst ? List.of("ask", "work") : List.of("work", "ask"));
+    }
+
+    @Test
+    @Timeout(value = 20, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void peer_publishing_a_question_during_the_exit_condition_suspends() {
+        CountDownLatch deciding = new CountDownLatch(1);
+        AtomicInteger questions = new AtomicInteger();
+        JsonInMemoryStore store = new JsonInMemoryStore();
+        Supplier<Workflow> system = () -> AgenticServices.plannerBuilder(Workflow.class)
+                .subAgents(AgenticServices.humanInTheLoopBuilder()
+                        .description("Approve")
+                        .inputKey(String.class, "input")
+                        .outputKey("answer")
+                        .async(true)
+                        .responseProvider(() -> {
+                            awaitCompletion(deciding);
+                            questions.incrementAndGet();
+                            return new SuspendedResponse<>("approval");
+                        })
+                        .build())
+                .outputKey("answer")
+                .planner(() -> new P2PPlanner(10, scope -> {
+                    deciding.countDown();
+                    return "yes".equals(scope.readState("answer"));
+                }))
+                .agenticScopeStore(store)
+                .build();
+
+        var suspended = catchThrowableOfType(
+                AgenticSystemSuspendedException.class, () -> system.get().run(MEMORY_ID, "in"));
+        assertThat(suspended.scope().pendingResponseIds()).containsExactly("approval");
+        Workflow restarted = system.get();
+        var waiting = catchThrowableOfType(AgenticSystemSuspendedException.class, () -> restarted.run(MEMORY_ID, "in"));
+        assertThat(waiting.scope().completePendingResponse("approval", "yes")).isTrue();
+        assertThat(restarted.run(MEMORY_ID, "in")).isEqualTo("yes");
+        assertThat(questions.get()).isOne();
+    }
+
     @Test
     void peer_to_peer() {
         assertSoundResume(runs -> AgenticServices.plannerBuilder(Workflow.class)
@@ -324,6 +437,87 @@ class PatternsResumeTest {
                 .inputs(new AgentArgument(String.class, "input"))
                 .outputKey(name + "Vote")
                 .build();
+    }
+
+    @Test
+    void voting_waits_for_the_human_vote() {
+        var voter = AgenticServices.humanInTheLoopBuilder()
+                .description("Vote")
+                .outputKey("vote")
+                .responseProvider(() -> new SuspendedResponse<>("ballot"))
+                .build();
+        Workflow workflow = AgenticServices.plannerBuilder(Workflow.class)
+                .subAgents(voter)
+                .planner(() -> new VotingPlanner(votes -> {
+                    assertThat(votes).containsExactly("yes");
+                    return votes.iterator().next();
+                }))
+                .agenticScopeStore(new JsonInMemoryStore())
+                .build();
+
+        var suspended =
+                catchThrowableOfType(AgenticSystemSuspendedException.class, () -> workflow.run(MEMORY_ID, "in"));
+        assertThat(suspended.scope().completePendingResponse("ballot", "yes")).isTrue();
+        assertThat(workflow.run(MEMORY_ID, "in")).isEqualTo("yes");
+    }
+
+    @Test
+    @Timeout(value = 20, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void asynchronous_and_synchronous_votes_survive_a_partial_answer_and_restart() {
+        CountDownLatch submitted = new CountDownLatch(1);
+        List<String> invoked = new CopyOnWriteArrayList<>();
+        JsonInMemoryStore store = new JsonInMemoryStore();
+        Supplier<Workflow> system = () -> AgenticServices.plannerBuilder(Workflow.class)
+                .subAgents(
+                        AgenticServices.humanInTheLoopBuilder()
+                                .description("First vote")
+                                .outputKey("first")
+                                .async(true)
+                                .responseProvider(() -> {
+                                    awaitCompletion(submitted);
+                                    invoked.add("first");
+                                    return new SuspendedResponse<>("first");
+                                })
+                                .build(),
+                        AgenticServices.humanInTheLoopBuilder()
+                                .description("Second vote")
+                                .outputKey("second")
+                                .responseProvider(() -> {
+                                    awaitCompletion(submitted);
+                                    invoked.add("second");
+                                    return new SuspendedResponse<>("second");
+                                })
+                                .build())
+                .planner(() ->
+                        new VotingPlanner(votes -> {
+                            assertThat(votes).containsExactly("yes", "no");
+                            return "counted";
+                        }) {
+                            @Override
+                            public Action nextAction(PlanningContext context) {
+                                Action action = super.nextAction(context);
+                                // The first submission has been recorded while its provider is still running.
+                                submitted.countDown();
+                                return action;
+                            }
+                        })
+                .agenticScopeStore(store)
+                .build();
+
+        Workflow workflow = system.get();
+        var suspended =
+                catchThrowableOfType(AgenticSystemSuspendedException.class, () -> workflow.run(MEMORY_ID, "in"));
+        assertThat(suspended.scope().pendingResponseIds()).containsExactlyInAnyOrder("first", "second");
+        assertThat(suspended.scope().completePendingResponse("second", "no")).isTrue();
+        var partial = catchThrowableOfType(AgenticSystemSuspendedException.class, () -> workflow.run(MEMORY_ID, "in"));
+        assertThat(partial.scope().pendingResponseIds()).containsExactly("first");
+
+        Workflow restarted = system.get();
+        var waiting = catchThrowableOfType(AgenticSystemSuspendedException.class, () -> restarted.run(MEMORY_ID, "in"));
+        assertThat(waiting.scope().pendingResponseIds()).containsExactly("first");
+        assertThat(waiting.scope().completePendingResponse("first", "yes")).isTrue();
+        assertThat(restarted.run(MEMORY_ID, "in")).isEqualTo("counted");
+        assertThat(invoked).containsExactlyInAnyOrder("first", "second");
     }
 
     @Test
@@ -410,7 +604,10 @@ class PatternsResumeTest {
                         LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(firstRunDelay));
                     }
                     // the round is told by what the debaters said before
-                    String round = scope.readState(DebatePlanner.DEBATE_CONTEXT_KEY, "").isEmpty() ? "1" : "2";
+                    String round = scope.readState(DebatePlanner.DEBATE_CONTEXT_KEY, "")
+                                    .isEmpty()
+                            ? "1"
+                            : "2";
                     runs.completed(name);
                     return position + round;
                 })
@@ -596,8 +793,8 @@ class PatternsResumeTest {
                                         0.5))
                                 .build(),
                         AgenticServices.<Object>nonAiAgentBuilder(scope -> {
-                                    String value = "summary of " + new TreeMap<>(
-                                            (Map<String, Object>) scope.readState("answers"));
+                                    String value = "summary of "
+                                            + new TreeMap<>((Map<String, Object>) scope.readState("answers"));
                                     runs.completed("summary");
                                     return value;
                                 })
@@ -637,13 +834,17 @@ class PatternsResumeTest {
                     Map<String, Object> state = ((FieldsInput) request.input()).fields();
                     String useful = !state.containsKey("x") ? "a" : !state.containsKey("y") ? "b" : "c";
                     Map<String, DecisionAnswer> answers = new LinkedHashMap<>();
-                    request.questions().forEach((name, question) -> answers.put(
-                            name,
-                            GOAL_QUESTION_NAME.equals(name)
-                                    ? YesNoAnswer.from(state.containsKey("goal") ? 0.9 : 0.1)
-                                    : ScaleAnswer.builder()
-                                            .mean(name.equals(useful) ? DEFAULT_USEFULNESS_LEVELS.size() - 1.0 : 0.0)
-                                            .build()));
+                    request.questions()
+                            .forEach((name, question) -> answers.put(
+                                    name,
+                                    GOAL_QUESTION_NAME.equals(name)
+                                            ? YesNoAnswer.from(state.containsKey("goal") ? 0.9 : 0.1)
+                                            : ScaleAnswer.builder()
+                                                    .mean(
+                                                            name.equals(useful)
+                                                                    ? DEFAULT_USEFULNESS_LEVELS.size() - 1.0
+                                                                    : 0.0)
+                                                    .build()));
                     return answers;
                 })
                 .thenRepeats();

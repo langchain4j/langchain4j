@@ -13,6 +13,8 @@ import dev.langchain4j.agentic.planner.Planner;
 import dev.langchain4j.agentic.planner.PlanningContext;
 import dev.langchain4j.agentic.scope.AgentInvocation;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
+import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.observability.api.listener.AiServiceResponseReceivedListener;
 import dev.langchain4j.service.AiServices;
@@ -90,8 +92,8 @@ public class P2PPlanner implements Planner {
                     .distinct()
                     .toList();
 
-            Map<String, String> vars = createVariablesExtractorAgent(chatModel, planningContext)
-                    .extractVariables(request, variableNames);
+            Map<String, String> vars =
+                    createVariablesExtractorAgent(chatModel, planningContext).extractVariables(request, variableNames);
             LOG.info("Variables extracted from user's prompt: {}", vars);
             vars.forEach(planningContext.agenticScope()::writeState);
         }
@@ -101,12 +103,6 @@ public class P2PPlanner implements Planner {
 
     @Override
     public Action nextAction(PlanningContext planningContext) {
-        boolean suspended = hasSuspendedResponses(planningContext.agenticScope());
-        // the exit condition can depend on the answer, so it is tested when the system is resumed
-        if (!suspended && terminated(planningContext.agenticScope())) {
-            return done();
-        }
-
         AgentInvocation lastInvocation = planningContext.previousAgentInvocation();
         AgentActivator lastExecutedAgent = agentActivators.get(lastInvocation.agentId());
         if (lastExecutedAgent != null) {
@@ -117,7 +113,28 @@ public class P2PPlanner implements Planner {
             }
         }
 
-        return suspended ? suspend() : nextCallAction(planningContext);
+        // A parallel peer writes its output before notifying this planner. Wait for all the notifications
+        // before testing a condition that might read a question another peer is about to publish.
+        if (agentActivators.values().stream().anyMatch(AgentActivator::isExecuting)) {
+            return noOp();
+        }
+        AgenticScope scope = planningContext.agenticScope();
+        if (hasSuspendedResponses(scope)) {
+            return suspend();
+        }
+        // Async peers notify on submission. Reading their output in the exit condition can still
+        // discover a question, even though none was pending when the condition started.
+        try {
+            boolean finished = scope instanceof DefaultAgenticScope current
+                    ? current.withSuspensionOnRead(() -> terminated(scope))
+                    : terminated(scope);
+            return finished ? done() : nextCallAction(planningContext);
+        } catch (AgenticSystemSuspendedException e) {
+            if (e.scope() != scope) {
+                throw e;
+            }
+            return suspend();
+        }
     }
 
     private Action nextCallAction(PlanningContext planningContext) {

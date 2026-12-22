@@ -54,6 +54,7 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -199,6 +200,8 @@ public class DefaultAgenticScope implements AgenticScope {
      * make the scope look idle.
      */
     private final transient AtomicInteger rootCallsRunning = new AtomicInteger();
+
+    private final transient ThreadLocal<Boolean> suspendOnRead = new ThreadLocal<>();
 
     /**
      * The registry this scope is registered in, through which it saves itself: set when the scope is created or
@@ -543,8 +546,36 @@ public class DefaultAgenticScope implements AgenticScope {
         return readState(keyName(key), keyDefaultValue(key));
     }
 
+    /**
+     * Lets an argument, a planner condition or an output suspend the workflow when an asynchronous
+     * provider returns a question during the read. Other readers of the same scope keep blocking.
+     */
+    public <T> T withSuspensionOnRead(Supplier<T> action) {
+        if (Boolean.TRUE.equals(suspendOnRead.get())) {
+            return action.get();
+        }
+        suspendOnRead.set(true);
+        try {
+            return action.get();
+        } finally {
+            suspendOnRead.remove();
+        }
+    }
+
     private Object readStateBlocking(String key, Object state) {
-        if (state instanceof DelayedResponse asyncResponse) {
+        if (!(state instanceof DelayedResponse<?>)) {
+            return state;
+        }
+        boolean suspend = Boolean.TRUE.equals(suspendOnRead.get());
+        if (suspend && state instanceof AsyncResponse<?> asyncResponse) {
+            state = asyncResponse.blockingGet();
+            settleReadValue(key, asyncResponse, state);
+        }
+        // An asynchronous provider can leave a question after the planner checked for suspension.
+        if (state instanceof DelayedResponse<?> asyncResponse) {
+            if (suspend && suspendsTheSystem(asyncResponse)) {
+                throw new AgenticSystemSuspendedException(this);
+            }
             state = asyncResponse.blockingGet();
             settleReadValue(key, asyncResponse, state);
         }
@@ -620,8 +651,13 @@ public class DefaultAgenticScope implements AgenticScope {
      * current value of its output key would.
      */
     public void rootCallStarted() {
+        rootCallStarted(() -> {});
+    }
+
+    public void rootCallStarted(Runnable validateArguments) {
         rootCallsRunning.incrementAndGet();
         awaitRunningAsyncAgents("call the root agent on");
+        validateArguments.run();
         saveEndNotSavedYet();
         forgetCompensations();
         dropFailedAsyncResponses();
@@ -938,6 +974,24 @@ public class DefaultAgenticScope implements AgenticScope {
     }
 
     /**
+     * Waits for the scope to finish recording the collected outputs before a mapper removes them.
+     * Reading a result can return before its completion callback removes the pending invocation.
+     * A checkpoint without the output but still holding that invocation would replay the item.
+     */
+    public void awaitAsyncOutputSettlement(Collection<String> outputKeys) {
+        if (runningAsyncAgents.isEmpty()) {
+            return;
+        }
+        Set<String> keys = Set.copyOf(outputKeys);
+        runningAsyncAgents.forEach((ended, running) -> {
+            PendingAsyncInvocation invocation = running.invocation();
+            if (invocation.hasOutputKey() && keys.contains(invocation.outputKey())) {
+                ended.join();
+            }
+        });
+    }
+
+    /**
      * Puts the result of an asynchronous agent that completed already in the place of its response. A planner notified
      * of the submission of the agent then finds what a synchronous one would have left, and no key when the result is
      * {@code null}. The response of an agent still running, or that failed, is left in place.
@@ -1074,7 +1128,8 @@ public class DefaultAgenticScope implements AgenticScope {
      */
     private void requireHistory(String operation) {
         if (evicted) {
-            throw new IllegalStateException("Cannot " + operation + " the AgenticScope '" + memoryId + "': it was evicted");
+            throw new IllegalStateException(
+                    "Cannot " + operation + " the AgenticScope '" + memoryId + "': it was evicted");
         }
         AgenticScopeRegistry registry = this.registry;
         if (kind != Kind.PERSISTENT || registry == null || !registry.keepsCheckpoints()) {
@@ -1251,7 +1306,11 @@ public class DefaultAgenticScope implements AgenticScope {
             try {
                 flush(Event.ASYNC_COMPLETED, null, agentName, agentId, null);
             } catch (RuntimeException e) {
-                LOG.error("Failed to save AgenticScope '{}' after the completion of its agent '{}'", memoryId, agentName, e);
+                LOG.error(
+                        "Failed to save AgenticScope '{}' after the completion of its agent '{}'",
+                        memoryId,
+                        agentName,
+                        e);
             }
         }
     }

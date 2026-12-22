@@ -4,12 +4,12 @@ import static dev.langchain4j.agentic.internal.AgentUtil.hasSuspendedResponses;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static java.util.stream.Collectors.toMap;
 
+import dev.langchain4j.agentic.agent.AgentUnavailableException;
 import dev.langchain4j.agentic.internal.ChatMemoryRestorer;
 import dev.langchain4j.agentic.internal.Context;
 import dev.langchain4j.agentic.internal.CurrentPlanningContext;
 import dev.langchain4j.agentic.planner.Action;
 import dev.langchain4j.agentic.planner.AgentArgument;
-import dev.langchain4j.agentic.agent.AgentUnavailableException;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.ChatMemoryAccessProvider;
 import dev.langchain4j.agentic.planner.InitPlanningContext;
@@ -69,12 +69,14 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
 
     private static final String LOOP_COUNT_KEY = "loopCount";
     private static final String NEXT_AGENT_KEY = "nextAgent";
+    private static final String PENDING_OUTPUT_KEY = "pendingOutputKey";
     private static final String LAST_RESPONSE_KEY = "lastResponse";
     private static final String CONVERSATION_KEY = "conversation";
 
     private final int maxAgentsInvocations;
     private int loopCount = 0;
     private String lastResponse = "";
+    private String pendingOutputKey;
 
     // The agent that the model chose for the next step, until it completes: saved with the last response, so that a
     // supervisor resumed before it completed invokes it without asking the model again
@@ -240,6 +242,10 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
         if (savedConversation != null) {
             restoreConversation(planningContext.agenticScope());
         }
+        if (pendingOutputKey != null) {
+            lastResponse = Objects.toString(planningContext.agenticScope().readState(pendingOutputKey), "");
+            pendingOutputKey = null;
+        }
         if (nextAgentId != null && !hasSuspendedResponses(planningContext.agenticScope())) {
             AgentInstance nextAgent = agents.get(nextAgentId);
             if (nextAgent != null) {
@@ -259,6 +265,11 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
         // the supervisor must not call the LLM with lastResponse="<pending:…>" — that burns a turn,
         // pollutes chat memory, and commonly re-selects the same ask-user agent after resume.
         if (hasSuspendedResponses(planningContext.agenticScope())) {
+            var invocation = planningContext.previousAgentInvocation();
+            AgentInstance previous = invocation == null ? null : agents.get(invocation.agentId());
+            if (previous != null) {
+                pendingOutputKey = previous.outputKey();
+            }
             return suspend();
         }
 
@@ -587,7 +598,9 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
                 // as for the other agents: the planner agent was asked, and its answer is what the supervisor goes on
                 // with
                 LOG.error(
-                        "Failed to record the chat memory of the supervisor '{}' in its AgenticScope", supervisorName, e);
+                        "Failed to record the chat memory of the supervisor '{}' in its AgenticScope",
+                        supervisorName,
+                        e);
             }
         }
     }
@@ -658,6 +671,9 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
     public Map<String, Object> executionState() {
         Map<String, Object> state = new HashMap<>();
         state.put(LOOP_COUNT_KEY, loopCount);
+        if (pendingOutputKey != null) {
+            state.put(PENDING_OUTPUT_KEY, pendingOutputKey);
+        }
         if (nextAgentId != null) {
             state.put(NEXT_AGENT_KEY, nextAgentId);
             state.put(LAST_RESPONSE_KEY, lastResponse);
@@ -675,6 +691,7 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
 
     @Override
     public void restoreExecutionState(Map<String, Object> state) {
+        pendingOutputKey = (String) state.get(PENDING_OUTPUT_KEY);
         Object savedLoopCount = state.get(LOOP_COUNT_KEY);
         if (savedLoopCount instanceof Number n) {
             this.loopCount = n.intValue();

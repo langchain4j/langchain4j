@@ -1,21 +1,27 @@
 package dev.langchain4j.agentic.patterns.voting;
 
+import static dev.langchain4j.agentic.internal.AgentUtil.awaitAsyncOutputs;
+import static dev.langchain4j.agentic.internal.AgentUtil.hasSuspendedResponses;
+
+import dev.langchain4j.agentic.internal.DelayedResponse;
+import dev.langchain4j.agentic.internal.SuspendedResponse;
 import dev.langchain4j.agentic.planner.Action;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.AgenticSystemTopology;
 import dev.langchain4j.agentic.planner.InitPlanningContext;
-import dev.langchain4j.agentic.planner.PlanningContext;
 import dev.langchain4j.agentic.planner.Planner;
-
+import dev.langchain4j.agentic.planner.PlanningContext;
 import dev.langchain4j.agentic.scope.AgentInvocation;
 import dev.langchain4j.agentic.scope.PersistedDecisionAnswers;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 public class VotingPlanner implements Planner {
 
     private static final String COMPLETED_VOTERS_KEY = "completedVoters";
+    private static final String PENDING_VOTES_KEY = "pendingVotes";
     private static final String VOTES_KEY = "votes";
 
     private final VotingStrategy strategy;
@@ -23,6 +29,7 @@ public class VotingPlanner implements Planner {
     private List<AgentInstance> subagents;
     private int completedCount;
     private final List<Object> votes = new ArrayList<>();
+    private final Map<String, String> pendingVotes = new HashMap<>();
 
     public VotingPlanner() {
         this(VotingStrategy.majority());
@@ -44,7 +51,7 @@ public class VotingPlanner implements Planner {
         }
         if (completedCount >= subagents.size()) {
             // resumed once all the voters had voted, with a result that could not be saved with its completion
-            return doneWithTheVotes();
+            return doneWithTheVotes(planningContext);
         }
         return call(subagents);
     }
@@ -54,7 +61,23 @@ public class VotingPlanner implements Planner {
         AgentInvocation invocation = planningContext.previousAgentInvocation();
         // a skipped voter didn't vote
         if (!invocation.skipped()) {
-            votes.add(invocation.output());
+            String key = subagents.stream()
+                    .filter(agent -> agent.agentId().equals(invocation.agentId()))
+                    .filter(agent ->
+                            agent.outputKey() != null && !agent.outputKey().isBlank())
+                    .filter(agent -> agent.async()
+                            || planningContext.agenticScope().state().get(agent.outputKey())
+                                    instanceof SuspendedResponse<?>)
+                    .map(AgentInstance::outputKey)
+                    .findFirst()
+                    .orElse(null);
+            if (key != null) {
+                // Keep the position of the vote across a restart, even when the provider is still running.
+                pendingVotes.put(Integer.toString(votes.size()), key);
+                votes.add(DelayedResponse.PENDING);
+            } else {
+                votes.add(invocation.output());
+            }
         }
         completedCount++;
 
@@ -62,10 +85,19 @@ public class VotingPlanner implements Planner {
             return noOp();
         }
 
-        return doneWithTheVotes();
+        return doneWithTheVotes(planningContext);
     }
 
-    private Action doneWithTheVotes() {
+    private Action doneWithTheVotes(PlanningContext planningContext) {
+        if (!pendingVotes.isEmpty()) {
+            var scope = planningContext.agenticScope();
+            awaitAsyncOutputs(scope, pendingVotes.values());
+            if (hasSuspendedResponses(scope)) {
+                return suspend();
+            }
+            pendingVotes.forEach((index, key) -> votes.set(Integer.parseInt(index), scope.readState(key)));
+            pendingVotes.clear();
+        }
         return votes.isEmpty() ? done() : done(strategy.aggregate(votes));
     }
 
@@ -81,14 +113,21 @@ public class VotingPlanner implements Planner {
                 : Map.of(
                         COMPLETED_VOTERS_KEY,
                         completedCount,
+                        PENDING_VOTES_KEY,
+                        Map.copyOf(pendingVotes),
                         VOTES_KEY,
-                        votes.stream().map(PersistedDecisionAnswers::toPersisted).toList());
+                        votes.stream()
+                                .map(PersistedDecisionAnswers::toPersisted)
+                                .toList());
     }
 
     @Override
     public void restoreExecutionState(Map<String, Object> state) {
         if (state.get(COMPLETED_VOTERS_KEY) instanceof Number completedVoters) {
             this.completedCount = completedVoters.intValue();
+        }
+        if (state.get(PENDING_VOTES_KEY) instanceof Map<?, ?> pending) {
+            pending.forEach((index, key) -> pendingVotes.put(index.toString(), key.toString()));
         }
         if (state.get(VOTES_KEY) instanceof List<?> savedVotes) {
             savedVotes.forEach(vote -> this.votes.add(PersistedDecisionAnswers.fromPersisted(vote)));

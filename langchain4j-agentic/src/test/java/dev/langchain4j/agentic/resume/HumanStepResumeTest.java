@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import dev.langchain4j.agentic.Agent;
 import dev.langchain4j.agentic.AgenticServices;
 import dev.langchain4j.agentic.JsonInMemoryAgenticScopeStore;
+import dev.langchain4j.agentic.internal.AsyncResponse;
 import dev.langchain4j.agentic.internal.SuspendedResponse;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.observability.AgentMonitor;
@@ -18,6 +19,7 @@ import dev.langchain4j.agentic.planner.PlanningContext;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.AgenticScopeAccess;
 import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
+import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
 import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.V;
@@ -57,8 +59,13 @@ class HumanStepResumeTest {
     }
 
     private Object human() {
+        return human(false);
+    }
+
+    private Object human(boolean async) {
         return AgenticServices.humanInTheLoopBuilder()
                 .description("Approves the draft")
+                .async(async)
                 .outputKey("answer")
                 .responseProvider(scope -> {
                     invoked.add("ask");
@@ -83,7 +90,8 @@ class HumanStepResumeTest {
         Workflow workflow = system.get();
         for (String answer : answers) {
             Workflow suspended = workflow;
-            assertThatThrownBy(() -> suspended.run(MEMORY_ID, "in")).isInstanceOf(AgenticSystemSuspendedException.class);
+            assertThatThrownBy(() -> suspended.run(MEMORY_ID, "in"))
+                    .isInstanceOf(AgenticSystemSuspendedException.class);
             workflow = restarted ? system.get() : suspended;
             AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
             assertThat(scope.pendingResponseIds()).hasSize(1);
@@ -91,6 +99,112 @@ class HumanStepResumeTest {
             invoked.add(answer);
         }
         return workflow.run(MEMORY_ID, "in");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void asynchronous_question(boolean restarted) {
+        assertThat(run(() -> sequence(human(true)), restarted, "yes")).isEqualTo("yes");
+        assertThat(invoked).containsExactly("ask", "yes");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void provider_finishing_while_the_planner_decides_is_not_asked_again(boolean restarted) {
+        CountDownLatch submitted = new CountDownLatch(1);
+        Supplier<Workflow> system = () -> AgenticServices.plannerBuilder(Workflow.class)
+                .subAgents(AgenticServices.humanInTheLoopBuilder()
+                        .description("Approve")
+                        .outputKey("answer")
+                        .async(true)
+                        .responseProvider(() -> {
+                            try {
+                                assertThat(submitted.await(5, SECONDS)).isTrue();
+                            } catch (InterruptedException e) {
+                                Thread.currentThread().interrupt();
+                                throw new IllegalStateException(e);
+                            }
+                            invoked.add("ask");
+                            return new SuspendedResponse<>("approval");
+                        })
+                        .build())
+                .planner(() -> new AnswerPlanner() {
+                    @Override
+                    public Action nextAction(PlanningContext context) {
+                        Object value = context.agenticScope().state().get("answer");
+                        if (value instanceof AsyncResponse<?> provider) {
+                            // Finish after submission, before the scope starts tracking the provider.
+                            submitted.countDown();
+                            assertThat(provider.blockingGet()).isInstanceOf(SuspendedResponse.class);
+                            return done();
+                        }
+                        return done(context.previousAgentInvocation().output());
+                    }
+                })
+                .agenticScopeStore(store)
+                .build();
+
+        assertThat(run(system, restarted, "yes")).isEqualTo("yes");
+        assertThat(invoked).containsExactly("ask", "yes");
+    }
+
+    private Object question(String key) {
+        return AgenticServices.humanInTheLoopBuilder()
+                .description(key)
+                .outputKey(key)
+                .responseProvider(() -> new SuspendedResponse<>(key))
+                .build();
+    }
+
+    @Test
+    void calling_with_one_question_still_pending_saves_the_other_answer() {
+        Supplier<Workflow> system = () -> AgenticServices.parallelBuilder(Workflow.class)
+                .subAgents(question("first"), question("second"))
+                .outputKey("first")
+                .agenticScopeStore(store)
+                .build();
+        Workflow workflow = system.get();
+        assertThatThrownBy(() -> workflow.run(MEMORY_ID, "in")).isInstanceOf(AgenticSystemSuspendedException.class);
+        assertThat(workflow.getAgenticScope(MEMORY_ID).completePendingResponse("first", "yes"))
+                .isTrue();
+        assertThatThrownBy(() -> workflow.run(MEMORY_ID, "in")).isInstanceOf(AgenticSystemSuspendedException.class);
+
+        Workflow restarted = system.get();
+        AgenticScope scope = restarted.getAgenticScope(MEMORY_ID);
+        assertThat(scope.pendingResponseIds()).containsExactly("second");
+        scope.completePendingResponse("second", "no");
+        assertThat(restarted.run(MEMORY_ID, "in")).isEqualTo("yes");
+    }
+
+    public interface Mapper extends AgenticScopeAccess {
+
+        @Agent(outputKey = "answers")
+        List<String> map(@MemoryId String memoryId, @V("items") List<String> items);
+    }
+
+    public static class Reviewer {
+
+        @dev.langchain4j.agentic.declarative.HumanInTheLoop(description = "Review", outputKey = "answer")
+        public SuspendedResponse<String> review(@V("item") String item) {
+            return new SuspendedResponse<>(item);
+        }
+    }
+
+    @Test
+    void mapper_collects_answers_in_item_order_after_restart() {
+        Supplier<Mapper> system = () -> AgenticServices.parallelMapperBuilder(Mapper.class)
+                .subAgents(new Reviewer())
+                .agenticScopeStore(store)
+                .build();
+        List<String> items = List.of("a", "b");
+        assertThatThrownBy(() -> system.get().map(MEMORY_ID, items))
+                .isInstanceOf(AgenticSystemSuspendedException.class);
+        Mapper restarted = system.get();
+        AgenticScope scope = restarted.getAgenticScope(MEMORY_ID);
+        assertThat(scope.pendingResponseIds()).containsExactlyInAnyOrder("a", "b");
+        scope.completePendingResponse("b", "no");
+        scope.completePendingResponse("a", "yes");
+        assertThat(restarted.map(MEMORY_ID, items)).containsExactly("yes", "no");
     }
 
     @ParameterizedTest
@@ -197,6 +311,15 @@ class HumanStepResumeTest {
     }
 
     /** Invokes its agent, and returns what it answered as its result, without reading the scope. */
+    public class Approval {
+
+        @dev.langchain4j.agentic.declarative.HumanInTheLoop(description = "Approve", outputKey = "answer")
+        public SuspendedResponse<String> approve(@V("input") String input) {
+            invoked.add("ask");
+            return new SuspendedResponse<>("approval");
+        }
+    }
+
     private static class AnswerPlanner implements Planner {
 
         private AgentInstance agent;
@@ -213,7 +336,8 @@ class HumanStepResumeTest {
 
         @Override
         public Action nextAction(PlanningContext planningContext) {
-            return done("answered " + planningContext.previousAgentInvocation().output());
+            var invocation = planningContext.previousAgentInvocation();
+            return done("answered " + invocation.input().get("input") + " with " + invocation.output());
         }
     }
 
@@ -222,13 +346,13 @@ class HumanStepResumeTest {
     void planner_is_given_the_answer(boolean restarted) {
         assertThat(run(
                         () -> AgenticServices.plannerBuilder(Workflow.class)
-                                .subAgents(human())
+                                .subAgents(new Approval())
                                 .planner(AnswerPlanner::new)
                                 .agenticScopeStore(store)
                                 .build(),
                         restarted,
                         "yes"))
-                .isEqualTo("answered yes");
+                .isEqualTo("answered in with yes");
         assertThat(invoked).containsExactly("ask", "yes");
     }
 
@@ -381,7 +505,8 @@ class HumanStepResumeTest {
                 .agenticScopeStore(store)
                 .build();
         Revision workflow = system.get();
-        assertThatThrownBy(() -> workflow.revise(MEMORY_ID, "draft")).isInstanceOf(AgenticSystemSuspendedException.class);
+        assertThatThrownBy(() -> workflow.revise(MEMORY_ID, "draft"))
+                .isInstanceOf(AgenticSystemSuspendedException.class);
 
         Revision calledAgain = restarted ? system.get() : workflow;
         assertThatThrownBy(() -> calledAgain.revise(MEMORY_ID, "approved by myself"))
@@ -395,6 +520,34 @@ class HumanStepResumeTest {
         assertThat(invoked).containsExactly("a", "ask");
         scope.completePendingResponse("question 2", "yes");
         assertThat(scope.readState("answer")).isEqualTo("yes");
+    }
+
+    @Test
+    void refused_call_keeps_the_previous_compensations_and_failed_async_responses() {
+        Revision workflow = AgenticServices.sequenceBuilder(Revision.class)
+                .subAgents(
+                        AgenticServices.agentAction(scope -> ((DefaultAgenticScope) scope)
+                                .registerCompensableExecution(null, execution -> invoked.add("compensated"))),
+                        human())
+                .outputKey("answer")
+                .agenticScopeStore(store)
+                .build();
+        assertThatThrownBy(() -> workflow.revise(MEMORY_ID, "draft"))
+                .isInstanceOf(AgenticSystemSuspendedException.class);
+        DefaultAgenticScope scope = (DefaultAgenticScope) workflow.getAgenticScope(MEMORY_ID);
+        AsyncResponse<String> failed = new AsyncResponse<>(() -> {
+            throw new IllegalStateException("failed");
+        });
+        scope.writeState("failed", failed);
+        assertThatThrownBy(failed::blockingGet).hasMessage("failed");
+
+        assertThatThrownBy(() -> workflow.revise(MEMORY_ID, "approve"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("pending response");
+
+        assertThat(scope.state().get("failed")).isSameAs(failed);
+        scope.compensateAll();
+        assertThat(invoked).containsExactly("ask", "compensated");
     }
 
     public interface WorkflowWithScope {

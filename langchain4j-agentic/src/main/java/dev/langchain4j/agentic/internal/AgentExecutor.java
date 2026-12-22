@@ -131,7 +131,7 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
             }
 
             try {
-                args = agentInvoker.toInvocationArguments(agenticScope);
+                args = agenticScope.withSuspensionOnRead(() -> agentInvoker.toInvocationArguments(agenticScope));
             } catch (MissingArgumentException e) {
                 if (optional()) {
                     return skip(agenticScope, planner, "missing argument '" + e.argumentName() + "'");
