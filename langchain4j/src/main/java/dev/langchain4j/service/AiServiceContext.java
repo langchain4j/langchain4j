@@ -22,6 +22,7 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 import java.util.function.Function;
+import org.jspecify.annotations.Nullable;
 
 @Internal
 public class AiServiceContext {
@@ -77,9 +78,9 @@ public class AiServiceContext {
     /**
      * Resolves the chat memory id of an invocation from its arguments, when the invoked method has no parameter
      * annotated with {@link MemoryId}. It is given the arguments of the invocation, {@code null} for a method without
-     * parameters. The invocation uses the default chat memory id when this is not set or returns {@code null}.
+     * parameters. The invocation uses the default chat memory id when this is {@code null} or returns {@code null}.
      */
-    public Function<Object[], Object> memoryIdResolver;
+    public @Nullable Function<Object[], Object> memoryIdResolver;
 
     protected AiServiceContext(Class<?> aiServiceClass) {
         this.aiServiceClass = aiServiceClass;

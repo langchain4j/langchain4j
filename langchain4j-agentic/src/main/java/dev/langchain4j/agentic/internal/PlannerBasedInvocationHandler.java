@@ -107,6 +107,7 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
 
     private final Class<?> type;
     private final String name;
+    private final boolean nameGiven;
     private final String description;
     private final Type outputType;
     private boolean allowStreamingOutput;
@@ -149,6 +150,7 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
 
         this.type = service.agentServiceClass;
         this.name = service.name;
+        this.nameGiven = service.nameGiven();
         this.description = service.description;
         this.outputType = service.agentReturnType();
         this.allowStreamingOutput = UntypedAgent.class.isAssignableFrom(this.type)
@@ -245,16 +247,15 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
 
     /**
      * Refuses a call with a memory id of an untyped agentic system that was not given a name, when its scope would
-     * be saved in a store: under the name of its kind, which every other unnamed system of that kind has too, the
-     * two systems would read and overwrite the scope of each other.
+     * be saved in a store: under its default name, which every other unnamed system of that kind has too, the two
+     * systems would read and overwrite the scope of each other.
      */
-    private void checkStoredScopesHaveANameOfTheirOwn(AgenticScopeRegistry registry, Object memoryId) {
-        if (type == UntypedAgent.class && name.equals(service.serviceType()) && registry.hasStore()) {
+    private void checkStoredScopesHaveANameOfTheirOwn(AgenticScopeRegistry registry) {
+        if (type == UntypedAgent.class && !nameGiven && registry.hasStore()) {
             throw new AgenticSystemConfigurationException("Cannot invoke the untyped agentic system '" + name
-                    + "' with the memory id '" + memoryId + "': its AgenticScope would be saved in the store under"
-                    + " the name of the system and that memory id, and '" + name + "' is the default name of every"
-                    + " untyped system of its kind. Give the system a name of its own with name(...) on its"
-                    + " builder.");
+                    + "' with a memory id: its AgenticScope would be saved in the store under the name of the system"
+                    + " and that memory id, and '" + name + "' is the default name of every untyped system of its"
+                    + " kind. Give the system a name of its own with name(...) on its builder.");
         }
     }
 
@@ -303,7 +304,7 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         @Override
         public Set<String> memoryIdKeys() {
             Set<String> keys = new HashSet<>();
-            if (type == UntypedAgent.class) {
+            if (UntypedAgent.class.isAssignableFrom(type)) {
                 // written to the state with the rest of the input
                 keys.add(UntypedAgent.MEMORY_ID_KEY);
             }
@@ -1337,7 +1338,7 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
 
         Object memoryId = memoryId(method, args);
         if (memoryId != null) {
-            checkStoredScopesHaveANameOfTheirOwn(registry, memoryId);
+            checkStoredScopesHaveANameOfTheirOwn(registry);
         }
         DefaultAgenticScope newAgenticScope =
                 memoryId != null ? getOrCreateAgenticScope(registry, memoryId) : createEphemeralAgenticScope(registry);

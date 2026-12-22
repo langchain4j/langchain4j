@@ -9,7 +9,7 @@ import dev.langchain4j.agentic.Agent;
 import dev.langchain4j.agentic.AgenticServices;
 import dev.langchain4j.agentic.JsonInMemoryAgenticScopeStore;
 import dev.langchain4j.agentic.UntypedAgent;
-import dev.langchain4j.agentic.agent.AgentInvocationHandler;
+import dev.langchain4j.agentic.agent.UntypedAgentBuilder;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.observability.AgentResponse;
 import dev.langchain4j.agentic.scope.AgenticScope;
@@ -33,6 +33,7 @@ import dev.langchain4j.memory.chat.ChatMemoryProvider;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.service.AiServiceContext;
+import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.TokenStream;
 import dev.langchain4j.service.V;
@@ -40,8 +41,6 @@ import dev.langchain4j.service.memory.ChatMemoryAccess;
 import dev.langchain4j.store.memory.chat.InMemoryChatMemoryStore;
 import dev.langchain4j.test.mock.MockChatModel;
 import dev.langchain4j.test.mock.MockStreamingChatModel;
-import java.lang.reflect.Field;
-import java.lang.reflect.Proxy;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -774,22 +773,36 @@ class AgenticScopeRollbackChatMemoryTest {
     }
 
     /**
-     * Makes the agent use the default chat memory id whatever its input, as where an integration computes the chat
-     * memory ids itself, without asking the resolver that the builder of an untyped agent sets.
+     * An untyped agent that uses the default chat memory id whatever its input, as where an integration computes the
+     * chat memory ids itself, without asking the resolver that the builder of an untyped agent sets.
      */
-    private static void ignoreTheMemoryIdOfItsInput(UntypedAgent agent) throws Exception {
-        Field contextField = AgentInvocationHandler.class.getDeclaredField("context");
-        contextField.setAccessible(true);
-        AiServiceContext context = (AiServiceContext) contextField.get(Proxy.getInvocationHandler(agent));
-        context.memoryIdResolver = args -> null;
+    private static UntypedAgent untypedAssistantIgnoringTheMemoryIdOfItsInput(
+            MockChatModel model, ChatMemoryProvider chatMemoryProvider) {
+        return new UntypedAgentBuilder() {
+                    @Override
+                    protected void build(
+                            DefaultAgenticScope agenticScope,
+                            AiServiceContext context,
+                            AiServices<UntypedAgent> aiServices) {
+                        super.build(agenticScope, context, aiServices);
+                        context.memoryIdResolver = args -> null;
+                    }
+                }
+                .chatModel(model)
+                .name("assistant")
+                .description("Answers a question")
+                .userMessage("{{question}}")
+                .inputKey(String.class, "question")
+                .outputKey("answer")
+                .chatMemoryProvider(chatMemoryProvider)
+                .build();
     }
 
     @Test
-    void untyped_agent_that_used_the_chat_memory_shared_by_all_the_scopes_keeps_all_its_messages() throws Exception {
+    void untyped_agent_that_used_the_chat_memory_shared_by_all_the_scopes_keeps_all_its_messages() {
         MockChatModel model = model();
         InMemoryChatMemoryStore chatMemoryStore = new InMemoryChatMemoryStore();
-        UntypedAgent assistant = untypedAssistant(model, backedBy(chatMemoryStore));
-        ignoreTheMemoryIdOfItsInput(assistant);
+        UntypedAgent assistant = untypedAssistantIgnoringTheMemoryIdOfItsInput(model, backedBy(chatMemoryStore));
         Conversation conversation = conversationWith(assistant, new InMemoryAgenticScopeStore());
         conversation.ask(MEMORY_ID, "one");
         conversation.ask("another scope", "elsewhere");

@@ -8,6 +8,7 @@ import dev.langchain4j.agentic.agent.UntypedAgentBuilder;
 import dev.langchain4j.agentic.internal.AbstractServiceBuilder;
 import dev.langchain4j.agentic.internal.SuspendedResponse;
 import dev.langchain4j.agentic.planner.AgenticSystemConfigurationException;
+import dev.langchain4j.agentic.workflow.impl.SequentialPlanner;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.AgenticScopeAccess;
 import dev.langchain4j.agentic.scope.AgenticScopeKey;
@@ -438,6 +439,20 @@ class UntypedAgentMemoryIdTest {
     }
 
     @Test
+    void untyped_system_built_again_with_the_same_name_finds_its_scope_in_a_store_that_serializes_it() {
+        JsonInMemoryAgenticScopeStore store = new JsonInMemoryAgenticScopeStore();
+
+        assertThat(callCounter("counter", store).invoke(Map.of(MEMORY_ID_KEY, "alice")))
+                .isEqualTo(1);
+        UntypedAgent rebuilt = callCounter("counter", store);
+        assertThat(rebuilt.invoke(Map.of(MEMORY_ID_KEY, "alice"))).isEqualTo(2);
+
+        AgenticScope scope = rebuilt.getAgenticScope("alice");
+        assertThat(scope.memoryId()).isEqualTo("alice");
+        assertThat(scope.readState(MEMORY_ID_KEY)).isEqualTo("alice");
+    }
+
+    @Test
     void untyped_system_without_a_name_is_refused_when_its_scope_would_be_stored() {
         InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore();
         UntypedAgent unnamed = AgenticServices.sequenceBuilder()
@@ -462,6 +477,33 @@ class UntypedAgentMemoryIdTest {
                 .hasMessageContaining("name(...)");
 
         assertThat(store.getAllKeys()).isEmpty();
+    }
+
+    @Test
+    void untyped_planner_without_a_name_is_refused_when_its_scope_would_be_stored() {
+        InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore();
+        UntypedAgent unnamed = AgenticServices.plannerBuilder()
+                .subAgents(countingItsCalls())
+                .planner(SequentialPlanner::new)
+                .outputKey("calls")
+                .agenticScopeStore(store)
+                .build();
+
+        assertThatThrownBy(() -> unnamed.invoke(Map.of(MEMORY_ID_KEY, "alice")))
+                .isInstanceOf(AgenticSystemConfigurationException.class)
+                .hasMessageContaining("name(...)");
+
+        assertThat(store.getAllKeys()).isEmpty();
+    }
+
+    @Test
+    void untyped_system_given_the_default_name_of_its_kind_is_accepted_when_its_scope_is_stored() {
+        InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore();
+
+        assertThat(callCounter("Sequential", store).invoke(Map.of(MEMORY_ID_KEY, "alice")))
+                .isEqualTo(1);
+        assertThat(callCounter("Sequential", store).invoke(Map.of(MEMORY_ID_KEY, "alice")))
+                .isEqualTo(2);
     }
 
     @Test

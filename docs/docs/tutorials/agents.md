@@ -3854,7 +3854,9 @@ Object legalResponse1 = expertRouterAgent.invoke(Map.of(
         "request", "Should I sue my neighbor who caused this damage?"));
 ```
 
-The two invocations work on the same `AgenticScope`, the one with the ID "1", which is also the memory ID given to the subagents having a `@MemoryId` parameter. The entry is written to the `AgenticScope` with the rest of the input. An invocation without it is stateless, and works on an `AgenticScope` that is discarded when the invocation ends.
+The two invocations work on the same `AgenticScope`, the one with the ID "1", which is also the memory ID given to the subagents having a `@MemoryId` parameter. The entry is written to the `AgenticScope` with the rest of the input. An invocation without it is stateless, and works on an `AgenticScope` that is discarded when the invocation ends. If the `AgenticScope`s are saved in an `AgenticScopeStore`, the untyped system also needs a name of its own, as explained in [AgenticScope registry and persistence](#agenticscope-registry-and-persistence).
+
+The memory ID selects the `AgenticScope` and the chat memories of a user, so set it in your code, for instance from the authenticated user, and never take it from the data that a user sends. When the input map is built from a request, remove or overwrite the `UntypedAgent.MEMORY_ID_KEY` entry before invoking the agent.
 
 A single agent defined as an `UntypedAgent` uses the entry as the ID of its chat memory, when it is configured with a `chatMemoryProvider`:
 
@@ -3870,6 +3872,10 @@ UntypedAgent medicalExpert = AgenticServices.agentBuilder()
         .chatMemoryProvider(memoryId -> MessageWindowChatMemory.withMaxMessages(10))
         .outputKey("response")
         .build();
+
+// the two invocations share the chat memory of the user "1"
+medicalExpert.invoke(Map.of(UntypedAgent.MEMORY_ID_KEY, "1", "request", "I broke my leg, what should I do?"));
+medicalExpert.invoke(Map.of(UntypedAgent.MEMORY_ID_KEY, "1", "request", "How long will it take to heal?"));
 ```
 
 When such an agent is a subagent of an agentic system, the framework sets the entry in its input map, with the memory ID of the `AgenticScope`, however the root agent got that ID: from its own input map, from a `@MemoryId` parameter with any name, or from an integration. The agent then has one chat memory for each `AgenticScope`, and an agent writing a value under that key in the `AgenticScope` does not change it. In a stateless invocation the entry is left out, and the agent uses the one chat memory shared by all its invocations without a memory ID.
@@ -3962,7 +3968,7 @@ StoryCreatorWithMemory storyCreator = AgenticServices
         .createAgenticSystem(StoryCreatorWithMemory.class, BASE_MODEL, configurator);
 ```
 
-A store identifies an `AgenticScope` by the type of the root agent of its agentic system together with its memory ID. So two agentic systems built from the same agent interface, for instance with different subagents, are indistinguishable for a store they share: when they are invoked with the same memory IDs and their `AgenticScope`s must not mix, give each of them its own store, or use different IDs.
+A store identifies an `AgenticScope` by the type of the root agent of its agentic system, or by its name for an untyped system, together with its memory ID. So two agentic systems built from the same agent interface, for instance with different subagents, or two untyped systems with the same name, are indistinguishable for a store they share: when they are invoked with the same memory IDs and their `AgenticScope`s must not mix, give each of them its own store, or use different IDs.
 
 The module also provides a store that is ready to use, the `InMemoryAgenticScopeStore`, which keeps the `AgenticScope`s in the memory of the JVM, serialized as JSON:
 

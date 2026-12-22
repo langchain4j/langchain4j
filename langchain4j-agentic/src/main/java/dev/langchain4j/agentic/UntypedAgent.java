@@ -25,6 +25,10 @@ public interface UntypedAgent extends AgenticScopeAccess {
      * entry itself, to the memory id of the scope when the invocation of the system has one, and leaves it out
      * otherwise. Without this entry the agent uses the chat memory shared by all its invocations without a memory
      * id.
+     * <p>
+     * The entry selects the scope and the chat memory of a user, so its value must be set by the application, for
+     * instance from the authenticated user, and never taken from the data that a user sends: when the input map is
+     * built from a request, remove or overwrite this entry before invoking the agent.
      */
     String MEMORY_ID_KEY = "@MemoryId";
 
@@ -36,8 +40,8 @@ public interface UntypedAgent extends AgenticScopeAccess {
     Object invoke(@V("input") Map<String, Object> input);
 
     /**
-     * Invokes this agent like {@link #invoke(Map)}, returning the {@code AgenticScope} of the invocation with its
-     * result.
+     * Invokes this agentic system, like a workflow, as {@link #invoke(Map)} does, returning the
+     * {@code AgenticScope} of the invocation with its result.
      */
     ResultWithAgenticScope<String> invokeWithAgenticScope(Map<String, Object> input);
 }
