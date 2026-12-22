@@ -15,7 +15,8 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class AiServiceStreamingToolFailureTest {
 
@@ -30,8 +31,10 @@ class AiServiceStreamingToolFailureTest {
         }
     }
 
-    @Test
-    void should_deliver_tool_failure_when_the_provider_completes_on_another_thread() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void should_deliver_tool_failure_when_the_provider_completes_on_another_thread(boolean concurrent)
+            throws Exception {
         ExecutorService provider = Executors.newSingleThreadExecutor();
         try {
             var providerCallback = new CompletableFuture<Void>();
@@ -54,11 +57,14 @@ class AiServiceStreamingToolFailureTest {
                     });
                 }
             };
-            Assistant assistant = AiServices.builder(Assistant.class)
+            AiServices<Assistant> builder = AiServices.builder(Assistant.class)
                     .streamingChatModel(model)
                     .tools(new UnavailableTool())
-                    .toolExecutionErrorHandler(ToolExecutionErrorHandler.failInvocation())
-                    .build();
+                    .toolExecutionErrorHandler(ToolExecutionErrorHandler.failInvocation());
+            if (concurrent) {
+                builder.executeToolsConcurrently();
+            }
+            Assistant assistant = builder.build();
             var response = new CompletableFuture<ChatResponse>();
 
             assistant
