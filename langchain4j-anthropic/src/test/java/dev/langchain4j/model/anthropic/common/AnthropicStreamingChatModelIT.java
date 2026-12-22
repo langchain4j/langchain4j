@@ -6,6 +6,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.atLeast;
 
+import dev.langchain4j.data.message.TextContent;
+import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.anthropic.AnthropicChatRequestParameters;
 import dev.langchain4j.model.anthropic.AnthropicChatResponseMetadata;
 import dev.langchain4j.model.anthropic.AnthropicStreamingChatModel;
@@ -14,11 +16,13 @@ import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.common.AbstractStreamingChatModelIT;
 import dev.langchain4j.model.chat.common.StreamingMode;
 import dev.langchain4j.model.chat.listener.ChatModelListener;
+import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.model.chat.response.ChatResponseMetadata;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import dev.langchain4j.model.output.TokenUsage;
 import java.util.List;
+import java.util.Locale;
 import org.junit.jupiter.api.condition.EnabledIf;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -55,6 +59,20 @@ class AnthropicStreamingChatModelIT extends AbstractStreamingChatModelIT {
     @Override
     protected List<StreamingMode> streamingModes() {
         return List.of(StreamingMode.HANDLER, StreamingMode.PUBLISHER);
+    }
+
+    @ParameterizedTest
+    @MethodSource("modelsSupportingImageInputs")
+    void should_accept_base64_and_url_images_in_one_message(StreamingChatModel model) {
+        UserMessage message = UserMessage.from(
+                catImageContentBase64(), TextContent.from("Describe both images in English."), diceImageContentUrl());
+        ChatRequest request = ChatRequest.builder().messages(message).build();
+
+        String answer = chat(model, request).chatResponse().aiMessage().text();
+
+        assertThat(answer.toLowerCase(Locale.ROOT))
+                .containsAnyOf("cat", "kitten", "lynx", "feline")
+                .contains("dice");
     }
 
     @Override
