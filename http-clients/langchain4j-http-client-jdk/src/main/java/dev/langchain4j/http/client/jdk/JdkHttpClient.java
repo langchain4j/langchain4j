@@ -63,6 +63,12 @@ public class JdkHttpClient implements HttpClient, AutoCloseable {
         if (builder.connectTimeout() != null) {
             httpClientBuilder.connectTimeout(builder.connectTimeout());
         }
+        if (builder.followRedirects() != null) {
+            httpClientBuilder.followRedirects(
+                    builder.followRedirects()
+                            ? java.net.http.HttpClient.Redirect.NORMAL
+                            : java.net.http.HttpClient.Redirect.NEVER);
+        }
         this.delegate = httpClientBuilder.build();
         this.useHttp1ForPlainHttp = builder.httpClientBuilder() == null;
         this.readTimeout = builder.readTimeout();
