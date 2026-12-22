@@ -1,5 +1,10 @@
 package dev.langchain4j.model.huggingface;
 
+import static dev.langchain4j.internal.Utils.isNullOrEmpty;
+import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
+import static dev.langchain4j.spi.ServiceHelper.loadFactories;
+import static java.util.stream.Collectors.toList;
+
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.http.client.HttpClientBuilder;
@@ -9,13 +14,8 @@ import dev.langchain4j.model.huggingface.client.HuggingFaceClient;
 import dev.langchain4j.model.huggingface.spi.HuggingFaceClientFactory;
 import dev.langchain4j.model.huggingface.spi.HuggingFaceEmbeddingModelBuilderFactory;
 import dev.langchain4j.model.output.Response;
-
 import java.time.Duration;
 import java.util.List;
-
-import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
-import static dev.langchain4j.spi.ServiceHelper.loadFactories;
-import static java.util.stream.Collectors.toList;
 
 public class HuggingFaceEmbeddingModel extends DimensionAwareEmbeddingModel {
 
@@ -48,7 +48,10 @@ public class HuggingFaceEmbeddingModel extends DimensionAwareEmbeddingModel {
     }
 
     public HuggingFaceEmbeddingModel(HuggingFaceEmbeddingModelBuilder builder) {
-        ensureNotBlank(builder.accessToken, "%s", "HuggingFace access token must be defined. It can be generated here: https://huggingface.co/settings/tokens");
+        ensureNotBlank(
+                builder.accessToken,
+                "%s",
+                "HuggingFace access token must be defined. It can be generated here: https://huggingface.co/settings/tokens");
         this.waitForModel = builder.waitForModel == null || builder.waitForModel;
         this.baseUrl = builder.baseUrl;
         this.modelId = builder.modelId;
@@ -87,6 +90,9 @@ public class HuggingFaceEmbeddingModel extends DimensionAwareEmbeddingModel {
 
     @Override
     public Response<List<Embedding>> embedAll(List<TextSegment> textSegments) {
+        if (isNullOrEmpty(textSegments)) {
+            return Response.from(List.of());
+        }
 
         List<String> texts = textSegments.stream().map(TextSegment::text).collect(toList());
 
@@ -169,7 +175,9 @@ public class HuggingFaceEmbeddingModel extends DimensionAwareEmbeddingModel {
         }
 
         public String toString() {
-            return "HuggingFaceEmbeddingModel.HuggingFaceEmbeddingModelBuilder(baseUrl=" + this.baseUrl + ", accessToken=" + (this.accessToken == null ? null : "********") + ", modelId=" + this.modelId + ", waitForModel=" + this.waitForModel + ", timeout=" + this.timeout + ")";
+            return "HuggingFaceEmbeddingModel.HuggingFaceEmbeddingModelBuilder(baseUrl=" + this.baseUrl
+                    + ", accessToken=" + (this.accessToken == null ? null : "********") + ", modelId=" + this.modelId
+                    + ", waitForModel=" + this.waitForModel + ", timeout=" + this.timeout + ")";
         }
     }
 }
