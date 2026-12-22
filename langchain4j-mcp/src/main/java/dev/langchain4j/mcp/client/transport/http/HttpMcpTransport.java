@@ -39,6 +39,8 @@ import org.slf4j.LoggerFactory;
 /**
  * The legacy HTTP/SSE transport (see <a href="https://modelcontextprotocol.io/specification/2024-11-05/basic/transports#http-with-sse">specification</a>).
  * Whenever possible, it is recommended to use {@link StreamableHttpMcpTransport} instead.
+ * <p>
+ * This transport does not follow HTTP redirects: a 3xx response from the server fails the request.
  */
 @Deprecated(forRemoval = true, since = "1.4.0-beta10")
 public class HttpMcpTransport implements McpTransport {
@@ -68,6 +70,8 @@ public class HttpMcpTransport implements McpTransport {
         httpClientBuilder.connectTimeout(timeout);
         httpClientBuilder.readTimeout(timeout);
         httpClientBuilder.writeTimeout(timeout);
+        httpClientBuilder.followRedirects(false);
+        httpClientBuilder.followSslRedirects(false);
         this.logRequests = builder.logRequests;
         if (builder.logRequests) {
             httpClientBuilder.addInterceptor(new McpRequestLoggingInterceptor(builder.logger));
