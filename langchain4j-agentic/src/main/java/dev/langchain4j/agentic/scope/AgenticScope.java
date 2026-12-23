@@ -207,6 +207,8 @@ public interface AgenticScope extends LangChain4jManaged {
      * @param value the value to complete the response with, or {@code null} to complete it with no value,
      *              which removes the key from the state as {@link #writeState(String, Object)} does
      * @return {@code true} if a matching pending response was found and completed
+     * @throws IllegalStateException if several responses with that id are pending, under different keys: the id
+     *         does not tell which of them the value is for, so none is completed
      */
     default boolean completePendingResponse(String responseId, Object value) {
         return false;

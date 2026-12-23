@@ -44,6 +44,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -818,6 +819,12 @@ public class DefaultAgenticScope implements AgenticScope {
             }
         });
         betweenRootCalls = kind == Kind.PERSISTENT;
+        if (kind == Kind.EPHEMERAL) {
+            // nothing can resume the call of an agentic system without a memory id: the next one works on a scope
+            // of its own, and this one would stay in the registry and in the store forever. The caller was given
+            // it, with what it is waiting for
+            registry.evict(memoryId, agentListener);
+        }
     }
 
     /**
@@ -1599,25 +1606,41 @@ public class DefaultAgenticScope implements AgenticScope {
     @Override
     @SuppressWarnings("unchecked")
     public boolean completePendingResponse(String responseId, Object value) {
-        for (Map.Entry<String, Object> entry : state.entrySet()) {
-            if (entry.getValue() instanceof DeferredResponse<?> deferred
-                    && deferred.responseId().equals(responseId)) {
-                boolean completed = ((DeferredResponse<Object>) deferred).complete(value);
-                if (completed) {
-                    answeredResponses.incrementAndGet();
-                    settleState(entry.getKey(), value);
-                    if (kind == Kind.PERSISTENT && !cannotBeSavedByThisThread()) {
-                        // an answer is saved when it is given, as the result of an asynchronous agent completing
-                        // between two calls is: the call that resumes the system can be made much later, by an
-                        // application that was restarted in the meantime, or return at once without saving
-                        // anything, when another answer is still awaited
-                        save(Event.RESPONSE_COMPLETED, null, null);
-                    }
-                }
-                return completed;
+        // the keys holding a response with that id which is still to be completed
+        Map<String, DeferredResponse<?>> pending = new TreeMap<>();
+        state.forEach((key, held) -> {
+            if (held instanceof DeferredResponse<?> deferred
+                    && deferred.responseId().equals(responseId)
+                    && !deferred.isDone()) {
+                pending.put(key, deferred);
             }
+        });
+        if (pending.isEmpty()) {
+            return false;
         }
-        return false;
+        DeferredResponse<Object> response =
+                (DeferredResponse<Object>) pending.values().iterator().next();
+        if (pending.values().stream().anyMatch(other -> other != response)) {
+            // the value would go to whichever of them is found first, and the next one to another
+            throw new IllegalStateException("Cannot complete the pending response '" + responseId
+                    + "' of the AgenticScope '" + memoryId + "': " + pending.size() + " responses with that id are"
+                    + " still to be completed, under the keys " + pending.keySet() + ", and the id does not tell"
+                    + " which of them the value is for. Give each response its own id, or write each value under"
+                    + " its key with writeState(key, value).");
+        }
+        if (!response.complete(value)) {
+            return false;
+        }
+        answeredResponses.incrementAndGet();
+        pending.keySet().forEach(key -> settleState(key, value));
+        if (kind == Kind.PERSISTENT && !cannotBeSavedByThisThread()) {
+            // an answer is saved when it is given, as the result of an asynchronous agent completing between two
+            // calls is: the call that resumes the system can be made much later, by an application that was
+            // restarted in the meantime, or return at once without saving anything, when another answer is still
+            // awaited
+            save(Event.RESPONSE_COMPLETED, null, null);
+        }
+        return true;
     }
 
     @Override

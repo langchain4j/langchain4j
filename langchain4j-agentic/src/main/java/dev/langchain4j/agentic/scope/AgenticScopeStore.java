@@ -32,9 +32,13 @@ public interface AgenticScopeStore {
 
     /**
      * Saves or updates a AgenticScope instance.
+     * <p>
+     * A store that cannot save the scope tells it by throwing an exception or by returning false. Both are a failure
+     * of the save for the framework: it does not go on as if the scope was saved, and what was saving it fails, like
+     * the call of the agentic system after one of its agents completed.
      *
      * @param agenticScope the AgenticScope to persist
-     * @return true if the operation was successful
+     * @return true if the scope was saved, false if it was not
      */
     boolean save(AgenticScopeKey key, DefaultAgenticScope agenticScope);
 

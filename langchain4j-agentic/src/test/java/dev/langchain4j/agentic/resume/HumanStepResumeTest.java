@@ -651,6 +651,40 @@ class HumanStepResumeTest {
         assertThat(invoked).containsExactlyInAnyOrder("ask a", "ask b", "ask c");
     }
 
+    /**
+     * The results of a mapper are kept by the position of their items. So a call cannot go on from where the
+     * suspended one was with another number of items: it fails, and the next call maps its own items.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void mapper_resumed_with_another_number_of_items_fails(boolean restarted) {
+        Supplier<Approvals> system = () -> AgenticServices.parallelMapperBuilder(Approvals.class)
+                .subAgents(new Approver(invoked))
+                .itemsProvider("orders")
+                .agenticScopeStore(store)
+                .build();
+        Approvals approvals = system.get();
+        assertThatThrownBy(() -> approvals.approve(MEMORY_ID, List.of("a", "b", "c")))
+                .isInstanceOf(AgenticSystemSuspendedException.class);
+        AgenticScope scope = approvals.getAgenticScope(MEMORY_ID);
+        scope.pendingResponseIds().forEach(id -> scope.completePendingResponse(id, id + " given"));
+
+        Approvals resumed = restarted ? system.get() : approvals;
+        assertThatThrownBy(() -> resumed.approve(MEMORY_ID, List.of("x", "y")))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("2 items")
+                .hasMessageContaining("3 items");
+
+        // the call that failed is over: the next one is a new call
+        assertThatThrownBy(() -> resumed.approve(MEMORY_ID, List.of("x", "y")))
+                .isInstanceOf(AgenticSystemSuspendedException.class);
+        AgenticScope newScope = resumed.getAgenticScope(MEMORY_ID);
+        assertThat(newScope.pendingResponseIds()).containsExactlyInAnyOrder("approval of x", "approval of y");
+        newScope.pendingResponseIds().forEach(id -> newScope.completePendingResponse(id, id + " given"));
+        assertThat(resumed.approve(MEMORY_ID, List.of("x", "y")))
+                .containsExactly("approval of x given", "approval of y given");
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void human_step_as_the_agent_of_a_parallel_mapper(boolean restarted) {
@@ -1059,6 +1093,40 @@ class HumanStepResumeTest {
         AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
         assertThat(scope.pendingResponseIds()).as("still to be answered").containsExactly("question");
         assertThat(invoked).containsExactly("ask");
+    }
+
+    public interface WorkflowWithoutMemoryId {
+
+        @Agent
+        String run(@V("input") String input);
+    }
+
+    /**
+     * A call without a memory id works on a scope of its own, which no later call can find to resume it: when the
+     * call suspends that scope is discarded, as when it ends, instead of staying in memory and in the store.
+     */
+    @Test
+    void scope_of_a_call_without_memory_id_is_discarded_when_the_call_suspends() {
+        List<Object> destroyed = new CopyOnWriteArrayList<>();
+        WorkflowWithoutMemoryId workflow = AgenticServices.sequenceBuilder(WorkflowWithoutMemoryId.class)
+                .subAgents(step("a"), human())
+                .outputKey("answer")
+                .agenticScopeStore(store)
+                .listener(new AgentListener() {
+                    @Override
+                    public void beforeAgenticScopeDestroyed(AgenticScope scope) {
+                        destroyed.add(scope.memoryId());
+                    }
+                })
+                .build();
+
+        assertThatThrownBy(() -> workflow.run("in"))
+                .isInstanceOfSatisfying(AgenticSystemSuspendedException.class, suspension -> {
+                    // the caller is still given the scope, with the question
+                    assertThat(suspension.scope().pendingResponseIds()).containsExactly("question 2");
+                    assertThat(destroyed).containsExactly(suspension.scope().memoryId());
+                });
+        assertThat(store.getAllKeys()).isEmpty();
     }
 
     public interface WorkflowWithScope {

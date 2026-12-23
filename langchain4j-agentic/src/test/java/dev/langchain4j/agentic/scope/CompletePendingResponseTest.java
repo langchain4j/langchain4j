@@ -124,4 +124,59 @@ class CompletePendingResponseTest {
         assertThat(pending.isDone()).isTrue();
         assertThat(scope.readState("humanInput")).isEqualTo("yes");
     }
+
+    /** An id that several responses are waiting under does not tell which of them a value is for. */
+    @Test
+    void should_refuse_to_complete_one_of_several_pending_responses_having_the_same_id() {
+        DefaultAgenticScope scope = DefaultAgenticScope.ephemeralAgenticScope();
+        SuspendedResponse<String> first = new SuspendedResponse<>("approval");
+        SuspendedResponse<String> second = new SuspendedResponse<>("approval");
+        scope.writeState("firstOrder", first);
+        scope.writeState("secondOrder", second);
+
+        assertThatThrownBy(() -> scope.completePendingResponse("approval", "yes"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("pending response 'approval'")
+                .hasMessageContaining("firstOrder")
+                .hasMessageContaining("secondOrder")
+                .hasMessageContaining("writeState");
+        assertThatThrownBy(() -> scope.completePendingResponse("yes")).isInstanceOf(IllegalStateException.class);
+        assertThat(first.isDone()).isFalse();
+        assertThat(second.isDone()).isFalse();
+
+        // each of them is answered under its key
+        scope.writeState("firstOrder", "yes");
+        scope.writeState("secondOrder", "no");
+
+        assertThat(first.blockingGet()).isEqualTo("yes");
+        assertThat(second.blockingGet()).isEqualTo("no");
+        assertThat(scope.pendingResponseIds()).isEmpty();
+    }
+
+    /** Once one of them is answered, the id tells which one is left. */
+    @Test
+    void should_complete_the_only_response_still_pending_with_an_id() {
+        DefaultAgenticScope scope = DefaultAgenticScope.ephemeralAgenticScope();
+        scope.writeState("firstOrder", new SuspendedResponse<String>("approval"));
+        scope.writeState("secondOrder", new SuspendedResponse<String>("approval"));
+        scope.writeState("firstOrder", "yes");
+
+        assertThat(scope.completePendingResponse("approval", "no")).isTrue();
+
+        assertThat(scope.readState("firstOrder")).isEqualTo("yes");
+        assertThat(scope.readState("secondOrder")).isEqualTo("no");
+    }
+
+    /** The same response under two keys is one response: its value takes its place under both. */
+    @Test
+    void should_complete_a_pending_response_held_under_several_keys() {
+        DefaultAgenticScope scope = DefaultAgenticScope.ephemeralAgenticScope();
+        SuspendedResponse<String> pending = new SuspendedResponse<>("approval");
+        scope.writeState("approval", pending);
+        scope.writeState("lastAnswer", pending);
+
+        assertThat(scope.completePendingResponse("approval", "yes")).isTrue();
+
+        assertThat(scope.state()).containsEntry("approval", "yes").containsEntry("lastAnswer", "yes");
+    }
 }

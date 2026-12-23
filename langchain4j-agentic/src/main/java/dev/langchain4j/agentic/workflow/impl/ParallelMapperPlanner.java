@@ -26,13 +26,17 @@ public class ParallelMapperPlanner implements Planner {
     private final Class<?> arrayClass;
 
     private AgentExecutor subagent;
+    private String mapperName;
     private String mapperAgentId;
     private String outputKey;
     private List<String> instanceOutputKeys;
     private int itemCount;
     private final AtomicInteger completedCount = new AtomicInteger();
+    // how many items the call that this planner resumes was mapping, when some of its instances had completed
+    private Integer resumedItemCount;
 
     private static final String COMPLETED_INSTANCES_KEY = "completedInstances";
+    private static final String ITEMS_KEY = "items";
 
     public ParallelMapperPlanner(String itemsProvider, boolean isArrayResult, Class<? extends Object[]> arrayclass) {
         this(itemsProvider, isArrayResult ? arrayclass : null);
@@ -52,6 +56,7 @@ public class ParallelMapperPlanner implements Planner {
     @Override
     public void init(InitPlanningContext initPlanningContext) {
         this.subagent = (AgentExecutor) initPlanningContext.subagents().get(0);
+        this.mapperName = initPlanningContext.plannerAgent().name();
         this.mapperAgentId = initPlanningContext.plannerAgent().agentId();
         this.outputKey = initPlanningContext.plannerAgent().outputKey();
     }
@@ -64,6 +69,13 @@ public class ParallelMapperPlanner implements Planner {
         }
 
         List<?> items = collectItems(collectionObj);
+        if (resumedItemCount != null && resumedItemCount != items.size()) {
+            // the results of the instances that completed belong to the items of that call, by their position
+            throw new IllegalStateException("The parallel mapper '" + mapperName + "' cannot go on with "
+                    + items.size() + " items from where its call was interrupted or suspended: that call was"
+                    + " mapping " + resumedItemCount + " items, and the results of the ones it had mapped are kept"
+                    + " by their position. This call fails, and the next one maps its items from the first one.");
+        }
 
         if (items.isEmpty()) {
             return doneWithResults(planningContext, List.of());
@@ -143,17 +155,22 @@ public class ParallelMapperPlanner implements Planner {
      * The number of instances that completed, without which a resumed planner, which is only notified of the
      * instances that had not completed yet, would never count up to the number of items and build its result. When
      * they all completed, the planner was waiting for the result of one of them, and collects them when resumed.
+     * The number of items goes with it: the results are paired with the items by position, so the call that
+     * resumes the mapper cannot be given another number of them.
      */
     @Override
     public Map<String, Object> executionState() {
         int completed = completedCount.get();
-        return completed == 0 ? Map.of() : Map.of(COMPLETED_INSTANCES_KEY, completed);
+        return completed == 0 ? Map.of() : Map.of(COMPLETED_INSTANCES_KEY, completed, ITEMS_KEY, itemCount);
     }
 
     @Override
     public void restoreExecutionState(Map<String, Object> state) {
         if (state.get(COMPLETED_INSTANCES_KEY) instanceof Number completed) {
             completedCount.set(completed.intValue());
+        }
+        if (state.get(ITEMS_KEY) instanceof Number items) {
+            resumedItemCount = items.intValue();
         }
     }
 
