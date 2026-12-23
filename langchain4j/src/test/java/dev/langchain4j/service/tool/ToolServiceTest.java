@@ -387,7 +387,9 @@ class ToolServiceTest {
                 toolServiceContext,
                 request -> {
                     sent.add(request);
-                    return ChatResponse.builder().aiMessage(AiMessage.from("Found")).build();
+                    return ChatResponse.builder()
+                            .aiMessage(AiMessage.from("Found"))
+                            .build();
                 });
 
         assertThat(result.finalResponse().aiMessage().text()).isEqualTo("Found");
