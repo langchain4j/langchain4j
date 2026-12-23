@@ -27,6 +27,7 @@ import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.V;
 import dev.langchain4j.service.memory.ChatMemoryService;
 import dev.langchain4j.test.mock.MockChatModel;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -236,7 +237,58 @@ class UntypedAgentMemoryIdTest {
         assertThat(invoked).containsExactly("before", "ask", "after");
     }
 
+    /** The input of a caller that lost the id of its user, like a lookup that found none. */
+    private static Map<String, Object> inputWithANullMemoryId() {
+        Map<String, Object> input = new HashMap<>();
+        input.put(MEMORY_ID_KEY, null);
+        input.put("question", "one");
+        return input;
+    }
+
+    @Test
+    void null_memory_id_in_the_input_of_an_untyped_system_is_refused() {
+        InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore();
+        UntypedAgent counter = callCounter("counter", store);
+        UntypedAgent withASupplier = withDefaultMemoryId(
+                        AgenticServices.sequenceBuilder()
+                                .name("supplied")
+                                .subAgents(countingItsCalls())
+                                .outputKey("calls")
+                                .agenticScopeStore(store),
+                        () -> "from the supplier")
+                .build();
+
+        assertThatThrownBy(() -> counter.invoke(inputWithANullMemoryId()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(MEMORY_ID_KEY)
+                .hasMessageContaining("must not be null");
+        assertThatThrownBy(() -> counter.invokeWithAgenticScope(inputWithANullMemoryId()))
+                .isInstanceOf(IllegalArgumentException.class);
+        // a null memory id is not a call without one: the supplier does not give it another
+        assertThatThrownBy(() -> withASupplier.invoke(inputWithANullMemoryId()))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        assertThat(store.getAllKeys()).isEmpty();
+        assertThat(withASupplier.getAgenticScope("from the supplier")).isNull();
+    }
+
     // the chat memory of an untyped agent backed by a model
+
+    @Test
+    void null_memory_id_in_the_input_of_an_untyped_agent_invoked_directly_is_refused() {
+        MockChatModel model = model();
+        UntypedAgent assistant =
+                untypedAssistant(model).chatMemoryProvider(recordingItsIds()).build();
+
+        // as for a null argument of the @MemoryId parameter of a typed agent, under the exception of the agent
+        assertThatThrownBy(() -> assistant.invoke(inputWithANullMemoryId()))
+                .hasRootCauseInstanceOf(IllegalArgumentException.class)
+                .hasStackTraceContaining("must not be null");
+
+        // not even the chat memory shared by the invocations without a memory id was used
+        assertThat(chatMemoryIds).isEmpty();
+        assertThat(model.requests()).isEmpty();
+    }
 
     @Test
     void untyped_agent_invoked_directly_has_a_chat_memory_for_each_memory_id() {

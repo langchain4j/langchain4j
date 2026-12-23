@@ -4,6 +4,7 @@ import static dev.langchain4j.agentic.internal.AgentUtil.agenticSystemDataTypes;
 import static dev.langchain4j.agentic.internal.AgentUtil.argumentsFromMethod;
 import static dev.langchain4j.agentic.internal.AgentUtil.hasSuspendedResponses;
 import static dev.langchain4j.agentic.internal.AgentUtil.rawType;
+import static dev.langchain4j.agentic.internal.AgentUtil.untypedAgentMemoryId;
 import static dev.langchain4j.agentic.observability.ComposedAgentListener.composeWithInherited;
 import static dev.langchain4j.agentic.observability.ComposedAgentListener.listenerOfType;
 import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.afterAgentInvocation;
@@ -1369,7 +1370,7 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         }
         if (method.getDeclaringClass() == UntypedAgent.class) {
             // an untyped agent has no parameter to annotate: its memory id is an entry of its input
-            Object memoryId = ((Map<String, Object>) args[0]).get(UntypedAgent.MEMORY_ID_KEY);
+            Object memoryId = untypedAgentMemoryId((Map<String, Object>) args[0]);
             if (memoryId != null) {
                 return memoryId;
             }

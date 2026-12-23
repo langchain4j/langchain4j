@@ -444,6 +444,23 @@ public class AgentUtil {
      * The entry of the map under {@link UntypedAgent#MEMORY_ID_KEY} is the memory id of the scope, when the scope
      * was created for one, and never what the state holds under that key, which any agent can write.
      */
+    /**
+     * @return the memory id that the input of an untyped agent gives it, under {@link UntypedAgent#MEMORY_ID_KEY}, or
+     *         {@code null} when the input has no such entry
+     * @throws IllegalArgumentException when the entry is there with a {@code null} value, as for a {@code null}
+     *         argument of a {@code @MemoryId} parameter: a caller that lost the id of its user would otherwise work
+     *         on the scope, or on the chat memory, of the invocations without a memory id
+     */
+    public static Object untypedAgentMemoryId(Map<?, ?> input) {
+        Object memoryId = input.get(UntypedAgent.MEMORY_ID_KEY);
+        if (memoryId == null && input.containsKey(UntypedAgent.MEMORY_ID_KEY)) {
+            throw new IllegalArgumentException("The value of the '" + UntypedAgent.MEMORY_ID_KEY
+                    + "' entry in the input of an untyped agent must not be null: leave the entry out to invoke the"
+                    + " agent without a memory id");
+        }
+        return memoryId;
+    }
+
     public static AgentInvocationArguments untypedAgentInvocationArguments(AgenticScope agenticScope) {
         Map<String, Object> args = new HashMap<>();
         for (var entry : agenticScope.state().entrySet()) {

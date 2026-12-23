@@ -26,6 +26,9 @@ public interface UntypedAgent extends AgenticScopeAccess {
      * otherwise. Without this entry the agent uses the chat memory shared by all its invocations without a memory
      * id.
      * <p>
+     * An entry with a {@code null} value is refused with an {@link IllegalArgumentException}, as a {@code null}
+     * argument of a {@code @MemoryId} parameter is: an invocation without a memory id leaves the entry out.
+     * <p>
      * The entry selects the scope and the chat memory of a user, so its value must be set by the application, for
      * instance from the authenticated user, and never taken from the data that a user sends: when the input map is
      * built from a request, remove or overwrite this entry before invoking the agent.
