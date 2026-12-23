@@ -1,7 +1,5 @@
 package dev.langchain4j.store.embedding;
 
-import dev.langchain4j.exception.AsyncNotSupportedException;
-import dev.langchain4j.internal.AsyncNotSupported;
 import static dev.langchain4j.internal.Utils.isNullOrEmpty;
 import static dev.langchain4j.internal.Utils.randomUUID;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
@@ -11,7 +9,9 @@ import dev.langchain4j.Experimental;
 import dev.langchain4j.data.document.Metadata;
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
+import dev.langchain4j.exception.AsyncNotSupportedException;
 import dev.langchain4j.exception.UnsupportedFeatureException;
+import dev.langchain4j.internal.AsyncNotSupported;
 import dev.langchain4j.store.embedding.filter.Filter;
 import dev.langchain4j.store.embedding.listener.EmbeddingStoreListener;
 import java.util.ArrayList;
@@ -145,6 +145,20 @@ public interface EmbeddingStore<Embedded> {
      */
     default void removeAll() {
         throw new UnsupportedFeatureException("Not supported yet.");
+    }
+
+    /**
+     * Returns up to {@code maxResults} embedded objects whose metadata matches the filter,
+     * without a query embedding or similarity ranking. Ordering depends on the store.
+     *
+     * @param filter the metadata filter, required
+     * @param maxResults the maximum number of objects to return, must be positive
+     * @return the matching objects, or an empty list if there are no matches
+     * @throws UnsupportedFeatureException if the store does not support metadata-only lookups
+     */
+    @Experimental
+    default List<Embedded> findByMetadata(Filter filter, int maxResults) {
+        throw new UnsupportedFeatureException("Metadata-only lookup is not supported");
     }
 
     /**
