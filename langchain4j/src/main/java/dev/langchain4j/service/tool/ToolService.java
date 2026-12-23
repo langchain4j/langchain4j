@@ -15,6 +15,7 @@ import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.service.IllegalConfigurationException.illegalConfiguration;
 
+import dev.langchain4j.invocation.UsageBudgets;
 import dev.langchain4j.service.tool.policy.DecidedToolCall;
 import dev.langchain4j.service.tool.policy.ToolCallWithStatus;
 import java.lang.reflect.InvocationTargetException;
@@ -4053,6 +4054,7 @@ public class ToolService {
             ChatRequest chatRequest,
             InvocationContext invocationContext,
             AiServiceListenerRegistrar listenerRegistrar) {
+        UsageBudgets.beforeModelRequest(invocationContext);
         listenerRegistrar.fireEvent(AiServiceRequestIssuedEvent.builder()
                 .invocationContext(invocationContext)
                 .request(chatRequest)
@@ -4064,7 +4066,7 @@ public class ToolService {
             ChatResponse chatResponse,
             InvocationContext invocationContext,
             AiServiceListenerRegistrar listenerRegistrar) {
-
+        UsageBudgets.afterModelResponse(invocationContext, chatResponse == null ? null : chatResponse.tokenUsage());
         listenerRegistrar.fireEvent(AiServiceResponseReceivedEvent.builder()
                 .invocationContext(invocationContext)
                 .request(chatRequest)
@@ -4353,6 +4355,7 @@ public class ToolService {
             // denied or rejected: nothing of the call runs, not even the callbacks around a tool
             return CompletableFuture.completedFuture(round.recordNotRun(call).result());
         }
+        UsageBudgets.beforeToolCall(invocationContext);
         var toolRequest = call.request();
         // checked before the callbacks: once the invocation is canceled, nothing of a call that has not started runs
         boolean isCanceledBeforeStart = round.isCancelled();
@@ -4714,6 +4717,7 @@ public class ToolService {
             // denied or rejected: nothing of the call runs, not even the callbacks around a tool
             return round.recordNotRun(call);
         }
+        UsageBudgets.beforeToolCall(invocationContext);
         var toolRequest = call.request();
         if (beforeToolExecution != null) {
             beforeToolExecution.accept(BeforeToolExecution.builder()

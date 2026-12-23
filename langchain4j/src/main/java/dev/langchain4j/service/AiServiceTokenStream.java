@@ -7,6 +7,7 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.service.AiServiceParamsUtil.chatRequestParameters;
 
 import dev.langchain4j.Experimental;
+import dev.langchain4j.invocation.UsageBudgets;
 import dev.langchain4j.service.tool.policy.ToolApprovalMarker;
 import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
 import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
@@ -420,6 +421,7 @@ public class AiServiceTokenStream implements TokenStream {
             return; // cancelled from onRetrieved: the round settled the cancellation, and the model is not called
         }
 
+        UsageBudgets.beforeModelRequest(runContext);
         context.eventListenerRegistrar.fireEvent(AiServiceRequestIssuedEvent.builder()
                 .invocationContext(runContext)
                 .request(chatRequest)
@@ -483,6 +485,7 @@ public class AiServiceTokenStream implements TokenStream {
     }
 
     private void fireStartedEvent(InvocationContext runContext) {
+        UsageBudgets.start(runContext, context.usageLimits);
         UserMessage userMessage = invocationContext.originalUserMessage() != null
                 ? invocationContext.originalUserMessage()
                 : UserMessage.findLast(messages).orElse(null);

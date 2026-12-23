@@ -49,6 +49,7 @@ import dev.langchain4j.invocation.CapturedContextSupport;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.invocation.InvocationParameters;
 import dev.langchain4j.invocation.LangChain4jManaged;
+import dev.langchain4j.invocation.UsageBudgets;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.ModelProvider;
@@ -461,6 +462,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                         }
 
                         if (!reactiveStreaming) {
+                            UsageBudgets.start(invocationContext, context.usageLimits);
                             context.eventListenerRegistrar.fireEvent(AiServiceStartedEvent.builder()
                                     .invocationContext(invocationContext)
                                     .systemMessage(systemMessage)
@@ -605,6 +607,7 @@ class DefaultAiServices<T> extends AiServices<T> {
 
                                 // Fired before onSubscribe so that a subscriber canceling from within onSubscribe
                                 // ends an invocation that has already started
+                                UsageBudgets.start(subscriptionContext, context.usageLimits);
                                 context.eventListenerRegistrar.fireEvent(AiServiceStartedEvent.builder()
                                         .invocationContext(subscriptionContext)
                                         .systemMessage(reactiveSystemMessage)
@@ -911,6 +914,7 @@ class DefaultAiServices<T> extends AiServices<T> {
 
                         ChatResponse chatResponse = chatExecutor.execute();
 
+                        UsageBudgets.afterModelResponse(invocationContext, chatResponse.tokenUsage());
                         context.eventListenerRegistrar.fireEvent(AiServiceResponseReceivedEvent.builder()
                                 .invocationContext(invocationContext)
                                 .response(chatResponse)
@@ -963,6 +967,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                             boolean returnsImage,
                             boolean isReturnTypeResult) {
 
+                        UsageBudgets.beforeModelRequest(invocationContext);
                         context.eventListenerRegistrar.fireEvent(AiServiceRequestIssuedEvent.builder()
                                 .invocationContext(invocationContext)
                                 .request(chatRequest)
@@ -976,6 +981,7 @@ class DefaultAiServices<T> extends AiServices<T> {
 
                         firstModelCall
                                 .thenCompose(chatResponse -> {
+                                    UsageBudgets.afterModelResponse(invocationContext, chatResponse.tokenUsage());
                                     context.eventListenerRegistrar.fireEvent(AiServiceResponseReceivedEvent.builder()
                                             .invocationContext(invocationContext)
                                             .response(chatResponse)
@@ -1736,6 +1742,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                             }
                         }
 
+                        UsageBudgets.start(resumeContext, context.usageLimits);
                         if (userMessage != null) {
                             // a small memory window can have dropped the user message: the resume goes on without
                             // the event, as a TokenStream started again does

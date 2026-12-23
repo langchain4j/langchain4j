@@ -5,6 +5,7 @@ import static dev.langchain4j.spi.ServiceHelper.loadFactory;
 import dev.langchain4j.Experimental;
 import dev.langchain4j.Internal;
 import dev.langchain4j.invocation.InvocationContext;
+import dev.langchain4j.invocation.UsageLimits;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.ChatMemoryProvider;
 import dev.langchain4j.model.chat.ChatModel;
@@ -65,6 +66,11 @@ public class AiServiceContext {
      * validated) in {@link AiServiceStreamingEventPublisher}'s constructor.
      */
     public Integer streamingBufferSize;
+
+    /**
+     * The limits on what each invocation may use, or {@code null} for none.
+     */
+    public UsageLimits usageLimits;
 
     public Function<Object, Optional<String>> userMessageProvider = DEFAULT_USER_MESSAGE_PROVIDER;
     public Function<Object, Optional<String>> systemMessageProvider = DEFAULT_SYSTEM_MESSAGE_PROVIDER;

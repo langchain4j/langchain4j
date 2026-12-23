@@ -9,6 +9,7 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import dev.langchain4j.Internal;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.invocation.InvocationContext;
+import dev.langchain4j.invocation.UsageBudgets;
 import dev.langchain4j.model.chat.ChatExchange;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
@@ -83,6 +84,8 @@ abstract class AbstractChatExecutor implements ChatExecutor {
     }
 
     private void fireResponseReceivedEvent(ChatRequest chatRequest, ChatResponse chatResponse) {
+        UsageBudgets.afterModelResponse(
+                this.invocationContext, chatResponse == null ? null : chatResponse.tokenUsage());
         if (this.eventListenerRegistrar != null) {
             this.eventListenerRegistrar.fireEvent(AiServiceResponseReceivedEvent.builder()
                     .invocationContext(this.invocationContext)
@@ -93,6 +96,7 @@ abstract class AbstractChatExecutor implements ChatExecutor {
     }
 
     private ChatResponse executeInternal(ChatRequest chatRequest) {
+        UsageBudgets.beforeModelRequest(this.invocationContext);
         fireRequestIssuedEvent(chatRequest);
         return execute(chatRequest);
     }
@@ -122,6 +126,7 @@ abstract class AbstractChatExecutor implements ChatExecutor {
 
     private CompletableFuture<ChatResponse> executeInternalAsync(ChatRequest chatRequest) {
         return failOnThrow(this, "executeAsync(ChatRequest)", () -> {
+            UsageBudgets.beforeModelRequest(this.invocationContext);
             fireRequestIssuedEvent(chatRequest);
             return executeAsync(chatRequest);
         });

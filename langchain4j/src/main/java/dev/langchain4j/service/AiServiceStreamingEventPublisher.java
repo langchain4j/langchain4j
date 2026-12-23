@@ -10,6 +10,7 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.service.AiServiceParamsUtil.chatRequestParameters;
 import static dev.langchain4j.service.tool.ToolService.shouldReturnImmediately;
 
+import dev.langchain4j.invocation.UsageBudgets;
 import dev.langchain4j.service.tool.policy.ToolCallWithStatus;
 import java.util.Optional;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
@@ -1294,6 +1295,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
         }
 
         private void fireRequestIssuedEvent(ChatRequest chatRequest) {
+            UsageBudgets.beforeModelRequest(invocationContext);
             context.eventListenerRegistrar.fireEvent(AiServiceRequestIssuedEvent.builder()
                     .invocationContext(invocationContext)
                     .request(chatRequest)
@@ -1301,6 +1303,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
         }
 
         private void fireResponseReceivedEvent(ChatRequest chatRequest, ChatResponse chatResponse) {
+            UsageBudgets.afterModelResponse(invocationContext, chatResponse == null ? null : chatResponse.tokenUsage());
             context.eventListenerRegistrar.fireEvent(AiServiceResponseReceivedEvent.builder()
                     .invocationContext(invocationContext)
                     .request(chatRequest)
