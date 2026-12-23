@@ -1,10 +1,17 @@
 package dev.langchain4j.service.output;
 
+import static dev.langchain4j.internal.Utils.generateUUIDFrom;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import dev.langchain4j.model.chat.request.json.JsonArraySchema;
+import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
+import dev.langchain4j.model.chat.request.json.JsonReferenceSchema;
+import dev.langchain4j.model.chat.request.json.JsonSchema;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -14,6 +21,10 @@ import org.junit.jupiter.params.provider.ValueSource;
 class PojoListOutputParserTest {
 
     record Person(String name) {}
+
+    record Category(String name, List<Category> children) {}
+
+    record Shop(String name, List<Category> categories) {}
 
     @ParameterizedTest
     @MethodSource
@@ -188,5 +199,80 @@ class PojoListOutputParserTest {
         } catch (OutputParsingException e) {
             assertThat(e.getMessage()).contains("Failed to parse");
         }
+    }
+
+    @Test
+    void should_put_definitions_of_recursive_pojo_at_the_root_of_json_schema() {
+
+        // when
+        JsonSchema jsonSchema =
+                new PojoListOutputParser<>(Category.class).jsonSchema().get();
+
+        // then
+        String reference = generateUUIDFrom(Category.class.getName());
+        JsonObjectSchema category = JsonObjectSchema.builder()
+                .addStringProperty("name")
+                .addProperty(
+                        "children",
+                        JsonArraySchema.builder()
+                                .items(JsonReferenceSchema.builder()
+                                        .reference(reference)
+                                        .build())
+                                .build())
+                .build();
+
+        assertThat(jsonSchema)
+                .isEqualTo(JsonSchema.builder()
+                        .name("List_of_Category")
+                        .rootElement(JsonObjectSchema.builder()
+                                .addProperty(
+                                        "values",
+                                        JsonArraySchema.builder()
+                                                .items(category)
+                                                .build())
+                                .required("values")
+                                .definitions(Map.of(reference, category))
+                                .build())
+                        .build());
+    }
+
+    @Test
+    void should_put_definitions_of_nested_recursive_pojo_at_the_root_of_json_schema() {
+
+        // when
+        JsonSchema jsonSchema =
+                new PojoListOutputParser<>(Shop.class).jsonSchema().get();
+
+        // then
+        JsonObjectSchema root = (JsonObjectSchema) jsonSchema.rootElement();
+        assertThat(root.definitions()).containsOnlyKeys(generateUUIDFrom(Category.class.getName()));
+
+        JsonObjectSchema shop =
+                (JsonObjectSchema) ((JsonArraySchema) root.properties().get("values")).items();
+        assertThat(shop.definitions()).isEmpty();
+    }
+
+    @Test
+    void should_not_add_definitions_to_json_schema_of_non_recursive_pojo() {
+
+        // when
+        JsonSchema jsonSchema =
+                new PojoListOutputParser<>(Person.class).jsonSchema().get();
+
+        // then
+        assertThat(jsonSchema)
+                .isEqualTo(JsonSchema.builder()
+                        .name("List_of_Person")
+                        .rootElement(JsonObjectSchema.builder()
+                                .addProperty(
+                                        "values",
+                                        JsonArraySchema.builder()
+                                                .items(JsonObjectSchema.builder()
+                                                        .addStringProperty("name")
+                                                        .build())
+                                                .build())
+                                .required("values")
+                                .build())
+                        .build());
     }
 }

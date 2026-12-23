@@ -212,7 +212,7 @@ public class JsonSchemaElementUtils {
     /**
      * Wraps {@code element} as the only required property of an object schema (the
      * {@code value}/{@code values} envelope used at the root of polymorphic AI Service return types,
-     * since {@code anyOf} is not allowed at the JSON-schema root) and attaches any
+     * since {@code anyOf} is not allowed at the JSON-schema root, and of collections of POJOs) and attaches any
      * recursion-induced definitions collected in {@code visited}.
      */
     public static JsonObjectSchema wrapPolymorphic(

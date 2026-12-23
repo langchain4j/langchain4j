@@ -51,14 +51,10 @@ abstract class PojoCollectionOutputParser<T, CT extends Collection<T>> implement
         Map<Class<?>, VisitedClassMetadata> visited = new LinkedHashMap<>();
         JsonSchemaElement itemSchema = polymorphic
                 ? referenceIfRecursive(polymorphicSchemaFrom(type, null, false, visited), type, visited)
-                : jsonObjectOrReferenceSchemaFrom(type, null, false, visited, true);
+                : jsonObjectOrReferenceSchemaFrom(type, null, false, visited, false);
         JsonArraySchema valuesArray = JsonArraySchema.builder().items(itemSchema).build();
-        JsonObjectSchema rootElement = polymorphic
-                ? wrapPolymorphic("values", valuesArray, visited)
-                : JsonObjectSchema.builder()
-                        .addProperty("values", valuesArray)
-                        .required("values")
-                        .build();
+        // References are resolved from the root, so definitions must be attached to the root, not to the items.
+        JsonObjectSchema rootElement = wrapPolymorphic("values", valuesArray, visited);
         return Optional.of(JsonSchema.builder()
                 .name(collectionType().getSimpleName() + "_of_" + type.getSimpleName())
                 .rootElement(rootElement)
