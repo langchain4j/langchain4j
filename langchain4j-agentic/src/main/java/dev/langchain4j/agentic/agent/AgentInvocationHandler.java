@@ -31,8 +31,8 @@ import dev.langchain4j.agentic.planner.Planner;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.agentic.scope.RecordedChatMemory;
-import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.invocation.LangChain4jManaged;
+import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.observability.api.AiServiceListenerRegistrar;
@@ -153,6 +153,12 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent,
                                     && (ChatMemoryService.DEFAULT.equals(args[0]) || builder.hasNonDefaultChatMemory())
                             ? context.chatMemoryService.getChatMemory(args[0])
                             : null;
+                case "getOrCreateChatMemory" -> {
+                    if (!context.hasChatMemory()) {
+                        throw new UnsupportedOperationException("This agent has no chat memory");
+                    }
+                    yield context.chatMemoryService.getOrCreateChatMemory(args[0]);
+                }
                 case "evictChatMemory" ->
                     context.hasChatMemory() && context.chatMemoryService.evictChatMemory(args[0]) != null;
                 default ->
@@ -370,7 +376,9 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent,
         // a chat memory shared by all the memory ids, as the agent may have been configured since it was recorded,
         // is never given the conversation of one of them
         Object chatMemoryId = recorded == null ? null : recorded.chatMemoryIdIn(agenticScope);
-        if (recorded != null && context.chatMemoryService.hasChatMemoryProvider() && !isSharedByAllScopes(chatMemoryId)) {
+        if (recorded != null
+                && context.chatMemoryService.hasChatMemoryProvider()
+                && !isSharedByAllScopes(chatMemoryId)) {
             ChatMemory chatMemory = context.chatMemoryService.getOrCreateChatMemory(chatMemoryId);
             if (recorded.messages().isEmpty()) {
                 chatMemory.clear();
@@ -456,7 +464,8 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent,
                         recordChatMemory(completed);
                     } catch (RuntimeException e) {
                         // as when the scope cannot be saved afterwards: the invocation itself succeeded
-                        LOGGER.error("Failed to record the chat memory of the agent '{}' in its AgenticScope", name(), e);
+                        LOGGER.error(
+                                "Failed to record the chat memory of the agent '{}' in its AgenticScope", name(), e);
                     }
                 }
                 onAgentAiServiceEvent(agentListener, AgentInvocationHandler.this, event);
