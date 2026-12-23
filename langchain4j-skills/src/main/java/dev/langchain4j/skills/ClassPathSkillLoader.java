@@ -6,7 +6,6 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.file.FileSystem;
-import java.nio.file.FileSystemAlreadyExistsException;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -187,16 +186,10 @@ public class ClassPathSkillLoader {
         }
         String pathInJar = schemeSpecific.substring(separator + 1);
 
-        FileSystem fs;
-        boolean created;
-        try {
-            fs = FileSystems.newFileSystem(jarUri, Map.of());
-            created = true;
-        } catch (FileSystemAlreadyExistsException e) {
-            fs = FileSystems.getFileSystem(jarUri);
-            created = false;
-        }
-        return new ResolvedDirectory(fs.getPath(pathInJar), fs, created);
+        URI jarFileUri = URI.create(schemeSpecific.substring(0, separator));
+        Path jarPath = Path.of(jarFileUri);
+        FileSystem fs = FileSystems.newFileSystem(jarPath, (ClassLoader) null);
+        return new ResolvedDirectory(fs.getPath(pathInJar), fs, true);
     }
 
     private static void closeJarFileSystem(ResolvedDirectory resolvedDirectory) {
