@@ -23,6 +23,7 @@ import static dev.langchain4j.model.ollama.OllamaJsonUtils.toJsonWithoutIdent;
 import static java.lang.Boolean.TRUE;
 import static java.time.Duration.ofSeconds;
 
+import dev.langchain4j.exception.RetriableException;
 import dev.langchain4j.http.client.HttpClient;
 import dev.langchain4j.http.client.HttpClientBuilder;
 import dev.langchain4j.http.client.HttpClientBuilderLoader;
@@ -47,10 +48,13 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 
 class OllamaClient {
+
+    private static final String STREAM_ENDED_EARLY = "Ollama stream ended before a chunk with \"done\": true";
 
     private final HttpClient httpClient;
     private final String baseUrl;
@@ -157,9 +161,13 @@ class OllamaClient {
         httpClient.execute(httpRequest, new OllamaServerSentEventParser(), new ServerSentEventListener() {
 
             final StringBuilder contentBuilder = new StringBuilder();
+            final AtomicBoolean terminated = new AtomicBoolean();
 
             @Override
             public void onEvent(ServerSentEvent event) {
+                if (terminated.get()) {
+                    return;
+                }
 
                 CompletionResponse completionResponse = fromJson(event.data(), CompletionResponse.class);
 
@@ -176,13 +184,22 @@ class OllamaClient {
                     Response<String> response = Response.from(
                             contentBuilder.toString(),
                             new TokenUsage(completionResponse.getPromptEvalCount(), completionResponse.getEvalCount()));
-                    handler.onComplete(response);
+                    if (terminated.compareAndSet(false, true)) {
+                        handler.onComplete(response);
+                    }
                 }
             }
 
             @Override
             public void onError(Throwable throwable) {
-                handler.onError(ExceptionMapper.DEFAULT.mapException(throwable));
+                if (terminated.compareAndSet(false, true)) {
+                    handler.onError(ExceptionMapper.DEFAULT.mapException(throwable));
+                }
+            }
+
+            @Override
+            public void onClose() {
+                onError(new RetriableException(STREAM_ENDED_EARLY)); // ignored if the stream already terminated
             }
         });
     }
@@ -209,6 +226,7 @@ class OllamaClient {
             final ToolCallBuilder toolCallBuilder = new ToolCallBuilder(-1);
             final OllamaStreamingResponseBuilder responseBuilder =
                     new OllamaStreamingResponseBuilder(toolCallBuilder, returnThinking);
+            final AtomicBoolean terminated = new AtomicBoolean();
             volatile StreamingHandle streamingHandle;
 
             @Override
@@ -218,6 +236,10 @@ class OllamaClient {
 
             @Override
             public void onEvent(ServerSentEvent event, ServerSentEventContext context) {
+                if (terminated.get()) {
+                    return;
+                }
+
                 if (streamingHandle == null) {
                     streamingHandle = toStreamingHandle(context.parsingHandle());
                 }
@@ -267,7 +289,9 @@ class OllamaClient {
 
                 if (TRUE.equals(ollamaChatResponse.getDone())) {
                     ChatResponse completeResponse = responseBuilder.build(ollamaChatResponse);
-                    onCompleteResponse(handler, completeResponse);
+                    if (terminated.compareAndSet(false, true)) {
+                        onCompleteResponse(handler, completeResponse);
+                    }
                 }
 
                 if (!handler.wasMapped()) {
@@ -277,8 +301,18 @@ class OllamaClient {
 
             @Override
             public void onError(Throwable throwable) {
-                RuntimeException mappedException = ExceptionMapper.DEFAULT.mapException(throwable);
-                withLoggingExceptions(() -> handler.onError(mappedException));
+                if (terminated.compareAndSet(false, true)) {
+                    RuntimeException mappedException = ExceptionMapper.DEFAULT.mapException(throwable);
+                    withLoggingExceptions(() -> handler.onError(mappedException));
+                }
+            }
+
+            @Override
+            public void onClose() {
+                if (streamingHandle != null && streamingHandle.isCancelled()) {
+                    return;
+                }
+                onError(new RetriableException(STREAM_ENDED_EARLY)); // ignored if the stream already terminated
             }
         });
     }
