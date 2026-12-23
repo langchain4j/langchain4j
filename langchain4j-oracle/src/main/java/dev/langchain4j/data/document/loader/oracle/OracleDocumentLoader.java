@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Element;
 import org.jsoup.select.Elements;
@@ -42,6 +43,8 @@ import org.jsoup.select.Elements;
 public class OracleDocumentLoader {
 
     private static final Json.JsonCodec CODEC = ProviderJson.codec(ProviderJsonSpec.builder().build());
+    private static final Pattern UNQUOTED_IDENTIFIER = Pattern.compile("[A-Za-z][A-Za-z0-9_$#]*");
+    private static final Pattern QUOTED_IDENTIFIER = Pattern.compile("\"[^\"\\x00]+\"");
 
     private final Connection conn;
 
@@ -101,15 +104,25 @@ public class OracleDocumentLoader {
             if (!tablePref.isValid()) {
                 throw new InvalidParameterException("Invalid table preference: missing owner, table, or column name");
             }
-            String owner = tablePref.getOwner();
-            String table = tablePref.getTableName();
-            String column = tablePref.getColumnName();
+            String owner = ensureIdentifier(tablePref.getOwner(), "owner");
+            String table = ensureIdentifier(tablePref.getTableName(), "tablename");
+            String column = ensureIdentifier(tablePref.getColumnName(), "colname");
             documents.addAll(loadDocuments(owner, table, column, pref));
         } else {
             throw new InvalidParameterException("Invalid preference: missing filename, directory, or table");
         }
 
         return documents;
+    }
+
+    private static String ensureIdentifier(String name, String property) {
+        if (UNQUOTED_IDENTIFIER.matcher(name).matches() || QUOTED_IDENTIFIER.matcher(name).matches()) {
+            return name;
+        }
+        throw new IllegalArgumentException(
+                "Invalid table preference: " + property + " must be an Oracle identifier, "
+                        + "either unquoted (a letter followed by letters, digits, _, $ or #) "
+                        + "or enclosed in double quotes");
     }
 
     /**

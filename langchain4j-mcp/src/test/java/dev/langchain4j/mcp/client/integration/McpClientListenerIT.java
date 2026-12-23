@@ -1,5 +1,6 @@
 package dev.langchain4j.mcp.client.integration;
 
+import static dev.langchain4j.mcp.client.integration.McpServerHelper.STDIO_INITIALIZATION_TIMEOUT;
 import static dev.langchain4j.mcp.client.integration.McpServerHelper.getJBangCommand;
 import static dev.langchain4j.mcp.client.integration.McpServerHelper.getPathToScript;
 import static dev.langchain4j.mcp.client.integration.McpServerHelper.skipTestsIfJbangNotAvailable;
@@ -42,7 +43,6 @@ public class McpClientListenerIT {
                 .command(List.of(
                         getJBangCommand(),
                         "--quiet",
-                        "--fresh",
                         "run",
                         "-Dquarkus.http.port=8180",
                         getPathToScript("listener_mcp_server.java")))
@@ -51,6 +51,7 @@ public class McpClientListenerIT {
         testListener = new TestListener();
         mcpClient = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .initializationTimeout(STDIO_INITIALIZATION_TIMEOUT)
                 .addListener(testListener)
                 .toolExecutionTimeout(Duration.ofSeconds(4))
                 .cacheToolList(false)

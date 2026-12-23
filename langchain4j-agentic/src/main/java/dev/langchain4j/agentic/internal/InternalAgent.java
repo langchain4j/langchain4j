@@ -2,6 +2,8 @@ package dev.langchain4j.agentic.internal;
 
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.planner.AgentInstance;
+import dev.langchain4j.agentic.scope.DefaultAgenticScope;
+import java.util.List;
 
 public interface InternalAgent extends AgentInstance {
 
@@ -28,5 +30,27 @@ public interface InternalAgent extends AgentInstance {
     }
 
     default void enableCrossAgentCompensation() {
+    }
+
+    /**
+     * @return this agent when it is asked for as an {@code InternalAgent}. The object that an integration creates for
+     *         an agent delegates this method to the agent it was created for, so it answers with that one
+     */
+    @Override
+    default <T extends AgentInstance> T as(Class<T> agentInstanceClass) {
+        return agentInstanceClass == InternalAgent.class
+                ? agentInstanceClass.cast(this)
+                : AgentInstance.super.as(agentInstanceClass);
+    }
+
+    /**
+     * Returns what gives this agent, or the agents that it is made of, the chat memories recorded in the given scope.
+     * The default implementation is the one of an agent without a chat memory, which has none, and of the object
+     * that an integration creates for an agent, which has the ones of the agent it was created for: an integration
+     * does not have to implement this method.
+     */
+    default List<ChatMemoryRestorer> chatMemoryRestorers(DefaultAgenticScope agenticScope) {
+        InternalAgent agent = as(InternalAgent.class);
+        return agent == this ? List.of() : agent.chatMemoryRestorers(agenticScope);
     }
 }

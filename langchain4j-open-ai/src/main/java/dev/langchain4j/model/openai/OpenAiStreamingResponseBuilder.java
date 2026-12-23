@@ -95,12 +95,10 @@ public class OpenAiStreamingResponseBuilder {
             ServerSentEvent rawServerSentEvent = parsedAndRawResponse.rawServerSentEvent();
             if (rawServerSentEvent != null) {
                 rawServerSentEvents.add(rawServerSentEvent);
-                ChatCompletionResponse parsedResponse = parsedAndRawResponse.parsedResponse();
-                if (parsedResponse == null || isNullOrEmpty(parsedResponse.choices())) {
-                    String errorMessage = providerErrorMessageFrom(rawServerSentEvent.data());
-                    if (errorMessage != null) {
-                        providerErrorMessage.compareAndSet(null, errorMessage);
-                    }
+                // every chunk: OpenRouter sends the error in a chunk that also has choices (finish_reason "error")
+                String errorMessage = providerErrorMessageFrom(rawServerSentEvent.data());
+                if (errorMessage != null) {
+                    providerErrorMessage.compareAndSet(null, errorMessage);
                 }
             }
 

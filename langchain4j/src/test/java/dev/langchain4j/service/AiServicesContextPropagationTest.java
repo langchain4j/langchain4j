@@ -12,6 +12,12 @@ import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.data.segment.TextSegment;
+import dev.langchain4j.guardrail.ToolInputGuardrail;
+import dev.langchain4j.guardrail.ToolInputGuardrailRequest;
+import dev.langchain4j.guardrail.ToolInputGuardrailResult;
+import dev.langchain4j.guardrail.ToolOutputGuardrail;
+import dev.langchain4j.guardrail.ToolOutputGuardrailRequest;
+import dev.langchain4j.guardrail.ToolOutputGuardrailResult;
 import dev.langchain4j.internal.AsyncNotSupported;
 import dev.langchain4j.invocation.CapturedContextSupport;
 import dev.langchain4j.invocation.InvocationContext;
@@ -67,6 +73,8 @@ class AiServicesContextPropagationTest {
 
     private static final String USER_MESSAGE = "What is the capital of Germany?";
 
+    private static final String GUARDRAIL_THREAD = "guardrail-thread";
+
     private final ExecutorService executor = Executors.newCachedThreadPool();
 
     @AfterEach
@@ -96,10 +104,12 @@ class AiServicesContextPropagationTest {
     static class Tools {
 
         final List<String> requestIdsSeen = new CopyOnWriteArrayList<>();
+        final List<String> threadsSeen = new CopyOnWriteArrayList<>();
 
         @Tool
         String capitalOfGermany() {
             requestIdsSeen.add(String.valueOf(REQUEST_ID.get()));
+            threadsSeen.add(Thread.currentThread().getName());
             return "Berlin";
         }
     }
@@ -125,6 +135,119 @@ class AiServicesContextPropagationTest {
         assertThat(executorProvider.capturingThreads())
                 .as("the context is captured once per invocation, on the caller's thread")
                 .containsExactly(Thread.currentThread());
+    }
+
+    @Test
+    void should_run_a_tool_with_the_captured_context_when_its_input_guardrail_completes_on_another_thread()
+            throws Exception {
+
+        // given: an input guardrail whose validation completes on a thread of its own, with another request ID
+        ExecutorProvider.set(new CapturingExecutorProvider(executor));
+        Tools tools = new Tools();
+        ToolInputGuardrail guardrail = new ToolInputGuardrail() {
+            @Override
+            public ToolInputGuardrailResult validate(ToolInputGuardrailRequest request) {
+                return success();
+            }
+
+            @Override
+            public CompletableFuture<ToolInputGuardrailResult> validateAsync(ToolInputGuardrailRequest request) {
+                return completedOnTheGuardrailThread(success());
+            }
+        };
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .chatModel(MockChatModel.thatResponds(toolCall("1"), AiMessage.from("Berlin")))
+                .tools(tools)
+                .toolInputGuardrails(guardrail)
+                .build();
+
+        // when
+        String answer = withRequestId("request-42", () -> assistant.chatAsync(USER_MESSAGE)).get(10, SECONDS);
+
+        // then: the tool moved off the thread of the guardrail, onto the tool executor with the captured context
+        assertThat(answer).isEqualTo("Berlin");
+        assertThat(tools.requestIdsSeen).containsExactly("request-42");
+        assertThat(tools.threadsSeen).singleElement().isNotEqualTo(GUARDRAIL_THREAD);
+    }
+
+    @Test
+    void should_continue_with_the_captured_context_when_an_output_guardrail_completes_on_another_thread()
+            throws Exception {
+
+        // given: an output guardrail whose validation completes on a thread of its own, with another request ID
+        ExecutorProvider.set(new CapturingExecutorProvider(executor));
+        Tools tools = new Tools();
+        List<String> requestIdsAfterTheTool = new CopyOnWriteArrayList<>();
+        List<String> threadsAfterTheTool = new CopyOnWriteArrayList<>();
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .chatModel(MockChatModel.thatResponds(toolCall("1"), AiMessage.from("Berlin")))
+                .tools(tools)
+                .toolOutputGuardrails(outputGuardrailCompletingOnItsOwnThread())
+                .afterToolExecution(execution -> {
+                    requestIdsAfterTheTool.add(String.valueOf(REQUEST_ID.get()));
+                    threadsAfterTheTool.add(Thread.currentThread().getName());
+                })
+                .build();
+
+        // when
+        String answer = withRequestId("request-42", () -> assistant.chatAsync(USER_MESSAGE)).get(10, SECONDS);
+
+        // then: what follows the call moved off the thread of the guardrail, back to the tool executor with the
+        // captured context
+        assertThat(answer).isEqualTo("Berlin");
+        assertThat(requestIdsAfterTheTool).containsExactly("request-42");
+        assertThat(threadsAfterTheTool).singleElement().isNotEqualTo(GUARDRAIL_THREAD);
+    }
+
+    @Test
+    void should_continue_a_reactive_invocation_with_the_captured_context_when_an_output_guardrail_completes_on_another_thread()
+            throws Exception {
+
+        // given
+        ExecutorProvider.set(new CapturingExecutorProvider(executor));
+        Tools tools = new Tools();
+        List<String> requestIdsAfterTheTool = new CopyOnWriteArrayList<>();
+        List<String> threadsAfterTheTool = new CopyOnWriteArrayList<>();
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .streamingChatModel(MockStreamingChatModel.thatResponds(toolCall("1"), AiMessage.from("Berlin")))
+                .tools(tools)
+                .toolOutputGuardrails(outputGuardrailCompletingOnItsOwnThread())
+                .afterToolExecution(execution -> {
+                    requestIdsAfterTheTool.add(String.valueOf(REQUEST_ID.get()));
+                    threadsAfterTheTool.add(Thread.currentThread().getName());
+                })
+                .build();
+        Flow.Publisher<AiServiceStreamingEvent> events =
+                withRequestId("request-42", () -> assistant.chatEvents(USER_MESSAGE));
+
+        // when
+        CompletableFuture<Void> completed = new CompletableFuture<>();
+        events.subscribe(new Flow.Subscriber<>() {
+
+            @Override
+            public void onSubscribe(Flow.Subscription subscription) {
+                subscription.request(Long.MAX_VALUE);
+            }
+
+            @Override
+            public void onNext(AiServiceStreamingEvent event) {}
+
+            @Override
+            public void onError(Throwable throwable) {
+                completed.completeExceptionally(throwable);
+            }
+
+            @Override
+            public void onComplete() {
+                completed.complete(null);
+            }
+        });
+        completed.get(10, SECONDS);
+
+        // then
+        assertThat(tools.requestIdsSeen).containsExactly("request-42");
+        assertThat(requestIdsAfterTheTool).containsExactly("request-42");
+        assertThat(threadsAfterTheTool).singleElement().isNotEqualTo(GUARDRAIL_THREAD);
     }
 
     @Test
@@ -269,8 +392,6 @@ class AiServicesContextPropagationTest {
                 .messages(List.of(userMessage))
                 .toolServiceContext(
                         context.toolService.createContext(invocationContext, userMessage, List.of(userMessage)))
-                .toolArgumentsErrorHandler(context.toolService.argumentsErrorHandler())
-                .toolExecutionErrorHandler(context.toolService.executionErrorHandler())
                 .completeResponseProcessingExecutor(executor)
                 .context(context)
                 .invocationContext(invocationContext)
@@ -586,6 +707,40 @@ class AiServicesContextPropagationTest {
                 .name("capitalOfGermany")
                 .arguments("{}")
                 .build();
+    }
+
+    private static ToolOutputGuardrail outputGuardrailCompletingOnItsOwnThread() {
+        return new ToolOutputGuardrail() {
+            @Override
+            public ToolOutputGuardrailResult validate(ToolOutputGuardrailRequest request) {
+                return success();
+            }
+
+            @Override
+            public CompletableFuture<ToolOutputGuardrailResult> validateAsync(ToolOutputGuardrailRequest request) {
+                return completedOnTheGuardrailThread(success());
+            }
+        };
+    }
+
+    /**
+     * A future that a thread of its own completes, with another request ID, once the AI Service waits for it: the AI
+     * Service would continue on that thread unless it moves back to the tool executor.
+     */
+    private static <R> CompletableFuture<R> completedOnTheGuardrailThread(R result) {
+        CompletableFuture<R> future = new CompletableFuture<>();
+        Thread thread = new Thread(
+                () -> runWithRequestId("guardrail", () -> {
+                    long deadline = System.nanoTime() + SECONDS.toNanos(10);
+                    while ((future.getNumberOfDependents() == 0) && (System.nanoTime() < deadline)) {
+                        Thread.onSpinWait();
+                    }
+                    future.complete(result);
+                }),
+                GUARDRAIL_THREAD);
+        thread.setDaemon(true);
+        thread.start();
+        return future;
     }
 
     private static <T> T withRequestId(String requestId, Supplier<T> call) {

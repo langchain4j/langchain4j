@@ -7,6 +7,7 @@ import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.AgenticSystemTopology;
 import dev.langchain4j.agentic.planner.InitPlanningContext;
 import dev.langchain4j.agentic.planner.Planner;
+import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint;
 import dev.langchain4j.agentic.scope.AgenticScopeKey;
 import dev.langchain4j.agentic.scope.AgenticScopePersister;
 import dev.langchain4j.agentic.scope.AgenticScopeRegistry;
@@ -167,7 +168,7 @@ class RecoverabilityTest {
         assertThat(store.getAllKeys()).hasSize(1);
 
         scope.writeState("step", "first");
-        scope.checkpoint(registry);
+        scope.save(AgenticScopeCheckpoint.Event.AGENT_COMPLETED, null, null);
 
         // Verify checkpoint was saved with updated state
         DefaultAgenticScope loaded = store.load(new AgenticScopeKey("test-agent", "mem-1")).orElse(null);
@@ -181,7 +182,7 @@ class RecoverabilityTest {
         DefaultAgenticScope scope = registry.createEphemeralAgenticScope();
 
         // Should not throw
-        scope.checkpoint(registry);
+        scope.save(AgenticScopeCheckpoint.Event.AGENT_COMPLETED, null, null);
     }
 
     // --- Planner executionState / restoreExecutionState tests ---

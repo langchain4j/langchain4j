@@ -1,5 +1,6 @@
 package dev.langchain4j.agentic.patterns.p2p;
 
+import static dev.langchain4j.agentic.internal.AgentUtil.hasSuspendedResponses;
 import static dev.langchain4j.agentic.patterns.p2p.P2PAgent.P2P_REQUEST_KEY;
 import static java.util.stream.Collectors.toMap;
 
@@ -31,7 +32,11 @@ public class P2PPlanner implements Planner {
     private final int maxAgentsInvocations;
     private final BiPredicate<AgenticScope, Integer> exitCondition;
 
+    private static final String INVOCATION_COUNTER_KEY = "invocationCounter";
+    private static final String AGENTS_TO_RUN_KEY = "agentsToRun";
+
     private int invocationCounter = 0;
+    private boolean resumed = false;
 
     private Map<String, AgentActivator> agentActivators;
 
@@ -73,6 +78,11 @@ public class P2PPlanner implements Planner {
 
     @Override
     public Action firstAction(PlanningContext planningContext) {
+        if (resumed) {
+            // the variables were extracted from the request before the interruption, and the agents that have to
+            // run are the ones restored from the saved state
+            return terminated(planningContext.agenticScope()) ? done() : nextCallAction(planningContext);
+        }
         if (planningContext.agenticScope().hasState(P2P_REQUEST_KEY)) {
             String request = planningContext.agenticScope().readState(P2P_REQUEST_KEY, "");
             Collection<String> variableNames = this.agentActivators.values().stream()
@@ -91,7 +101,9 @@ public class P2PPlanner implements Planner {
 
     @Override
     public Action nextAction(PlanningContext planningContext) {
-        if (terminated(planningContext.agenticScope())) {
+        boolean suspended = hasSuspendedResponses(planningContext.agenticScope());
+        // the exit condition can depend on the answer, so it is tested when the system is resumed
+        if (!suspended && terminated(planningContext.agenticScope())) {
             return done();
         }
 
@@ -105,7 +117,7 @@ public class P2PPlanner implements Planner {
             }
         }
 
-        return nextCallAction(planningContext);
+        return suspended ? suspend() : nextCallAction(planningContext);
     }
 
     private Action nextCallAction(PlanningContext planningContext) {
@@ -178,6 +190,16 @@ public class P2PPlanner implements Planner {
         private List<String> argumentNames() {
             return argumentNames;
         }
+
+        /** An agent that was running when the state was saved did not complete, so it has to run again. */
+        private boolean hasToRun() {
+            return shouldExecute || executing;
+        }
+
+        private void restore(boolean hasToRun) {
+            shouldExecute = hasToRun;
+            executing = false;
+        }
     }
 
     private static VariablesExtractorAgent createVariablesExtractorAgent(
@@ -195,16 +217,35 @@ public class P2PPlanner implements Planner {
                 .build();
     }
 
+    /**
+     * The agents that have to run, which are the ones whose inputs changed since their last run and the ones that
+     * were running, and the invocations made by the agents that completed: the running ones are counted again when
+     * they are invoked again.
+     */
     @Override
     public Map<String, Object> executionState() {
-        return Map.of("invocationCounter", invocationCounter);
+        if (agentActivators == null) {
+            return Map.of(INVOCATION_COUNTER_KEY, invocationCounter);
+        }
+        List<String> agentsToRun = agentActivators.entrySet().stream()
+                .filter(entry -> entry.getValue().hasToRun())
+                .map(Map.Entry::getKey)
+                .toList();
+        long running = agentActivators.values().stream()
+                .filter(AgentActivator::isExecuting)
+                .count();
+        return Map.of(INVOCATION_COUNTER_KEY, (int) (invocationCounter - running), AGENTS_TO_RUN_KEY, agentsToRun);
     }
 
     @Override
     public void restoreExecutionState(Map<String, Object> state) {
-        Object savedCounter = state.get("invocationCounter");
+        Object savedCounter = state.get(INVOCATION_COUNTER_KEY);
         if (savedCounter instanceof Number n) {
             this.invocationCounter = n.intValue();
+        }
+        if (state.get(AGENTS_TO_RUN_KEY) instanceof List<?> agentsToRun) {
+            agentActivators.forEach((agentId, activator) -> activator.restore(agentsToRun.contains(agentId)));
+            this.resumed = true;
         }
     }
 

@@ -106,7 +106,8 @@ public class McpClientAgentInvoker implements AgentInvoker {
             // the required inputs of an untyped agent are only known from the input schema of its tool
             resolveTool(agenticScope);
             for (AgentArgument argument : arguments()) {
-                if (!argument.isOptional() && agenticScope.readState(argument.name()) == null) {
+                // an optional one is read too, to wait for it when an asynchronous agent is computing it
+                if (agenticScope.readState(argument.name()) == null && !argument.isOptional()) {
                     throw new MissingArgumentException(argument.name());
                 }
             }
@@ -128,6 +129,23 @@ public class McpClientAgentInvoker implements AgentInvoker {
             agentError(listener(), agenticScope, this, Map.of(), failure);
             throw failure;
         }
+    }
+
+    /**
+     * A typed agent is invoked again with the arguments it was given, which hold the item of a mapped copy, an
+     * untyped one reads them from the scope.
+     */
+    @Override
+    public boolean replaysRecordedArguments() {
+        return !isUntyped();
+    }
+
+    @Override
+    public AgentInvocationArguments toInvocationArguments(
+            AgenticScope agenticScope, Map<String, Object> recordedArguments) {
+        return isUntyped()
+                ? toInvocationArguments(agenticScope)
+                : agentInvocationArguments(agenticScope, arguments(), recordedArguments);
     }
 
     private boolean isUntyped() {

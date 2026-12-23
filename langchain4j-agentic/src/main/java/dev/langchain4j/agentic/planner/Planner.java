@@ -29,11 +29,16 @@ public interface Planner {
      * Returns the planner's current execution state as a map of serializable values.
      * This state is persisted to the {@link dev.langchain4j.agentic.scope.AgenticScope} after each
      * agent invocation, enabling the planner to resume from the correct position after a crash.
+     * It is also read right after {@link #firstAction(PlanningContext)} of a new invocation, before any agent
+     * completed, so that an agentic system among the agents of that first action, which saves the scope at each of
+     * its own steps when its store keeps checkpoints, saves the choice of this planner with them.
+     * The state of an invocation that fails with an exception is discarded instead, so that the next invocation on
+     * that scope is a new one, starting from {@link #firstAction(PlanningContext)} with no state to restore.
      * <p>
      * The returned state must be such that, when passed to {@link #restoreExecutionState(Map)} and
      * {@link #firstAction(PlanningContext)} is called, the planner produces the correct resume action.
      * <p>
-     * Stateless planners (e.g., parallel, conditional) can use the default empty implementation.
+     * Planners that keep no state of their own, like the parallel one, can use the default empty implementation.
      *
      * @return a map of state entries to persist, or an empty map if no state needs saving
      */
@@ -45,6 +50,11 @@ public interface Planner {
      * Restores the planner's execution state from a previously saved map.
      * Called by the execution loop before {@link #firstAction(PlanningContext)} when recovering
      * from a persisted scope.
+     * <p>
+     * The state restored can be the one of a planner whose agents had all completed: its completion is recorded
+     * with its result only when that result can be read back from a saved scope. A planner that computes its result
+     * itself then has to return it from {@link #firstAction(PlanningContext)} with {@link #done(Object)}, since an
+     * action calling agents that all completed is completed by the execution loop without a result.
      *
      * @param state the previously saved execution state
      */
@@ -72,6 +82,16 @@ public interface Planner {
 
     /**
      * Determines the next action to execute based on the result of the previous agent invocation.
+     * <p>
+     * The agent that just completed can have left in the scope a response that suspends the agentic system until
+     * somebody completes it, like the question of a human-in-the-loop step that is not answered yet: a
+     * {@link dev.langchain4j.agentic.internal.SuspendedResponse} that is not done, among the values of the state.
+     * While the scope holds one, a planner must not evaluate a condition given by its user, like the exit condition
+     * of a loop or the goal of a goal oriented pattern: the condition can read that response, which blocks the
+     * calling thread until the answer arrives instead of suspending the agentic system. The planner returns
+     * {@link #suspend()} instead, and evaluates the condition once it is resumed and the answer is there. A planner
+     * that reads nothing of the state to decide has nothing to check: the execution loop suspends the agentic system
+     * by itself before it invokes another agent.
      *
      * @param planningContext the current planning context, including the previous agent's result
      * @return the next action to execute
@@ -90,6 +110,11 @@ public interface Planner {
 
     /**
      * Returns a no-op action that yields control without invoking any agent.
+     * <p>
+     * It is meant for a planner that called several agents at once and is waiting for the others to complete: the
+     * action that one of them returns later is the one executed. When no agent of this planner is running anymore,
+     * nothing can provide another action, so a planner that returns no agent to invoke without being done fails the
+     * invocation with an {@link IllegalStateException}.
      *
      * @return a no-op action
      */
@@ -139,6 +164,12 @@ public interface Planner {
     /**
      * Returns an action signaling that the agentic system should suspend.
      * The execution loop will checkpoint the scope state and release the calling thread.
+     * <p>
+     * This is what a planner returns from {@link #nextAction(PlanningContext)} when it cannot decide yet, because
+     * the scope holds a response that is still to be completed, like the answer of a human, and its decision
+     * depends on a condition that can read it. The agentic system is resumed by the next call of its root agent: a
+     * new planner is given the state that this one returned from {@link #executionState()}, which has to tell that
+     * it was waiting, and is asked for its {@link #firstAction(PlanningContext)}, where it decides with the answer.
      *
      * @return a suspend action
      */

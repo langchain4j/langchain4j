@@ -11,6 +11,7 @@ public class JdkHttpClientBuilder implements HttpClientBuilder {
     private Duration readTimeout;
     private Integer streamingBufferSize;
     private boolean streamingBackpressure;
+    private Boolean followRedirects;
 
     public java.net.http.HttpClient.Builder httpClientBuilder() {
         return httpClientBuilder;
@@ -55,6 +56,21 @@ public class JdkHttpClientBuilder implements HttpClientBuilder {
     @Override
     public JdkHttpClientBuilder readTimeout(Duration readTimeout) {
         this.readTimeout = readTimeout;
+        return this;
+    }
+
+    /**
+     * @return whether redirects are followed, or {@code null} if {@link #followRedirects(boolean)} was not called
+     *         and the client keeps its own default
+     * @since 1.26.0
+     */
+    public Boolean followRedirects() {
+        return followRedirects;
+    }
+
+    @Override
+    public JdkHttpClientBuilder followRedirects(boolean followRedirects) {
+        this.followRedirects = followRedirects;
         return this;
     }
 

@@ -186,6 +186,7 @@ public class GoogleGenAiChatModel implements ChatModel {
                 googleMapsEnabled,
                 urlContextEnabled,
                 codeExecutionEnabled,
+                client.vertexAI(),
                 allowedFunctionNames,
                 vertexSearchDatastore,
                 labels,
@@ -506,6 +507,10 @@ public class GoogleGenAiChatModel implements ChatModel {
          * <p>
          * Disabled by default.
          * If enabled, the thinking text will be stored within the {@link AiMessage} and may be persisted.
+         * <p>
+         * Thought signatures do not depend on this option: when a part of the response carries a thought signature,
+         * all parts of the response are kept, in order, in the {@code content_parts} attribute of the
+         * {@link AiMessage}. When disabled, the thinking text is not kept there.
          *
          * @see #includeThoughts(Boolean)
          * @see #sendThinking(Boolean)
@@ -519,12 +524,13 @@ public class GoogleGenAiChatModel implements ChatModel {
          * Controls whether to send thinking/reasoning text to the LLM in follow-up requests.
          * <p>
          * Disabled by default.
-         * If enabled, the contents of {@link AiMessage#thinking()} will be sent in the API request,
-         * together with the thought signature that Gemini returned for the answer, if there was one.
-         * A thought signature is an opaque token that lets the model resume its own reasoning
-         * on the next turn; sending it back keeps reasoning continuous across turns.
+         * If enabled, the thinking text of previous responses will be sent in the API request.
          * <p>
-         * Thought signatures required for function calling are handled independently of this setting.
+         * Thought signatures do not depend on this option. A thought signature is an opaque token that lets the model
+         * resume its own reasoning on the next turn. The parts of a previous response that carry them (see
+         * {@link #returnThinking(Boolean)}) are always sent back in their original order, so that each signature
+         * stays in its part. When disabled, the thinking text is left out of them. A message whose text or tool calls
+         * were changed is sent with its current text and tool calls, without these parts.
          *
          * @see #includeThoughts(Boolean)
          * @see #returnThinking(Boolean)
@@ -650,7 +656,8 @@ public class GoogleGenAiChatModel implements ChatModel {
          * Adds the code the model executed, and the output of that code, to the {@link AiMessage} text as Markdown code
          * blocks. When the code fails, the outcome and the error output are added instead. Defaults to {@code false}:
          * only the answer of the model is returned, and the code and its output can be read from
-         * {@link GoogleGenAiChatResponseMetadata#rawResponse()}.
+         * {@link GoogleGenAiChatResponseMetadata#rawResponse()}. Either way, the code and its output are sent back to
+         * the model with the {@link AiMessage} in the next requests of the conversation.
          *
          * @param includeCodeExecutionOutput whether to add the executed code and its output to the text
          * @return {@code this}

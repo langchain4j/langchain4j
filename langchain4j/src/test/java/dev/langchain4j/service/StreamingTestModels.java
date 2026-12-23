@@ -22,6 +22,7 @@ import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import dev.langchain4j.model.chat.response.StreamingHandle;
 import dev.langchain4j.test.mock.MockStreamingChatModel;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
@@ -31,7 +32,8 @@ import java.util.function.UnaryOperator;
 
 /**
  * Streaming models for the tests of this package that need a model to do what the mock does not: stream on the thread
- * that calls the model, go on streaming after a cancellation, or answer with tool calls without an id.
+ * that calls the model, go on streaming after a cancellation, answer with tool calls without an id, or announce tool
+ * calls at other positions.
  */
 final class StreamingTestModels {
 
@@ -65,6 +67,70 @@ final class StreamingTestModels {
         return replayingOnCallingThread(mock, true, StreamingTestModels::withoutToolCallId);
     }
 
+    /**
+     * The given mock, announcing the tool calls of its answers at other positions than their positions in the answer,
+     * or not at all, like a provider that numbers its tool calls in another way, or that does not announce each of
+     * them. The tool call at position {@code i} of an answer is announced at {@code announcedPositions.get(i)}, and is
+     * not announced when the map has no such key. Through the handler API, it streams on the thread that calls the
+     * model, see {@link #streamingOnCallingThread(MockStreamingChatModel)}; through the reactive API, as the mock does.
+     */
+    static StreamingChatModel announcingToolCallsAt(
+            MockStreamingChatModel mock, Map<Integer, Integer> announcedPositions) {
+        return mappingEvents(mock, event -> announcedAt(event, announcedPositions));
+    }
+
+    static StreamingChatModel mappingEvents(
+            MockStreamingChatModel mock, UnaryOperator<ChatModelStreamingEvent> eventMapper) {
+        StreamingChatModel replaying = replayingOnCallingThread(mock, true, eventMapper);
+        return new StreamingChatModel() {
+
+            @Override
+            public void doChat(ChatRequest chatRequest, StreamingChatResponseHandler handler) {
+                replaying.doChat(chatRequest, handler);
+            }
+
+            @Override
+            public Flow.Publisher<ChatModelStreamingEvent> doChat(ChatRequest chatRequest) {
+                return mapped(mock.doChat(chatRequest), eventMapper);
+            }
+        };
+    }
+
+    /** The events of {@code publisher}, mapped by {@code eventMapper}, without those it maps to {@code null}. */
+    private static Flow.Publisher<ChatModelStreamingEvent> mapped(
+            Flow.Publisher<ChatModelStreamingEvent> publisher, UnaryOperator<ChatModelStreamingEvent> eventMapper) {
+        return downstream -> publisher.subscribe(new Flow.Subscriber<>() {
+
+            private Flow.Subscription subscription;
+
+            @Override
+            public void onSubscribe(Flow.Subscription subscription) {
+                this.subscription = subscription;
+                downstream.onSubscribe(subscription);
+            }
+
+            @Override
+            public void onNext(ChatModelStreamingEvent event) {
+                ChatModelStreamingEvent mapped = eventMapper.apply(event);
+                if (mapped != null) {
+                    downstream.onNext(mapped);
+                } else {
+                    subscription.request(1);
+                }
+            }
+
+            @Override
+            public void onError(Throwable error) {
+                downstream.onError(error);
+            }
+
+            @Override
+            public void onComplete() {
+                downstream.onComplete();
+            }
+        });
+    }
+
     private static StreamingChatModel replayingOnCallingThread(
             MockStreamingChatModel mock,
             boolean stopOnCancellation,
@@ -83,7 +149,10 @@ final class StreamingTestModels {
 
                     @Override
                     public void onNext(ChatModelStreamingEvent event) {
-                        events.add(eventMapper.apply(event));
+                        ChatModelStreamingEvent mapped = eventMapper.apply(event);
+                        if (mapped != null) {
+                            events.add(mapped);
+                        }
                     }
 
                     @Override
@@ -173,6 +242,26 @@ final class StreamingTestModels {
             return new CompleteResponse(response.toBuilder()
                     .aiMessage(aiMessage.toBuilder().toolExecutionRequests(toolCalls).build())
                     .build());
+        }
+        return event;
+    }
+
+    private static ChatModelStreamingEvent announcedAt(
+            ChatModelStreamingEvent event, Map<Integer, Integer> announcedPositions) {
+        if (event instanceof PartialToolCall partialToolCall) {
+            Integer position = announcedPositions.get(partialToolCall.index());
+            return (position == null)
+                    ? null
+                    : PartialToolCall.builder()
+                            .index(position)
+                            .id(partialToolCall.id())
+                            .name(partialToolCall.name())
+                            .partialArguments(partialToolCall.partialArguments())
+                            .build();
+        }
+        if (event instanceof CompleteToolCall completeToolCall) {
+            Integer position = announcedPositions.get(completeToolCall.index());
+            return (position == null) ? null : new CompleteToolCall(position, completeToolCall.toolExecutionRequest());
         }
         return event;
     }

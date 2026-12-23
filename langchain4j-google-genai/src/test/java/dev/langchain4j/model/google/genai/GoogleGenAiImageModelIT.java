@@ -20,7 +20,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 @DisabledIfEnvironmentVariable(
         named = "LC4J_SKIP_IMAGE_GENERATION_ITS",
         matches = "true",
-        disabledReason = "Image generation is expensive: CI runs it only in one nightly and when a Google module changes")
+        disabledReason = "Image generation is expensive: CI runs it once a week in the nightly build and when a Google module changes")
 class GoogleGenAiImageModelIT {
 
     private static final String GOOGLE_AI_GEMINI_API_KEY = System.getenv("GOOGLE_AI_GEMINI_API_KEY");

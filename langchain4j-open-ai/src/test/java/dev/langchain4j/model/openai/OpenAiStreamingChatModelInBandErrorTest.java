@@ -16,6 +16,7 @@ import dev.langchain4j.model.chat.response.ChatModelStreamingEvent;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.CompleteResponse;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
+import dev.langchain4j.model.output.FinishReason;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Flow;
@@ -34,6 +35,10 @@ class OpenAiStreamingChatModelInBandErrorTest {
             "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hello\"}}]}\n\n";
     private static final String ERROR_CHUNK = "data: {\"error\":{\"message\":\"Service is too busy\"}}\n\n";
     private static final String DONE = "data: [DONE]\n\n";
+    private static final String ERROR_CHUNK_WITH_CHOICES = "data: {\"id\":\"cmpl-abc123\","
+            + "\"object\":\"chat.completion.chunk\",\"created\":1234567890,\"model\":\"openai/gpt-4o\","
+            + "\"provider\":\"openai\",\"error\":{\"code\":502,\"message\":\"Provider disconnected unexpectedly\"},"
+            + "\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\"},\"finish_reason\":\"error\"}]}\n\n";
 
     enum Api {
         HANDLER,
@@ -79,6 +84,46 @@ class OpenAiStreamingChatModelInBandErrorTest {
 
         // when-then
         assertFailsWith(chat(api), "Chat completion failed: Service is too busy");
+    }
+
+    @ParameterizedTest
+    @EnumSource(Api.class)
+    void should_fail_with_provider_error_sent_in_chunk_with_choices(Api api) {
+
+        // given
+        respondWith(ERROR_CHUNK_WITH_CHOICES);
+
+        // when-then
+        assertFailsWith(chat(api), "Chat completion failed: Provider disconnected unexpectedly");
+    }
+
+    @ParameterizedTest
+    @EnumSource(Api.class)
+    void should_fail_with_provider_error_sent_in_chunk_with_choices_after_content(Api api) {
+
+        // given
+        respondWith(CONTENT_CHUNK + ERROR_CHUNK_WITH_CHOICES);
+
+        // when-then
+        assertFailsWith(chat(api), "Chat completion failed: Provider disconnected unexpectedly");
+    }
+
+    @ParameterizedTest
+    @EnumSource(Api.class)
+    void should_complete_when_chunks_have_empty_error(Api api) throws Exception {
+
+        // given
+        respondWith("data: {\"error\":{},\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hel\"}}]}\n\n"
+                + "data: {\"error\":\"\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"lo\"}}]}\n\n"
+                + "data: {\"error\":null,\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
+                + DONE);
+
+        // when
+        ChatResponse chatResponse = chat(api).get(10, SECONDS);
+
+        // then
+        assertThat(chatResponse.aiMessage().text()).isEqualTo("Hello");
+        assertThat(chatResponse.finishReason()).isEqualTo(FinishReason.STOP);
     }
 
     @ParameterizedTest

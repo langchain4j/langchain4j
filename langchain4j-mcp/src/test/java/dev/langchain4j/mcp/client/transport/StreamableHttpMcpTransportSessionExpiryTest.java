@@ -16,7 +16,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -73,20 +72,7 @@ class StreamableHttpMcpTransportSessionExpiryTest {
                 .url("http://localhost:" + server.getAddress().getPort() + "/mcp")
                 .setHttpVersion1_1()
                 .build();
-        transport.start(new McpOperationHandler(
-                new ConcurrentHashMap<>(),
-                () -> Collections.emptyList(),
-                transport,
-                null,
-                () -> {},
-                null,
-                () -> {},
-                null,
-                null,
-                null,
-                null,
-                null,
-                null));
+        transport.start(McpOperationHandler.builder().transport(transport).build());
     }
 
     private static void respond(HttpExchange exchange, int statusCode, String body) throws IOException {

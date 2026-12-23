@@ -3,6 +3,7 @@ package dev.langchain4j.agentic.observability;
 import dev.langchain4j.agentic.planner.Planner;
 import dev.langchain4j.agentic.planner.PlanningContext;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint;
 import dev.langchain4j.observability.api.listener.AiServiceListener;
 import java.util.List;
 
@@ -27,6 +28,20 @@ public interface AgentListener {
 
     default void beforeAgenticScopeDestroyed(AgenticScope agenticScope) {}
 
+    /**
+     * Invoked after an {@link AgenticScope} was rolled back to one of its checkpoints with
+     * {@link AgenticScope#rollback(long)}: its content is the one of that checkpoint, and the next call of the root
+     * agent with its memory id goes on from there. It is invoked once the rolled back scope is saved, and before the
+     * chat memories of the agents are written back, so also when one of them then cannot be written and the rollback
+     * throws. A scope created by {@link AgenticScope#fork(long, Object)} is notified with
+     * {@link #afterAgenticScopeCreated(AgenticScope)} instead.
+     *
+     * @param agenticScope the scope that was rolled back
+     * @param checkpoint the {@link AgenticScopeCheckpoint.Event#ROLLED_BACK} checkpoint recording the rollback, whose
+     *        {@link AgenticScopeCheckpoint#source() source} is the checkpoint rolled back to
+     */
+    default void afterAgenticScopeRolledBack(AgenticScope agenticScope, AgenticScopeCheckpoint checkpoint) {}
+
     default void onAgenticSystemSuspended(AgenticScope agenticScope) {}
 
     default void beforeAgentToolExecution(BeforeAgentToolExecution beforeAgentToolExecution) {}
@@ -46,8 +61,9 @@ public interface AgentListener {
      * receives the response of a model that it called itself to decide what to do, as reported by the planner through
      * the {@link PlanningContext#reportChatModelResponse reportChatModelResponse} or
      * {@link PlanningContext#reportDecisionModelResponse reportDecisionModelResponse} method of its
-     * {@code PlanningContext}. The notification carries the token usage and the model name of that
-     * response. The model calls of the subagents are not notified here, but by their own invocations.
+     * {@code PlanningContext}. The notification carries that response, which is a chat response or a decision
+     * response with its answers and their probabilities, together with its token usage and its model name. The model
+     * calls of the subagents are not notified here, but by their own invocations.
      * It is called on the thread running the planner, before the planner acts on the response, so also when the
      * invocation of the agent later fails.
      */

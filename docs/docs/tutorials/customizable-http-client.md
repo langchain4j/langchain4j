@@ -48,6 +48,23 @@ Passing a builder explicitly bypasses discovery and this system property.
 
 The MCP Streamable HTTP transport follows different rules: see [Custom HTTP client](./mcp.md#custom-http-client).
 
+## Redirects
+
+Each HTTP client has its own default for HTTP redirects (3xx responses): the JDK client does not follow them,
+OkHttp and Apache follow them. To choose, call `followRedirects(...)` on the builder:
+
+```java
+OkHttpClientBuilder okHttpClientBuilder = OkHttpClient.builder()
+        .followRedirects(false); // return 3xx responses instead of following them
+```
+
+When a client follows a redirect, the request to the new location can carry the headers you added
+(for example API keys) and, for `307` and `308` responses, the request body, also when the new location
+is another host. Follow redirects only for servers you trust.
+
+The JDK, OkHttp and Apache builders support `followRedirects(...)`. A builder that does not support it
+throws an `UnsupportedFeatureException`.
+
 ## Customizing JDK's `HttpClient`
 
 ```java
@@ -60,7 +77,7 @@ JdkHttpClientBuilder jdkHttpClientBuilder = JdkHttpClient.builder()
 OpenAiChatModel model = OpenAiChatModel.builder()
         .httpClientBuilder(jdkHttpClientBuilder)
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .build();
 ```
 
@@ -75,7 +92,7 @@ Typical symptoms are a server error saying the request body is missing (e.g., `F
 `Unsupported upgrade request`, `413 Request Entity Too Large`, or a request that hangs until it times out.
 
 :::note
-Before version 1.24.0, `JdkHttpClient` used HTTP/2 for plain `http://` URLs as well.
+Before version 1.23.0, `JdkHttpClient` used HTTP/2 for plain `http://` URLs as well.
 If you use an older version and see the symptoms above, provide an `HttpClient.Builder`
 with `.version(HttpClient.Version.HTTP_1_1)` as shown below.
 :::
@@ -115,7 +132,7 @@ SpringRestClientBuilder springRestClientBuilder = SpringRestClient.builder()
 OpenAiChatModel model = OpenAiChatModel.builder()
         .httpClientBuilder(springRestClientBuilder)
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .build();
 ```
 
@@ -149,7 +166,7 @@ requests use HTTP/2 when the server supports it. This applies to both blocking a
 See [HTTP version](#http-version) for why plain HTTP does not use HTTP/2.
 
 :::note
-Before version 1.24.0-beta34, `SpringRestClient` used HTTP/2 for plain `http://` URLs as well.
+Before version 1.23.0-beta33, `SpringRestClient` used HTTP/2 for plain `http://` URLs as well.
 If you use an older version and see the symptoms described in [HTTP version](#http-version),
 set the version explicitly:
 
@@ -173,6 +190,6 @@ ApacheHttpClientBuilder apacheHttpClientBuilder = ApacheHttpClient.builder()
 OpenAiChatModel model = OpenAiChatModel.builder()
         .httpClientBuilder(apacheHttpClientBuilder)
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .build();
 ```

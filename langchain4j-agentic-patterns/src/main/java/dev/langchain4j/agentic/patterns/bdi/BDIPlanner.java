@@ -1,5 +1,7 @@
 package dev.langchain4j.agentic.patterns.bdi;
 
+import static dev.langchain4j.agentic.internal.AgentUtil.hasSuspendedResponses;
+
 import dev.langchain4j.agentic.planner.Action;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.AgenticSystemTopology;
@@ -7,9 +9,11 @@ import dev.langchain4j.agentic.planner.InitPlanningContext;
 import dev.langchain4j.agentic.planner.PlanningContext;
 import dev.langchain4j.agentic.planner.Planner;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -23,12 +27,20 @@ import static java.util.stream.Collectors.toMap;
  * checks whether a strictly higher-priority desire has become achievable and, if so, preempts the
  * current intention and re-deliberates. Among desires with equal priority, the one declared first
  * in the list is selected (stable ordering).
+ * <p>
+ * When the planner is invoked again on a scope it already ran on, for instance for the next request of a
+ * conversation, the values that its agents computed for the previous invocations are removed from the scope first,
+ * unless something else wrote them again since, like the input of the new invocation or an agent that ran before this
+ * planner: its desires would otherwise be satisfied before anything runs. An invocation resuming an interrupted one
+ * removes nothing.
  */
 public class BDIPlanner implements Planner {
 
     private static final Logger LOG = LoggerFactory.getLogger(BDIPlanner.class);
 
     private static final int DEFAULT_MAX_INVOCATIONS = 50;
+    private static final String INVOCATION_COUNTER_KEY = "invocationCounter";
+    private static final String DESIRE_PROGRESS_KEY = "desireProgress";
 
     private final List<Desire> desires;
     private final int maxInvocations;
@@ -39,6 +51,11 @@ public class BDIPlanner implements Planner {
     private List<AgentInstance> currentIntention;
     private int intentionCursor;
     private int invocationCounter;
+    // whether the agent dispatched for the current step did not complete yet
+    private boolean agentDispatched;
+    // the agent dispatched for the current step
+    private AgentInstance dispatchedAgent;
+    private AgentInstance plannerAgent;
 
     public BDIPlanner(List<Desire> desires) {
         this(desires, DEFAULT_MAX_INVOCATIONS);
@@ -62,6 +79,7 @@ public class BDIPlanner implements Planner {
 
     @Override
     public void init(InitPlanningContext initPlanningContext) {
+        this.plannerAgent = initPlanningContext.plannerAgent();
         this.agentsByType = initPlanningContext.subagents().stream()
                 .collect(toMap(AgentInstance::type, a -> a, (a, b) -> {
                     throw new IllegalArgumentException(
@@ -86,6 +104,18 @@ public class BDIPlanner implements Planner {
     @Override
     public Action nextAction(PlanningContext planningContext) {
         AgenticScope scope = planningContext.agenticScope();
+        agentDispatched = false;
+        if (dispatchedAgent != null
+                && !planningContext.previousAgentInvocation().skipped()
+                && scope instanceof DefaultAgenticScope agenticScope) {
+            agenticScope.recordComputedKeys(plannerAgent.agentId(), dispatchedAgent);
+        }
+
+        if (currentDesire != null && hasSuspendedResponses(scope)) {
+            // the desires can depend on the answer, so they are tested when the system is resumed
+            desireProgress.put(currentDesire.name(), intentionCursor + 1);
+            return suspend();
+        }
 
         if (currentDesire != null && !currentDesire.satisfied().test(scope)) {
             boolean preempted = desires.stream()
@@ -121,13 +151,24 @@ public class BDIPlanner implements Planner {
                     "Increase maxInvocations or check desire predicates.");
         }
         invocationCounter++;
+        agentDispatched = true;
+        dispatchedAgent = agent;
         return call(agent);
     }
 
     private Action deliberate(AgenticScope scope) {
-        return desires.stream()
-                .filter(d -> d.achievable().test(scope))
-                .filter(d -> !d.satisfied().test(scope))
+        List<Desire> unsatisfied = new ArrayList<>();
+        for (Desire desire : desires) {
+            if (desire.achievable().test(scope)) {
+                if (desire.satisfied().test(scope)) {
+                    // its intention starts again from its first agent if the desire is no longer satisfied later
+                    desireProgress.remove(desire.name());
+                } else {
+                    unsatisfied.add(desire);
+                }
+            }
+        }
+        return unsatisfied.stream()
                 .max(Comparator.comparingInt(Desire::priority))
                 .map(desire -> {
                     currentDesire = desire;
@@ -151,22 +192,42 @@ public class BDIPlanner implements Planner {
                 });
     }
 
+    /**
+     * The progress of each desire in its intention, with the current one at the agent that was dispatched and did
+     * not complete, and the invocations made by the agents that completed: the dispatched one is counted again when
+     * it is dispatched again.
+     */
     @Override
     public Map<String, Object> executionState() {
-        return Map.of("invocationCounter", invocationCounter);
+        Map<String, Object> state = new HashMap<>();
+        state.put(INVOCATION_COUNTER_KEY, agentDispatched ? invocationCounter - 1 : invocationCounter);
+        Map<String, Integer> progress = new HashMap<>(desireProgress);
+        if (currentDesire != null && agentDispatched) {
+            progress.put(currentDesire.name(), intentionCursor);
+        }
+        if (!progress.isEmpty()) {
+            state.put(DESIRE_PROGRESS_KEY, progress);
+        }
+        return state;
     }
 
     /**
-     * Only {@code invocationCounter} is persisted. On crash recovery the framework calls
-     * {@link #firstAction(PlanningContext)}, which re-deliberates from scratch: satisfied desires
-     * are skipped, but the selected desire's intention restarts from its first agent — agents that
-     * already completed will run again. Intention agents must therefore be idempotent.
+     * On crash recovery the framework calls {@link #firstAction(PlanningContext)}, which deliberates again: the
+     * satisfied desires are skipped, and the selected one goes on from the agent of its intention that had not
+     * completed, so that the agents that completed before it are not invoked again.
      */
     @Override
     public void restoreExecutionState(Map<String, Object> state) {
-        Object savedCounter = state.get("invocationCounter");
+        Object savedCounter = state.get(INVOCATION_COUNTER_KEY);
         if (savedCounter instanceof Number n) {
             this.invocationCounter = n.intValue();
+        }
+        if (state.get(DESIRE_PROGRESS_KEY) instanceof Map<?, ?> progress) {
+            progress.forEach((desire, cursor) -> {
+                if (cursor instanceof Number n) {
+                    desireProgress.put(String.valueOf(desire), n.intValue());
+                }
+            });
         }
     }
 }
