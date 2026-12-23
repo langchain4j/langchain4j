@@ -1072,9 +1072,10 @@ public class StreamableHttpMcpTransport implements McpTransport {
          * The transport does not override the backend's read timeout, and MCP responses and SSE streams
          * can stay idle for a long time. Some backends have a short default read timeout (10 seconds for OkHttp),
          * so disable or raise it. The transport does not change the redirect setting of the supplied builder.
-         * Some backends follow redirects by default (OkHttp, Apache), which can send custom headers and the request
-         * body to another host; turn redirects off on the builder unless the server needs them, for example with
-         * {@link HttpClientBuilder#followRedirects(boolean) followRedirects(false)}.
+         * Following redirects can send custom headers and the request body to another host.
+         * The JDK, OkHttp and Apache builders of LangChain4j follow redirects only after
+         * {@link HttpClientBuilder#followRedirects(boolean) followRedirects(true)}, or when they get a builder
+         * of the underlying library that follows redirects.
          *
          * @param httpClientBuilder the HTTP client builder
          * @return this builder

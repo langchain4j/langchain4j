@@ -50,13 +50,18 @@ The MCP Streamable HTTP transport follows different rules: see [Custom HTTP clie
 
 ## Redirects
 
-Each HTTP client has its own default for HTTP redirects (3xx responses): the JDK client does not follow them,
-OkHttp and Apache follow them. To choose, call `followRedirects(...)` on the builder:
+By default, the JDK, OkHttp and Apache HTTP clients do not follow HTTP redirects (3xx responses):
+they return the 3xx response, and the integration that sent the request reports it as an error.
+To follow redirects, call `followRedirects(true)` on the builder:
 
 ```java
 OkHttpClientBuilder okHttpClientBuilder = OkHttpClient.builder()
-        .followRedirects(false); // return 3xx responses instead of following them
+        .followRedirects(true);
 ```
+
+If you pass your own builder of the underlying library (for example with `okHttpClientBuilder(...)`
+or `httpClientBuilder(...)`), the redirect setting of that builder is used, unless you also call
+`followRedirects(...)`.
 
 When a client follows a redirect, the request to the new location can carry the headers you added
 (for example API keys) and, for `307` and `308` responses, the request body, also when the new location

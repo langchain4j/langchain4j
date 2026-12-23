@@ -2,6 +2,8 @@ package dev.langchain4j.http.client.jdk;
 
 import dev.langchain4j.http.client.AbstractHttpClientRedirectTest;
 import dev.langchain4j.http.client.HttpClientBuilder;
+import java.net.http.HttpClient;
+import java.net.http.HttpClient.Redirect;
 
 class JdkHttpClientRedirectTest extends AbstractHttpClientRedirectTest {
 
@@ -11,7 +13,7 @@ class JdkHttpClientRedirectTest extends AbstractHttpClientRedirectTest {
     }
 
     @Override
-    protected boolean followsRedirectsByDefault() {
-        return false;
+    protected HttpClientBuilder clientBuilderWithNativeBuilderThatFollowsRedirects() {
+        return JdkHttpClient.builder().httpClientBuilder(HttpClient.newBuilder().followRedirects(Redirect.NORMAL));
     }
 }
