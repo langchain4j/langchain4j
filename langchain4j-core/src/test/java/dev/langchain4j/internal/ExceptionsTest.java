@@ -5,6 +5,14 @@ import org.junit.jupiter.api.Test;
 
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
+import dev.langchain4j.exception.AuthenticationException;
+import dev.langchain4j.exception.ModelNotFoundException;
+import dev.langchain4j.exception.UnsupportedFeatureException;
+import dev.langchain4j.exception.AsyncNotSupportedException;
+import dev.langchain4j.exception.ContentFilteredException;
+import dev.langchain4j.exception.InternalServerException;
+import dev.langchain4j.exception.InvalidDecisionResponseException;
+import dev.langchain4j.exception.TimeoutException;
 
 class ExceptionsTest implements WithAssertions {
     @Test
@@ -57,5 +65,31 @@ class ExceptionsTest implements WithAssertions {
     @Test
     void unwrapCompletionException_handles_null() {
         assertThat(Exceptions.unwrapCompletionException(null)).isNull();
+    }
+
+    @Test
+    void isConfigurationError_is_true_for_errors_that_happen_again_for_every_request() {
+        assertThat(Exceptions.isConfigurationError(new AuthenticationException("invalid API key"))).isTrue();
+        assertThat(Exceptions.isConfigurationError(new ModelNotFoundException("unknown model"))).isTrue();
+        assertThat(Exceptions.isConfigurationError(new UnsupportedFeatureException("images are not supported")))
+                .isTrue();
+        assertThat(Exceptions.isConfigurationError(new AsyncNotSupportedException("no async"))).isTrue();
+        assertThat(Exceptions.isConfigurationError(new IllegalArgumentException("model name must be set"))).isTrue();
+        assertThat(Exceptions.isConfigurationError(new CompletionException(new ModelNotFoundException("unknown model"))))
+                .isTrue();
+        assertThat(Exceptions.isConfigurationError(new ExecutionException(new AuthenticationException("invalid API key"))))
+                .isTrue();
+    }
+
+    @Test
+    void isConfigurationError_is_false_for_failures_of_one_request() {
+        assertThat(Exceptions.isConfigurationError(new RuntimeException("down"))).isFalse();
+        assertThat(Exceptions.isConfigurationError(new TimeoutException("timed out"))).isFalse();
+        assertThat(Exceptions.isConfigurationError(new InternalServerException("502"))).isFalse();
+        assertThat(Exceptions.isConfigurationError(new ContentFilteredException("refused"))).isFalse();
+        assertThat(Exceptions.isConfigurationError(new InvalidDecisionResponseException("missing answer"))).isFalse();
+        assertThat(Exceptions.isConfigurationError(new IllegalStateException("unexpected"))).isFalse();
+        assertThat(Exceptions.isConfigurationError(new RuntimeException(new IllegalArgumentException("nested"))))
+                .isFalse();
     }
 }

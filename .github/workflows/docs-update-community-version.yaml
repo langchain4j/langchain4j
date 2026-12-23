@@ -1,0 +1,88 @@
+name: "Documentation: update community version"
+
+# Community artifacts (langchain4j-community-*) are released from another repository, a few days after each core release,
+# so the docs show the latest langchain4j-community-bom release instead of the core version.
+
+on:
+  schedule:
+    - cron: '30 7 * * *'  # daily at 07:30 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-docs:
+    if: github.repository == 'langchain4j/langchain4j'
+    runs-on: ubuntu-latest
+    environment: release-follow-up
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          token: ${{ secrets.GH_RELEASE_AUTOMATION }}
+
+      - name: Read and check the versions
+        id: versions
+        run: |
+          VERSION_PATTERN='^[0-9]+\.[0-9]+\.[0-9]+-beta[0-9]+$'
+          CURRENT=$(sed -n 's/^communityVersion: *//p' docs/docs/get-started.md)
+          LATEST=$(curl -fsS --retry 3 https://repo1.maven.org/maven2/dev/langchain4j/langchain4j-community-bom/maven-metadata.xml |
+            sed -n 's#.*<release>\(.*\)</release>.*#\1#p')
+          for VERSION in "$CURRENT" "$LATEST"; do
+            if ! [[ "$VERSION" =~ $VERSION_PATTERN ]]; then
+              echo "::error::'$VERSION' is not a valid community version (current in get-started.md: '$CURRENT', latest on Maven Central: '$LATEST')"
+              exit 1
+            fi
+          done
+          OLDEST=$(printf '%s\n%s\n' "$CURRENT" "$LATEST" | sort -V | head -1)
+          if [ "$LATEST" = "$CURRENT" ] || [ "$OLDEST" != "$CURRENT" ]; then
+            echo "The docs are at community version $CURRENT; Maven Central has $LATEST. Nothing to update."
+            echo "update=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Updating the docs from community version $CURRENT to $LATEST"
+            echo "update=true" >> "$GITHUB_OUTPUT"
+            echo "latest=$LATEST" >> "$GITHUB_OUTPUT"
+          fi
+
+      # The version of every langchain4j-community-* artifact is replaced, whatever it is today.
+      - name: Replace the community versions in the docs and the README
+        if: steps.versions.outputs.update == 'true'
+        env:
+          COMMUNITY_VERSION: ${{ steps.versions.outputs.latest }}
+        run: |
+          grep -rlZ -- "langchain4j-community-" docs/docs README.md > "$RUNNER_TEMP/files" || [ $? -eq 1 ]
+          xargs -0 -r perl -0pi -e 's#(<artifactId>langchain4j-community-[^<]*</artifactId>\s*<version>)[^<]*(</version>)#$1$ENV{COMMUNITY_VERSION}$2#g' < "$RUNNER_TEMP/files"
+          sed -i "s#^communityVersion: .*#communityVersion: $COMMUNITY_VERSION#" docs/docs/get-started.md
+          if ! grep -qx "communityVersion: $COMMUNITY_VERSION" docs/docs/get-started.md; then
+            echo "::error file=docs/docs/get-started.md::The communityVersion front matter was not updated"
+            exit 1
+          fi
+
+      - name: Commit and push changes
+        if: steps.versions.outputs.update == 'true'
+        env:
+          COMMUNITY_VERSION: ${{ steps.versions.outputs.latest }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add docs/docs README.md
+          git commit -m "docu: update community version to $COMMUNITY_VERSION"
+          git push origin main
+
+      - name: Trigger documentation build and deploy
+        if: steps.versions.outputs.update == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api repos/langchain4j/langchain4j/dispatches \
+            -f event_type=trigger-docs-build-and-deploy
+
+      - name: Trigger documentation chatbot update
+        if: steps.versions.outputs.update == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api repos/langchain4j/langchain4j/dispatches \
+            -f event_type=trigger-docs-update-chatbot

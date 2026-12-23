@@ -1,5 +1,6 @@
 package dev.langchain4j.agentic.patterns.blackboard;
 
+import static dev.langchain4j.agentic.internal.AgentUtil.hasSuspendedResponses;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static java.util.stream.Collectors.toMap;
 
@@ -13,6 +14,7 @@ import dev.langchain4j.agentic.planner.Planner;
 import dev.langchain4j.agentic.planner.PlanningContext;
 import dev.langchain4j.agentic.scope.AgentInvocation;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -41,6 +43,12 @@ import org.slf4j.LoggerFactory;
  * </ul>
  * If the maximum number of invocations is reached before the goal is satisfied, the planner throws an
  * {@link IllegalStateException}.
+ * <p>
+ * When the planner is invoked again on a scope it already ran on, for instance for the next request of a
+ * conversation, the values that its agents computed for the previous invocations are removed from the scope first,
+ * unless something else wrote them again since, like the input of the new invocation or an agent that ran before this
+ * planner: the goal would otherwise be reached before anything runs. An invocation resuming an interrupted one
+ * removes nothing.
  */
 public class BlackboardPlanner implements Planner {
 
@@ -54,6 +62,8 @@ public class BlackboardPlanner implements Planner {
 
     private static final String INVOCATION_COUNTER_KEY = "invocationCounter";
     private static final String AGENTS_TO_RUN_KEY = "agentsToRun";
+
+    private AgentInstance plannerAgent;
 
     private Map<String, AgentActivator> agentActivators;
     private int invocationCounter = 0;
@@ -92,6 +102,7 @@ public class BlackboardPlanner implements Planner {
 
     @Override
     public void init(InitPlanningContext initPlanningContext) {
+        this.plannerAgent = initPlanningContext.plannerAgent();
         if (goalPredicate == null) {
             String outputKey = initPlanningContext.plannerAgent().outputKey();
             if (isNullOrBlank(outputKey)) {
@@ -127,6 +138,14 @@ public class BlackboardPlanner implements Planner {
         // a skipped agent didn't change the state, so it doesn't activate other agents
         if (lastExecutedAgent != null && !lastInvocation.skipped()) {
             agentActivators.values().forEach(a -> a.onStateChanged(lastExecutedAgent.agent.outputKey()));
+            if (scope instanceof DefaultAgenticScope agenticScope) {
+                agenticScope.recordComputedKeys(plannerAgent.agentId(), lastExecutedAgent.agent);
+            }
+        }
+
+        if (hasSuspendedResponses(scope)) {
+            // the goal can depend on the answer, so it is tested when the system is resumed
+            return suspend();
         }
 
         if (goalPredicate.test(scope)) {
@@ -134,15 +153,16 @@ public class BlackboardPlanner implements Planner {
             return done();
         }
 
+        return selectAndCall(planningContext);
+    }
+
+    private Action selectAndCall(PlanningContext planningContext) {
+        // also when the planner is resumed, for instance after a human answered
         if (invocationCounter >= maxInvocations) {
             throw new IllegalStateException("Maximum invocations (" + maxInvocations
                     + ") reached without satisfying goal. " + "Increase maxInvocations or check goal predicate.");
         }
 
-        return selectAndCall(planningContext);
-    }
-
-    private Action selectAndCall(PlanningContext planningContext) {
         AgenticScope scope = planningContext.agenticScope();
         List<AgentActivator> ready = agentActivators.values().stream()
                 .filter(a -> a.canActivate(planningContext))

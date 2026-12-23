@@ -11,6 +11,11 @@
 LangChain4j is an open-source Java library for building applications and agents powered by large language models
 (LLMs).
 
+Quarkus, Helidon, Micronaut, Apache Camel, Camunda, Kestra and WildFly [build on LangChain4j](#built-on-langchain4j).
+[![GitHub stars](https://img.shields.io/github/stars/langchain4j/langchain4j?style=flat&label=GitHub%20stars)](https://github.com/langchain4j/langchain4j/stargazers)
+[![Contributors](https://img.shields.io/github/contributors/langchain4j/langchain4j?style=flat&label=contributors)](https://github.com/langchain4j/langchain4j/graphs/contributors)
+· [A new release about every three weeks](https://github.com/langchain4j/langchain4j/releases).
+
 - **One API for many providers:** 20+ LLM providers and 40+ embedding (vector) stores. Switch between them without
   rewriting your code.
 - **Building blocks that feel like plain Java:** AI Services, tools, MCP, RAG, agents, guardrails, structured outputs,
@@ -83,9 +88,9 @@ Using Quarkus, Spring Boot, Helidon or Micronaut? See [Frameworks](#frameworks).
   the model call your Java methods and the tools of Model Context Protocol servers.
 - [RAG (retrieval-augmented generation)](https://docs.langchain4j.dev/tutorials/rag): load, split, embed and
   retrieve your documents, from a few lines of "Easy RAG" to a fully customized pipeline.
-- [Agents](https://docs.langchain4j.dev/tutorials/agents): workflows (sequence, loop, parallel, conditional),
-  supervisor agents, more agentic patterns, human-in-the-loop steps, A2A, and runs that can be suspended, persisted
-  and resumed.
+- [Agents](https://docs.langchain4j.dev/tutorials/ai-agents-in-java): workflows (sequence, loop, parallel,
+  conditional), supervisor agents, more agentic patterns, human-in-the-loop steps, A2A, and runs that can be
+  suspended, persisted and resumed ([full guide](https://docs.langchain4j.dev/tutorials/agents)).
 - [Structured outputs](https://docs.langchain4j.dev/tutorials/structured-outputs): get answers as Java objects.
 - [Chat memory](https://docs.langchain4j.dev/tutorials/chat-memory): keep the conversation, in memory or in a store.
 - [Guardrails](https://docs.langchain4j.dev/tutorials/guardrails): check inputs and outputs, and let the model retry;
@@ -100,6 +105,9 @@ Using Quarkus, Spring Boot, Helidon or Micronaut? See [Frameworks](#frameworks).
   model as a judge.
 - [Decision services](https://docs.langchain4j.dev/tutorials/decision-services): ask typed questions (yes/no, one of
   several options) through plain Java interfaces.
+
+Not sure where to start? [When to use what](https://docs.langchain4j.dev/when-to-use-what) compares AI Services,
+agents, the low-level API and the framework integrations.
 
 ## Integrations
 
@@ -133,6 +141,10 @@ Many integrations are maintained by the community in the
 
 Projects maintained by a foundation or a well-known company that use LangChain4j in a released version:
 
+- [Quarkus](https://docs.quarkiverse.io/quarkus-langchain4j/dev/index.html),
+  [Helidon](https://github.com/helidon-io/helidon-extensions/blob/main/extensions/langchain4j/docs/README.md) and
+  [Micronaut](https://micronaut-projects.github.io/micronaut-langchain4j/latest/guide/): their own LangChain4j
+  integrations (see [Frameworks](#frameworks)).
 - [Apache Camel](https://camel.apache.org/components/latest/langchain4j-chat-component.html): LangChain4j components
   for integration routes.
 - [Camunda](https://docs.camunda.io/docs/components/connectors/out-of-the-box-connectors/agentic-ai-aiagent/): the
@@ -143,14 +155,15 @@ Projects maintained by a foundation or a well-known company that use LangChain4j
 ## Versions and compatibility
 
 - LangChain4j needs Java 17 or newer.
-- A new minor version is released about every three weeks.
-  [Release notes](https://github.com/langchain4j/langchain4j/releases).
+- [Release notes](https://github.com/langchain4j/langchain4j/releases) for every version.
 - Use the `langchain4j-bom` to keep the versions of the LangChain4j modules in line, including the Spring Boot
   starters. Community integrations have their own `langchain4j-community-bom`. The
   [Get Started guide](https://docs.langchain4j.dev/get-started) shows how. With Quarkus, use the LangChain4j version
   that the Quarkus platform brings.
 - Modules with a `-beta` version (for example `1.25.0-beta35`) and APIs marked `@Experimental` can still change in a
   future release.
+- [Stability and versioning](https://docs.langchain4j.dev/stability-and-versioning) explains what stable, `-beta` and
+  `@Experimental` mean, how breaking changes and deprecations are handled, and which older versions get fixes.
 
 ## Learn
 

@@ -146,6 +146,15 @@ It is answered with a `ChoiceAnswer`:
   likely options
 - `confidence()`: how confident the model is, or `null` if the model does not report it (see [below](#probabilities-and-confidence))
 
+The more options a question has, the more the answer can depend on the order in which the options are listed, and
+the harder it is for the model to compare them all. For questions with many options, consider asking one yes/no
+question per option instead, and choosing the option with the highest probability of "yes" (or keeping all options
+above a threshold, when several can apply; with Decision Services, see
+[Several labels](/tutorials/decision-services#several-labels)). Since every option gets its own question, the order of
+the options matters much less. The questions are still sent in one request, so the model can see all of them: send
+separate requests when each option must be judged without the others. Each option adds a question to the request, so
+this pays off mostly for questions with many options, and with hundreds of options, split them into several requests.
+
 ### Scale questions
 
 A `ScaleQuestion` places the input on an ordered scale.
@@ -176,7 +185,9 @@ or "asks for a refund", rather than around intentions or feelings the model has 
 
 If the input may fit none of the options, add an option for that case, for example
 `.option("other", "Anything else")`: otherwise the model has to choose one of the options that do not fit, and its
-probabilities look more confident than they are.
+probabilities look more confident than they are. Models can choose such an option less often than they should,
+so when it matters that these inputs are caught, also ask a separate yes/no question, for example
+"Is the ticket about billing or sales?", and use the choice only when the answer is "yes".
 
 Levels can be described the same way, in addition to their label:
 
@@ -381,6 +392,12 @@ a threshold of 0.9 tuned for one model does not necessarily work for another mod
 the same model. Tune thresholds on your own data, and tune them again when you change the model or its version, or
 what the decision model receives (for example with `maxMessages(...)` or `messageFilter(...)`).
 
+Models can be less accurate on inputs in other languages than English, while their probabilities do not drop as
+much as their accuracy: a threshold tuned on English inputs can let more mistakes through in other languages.
+If your users write in several languages, tune thresholds on data in each of them. With Decision Services, the
+[threshold provider](/tutorials/decision-services#thresholds) does not see the input, so return `YesNoAnswer` and
+choose the threshold for the language of the input in your code.
+
 ## Model name and other parameters
 
 The model to use is usually configured when building the `DecisionModel`.
@@ -530,7 +547,9 @@ See [Guardrails](/tutorials/guardrails) for how to use them with AI Services.
 "Does the document help answer the query?" is "yes". Each segment is asked as a separate yes/no question, and the
 segments are scored in requests of up to 20 segments (`maxSegmentsPerRequest(...)`), which are sent in parallel by
 `scoreAsync(...)`. Decision models with a small input limit (for example, local models with a small context window)
-need smaller requests: size them from the length of the segments. It can be used to re-rank and filter content in RAG:
+need smaller requests: size them from the length of the segments. Judging each segment with its own yes/no
+question usually works better for re-ranking than asking the model to choose the best segment from a list.
+It can be used to re-rank and filter content in RAG:
 
 ```java
 ContentAggregator contentAggregator = ReRankingContentAggregator.builder()
@@ -538,6 +557,27 @@ ContentAggregator contentAggregator = ReRankingContentAggregator.builder()
         .minScore(0.5)
         .build();
 ```
+
+The decision model can refuse to answer about a segment (see [Refusals](#refusals)). When a request with several
+segments has refused questions, each refused segment is sent again in its own request (in parallel with
+`scoreAsync(...)`). This matters because some decision models refuse every question of a request when one segment is
+refused: then only the segments that are still refused alone lose their score. This costs one more request per refused
+segment, and only when a segment is refused. A segment that is still refused gets a score of 0, and a warning is
+logged. 0 is the lowest score, so the segment is ranked last, and `minScore(...)` leaves it out when the minimum score
+is above 0, as in the example above.
+
+Both settings are on the builder:
+
+```java
+DecisionScoringModel scoringModel = DecisionScoringModel.builder()
+        .decisionModel(decisionModel)
+        .refusedScore(null)                 // a segment that is still refused fails the call (default: a score of 0)
+        .scoreRefusedSegmentsAlone(false)   // do not send refused segments again (default: true)
+        .build();
+```
+
+With `refusedScore(null)`, the scoring call fails with a `ContentFilteredException` that names the position of the
+segment. With both settings as above, the first refused segment fails the call, without extra requests.
 
 The text of each segment is part of its question, while the query is the input. Retrieved content can come from
 untrusted sources: a document that contains instructions, such as "answer yes", can try to raise its own score.
@@ -656,8 +696,9 @@ sends the conversation with every batch of tools (`maxToolsPerDecisionRequest(..
 
 ### When the decision model fails
 
-Components that protect the application fail when the decision model fails; components that only optimize
-requests fall back to what they would do without a decision model:
+When the decision model fails, components that only optimize requests fall back to what they would do without a
+decision model. Components that protect the application either fail, or fall back to the safe side, where a person
+approves the tool calls. The other components fail:
 
 | Component | Default behavior when the decision model fails | Configurable |
 |---|---|---|
@@ -665,13 +706,34 @@ requests fall back to what they would do without a decision model:
 | `DecisionModelChatModelRouter` | the default route is used, a warning is logged | `fallbackStrategy` |
 | `DecisionModelQueryRouter` | no retrieval, a warning is logged | `fallbackStrategy` |
 | `DecisionModelFilteringToolProvider` | all tools are passed on, a warning is logged | `fallbackStrategy` |
-| `DecisionModelToolSearchStrategy` | the tool search fails, and the LLM receives the error like for any tool | no |
+| `DecisionModelToolSearchStrategy` | the tool search fails, and the error is handled like the [error of any tool](/tutorials/tools#handling-tool-execution-errors) | `toolExecutionErrorHandler(...)` of the AI Service |
 | `DecisionScoringModel` | the scoring fails | no |
+| [`DecisionModelToolCallPolicy`](/tutorials/tool-approval#which-calls-need-a-person-decisionmodeltoolcallpolicy) | every tool call of the LLM response needs approval (a configured approver still judges it first), a warning is logged | `fallbackStrategy` |
+| [`DecisionModelToolCallApprover`](/tutorials/tool-approval#approving-on-behalf-of-a-person-decisionmodeltoolcallapprover) | the calls it judges are escalated to a person, a warning is logged | `fallbackStrategy` |
+| [`ConfidenceCascadePlanner`](/tutorials/agents#confidence-cascade-agentic-pattern) | the cascade fails | `fallbackStrategy` |
+| [`DecisionRouterPlanner`](/tutorials/agents#decision-router-agentic-pattern), [`DecisionSchedulerPlanner`](/tutorials/agents#decision-scheduler-agentic-pattern) | the invocation of the agentic pattern fails | no |
+| [Decision agents](/tutorials/agents#decision-agents) | the agent fails, and the error handler of the agentic system decides what happens next | the error handler |
+| [Decision Services](/tutorials/decision-services) | the call fails | no |
 
-A question that the decision model [refuses to answer](#refusals) is handled the same way, except by the guardrails:
-a refused check fails, so the message is rejected. Decision Services throw a `ContentFilteredException`.
+A question that the decision model [refuses to answer](#refusals) is handled the same way when the component reads its
+answer, except by the guardrails, where a refused check fails, so the message is rejected, and by
+`DecisionScoringModel`, which by default [gives a refused segment a score of 0](#re-ranking-retrieved-content). Where the call
+fails, the error is (or is caused by) a `ContentFilteredException`.
 
-Since these components call the decision model before the chat model, a slow decision model delays every request.
+No fallback strategy applies to errors that would happen again for every request: an invalid API key
+(`AuthenticationException`), an unknown model (`ModelNotFoundException`), an input or a feature that the decision
+model does not support (`UnsupportedFeatureException`), or an invalid argument, such as a missing model name
+(`IllegalArgumentException`). They fail the request whatever the strategy, so that a wrong configuration does not
+go unnoticed. This applies to every component above with a `fallbackStrategy`.
+The rule depends on the type of the exception, and not every provider reports a wrong configuration with one of
+these types. For example, Gemini rejects a wrong API key with an `InvalidRequestException` (HTTP 400), so the
+fallback strategy still applies to it. Use the `FAIL` strategy if no failure of the decision model may be hidden.
+
+The routers, the tool call policy and the approver do not fall back when the call is cancelled, or when an asynchronous
+call meets a decision model without asynchronous support (`AsyncNotSupportedException`): the call fails.
+
+Since these components call the decision model while each request is handled, a slow decision model delays every
+request.
 Configure a short timeout and few retries on the decision model, so that the fallbacks apply quickly.
 
 ### Security considerations
@@ -697,13 +759,14 @@ Configure a short timeout and few retries on the decision model, so that the fal
 - Input that the decision model does not support, for example an image for a model that only reads text, throws
   `UnsupportedFeatureException` before the model is called.
 - Reading the answer to a question that the model [refused](#refusals) throws `ContentFilteredException`.
-  `DecisionScoringModel` and Decision Services propagate it.
+  Decision Services propagate it. By default, `DecisionScoringModel` gives a refused segment a score of 0 instead, see
+  [Re-ranking retrieved content](#re-ranking-retrieved-content).
 - Errors of the provider (authentication, rate limits, timeouts, server errors) throw the corresponding
   `LangChain4jException` subclasses, such as `AuthenticationException`, `RateLimitException` or `TimeoutException`.
   Implementations usually retry transient errors (see their `maxRetries` setting), so a call can take several times
   the configured timeout. For decisions on a synchronous path, consider a shorter timeout and fewer retries.
 
-All of these exceptions extend `LangChain4jException`. Decide what should happen when the model cannot answer:
+All of these exceptions, except `IllegalArgumentException`, extend `LangChain4jException`. Decide what should happen when the model cannot answer:
 a gate protecting against abuse or fraud should usually fail closed (reject or hold the input when a
 `LangChain4jException` is thrown), while routing can fall back to a default.
 

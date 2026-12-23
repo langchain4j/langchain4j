@@ -9,6 +9,7 @@ import dev.langchain4j.Experimental;
 import dev.langchain4j.agent.tool.CompensateFor;
 import dev.langchain4j.agent.tool.ReturnBehavior;
 import dev.langchain4j.agent.tool.Tool;
+import dev.langchain4j.agent.tool.ToolHint;
 import dev.langchain4j.agent.tool.ToolSource;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.guardrail.ToolInputGuardrail;
@@ -17,9 +18,13 @@ import dev.langchain4j.service.tool.policy.ToolCallApprover;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import java.lang.reflect.Method;
 import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import dev.langchain4j.service.AiServices;
 import org.jspecify.annotations.Nullable;
 
@@ -43,6 +48,8 @@ public class AiServiceTool {
     private final List<ToolInputGuardrail> toolInputGuardrails;
     private final List<ToolOutputGuardrail> toolOutputGuardrails;
     private final boolean requiresApproval;
+    private final Set<ToolHint> hints;
+    private final @Nullable Collection<ToolHint> explicitHints;
     private final @Nullable ToolCompensatingAction compensatingAction;
 
     private AiServiceTool(Builder builder) {
@@ -54,6 +61,11 @@ public class AiServiceTool {
         this.toolInputGuardrails = copy(builder.toolInputGuardrails);
         this.toolOutputGuardrails = copy(builder.toolOutputGuardrails);
         this.requiresApproval = builder.requiresApproval || annotatedAsRequiringApproval(builder.toolExecutor);
+        Collection<ToolHint> givenHints = builder.hints != null
+                ? builder.hints
+                : builder.toolExecutor == builder.copiedHintsToolExecutor ? builder.copiedHints : null;
+        this.hints = withImpliedHints(givenHints != null ? givenHints : annotatedHints(builder.toolExecutor));
+        this.explicitHints = givenHints;
         this.compensatingAction = builder.compensatingAction;
     }
 
@@ -68,6 +80,33 @@ public class AiServiceTool {
         }
         Tool tool = defaultToolExecutor.originalMethod().getAnnotation(Tool.class);
         return tool != null && tool.requiresApproval();
+    }
+
+    /**
+     * The hints of the {@code @Tool} method that the tool runs, whatever the way it was registered, as for
+     * {@link #annotatedAsRequiringApproval(ToolExecutor)}.
+     */
+    private static Collection<ToolHint> annotatedHints(ToolExecutor toolExecutor) {
+        if (!(toolExecutor instanceof DefaultToolExecutor defaultToolExecutor)) {
+            return List.of();
+        }
+        Tool tool = defaultToolExecutor.originalMethod().getAnnotation(Tool.class);
+        return tool == null ? List.of() : Arrays.asList(tool.hints());
+    }
+
+    /**
+     * The only place where hints imply other hints: a tool that does not modify its environment does not delete or
+     * overwrite anything either.
+     */
+    private static Set<ToolHint> withImpliedHints(Collection<ToolHint> hints) {
+        if (hints.isEmpty()) {
+            return Set.of();
+        }
+        EnumSet<ToolHint> result = EnumSet.copyOf(hints);
+        if (result.contains(ToolHint.READ_ONLY)) {
+            result.add(ToolHint.NON_DESTRUCTIVE);
+        }
+        return Collections.unmodifiableSet(result);
     }
 
     public String name() {
@@ -159,6 +198,38 @@ public class AiServiceTool {
     }
 
     /**
+     * Returns the hints about what this tool does, such as {@link ToolHint#READ_ONLY}. A {@link ToolCallPolicy} can
+     * use them to decide which calls run without approval, for example
+     * {@link ToolCallPolicy#requireApprovalForSideEffects()}.
+     * <p>
+     * They are the hints set with {@link Builder#hints(Collection)} or {@link Builder#hints(ToolHint...)}. When none
+     * were set there, they are the {@link Tool#hints() hints} of the {@code @Tool} method that the tool runs through
+     * a {@link DefaultToolExecutor}, whatever the way the tool was registered. A framework that runs {@code @Tool}
+     * methods with its own executors passes their hints with {@link Builder#hints(ToolHint...)}. A tool of an
+     * {@code McpToolProvider} has the hints that a trusted MCP server gives in its tool annotations.
+     * <p>
+     * A tool with {@link ToolHint#READ_ONLY} also has {@link ToolHint#NON_DESTRUCTIVE}, even when it was not given:
+     * a tool that does not modify its environment does not delete or overwrite anything either.
+     * <p>
+     * Each hint is a claim of whoever describes the tool; LangChain4j does not check it. An empty set means that
+     * nothing is claimed, so the tool is treated as the worst case: it may change or delete data and may reach the
+     * outside world.
+     * <p>
+     * Hints work the other way round from {@link #requiresApproval()}: {@code requiresApproval} marks a tool whose
+     * calls must be approved, and hints mark a tool that is safe. With a policy that reads hints, such as
+     * {@code ToolCallPolicy.requireApprovalForSideEffects()}, a tool without hints must be approved. Without such a
+     * policy, hints change nothing. Hints only let a policy allow a call: a tool that
+     * {@link #requiresApproval() requires approval} waits for approval whatever its hints are.
+     *
+     * @return the hints of this tool, in the order of {@link ToolHint}; never {@code null} and cannot be modified.
+     * @since 1.26.0
+     */
+    @Experimental
+    public Set<ToolHint> hints() {
+        return hints;
+    }
+
+    /**
      * Returns the action that undoes one successful execution of this tool.
      * <p>
      * The action has an effect only when the AI Service is built with
@@ -198,6 +269,7 @@ public class AiServiceTool {
                 && Objects.equals(toolInputGuardrails, that.toolInputGuardrails)
                 && Objects.equals(toolOutputGuardrails, that.toolOutputGuardrails)
                 && requiresApproval == that.requiresApproval
+                && Objects.equals(hints, that.hints)
                 && Objects.equals(compensatingAction, that.compensatingAction);
     }
 
@@ -211,6 +283,7 @@ public class AiServiceTool {
                 toolInputGuardrails,
                 toolOutputGuardrails,
                 requiresApproval,
+                hints,
                 compensatingAction);
     }
 
@@ -221,7 +294,7 @@ public class AiServiceTool {
     @Override
     public String toString() {
         return ("AiServiceTool{toolSpecification=%s, toolExecutor=%s, returnBehavior=%s, toolSource=%s, "
-                        + "toolInputGuardrails=%s, toolOutputGuardrails=%s, requiresApproval=%s, "
+                        + "toolInputGuardrails=%s, toolOutputGuardrails=%s, requiresApproval=%s, hints=%s, "
                         + "compensatingAction=%s}")
                 .formatted(
                         toolSpecification,
@@ -231,6 +304,7 @@ public class AiServiceTool {
                         classNames(toolInputGuardrails),
                         classNames(toolOutputGuardrails),
                         requiresApproval,
+                        hints,
                         compensatingAction == null ? null : compensatingAction.getClass().getName());
     }
 
@@ -240,8 +314,17 @@ public class AiServiceTool {
                 .toList();
     }
 
+    /**
+     * Returns a builder with the values of this tool, to build a changed copy of it.
+     * <p>
+     * The copy keeps the hints set with {@link Builder#hints(ToolHint...)} only while its tool executor stays the
+     * same. With another executor, it has the hints of the {@code @Tool} method of that executor, if any (see
+     * {@link Builder#hints(ToolHint...)}).
+     *
+     * @return a builder with the values of this tool
+     */
     public Builder toBuilder() {
-        return builder()
+        Builder builder = builder()
                 .toolSpecification(toolSpecification)
                 .toolExecutor(toolExecutor)
                 .returnBehavior(returnBehavior)
@@ -250,6 +333,9 @@ public class AiServiceTool {
                 .toolOutputGuardrails(toolOutputGuardrails)
                 .requiresApproval(requiresApproval)
                 .compensatingAction(compensatingAction);
+        builder.copiedHints = explicitHints;
+        builder.copiedHintsToolExecutor = toolExecutor;
+        return builder;
     }
 
     public static Builder builder() {
@@ -265,6 +351,9 @@ public class AiServiceTool {
         private List<ToolInputGuardrail> toolInputGuardrails;
         private List<ToolOutputGuardrail> toolOutputGuardrails;
         private boolean requiresApproval;
+        private @Nullable Collection<ToolHint> hints;
+        private @Nullable Collection<ToolHint> copiedHints;
+        private @Nullable ToolExecutor copiedHintsToolExecutor;
         private @Nullable ToolCompensatingAction compensatingAction;
 
         public Builder toolSpecification(ToolSpecification toolSpecification) {
@@ -377,6 +466,61 @@ public class AiServiceTool {
         @Experimental
         public Builder requiresApproval(boolean requiresApproval) {
             this.requiresApproval = requiresApproval;
+            return this;
+        }
+
+        /**
+         * Sets the hints about what the tool does (see {@link AiServiceTool#hints()}). For example, for a tool that
+         * only reads:
+         * <pre>{@code
+         * AiServiceTool tool = AiServiceTool.builder()
+         *         .toolSpecification(toolSpecification)
+         *         .toolExecutor(toolExecutor)
+         *         .hints(ToolHint.READ_ONLY)
+         *         .build();
+         * }</pre>
+         * The hints set here replace the {@link Tool#hints() hints} of the {@code @Tool} method that the tool runs,
+         * also when none are set: {@code hints()} with no arguments makes a tool without hints. When this method is not
+         * called, the tool has the hints of its {@code @Tool} method, if any.
+         * <p>
+         * {@link AiServiceTool#toBuilder()} keeps the hints set here only as long as the tool executor stays the same.
+         * The hints describe what the executor does, so a tool built with another executor does not keep them: it has
+         * the hints of its own {@code @Tool} method, if any, or no hints. A copy with the same executor keeps them, also
+         * when it has another name: if your executor runs different operations depending on the tool name, set the
+         * hints of each tool yourself. To keep the hints when you wrap the executor, set them again:
+         * <pre>{@code
+         * AiServiceTool logged = tool.toBuilder()
+         *         .toolExecutor(new LoggingToolExecutor(tool.toolExecutor())) // your own wrapper
+         *         .hints(tool.hints())
+         *         .build();
+         * }</pre>
+         *
+         * @param hints the hints of the tool; not {@code null} and none {@code null}.
+         * @return this builder
+         * @throws IllegalArgumentException if {@code hints} or one of them is {@code null}
+         * @since 1.26.0
+         */
+        @Experimental
+        public Builder hints(ToolHint... hints) {
+            return hints(Arrays.asList(ensureNotNull(hints, "hints")));
+        }
+
+        /**
+         * Sets the hints about what the tool does (see {@link AiServiceTool#hints()}).
+         * <p>
+         * The hints set here replace the {@link Tool#hints() hints} of the {@code @Tool} method that the tool runs,
+         * also when the collection is empty. When this method is not called, the tool has the hints of its
+         * {@code @Tool} method, if any. {@link AiServiceTool#toBuilder()} keeps the hints set here only as long as the
+         * tool executor stays the same (see {@link #hints(ToolHint...)}).
+         *
+         * @param hints the hints of the tool; not {@code null} and none {@code null}.
+         * @return this builder
+         * @throws IllegalArgumentException if {@code hints} or one of them is {@code null}
+         * @since 1.26.0
+         */
+        @Experimental
+        public Builder hints(Collection<ToolHint> hints) {
+            this.hints = List.copyOf(ensureNoNullElements(ensureNotNull(hints, "hints"), "hints"));
             return this;
         }
 

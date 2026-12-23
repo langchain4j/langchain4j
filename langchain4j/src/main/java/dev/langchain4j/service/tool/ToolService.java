@@ -62,6 +62,7 @@ import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.exception.AsyncNotSupportedException;
+import dev.langchain4j.exception.ResponseTruncatedException;
 import dev.langchain4j.exception.ToolArgumentsException;
 import dev.langchain4j.exception.ToolExecutionException;
 import dev.langchain4j.exception.UnsupportedFeatureException;
@@ -76,6 +77,7 @@ import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.output.FinishReason;
 import dev.langchain4j.model.output.TokenUsage;
 import dev.langchain4j.observability.api.AiServiceListenerRegistrar;
 import dev.langchain4j.observability.api.event.AiServiceRequestIssuedEvent;
@@ -957,7 +959,8 @@ public class ToolService {
             TokenUsage aggregateTokenUsage,
             ToolApprovalRequest toolApprovalRequest,
             List<ChatMessage> messages,
-            ChatRequest lastChatRequest) {
+            ChatRequest lastChatRequest,
+            ToolServiceContext toolServiceContext) {
         return ToolServiceResult.builder()
                 .intermediateResponses(intermediateResponses)
                 .finalResponse(chatResponse)
@@ -966,6 +969,7 @@ public class ToolService {
                 .messages(messages)
                 .lastChatRequest(lastChatRequest)
                 .toolApprovalRequest(toolApprovalRequest)
+                .toolServiceContext(toolServiceContext)
                 .build();
     }
 
@@ -1471,6 +1475,13 @@ public class ToolService {
 
             AiMessage aiMessage = chatResponse.aiMessage();
 
+            if (roundToResume == null) {
+                ResponseTruncatedException truncatedToolCalls = truncatedToolCallsError(chatResponse, false);
+                if (truncatedToolCalls != null) {
+                    throw truncatedToolCalls;
+                }
+            }
+
             // with a tool call policy, the calls are decided before the LLM response is stored, so that a suspended LLM
             // response is stored with its mark
             // a resumed round was decided, and its LLM response is already in the history; the suspended invocation
@@ -1509,7 +1520,8 @@ public class ToolService {
                             aggregateTokenUsage,
                             suspension.get(),
                             chatMemory == null ? messages : List.of(),
-                            lastChatRequest);
+                            lastChatRequest,
+                            toolServiceContext);
                 }
             }
 
@@ -1537,6 +1549,7 @@ public class ToolService {
                     decidedRound);
 
             List<ToolExecutionRoundCall> calls = ToolExecutionRound.callsOf(round);
+            int executionsBeforeRound = toolExecutions.size();
             ToolResultsOutcome outcome =
                     processToolResults(context, calls, toolExecutions, invocationContext, toolServiceContext);
 
@@ -1562,7 +1575,12 @@ public class ToolService {
                     intermediateResponses.add(chatResponse);
                 }
                 return immediateToolServiceResult(
-                        intermediateResponses, toolExecutions, aggregateTokenUsage, lastChatRequest);
+                        intermediateResponses,
+                        toolExecutions,
+                        toolExecutions.subList(executionsBeforeRound, toolExecutions.size()),
+                        aggregateTokenUsage,
+                        lastChatRequest,
+                        toolServiceContext);
             }
 
             NextChatRequest next = prepareNextChatRequest(
@@ -1592,7 +1610,8 @@ public class ToolService {
                 toolExecutions,
                 aggregateTokenUsage,
                 chatMemory == null ? messages : List.of(),
-                lastChatRequest);
+                lastChatRequest,
+                toolServiceContext);
     }
 
     /**
@@ -1868,6 +1887,11 @@ public class ToolService {
                         messages);
             }
 
+            ResponseTruncatedException truncatedToolCalls = truncatedToolCallsError(chatResponse, false);
+            if (truncatedToolCalls != null) {
+                return CompletableFuture.failedFuture(truncatedToolCalls);
+            }
+
             Optional<ToolCallPolicy> policy = aiMessage.hasToolExecutionRequests()
                     ? toolCallPolicy(toolServiceContext)
                     : Optional.empty();
@@ -1922,7 +1946,8 @@ public class ToolService {
                                             aggregateTokenUsage,
                                             suspension.get(),
                                             chatMemory == null ? accumulator : List.of(),
-                                            lastChatRequest))
+                                            lastChatRequest,
+                                            toolServiceContext))
                                     : executeCalls(
                                             chatResponse,
                                             round,
@@ -1956,7 +1981,8 @@ public class ToolService {
                                     toolExecutions,
                                     aggregateTokenUsage,
                                     chatMemory == null ? accumulator : List.of(),
-                                    lastChatRequest));
+                                    lastChatRequest,
+                                    toolServiceContext));
                         }
 
                         return executeCalls(
@@ -2084,6 +2110,7 @@ public class ToolService {
                         firstError instanceof CancellationException ? firstError : new CancellationException());
             }
 
+            int executionsBeforeRound = toolExecutions.size();
             ToolResultsOutcome outcome = (firstError == null)
                     ? processToolResults(context, calls, toolExecutions, invocationContext, toolServiceContext)
                     : processToolResultsOfFailedRound(
@@ -2141,8 +2168,10 @@ public class ToolService {
                                         return CompletableFuture.completedFuture(immediateToolServiceResult(
                                                 intermediateResponses,
                                                 toolExecutions,
+                                                toolExecutions.subList(executionsBeforeRound, toolExecutions.size()),
                                                 aggregateTokenUsage,
-                                                lastChatRequest));
+                                                lastChatRequest,
+                                                toolServiceContext));
                                     }
                                     return callModelAndContinue(
                                             parameters,
@@ -2565,7 +2594,8 @@ public class ToolService {
      * Builds the next round's {@link ChatRequest}, shared by every AI Service mode: given the already-resolved
      * {@code messages} to send (see {@link #resolveMessagesForNextRequest}), it refreshes dynamic tool providers,
      * folds in any tools found by tool search, overrides the tool specifications on the carried-forward
-     * {@code parameters}, applies the chat-request transformer, and fires the {@link AiServiceRequestIssuedEvent}.
+     * {@code parameters}, which default to the {@link ToolServiceContext#requestParametersAfterTools()} of the
+     * context, applies the chat-request transformer, and fires the {@link AiServiceRequestIssuedEvent}.
      * Reading the messages from memory is left to each mode (synchronously or composed) so this method performs no
      * memory I/O. Each mode supplies how the returned request is actually dispatched.
      *
@@ -2632,6 +2662,11 @@ public class ToolService {
         if (toolSearchService != null) {
             toolServiceContext = ToolSearchService.addFoundTools(toolServiceContext, toolResults);
         }
+        ChatRequestParameters parametersAfterTools = toolServiceContext.requestParametersAfterTools();
+        if (parametersAfterTools != null) {
+            // under the parameters of the invocation, which win
+            parameters = parameters.defaultedBy(parametersAfterTools);
+        }
         parameters = parameters.overrideWith(ChatRequestParameters.builder()
                 .toolSpecifications(toolServiceContext.effectiveTools())
                 .build());
@@ -2646,19 +2681,27 @@ public class ToolService {
         return new NextChatRequest(chatRequest, messages, toolServiceContext, parameters);
     }
 
+    /**
+     * @param lastRoundToolExecutions the tool executions of the LLM response that ended the loop
+     * @param toolServiceContext      the context of the tools when the loop ended
+     */
     private static ToolServiceResult immediateToolServiceResult(
             List<ChatResponse> intermediateResponses,
             List<ToolExecution> toolExecutions,
+            List<ToolExecution> lastRoundToolExecutions,
             TokenUsage aggregateTokenUsage,
-            ChatRequest lastChatRequest) {
+            ChatRequest lastChatRequest,
+            ToolServiceContext toolServiceContext) {
         ChatResponse finalResponse = intermediateResponses.remove(intermediateResponses.size() - 1);
         return ToolServiceResult.builder()
                 .intermediateResponses(intermediateResponses)
                 .finalResponse(finalResponse)
                 .toolExecutions(toolExecutions)
+                .lastRoundToolExecutions(lastRoundToolExecutions)
                 .aggregateTokenUsage(aggregateTokenUsage)
                 .immediateToolReturn(true)
                 .lastChatRequest(lastChatRequest)
+                .toolServiceContext(toolServiceContext)
                 .build();
     }
 
@@ -2672,7 +2715,8 @@ public class ToolService {
             List<ToolExecution> toolExecutions,
             TokenUsage aggregateTokenUsage,
             List<ChatMessage> messages,
-            ChatRequest lastChatRequest) {
+            ChatRequest lastChatRequest,
+            ToolServiceContext toolServiceContext) {
         return ToolServiceResult.builder()
                 .intermediateResponses(intermediateResponses)
                 .finalResponse(finalResponse)
@@ -2680,6 +2724,7 @@ public class ToolService {
                 .aggregateTokenUsage(aggregateTokenUsage)
                 .messages(messages)
                 .lastChatRequest(lastChatRequest)
+                .toolServiceContext(toolServiceContext)
                 .build();
     }
 
@@ -3771,6 +3816,123 @@ public class ToolService {
         });
     }
 
+    /**
+     * Checks whether the tools requested by a model response may be executed.
+     * <p>
+     * A response that was cut off by the output token limit ({@link FinishReason#LENGTH}) can contain tool calls with
+     * missing or incomplete arguments, or lack tool calls the model meant to make. Executing them would run application
+     * code on input the model never completed, so the tool calls of such a response are refused.
+     * <p>
+     * Call this before the model's message is added to the chat memory, so that no tool call is left without a result.
+     *
+     * @param chatResponse     the response of the model
+     * @param someToolsStarted whether tools of this response were already started while it was streaming
+     * @return the exception to fail with instead of executing the tools, or {@code null} if the response may be acted on
+     */
+    public static @Nullable ResponseTruncatedException truncatedToolCallsError(
+            ChatResponse chatResponse, boolean someToolsStarted) {
+        if (chatResponse.finishReason() != FinishReason.LENGTH
+                || !chatResponse.aiMessage().hasToolExecutionRequests()) {
+            return null;
+        }
+        String message = "The model's response was cut off by the output token limit (finish reason: LENGTH) while it"
+                + " was requesting tool calls, so its tool calls were refused. ";
+        if (someToolsStarted) {
+            message += "Tool calls that were complete were started while the response was streaming, before it was cut"
+                    + " off, so they may have run. ";
+        }
+        return new ResponseTruncatedException(
+                message + "Give the chat model a higher output token limit.", chatResponse);
+    }
+
+    /**
+     * Settles the tools that started while a response was streaming, once they have all ended, when the response turns
+     * out to be cut off by the output token limit, right before the invocation fails with {@code error} (see
+     * {@link #truncatedToolCallsError(ChatResponse, boolean)}). The response is not in the history, so no result of the
+     * round is saved. A {@link ToolExecutedEvent} is fired for each call that ran, and then:
+     * <ul>
+     *     <li>when a call of the round failed, or ended as an error result, the round fails the way a round with a
+     *     tool error does: cross-agent compensation is told, and when compensation on tool errors is enabled, the tools
+     *     with a compensating action that ran successfully in this round and in the earlier rounds are rolled back,
+     *     with the reason of the failed call;</li>
+     *     <li>otherwise, when compensation on tool errors is enabled, the tools with a compensating action that ran
+     *     successfully in this round are rolled back, with the reason
+     *     {@link CompensationReason#RESPONSE_TRUNCATED}; the tools of the earlier rounds are kept. When it is
+     *     disabled, the calls are reported to cross-agent compensation, like any call that ran.</li>
+     * </ul>
+     * The failure of a call, and the failure of a compensating action, are added as suppressed to {@code error}. The
+     * returned future fails when the rollback fails, for example while rewriting the chat memory.
+     *
+     * @param round              the round of the response
+     * @param outcome            the calls of the round that started, once they have all ended
+     * @param error              the exception the invocation fails with
+     * @param compensableExecutions the compensable tools collected across rounds, or {@code null} when compensation is
+     *                              disabled
+     * @param chatMemory         the chat memory, or {@code null} when the AI Service has none
+     * @param messages           the messages of the invocation, rewritten when {@code chatMemory} is {@code null}
+     * @param streamEventEmitter receives an event per rolled-back tool to relay into the event stream, or {@code null}
+     *                           when there is no event stream
+     */
+    @Internal
+    public CompletableFuture<Void> settleTruncatedRoundAsync(
+            ToolExecutionRound round,
+            ToolExecutionRound.Outcome outcome,
+            ResponseTruncatedException error,
+            @Nullable List<CompensableToolExecution> compensableExecutions,
+            @Nullable ChatMemory chatMemory,
+            @Nullable List<ChatMessage> messages,
+            @Nullable Consumer<AiServiceStreamingEvent.ToolCompensatedEvent> streamEventEmitter) {
+        return failOnThrow(() -> {
+            InvocationContext invocationContext = round.invocationContext();
+            AiServiceListenerRegistrar listenerRegistrar = round.listenerRegistrar();
+            fireEventsOfFailedRound(invocationContext, round, listenerRegistrar);
+            outcome.firstError().ifPresent(failure -> addSuppressedUnlessSame(error, failure));
+
+            List<ToolExecutionRoundCall> calls = endedCalls(outcome);
+            List<ToolExecutionResultMessage> resultMessages =
+                    calls.stream().map(this::resultMessageOrFailed).collect(Collectors.toCollection(ArrayList::new));
+            boolean anyToolErrored = calls.stream().anyMatch(call -> call.result().isError());
+
+            if (anyToolErrored || !compensateOnToolErrors) {
+                calls.forEach(call -> reportCompensableToolExecution(call, invocationContext));
+            }
+            if (anyToolErrored && (onToolExecutionError != null)) {
+                onToolExecutionError.accept(invocationContext);
+            }
+            if (!compensateOnToolErrors || (compensableExecutions == null)) {
+                return CompletableFuture.completedFuture(null);
+            }
+            if (anyToolErrored) {
+                return rollBackIfNeededAsync(
+                        calls,
+                        resultMessages,
+                        compensableExecutions,
+                        true,
+                        chatMemory,
+                        messages,
+                        invocationContext,
+                        listenerRegistrar,
+                        streamEventEmitter,
+                        false,
+                        error);
+            }
+            List<CompensableToolExecution> ofThisRound = new ArrayList<>();
+            collectCompensable(calls, resultMessages, ofThisRound, invocationContext);
+            if (ofThisRound.isEmpty()) {
+                return CompletableFuture.completedFuture(null);
+            }
+            return compensateToolsActions(ofThisRound, invocationContext).thenAccept(rolledBack -> {
+                addCompensationErrorsAsSuppressed(rolledBack, error);
+                fireCompensatedEvents(
+                        rolledBack,
+                        CompensationReason.RESPONSE_TRUNCATED,
+                        invocationContext,
+                        listenerRegistrar,
+                        streamEventEmitter);
+            });
+        });
+    }
+
     public static boolean shouldReturnImmediately(boolean anyToolErrored, List<ReturnBehavior> returnBehaviors) {
         if (anyToolErrored) {
             return false; // if any tool call failed, LLM should receive an error so that it can attempt to fix it
@@ -4299,7 +4461,8 @@ public class ToolService {
             return CompletableFuture.completedFuture(toolErrorResult(
                     e, toolRequest, invocationContext, argumentsErrorHandler, executionErrorHandler));
         } catch (Exception handlerException) {
-            return CompletableFuture.failedFuture(handlerException);
+            // also a checked exception that the handler did not declare, which fails the call as the blocking modes do
+            return CompletableFuture.failedFuture(ToolErrors.asRuntimeException(handlerException));
         }
     }
 

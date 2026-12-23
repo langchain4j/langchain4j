@@ -579,16 +579,19 @@ class DetachedAsyncAgentTest {
         assertThat(workflow.analyze("rollout-1", "canary")).isEqualTo("promote canary");
 
         String savedAtRootEnd = store.getJson(key);
-        assertThat(savedAtRootEnd).contains("\"decision\":\"promote canary\"").doesNotContain("\"fix\"");
+        assertThat(savedAtRootEnd).contains("\"decision\":\"promote canary\"").doesNotContain("\"fix\":\"");
         // the invocation of the pending agent is saved too, with its output still pending
         assertThat(savedAtRootEnd).contains("\"agentName\":\"remediate\"").contains("\"output\":\"<pending>\"");
+        // and so is the record that it is still running, for a call on a scope loaded from this copy to invoke it again
+        assertThat(savedAtRootEnd).contains("pendingAsyncInvocations").contains("\"outputKey\":\"fix\"");
 
         remediation.release.countDown();
-        await().atMost(10, SECONDS).until(() -> store.getJson(key).contains("\"fix\""));
+        await().atMost(10, SECONDS).until(() -> store.getJson(key).contains("\"fix\":\""));
 
         assertThat(store.getJson(key))
                 .contains("\"fix\":\"fixed after promote canary\"")
-                .doesNotContain("<pending>");
+                .doesNotContain("<pending>")
+                .doesNotContain("pendingAsyncInvocations");
     }
 
     @Test

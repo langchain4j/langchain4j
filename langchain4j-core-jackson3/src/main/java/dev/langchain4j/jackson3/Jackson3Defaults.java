@@ -35,6 +35,7 @@ public final class Jackson3Defaults {
                 // silently left empty on deserialization
                 .enable(MapperFeature.ALLOW_FINAL_FIELDS_AS_MUTATORS)
                 .enable(MapperFeature.USE_GETTERS_AS_SETTERS)
+                .enable(MapperFeature.DEFAULT_VIEW_INCLUSION)
                 .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
                 .enable(SerializationFeature.FAIL_ON_EMPTY_BEANS)
                 // Deliberately more lenient than Jackson 2, which fails on "" for an enum: providers

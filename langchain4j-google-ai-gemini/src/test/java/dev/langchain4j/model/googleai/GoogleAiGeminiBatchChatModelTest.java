@@ -1325,6 +1325,59 @@ class GoogleAiGeminiBatchChatModelTest {
             assertThat(results.get(1).aiMessage().text()).isEqualTo("The capital of Japan is **Tokyo**.");
             assertThat(results.get(2).aiMessage().text()).isEqualTo("The capital of Brazil is **Brasília**.");
         }
+
+        @Test
+        void should_keep_the_parts_with_thought_signatures_of_batch_results() {
+            // given
+            var mockHttpClient = MockHttpClient.thatAlwaysResponds(SuccessfulHttpResponse.builder()
+                    .body(
+                            """
+                            {
+                              "name": "batches/1",
+                              "done": true,
+                              "metadata": {"state": "BATCH_STATE_SUCCEEDED", "name": "batches/1"},
+                              "response": {
+                                "inlinedResponses": {
+                                  "inlinedResponses": [{
+                                    "response": {
+                                      "candidates": [{
+                                        "content": {
+                                          "role": "model",
+                                          "parts": [{
+                                            "functionCall": {"name": "get_weather", "args": {"city": "Paris"}},
+                                            "thoughtSignature": "c2lnLWNhbGw="
+                                          }]
+                                        },
+                                        "finishReason": "STOP"
+                                      }],
+                                      "usageMetadata": {"promptTokenCount": 8, "candidatesTokenCount": 8, "totalTokenCount": 16}
+                                    }
+                                  }]
+                                }
+                              }
+                            }
+                            """)
+                    .statusCode(200)
+                    .build());
+            var subject = GoogleAiGeminiBatchChatModel.builder()
+                    .apiKey("does not matter")
+                    .modelName("does not matter")
+                    .httpClientBuilder(new MockHttpClientBuilder(mockHttpClient))
+                    .build();
+
+            // when
+            var result = subject.retrieve("batches/1");
+
+            // then
+            assertThat(result.responses().get(0).aiMessage().attributes())
+                    .containsEntry(
+                            PartsAndContentsMapper.CONTENT_PARTS_KEY,
+                            List.of(Map.of(
+                                    "functionCall",
+                                    Map.of("name", "get_weather", "args", Map.of("city", "Paris")),
+                                    "thoughtSignature",
+                                    "c2lnLWNhbGw=")));
+        }
     }
 
     private static Operation<GeminiGenerateContentResponse> createSuccessOperation(

@@ -3,6 +3,7 @@ package dev.langchain4j.service.memory;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import dev.langchain4j.memory.ChatMemory;
+import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.Arrays;
@@ -23,6 +24,16 @@ class ChatMemoryServiceTest {
                 .toList();
 
         assertThat(notForwarded).isEmpty();
+    }
+
+    @Test
+    void should_tell_whether_it_has_a_chat_memory_provider() {
+        ChatMemoryService withProvider =
+                new ChatMemoryService(memoryId -> MessageWindowChatMemory.withMaxMessages(10));
+        ChatMemoryService withSingleChatMemory = new ChatMemoryService(MessageWindowChatMemory.withMaxMessages(10));
+
+        assertThat(withProvider.hasChatMemoryProvider()).isTrue();
+        assertThat(withSingleChatMemory.hasChatMemoryProvider()).isFalse();
     }
 
     private static boolean isDeclaredBy(Class<?> type, Method method) {

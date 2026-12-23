@@ -20,6 +20,7 @@ import dev.langchain4j.service.ParameterNameResolver;
 import java.lang.reflect.Method;
 import java.lang.reflect.Type;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -157,6 +158,23 @@ public class A2AClientAgentInvoker implements AgentInvoker {
             return untypedAgentInvocationArguments(agenticScope);
         }
         return agentInvocationArguments(agenticScope, arguments);
+    }
+
+    /**
+     * A typed agent is invoked again with the arguments it was given, which hold the item of a mapped copy, an
+     * untyped one reads them from the scope.
+     */
+    @Override
+    public boolean replaysRecordedArguments() {
+        return !isUntyped();
+    }
+
+    @Override
+    public AgentInvocationArguments toInvocationArguments(
+            AgenticScope agenticScope, Map<String, Object> recordedArguments) {
+        return isUntyped()
+                ? toInvocationArguments(agenticScope)
+                : agentInvocationArguments(agenticScope, arguments, recordedArguments);
     }
 
     private boolean isUntyped() {

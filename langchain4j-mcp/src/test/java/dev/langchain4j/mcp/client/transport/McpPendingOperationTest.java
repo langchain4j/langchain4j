@@ -2,7 +2,6 @@ package dev.langchain4j.mcp.client.transport;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.CancellationException;
@@ -18,20 +17,10 @@ import org.mockito.Mockito;
 class McpPendingOperationTest {
 
     private static McpOperationHandler handler(Map<Long, CompletableFuture<String>> pending) {
-        return new McpOperationHandler(
-                pending,
-                Collections::emptyList,
-                Mockito.mock(McpTransport.class),
-                msg -> {},
-                () -> {},
-                () -> {},
-                () -> {},
-                uri -> {},
-                null,
-                () -> {},
-                () -> {},
-                (id, reason) -> {},
-                (id, message) -> {});
+        return McpOperationHandler.builder()
+                .pendingOperations(pending)
+                .transport(Mockito.mock(McpTransport.class))
+                .build();
     }
 
     @Test

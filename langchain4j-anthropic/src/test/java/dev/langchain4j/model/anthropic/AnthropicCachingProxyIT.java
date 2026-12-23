@@ -39,7 +39,7 @@ class AnthropicCachingProxyIT {
 
         // given
         AnthropicChatModel cachingModel = AnthropicChatModel.builder()
-                .baseUrl("http://langchain4j.dev:8083/v1")
+                .baseUrl("https://langchain4j.dev:8083/v1")
                 .apiKey(System.getenv("ANTHROPIC_API_KEY"))
                 .modelName(CLAUDE_HAIKU_4_5_20251001)
                 .maxTokens(10)
@@ -89,7 +89,7 @@ class AnthropicCachingProxyIT {
 
         // given
         AnthropicStreamingChatModel cachingModel = AnthropicStreamingChatModel.builder()
-                .baseUrl("http://langchain4j.dev:8083/v1")
+                .baseUrl("https://langchain4j.dev:8083/v1")
                 .apiKey(System.getenv("ANTHROPIC_API_KEY"))
                 .modelName(CLAUDE_HAIKU_4_5_20251001)
                 .maxTokens(10)

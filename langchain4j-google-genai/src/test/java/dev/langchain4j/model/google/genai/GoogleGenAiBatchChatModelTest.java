@@ -288,4 +288,53 @@ class GoogleGenAiBatchChatModelTest {
         assertThat(aiMessage.thinking()).isEqualTo("Six times seven.");
         assertThat(aiMessage.text()).isEqualTo("42");
     }
+
+    @Test
+    void should_store_the_parts_of_a_completed_batch_and_send_them_back() throws Exception {
+        Client client = mock(Client.class);
+        Batches batchesService = mock(Batches.class);
+        Field batchesField = Client.class.getDeclaredField("batches");
+        batchesField.setAccessible(true);
+        batchesField.set(client, batchesService);
+
+        Part functionCallPart = Part.fromJson(
+                """
+                {"functionCall": {"id": "call-1", "name": "get_weather", "args": {"city": "Paris"}},
+                 "thoughtSignature": "c2lnLWNhbGw="}
+                """);
+        GenerateContentResponse response = GenerateContentResponse.builder()
+                .candidates(Candidate.builder()
+                        .content(Content.builder()
+                                .role("model")
+                                .parts(Part.builder().text("Checking.").build(), functionCallPart)
+                                .build())
+                        .build())
+                .build();
+        BatchJob batchJob = BatchJob.builder()
+                .name("batches/1")
+                .model("gemini-3.8-flash")
+                .state(new JobState(Known.JOB_STATE_SUCCEEDED.toString()))
+                .dest(BatchJobDestination.builder()
+                        .inlinedResponses(
+                                InlinedResponse.builder().response(response).build())
+                        .build())
+                .build();
+        when(batchesService.get(any(String.class), any())).thenReturn(batchJob);
+
+        GoogleGenAiBatchChatModel batchModel = GoogleGenAiBatchChatModel.builder()
+                .client(client)
+                .modelName("gemini-3.8-flash")
+                .build();
+
+        AiMessage aiMessage =
+                batchModel.retrieve("batches/1").results().get(0).response().aiMessage();
+
+        assertThat(aiMessage.attributes()).containsKey(GoogleGenAiContentMapper.CONTENT_PARTS_KEY);
+        List<Part> sentParts = GoogleGenAiContentMapper.toContents(List.of(UserMessage.from("Weather?"), aiMessage))
+                .get(1)
+                .parts()
+                .orElseThrow();
+        assertThat(sentParts.stream().map(Part::toJson))
+                .containsExactly(Part.builder().text("Checking.").build().toJson(), functionCallPart.toJson());
+    }
 }

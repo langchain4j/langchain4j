@@ -27,6 +27,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import reactor.blockhound.BlockHound;
@@ -46,6 +47,11 @@ import reactor.blockhound.BlockingOperationError;
  * no real endpoint, no API key — so only the provider's pipeline is policed, not the JDK's HTTPS connection setup
  * (whose one-time truststore/class-loading file reads would otherwise be false positives on the worker threads).
  * <p>
+ * BlockHound also sees the {@code HttpClient-*} threads of every other test in the same fork. The class is therefore
+ * {@link Isolated}: in a module that runs test classes in parallel, no other test runs at the same time, so blocking
+ * calls made by another test's HTTPS traffic (e.g. its TLS handshake reading {@code /dev/urandom} for
+ * {@code SecureRandom}) are never recorded as violations of the provider's pipeline.
+ * <p>
  * A subclass provides the models pointed at the given base URL ({@link #syncModel}, {@link #streamingModel}) and the
  * provider-format response bodies ({@link #nonStreamingResponseBody()}, {@link #streamingResponseBody()}). Requests to
  * {@code /sync/...} get the non-streaming body; requests to {@code /stream/...} get the streaming SSE body.
@@ -63,6 +69,7 @@ import reactor.blockhound.BlockingOperationError;
  * This TCK requires the JDK {@code HttpClient} transport (the default for HTTP-based providers). A provider on a
  * different transport that cannot be driven by a plain-HTTP mock (e.g. Bedrock over the AWS SDK) cannot use it.
  */
+@Isolated
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 public abstract class AbstractChatModelNonBlockingIT {
 

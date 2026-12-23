@@ -88,6 +88,10 @@ jobs:
             coordinate_rules "$B_OLD" "$BETA_VERSION"
             coordinate_rules "$S_OLD" "$STABLE_VERSION"
           } > "$RUNNER_TEMP/versions.sed"
+          # Community artifacts (langchain4j-community-*) have their own version, updated by docs-update-community-version.yaml.
+          # Their versions are masked with a "community." prefix, so the rules below skip them.
+          grep -rlZ -- "langchain4j-community-" docs/docs README.md > "$RUNNER_TEMP/community-files" || [ $? -eq 1 ]
+          xargs -0 -r perl -0pi -e 's#(<artifactId>langchain4j-community-[^<]*</artifactId>\s*<version>)#$1community.#g' < "$RUNNER_TEMP/community-files"
           grep -rlZE -- "$S_OLD|$B_OLD" docs/docs README.md > "$RUNNER_TEMP/files" || [ $? -eq 1 ]
           xargs -0 -r sed -E -i -f "$RUNNER_TEMP/versions.sed" < "$RUNNER_TEMP/files"
           IFS=. read -r MAJOR MINOR _ <<< "$STABLE_VERSION"
@@ -100,6 +104,7 @@ jobs:
             while IFS= read -r line; do
               echo "::notice::Left as it is (not a version coordinate): $line"
             done
+          xargs -0 -r perl -0pi -e 's#(<version>)community\.#$1#g' < "$RUNNER_TEMP/community-files"
           if ! grep -qx "stableVersion: $STABLE_VERSION" docs/docs/get-started.md; then
             echo "::error file=docs/docs/get-started.md::The stableVersion front matter was not updated"
             exit 1

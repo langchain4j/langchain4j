@@ -3,6 +3,7 @@ package dev.langchain4j.agentic;
 import static dev.langchain4j.agentic.declarative.DeclarativeUtil.activationCondition;
 import static dev.langchain4j.agentic.declarative.DeclarativeUtil.agenticScopePredicate;
 import static dev.langchain4j.agentic.declarative.DeclarativeUtil.buildListener;
+import static dev.langchain4j.agentic.declarative.DeclarativeUtil.checkNoAgenticScopeStoreSupplier;
 import static dev.langchain4j.agentic.declarative.DeclarativeUtil.checkNoDecisionSuppliers;
 import static dev.langchain4j.agentic.declarative.DeclarativeUtil.checkReturnType;
 import static dev.langchain4j.agentic.declarative.DeclarativeUtil.configureAgent;
@@ -29,6 +30,7 @@ import dev.langchain4j.agentic.declarative.A2AClientAgent;
 import dev.langchain4j.agentic.declarative.A2AClientCustomizer;
 import dev.langchain4j.agentic.declarative.A2AServerUrlSupplier;
 import dev.langchain4j.agentic.declarative.ActivationCondition;
+import dev.langchain4j.agentic.declarative.AgenticScopeStoreSupplier;
 import dev.langchain4j.agentic.declarative.ChatModelSupplier;
 import dev.langchain4j.agentic.declarative.ConditionalAgent;
 import dev.langchain4j.agentic.declarative.LoopAgent;
@@ -1101,6 +1103,7 @@ public class AgenticServices {
             if (agenticMethod != null) {
                 AgentHelpers helpers = helpers(agentServiceClass, agentConfigurator);
                 checkNoDecisionSuppliers(helpers);
+                checkNoAgenticScopeStoreSupplier(helpers);
                 ResolvedParameters parameters = ResolvedParameters.of(agentServiceClass, agenticMethod);
                 return nonAiAgentToExecutor(
                         new AgenticScopeFunction<>(scope -> invokeStatic(
@@ -1138,6 +1141,14 @@ public class AgenticServices {
                             + "Set the activation condition when building the agent registered as '"
                             + registryMethod.getAnnotation(RegistryAgent.class).value() + "'.");
         }
+        if (helpers.select(AgenticScopeStoreSupplier.class).isPresent()) {
+            throw new AgenticSystemConfigurationException(
+                    "An @AgenticScopeStoreSupplier is not supported on the @RegistryAgent "
+                            + agentServiceClass.getName()
+                            + ", because its agent is taken already built from the registry. "
+                            + "Set the store when building the agent registered as '"
+                            + registryMethod.getAnnotation(RegistryAgent.class).value() + "'.");
+        }
         String registryName = registryMethod.getAnnotation(RegistryAgent.class).value();
         AgentInstance agent = AgentsRegistry.get().getAgent(registryName);
         return agentToExecutor(agent);
@@ -1146,6 +1157,7 @@ public class AgenticServices {
     private static <T> T createA2AClient(
             Class<T> agentServiceClass, Method a2aMethod, AgentConfigurator agentConfigurator) {
         AgentHelpers helpers = helpers(agentServiceClass, agentConfigurator);
+        checkNoAgenticScopeStoreSupplier(helpers);
         var a2aClient = a2aMethod.getAnnotation(A2AClientAgent.class);
         String a2aServerUrl = resolveA2AServerUrl(helpers, a2aClient);
         // checked before creating the builder, which validates the A2A server URL, and its resolved parameters are
@@ -1220,6 +1232,7 @@ public class AgenticServices {
     private static <T> T createMcpClient(
             Class<T> agentServiceClass, Method mcpMethod, AgentConfigurator agentConfigurator) {
         AgentHelpers helpers = helpers(agentServiceClass, agentConfigurator);
+        checkNoAgenticScopeStoreSupplier(helpers);
         var mcpAgent = mcpMethod.getAnnotation(McpClientAgent.class);
 
         HelperMethod mcpClientSupplierMethod = helpers.select(McpClientSupplier.class)

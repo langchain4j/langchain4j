@@ -1,5 +1,6 @@
 ---
 sidebar_position: 3
+description: "The Quarkus LangChain4j extension for Java: declarative AI Services with @RegisterAiService, CDI beans for models, configuration properties, native images and Dev UI."
 ---
 
 # Quarkus

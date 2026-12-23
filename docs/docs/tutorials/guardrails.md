@@ -1,7 +1,7 @@
 ---
 sidebar_position: 12
 toc_max_heading_level: 5
-description: "Check and fix what goes into and comes out of an LLM with input and output guardrails in AI Services: rewrite, fail, retry or reprompt."
+description: "Guardrails for LLM applications in Java: check and fix what goes into and comes out of the LLM in AI Services, and rewrite, fail, retry or reprompt."
 ---
 
 import Tabs from '@theme/Tabs';
@@ -88,6 +88,7 @@ Some examples of things you could do:
 - Rewrite eligible single-text input with the community [Prompt Repetition](/integrations/prompt-repetition/) module
 
 Input guardrails can be used whether the operation is synchronous or asynchronous/streaming.
+When the AI Service method returns a `TokenStream`, the `InputGuardrailException` is not thrown from the method call: it is passed to the `onError` callback of the `TokenStream` when `start()` is called (with `ignoreErrors()`, `start()` throws it). When the method returns a `CompletableFuture` or a `Flow.Publisher`, the returned future or publisher fails with it.
 
 ### Input Guardrail Outcomes
 
@@ -97,8 +98,8 @@ Input guardrails can have the following outcomes. There are helper methods on th
 |:------------------------------------|:--------------------------------------------------|:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | **_success_**                       | `success()`                                       | - The input is valid.<br/> - The next guardrail in the chain is executed.<br/> - The LLM is called if the last guardrail passes.<br/> - If an earlier guardrail in the chain rewrote the user message, **_success_** means that the _rewritten_ user message is valid. The rewrite is preserved. See [Rewriting guardrails in a chain](#rewriting-guardrails-in-a-chain).                                           |
 | **_success with alternate result_** | `successWith(String)`                             | - Similar to **_success_** except the user message is altered before proceeding to the next step (next guardrail in the chain or calling the LLM).<br/> - A rewrite made by a guardrail overrides any rewrite made by an earlier guardrail in the chain.                           |
-| **_failure_**                       | `failure(String)` or `failure(String, Throwable)` | - The input is invalid but the next guardrails in the chain continue to be executed in order to accumulate all possible validation problems.<br/> - The LLM is not called.<br/> - If a `Throwable` is passed, consumers can catch `InputGuardrailException` and check the `cause`. It will be the `Throwable` passed here. |
-| **_fatal_**                         | `fatal(String)` or `fatal(String, Throwable)`     | - The input is invalid and execution is halted with an `InputGuardrailException`.<br/> - The LLM is not called.<br/> - If a `Throwable` is passed, consumers can catch `InputGuardrailException` and check the `cause`. It will be the `Throwable` passed here.                                                        |
+| **_failure_**                       | `failure(String)` or `failure(String, Throwable)` | - The input is invalid but the next guardrails in the chain continue to be executed in order to accumulate all possible validation problems.<br/> - The LLM is not called.<br/> - If a `Throwable` is passed, it is the `cause` of the `InputGuardrailException`. |
+| **_fatal_**                         | `fatal(String)` or `fatal(String, Throwable)`     | - The input is invalid and execution is halted with an `InputGuardrailException`.<br/> - The LLM is not called.<br/> - If a `Throwable` is passed, it is the `cause` of the `InputGuardrailException`.                                                        |
 
 ### Declaring Input Guardrails
 

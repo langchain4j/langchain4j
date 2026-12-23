@@ -1,5 +1,6 @@
 ---
 sidebar_position: 14
+description: "Run local LLMs with Ollama in Java: chat and streaming models, JSON mode and structured outputs, thinking, images, and Ollama in Testcontainers."
 ---
 
 # Ollama

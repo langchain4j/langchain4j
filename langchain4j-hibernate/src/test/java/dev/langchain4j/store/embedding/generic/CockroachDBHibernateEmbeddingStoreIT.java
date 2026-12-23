@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -125,5 +126,10 @@ class CockroachDBHibernateEmbeddingStoreIT extends EmbeddingStoreWithFilteringIT
                 // inexact
                 .filter(arguments -> !(arguments.get()[0] instanceof IsNotEqualTo isNotEqualTo)
                         || !(isNotEqualTo.comparisonValue() instanceof Float));
+    }
+
+    @Test
+    void should_reject_metadata_keys_with_json_path_characters() {
+        JsonPathMetadataKeys.assertKeysWithJsonPathCharactersAreRejected(embeddingStore(), embeddingModel());
     }
 }

@@ -15,7 +15,7 @@
     <properties>
         <maven.compiler.release>21</maven.compiler.release>
         <!-- the published artifact depends on the JDK 22+ build of jitllm; JDK 21 users switch to the jdk21 build -->
-        <jitllm.version>3.1.0-jdk22plus</jitllm.version>
+        <jitllm.version>3.2.0-jdk22plus</jitllm.version>
         <tornadovm.home>${env.TORNADOVM_HOME}</tornadovm.home>
         <!-- Which ITs the run-tests profile executes; overridable with -Dit.selection=... -->
         <it.selection>--scan-classpath --include-classname=.*IT</it.selection>
@@ -98,7 +98,7 @@
                 <jdk>21</jdk>
             </activation>
             <properties>
-                <jitllm.version>3.1.0-jdk21</jitllm.version>
+                <jitllm.version>3.2.0-jdk21</jitllm.version>
                 <!-- the jdk21 build of jitllm uses java.lang.foreign, a preview API on JDK 21 -->
                 <argLine>--enable-preview</argLine>
             </properties>

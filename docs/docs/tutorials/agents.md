@@ -1,12 +1,14 @@
 ---
 sidebar_position: 7
-description: "Build agentic AI applications in Java with the langchain4j-agentic module: workflows, supervisor agents, custom patterns, A2A and MCP."
+title: "Agents and Agentic AI in Java"
+sidebar_label: "Agents and Agentic AI"
+description: "Build AI agents in Java with the langchain4j-agentic module: sequential, parallel and loop workflows, supervisor agents, human-in-the-loop, A2A and MCP."
 ---
 
 # Agents and Agentic AI
 
 :::note
-This section describes how to build agentic AI applications using the `langchain4j-agentic` module. Please note that the whole module has to be considered experimental and is subject to change in future releases.
+This section describes how to build agentic AI applications using the `langchain4j-agentic` module. Like most LangChain4j integration modules, the agentic modules have a `-beta` version: their API can still change in a future release.
 :::
 
 ## Agentic systems
@@ -408,6 +410,8 @@ List<EveningPlan> plans = eveningPlannerAgent.plan("romantic");
 
 Here the `output` function of the `AgenticScope` defined in the `EveningPlannerAgent` allows you to assemble the outputs of the two subagents, creating a list of `EveningPlan` objects that combine a movie and a meal matching the given mood. The `output` method, even if especially relevant for parallel workflows, can be actually used in any workflow pattern to define how to combine the outputs of the subagents into a single result, instead of simply returning a value from the `AgenticScope`. The `executor` method also allows you to optionally provide an `Executor` that will be used to execute the subagents in parallel, otherwise an internal cached thread pool will be used by default.
 
+The subagents running in parallel all work on the same `AgenticScope`. This is also the case of a nested workflow: its input is not a private copy for its agents, which read the values that the `AgenticScope` holds when they are invoked. So when another subagent writes one of those values again in the meantime, the agents of the nested workflow find the new one, and it is still there when the nested workflow completes.
+
 ### Parallel mapper workflow
 
 The parallel mapper workflow is a variation of the parallel workflow where the same sub-agent is executed multiple times in parallel, once for each item in a collection. In other words, it maps all the items of a list, processing each of them independently invoking the same sub-agent multiple times. This is useful when you need to apply the same operation to a batch of inputs concurrently.
@@ -776,7 +780,8 @@ The `AgenticScope` and the later root calls behave as follows:
 
 Also note that:
 
-- asynchronous agents run on the default executor of LangChain4j, so their pending work is lost when the JVM exits. The one exception is a call interrupted while it was still running, with a persistent `AgenticScope`: when that call is [resumed](#agenticscope-and-agentic-systems-recoverability) from the saved scope, the asynchronous agents that were running are submitted again, since the agents after them may read their results. This only covers the asynchronous agents that are direct subagents of the agentic system that was invoked: the ones of a nested agentic system and the instances of a parallel mapper are not submitted again, as described in that section.
+- asynchronous agents run on the default executor of LangChain4j, so their pending work is lost when the JVM exits. With a persistent `AgenticScope` it is done again: the scope records each asynchronous agent for as long as it runs, wherever it is in the agentic system, and the next root call on a scope loaded from the store invokes again the ones that had not completed, as described in the section on [recoverability](#agenticscope-and-agentic-systems-recoverability).
+- an untyped agent, or a nested workflow without an interface of its own, receives the whole state as its input map. The result of an asynchronous agent that is still running is not in that map, unless the untyped agent declares it among its inputs: it is then awaited, as for a typed agent.
 - when the root call ends while some asynchronous agents are still running, the `AgenticScope` logs their output keys at debug level. This tells whether the root call was blocked by an asynchronous agent or returned without waiting for it.
 - the `output` function or the output key of the root agent reads the `AgenticScope` like any other agent does: an asynchronous agent whose result they read is awaited before the root call returns, as in the evening planner example above.
 
@@ -950,6 +955,14 @@ UntypedAgent transferWorkflow = AgenticServices.sequenceBuilder()
 
 If `notificationAgent` throws an exception, the tools invoked by `creditAgent` and `debitAgent` that have compensating actions will be compensated in reverse chronological order (last executed first).
 
+The flag covers everything that the workflow invokes, also through the workflows nested in it, which do not need the flag themselves. A workflow that is invoked on its own compensates only if it has the flag itself.
+
+An agent can be a subagent of several workflows. Its tools are compensated only when it runs inside a workflow built with `compensateOnError(true)`, directly or through an enclosing workflow, or when the agent itself is built with it. This is decided each time the agent is invoked: the same agent is compensated in the workflows that have the flag, and not in the others. The same holds for a workflow that is a subagent of several workflows.
+
+An agent built with `compensateOnError(true)`, or declared with `@Agent(compensateOnError = true)`, compensates wherever it runs: when one of its own tools fails, the tool calls with a compensating action that it made before are rolled back, also in a workflow without the flag.
+
+A failure starts the compensation only where it is enabled: when the agent or the tool that fails was invoked by a workflow that compensates, or when the tool that fails belongs to an agent built with the flag. So when a workflow without the flag contains a nested workflow with it, a failure inside the nested workflow is compensated, while a failure of another agent of the outer workflow, after the nested one completed, rolls nothing back.
+
 A failing tool also starts the compensation, as soon as it fails: whether its error is sent to the LLM, or it fails the agent (for example with `ToolExecutionErrorHandler.failInvocation()`). This happens before the [error handler](#error-handling) of the agentic system decides how to go on, so the tools stay rolled back even if the error handler recovers with `ErrorRecoveryResult.retry()` or `ErrorRecoveryResult.result(...)`. When the error is sent to the LLM, no error handler runs: the agent and the agentic system go on, also to a successful end, with those tools rolled back. For example, if a tool of an agent fails, its error is sent to the LLM, and the LLM then calls that tool again with success, the tool calls with a compensating action that all agents (including this one) made before the failure are undone right away, and the workflow goes on. A retried agent runs again, but the agents that ran before it are not run again, so their tools are not called again.
 
 Tools without a compensating action are simply skipped during compensation. A tool that is not a `@Tool`-annotated method, for example one configured with a `ToolSpecification` and a `ToolExecutor` or an MCP tool, has a compensating action when its `AiServiceTool` has one. The agent builder takes such tools only from a `ToolProvider` that returns them as `AiServiceTool`s: a tool given with `tools(Map<ToolSpecification, ToolExecutor>)` has no compensating action. [Tools](/tutorials/tools#compensating-actions-of-programmatically-defined-tools) shows such a tool provider. When a tool has both a `@CompensateFor` method and a compensating action on its `AiServiceTool`, the `@CompensateFor` method is used.
@@ -1017,6 +1030,7 @@ public interface AgentListener {
 
     default void afterAgenticScopeCreated(AgenticScope agenticScope) { }
     default void beforeAgenticScopeDestroyed(AgenticScope agenticScope) { }
+    default void afterAgenticScopeRolledBack(AgenticScope agenticScope, AgenticScopeCheckpoint checkpoint) { }
 
     default void onAgenticSystemSuspended(AgenticScope agenticScope) { }
 
@@ -1108,7 +1122,7 @@ public void onPlannerModelResponse(PlannerModelResponse response) {
 This method is invoked once for each model call, on the thread running the pattern, as soon as the model returns and before the pattern acts on its response, so it is also notified when the invocation of the pattern later fails. A [custom pattern](#custom-agentic-patterns) calling a model reports its responses in the same way.
 
 `AgentListener`s have 2 important properties, they are:
-- **composable**, meaning that you can register multiple listeners to the same agent, by invoking the `listener` method more than once. They nest like interceptors: `beforeAgentInvocation`, `beforeAgentToolExecution` and `afterAgenticScopeCreated`, as well as the events notified between them and their counterparts, are notified to the listeners in the order they were registered, while `afterAgentInvocation`, `onAgentInvocationError`, `afterAgentToolExecution`, `beforeAgenticScopeDestroyed` and `onAgenticSystemSuspended` are notified in the reverse order. So a listener that makes some context current when an agent starts and restores the previous one when it ends gives the listeners registered after it that context in both callbacks. The listeners inherited from a parent agent count as registered before the agent's own;
+- **composable**, meaning that you can register multiple listeners to the same agent, by invoking the `listener` method more than once. They nest like interceptors: `beforeAgentInvocation`, `beforeAgentToolExecution`, `afterAgenticScopeCreated` and `afterAgenticScopeRolledBack`, as well as the events notified between them and their counterparts, are notified to the listeners in the order they were registered, while `afterAgentInvocation`, `onAgentInvocationError`, `afterAgentToolExecution`, `beforeAgenticScopeDestroyed` and `onAgenticSystemSuspended` are notified in the reverse order. So a listener that makes some context current when an agent starts and restores the previous one when it ends gives the listeners registered after it that context in both callbacks. The listeners inherited from a parent agent count as registered before the agent's own;
 - **optionally hierarchical**, meaning that by default they are only local to the agent where they are directly registered, but they can also be inherited by all its subagents, simply making its `inheritedBySubagents` method to return `true`. In that case a listener registered on a top level agent will also be notified of the invocations to all its subagents at any level and composed with all listeners that these subagents could have registered on their own.
 
 ### Monitoring
@@ -1238,7 +1252,7 @@ if (execution != null && execution.suspended()) {
 }
 ```
 
-An invocation that the resumed run does not continue, like a branch of a router whose condition changed, stays unfinished, and the execution ends with its root agent. The same happens to an asynchronous agent that suspends the system after the root call returned: the execution is recorded as finished and the root call resuming it as a new one. A monitor created after the suspension, for instance after a crash and a restart, has no record of it and records the resumed call as a new execution.
+An invocation that the resumed run does not continue, like a branch of a router whose condition changed, stays unfinished, and the execution ends with its root agent. The same happens to an asynchronous agent that suspends the system after the root call returned: the execution is recorded as finished and the root call resuming it as a new one. A monitor created after the suspension, for instance after a crash and a restart, has no record of it and records the resumed call as a new execution. When a suspended `AgenticScope` is [rolled back](#checkpoints-rollback-and-fork) to one of its checkpoints, the monitor forgets its suspended execution, as it does when the scope is evicted: the scope is no longer waiting where that execution stopped, so the next root call on its memory id is recorded as a new execution.
 
 By default, `AgentMonitor` retains up to 100 sessions (distinct memory IDs) per outcome (successful and failed, independently). When the limit is exceeded, the oldest sessions are evicted automatically. This makes it safe to attach a monitor to a long-lived singleton agent without risking unbounded memory growth from finished sessions. The limit does not apply to ongoing executions: an execution that stays suspended, because it is never resumed, is kept until its scope is evicted with `evictAgenticScope`, when the monitor drops it, since nothing can resume it anymore, and a later call on that memory id starts a new execution.
 
@@ -1335,6 +1349,7 @@ Similarly to what demonstrated for the `@Output` annotation, annotating other `s
 | `@ExitCondition`         | Only available on the `LoopAgent` to define an exit predicate for the loop, it must return a `boolean`                            |
 | `@ParallelExecutor`      | Only available on the `ParallelAgent` and `ParallelMapperAgent` to specify the executor used to run the sub-agents in parallel.   |
 | `@AgentListenerSupplier` | Returns the `AgentListener` registered on this agentic pattern.                                                                   |
+| `@AgenticScopeStoreSupplier` | Returns the [`AgenticScopeStore`](#agenticscope-registry-and-persistence) where the `AgenticScope`s of this agentic pattern are persisted. |
 | `@PlannerSupplier`       | Returns the `Planner` implementation used by this agentic pattern.                                                                |
 | `@SupervisorRequest`     | Only available on the `SupervisorAgent` to define the request that will be sent to the supervisor.                                |
 
@@ -1843,9 +1858,9 @@ The agents offered to the supervisor's planner are only those whose [activation 
 
 The supervisor calls its chat model once for each subagent it invokes, and once more to decide that the request has been fulfilled, unless it stops because it reached the maximum number of agent invocations set with `maxAgentsInvocations`. The `SCORED` response strategy adds one call to score the two candidate responses, when the final answer of the model includes a response, and the context strategies based on summarization add one call before each step that has a context to summarize. All these calls are notified to the `onPlannerModelResponse` method of the [listeners](#observability), and the `AgentMonitor` counts their tokens on the invocation of the supervisor, separately from the ones of its subagents, as explained in the [monitoring](#monitoring) section.
 
-When a supervisor is [resumed](#agenticscope-and-agentic-systems-recoverability) after its model chose an agent and before that agent completed, it invokes that agent without asking the model again, which could choose another one. What the supervisor already did is in the chat memory of its planner, and the default chat memory is lost with the JVM. So a supervisor using the default chat memory saves that conversation with its execution state, at every step, whatever its context generation strategy, and when it is resumed its chat memory, if empty, starts from the saved conversation. While a call of such a supervisor is in progress or suspended, its `AgenticScope` therefore contains its planning conversation, also in the store: it is removed with the execution state when the call ends.
+When a supervisor is [resumed](#agenticscope-and-agentic-systems-recoverability) after its model chose an agent and before that agent completed, it invokes that agent without asking the model again, which could choose another one. What the supervisor already did is in the chat memory of its planner, and the default chat memory is lost with the JVM. So a supervisor using the default chat memory saves that conversation with its execution state, at every step, whatever its context generation strategy, and when it is resumed its chat memory, if empty, starts from the saved conversation. While a call of such a supervisor is in progress or suspended, its `AgenticScope` therefore contains its planning conversation, also in the store: it is removed with the execution state when the call ends. The exception is a store that keeps [checkpoints](#checkpoints-rollback-and-fork) and refuses the chat memories in them: the conversation is then not saved, and a supervisor resumed after a restart goes on without it, as one that lost the messages of its own provider does.
 
-A supervisor configured with a `chatMemoryProvider` does not save its conversation: the provider is what has to keep the messages, and a copy in the `AgenticScope` would only repeat them. Use a provider returning chat memories backed by a persistent `ChatMemoryStore` if such a supervisor has to be resumed after a restart. With a provider that lost its messages, the resumed supervisor still invokes the agent that its model had chosen, and then asks the model for the next steps without the conversation up to that point.
+A supervisor configured with a `chatMemoryProvider` does not save its conversation with its execution state: the provider is what has to keep the messages, and a copy in the `AgenticScope` would only repeat them. A store that keeps [checkpoints](#checkpoints-rollback-and-fork) still records it with each checkpoint, like the chat memories of the other agents, unless it refuses the chat memories. Use a provider returning chat memories backed by a persistent `ChatMemoryStore` if such a supervisor has to be resumed after a restart. With a provider that lost its messages, the resumed supervisor still invokes the agent that its model had chosen, and then asks the model for the next steps without the conversation up to that point.
 
 Other customization points for the supervisor agent could be eventually implemented and made available in the future.
 
@@ -2409,6 +2424,8 @@ The P2P pattern activates all ready agents in parallel, treating them as equal p
 
 Like P2P, agents activate implicitly when all their arguments are present in the scope. The key difference is that only one agent fires per step, and when multiple agents are ready, a `ConflictResolutionStrategy` determines which one takes priority. If no strategy is provided, the declaration order in the `subAgents` method is used as the default tie-breaker.
 
+When a blackboard agent is invoked again on the same `AgenticScope`, for instance for the next request of a conversation, the scope still contains the results that its agents wrote under their output keys during the previous invocation, among them the one that satisfied the goal. They belong to that invocation, so the new one removes them from the scope before it starts, and its agents compute them again. Without this the new invocation would find its goal already satisfied, and return the previous result without invoking any agent. Only the results that its own agents wrote under their output keys are removed, including the ones of the agents of a workflow that is one of them: a value that an agent writes itself with `writeState`, under another key, stays. When something else has written a key again since, with `writeState` or through the map returned by `state()`, like the input of the new call, its `beforeCall` function, or an agent that runs before a blackboard nested in a workflow, that is a new value for the blackboard to start from, and it is kept. To keep one of the computed values as it is, write it again with `writeState`: putting the same object in the map changes nothing. An invocation resumed after an interruption removes nothing, and goes on from what it had computed. The names of those values are saved with the scope, apart from its state.
+
 The `BlackboardPlanner` terminates successfully when the goal predicate is satisfied or no agent can fire (quiescence); if the maximum number of invocations is reached before the goal is satisfied, it throws an `IllegalStateException`. By default, the goal predicate checks whether the planner's `outputKey` is present in the scope — which is the most common termination condition:
 
 ```java
@@ -2852,6 +2869,8 @@ Execution terminates successfully when all desires are satisfied or none are ach
 
 On crash recovery, the planner deliberates again: satisfied desires are skipped, and the selected desire goes on from the agent of its intention that had not completed, since the planner saves the progress of each desire. The agents of the intention that completed before the crash are not invoked again, while the one that was running is, as for every pattern.
 
+A new invocation on the same `AgenticScope`, for instance for the next request of a conversation, starts from the beginning instead. The results that the agents wrote under their output keys during the previous invocation, including the ones of the agents of a workflow that is one of them, would leave every desire satisfied, so the planner removes them from the scope before it deliberates, and pursues its desires again. As for the [blackboard](#blackboard-agentic-pattern), a value that something else has written again since, like the input of the new call, is kept.
+
 To illustrate this pattern, consider an autonomous trading system with five AI agents and one non-AI agent. The `MarketRecommendationAgent` returns a `MarketRecommendation` enum, and hedging is only triggered when the recommendation is `SELL` or `STRONG_SELL`. The `HedgingStrategyDefaulter` is a non-AI agent that ensures `hedgingStrategy` is always present in scope (defaulting to `"None"` when hedging was skipped), so the `RebalancingAgent` can always receive it as input:
 
 ```java
@@ -3193,7 +3212,19 @@ ConfidenceCascadePlanner.builder()
         .build()
 ```
 
-A few things to keep in mind. The cascade saves money and time only when most requests are accepted at a cheap tier: an escalated request pays for every tier it went through, plus one decision call for each graded answer, and these calls run one after the other. The grade is a relevance and completeness signal, not a proof of correctness: the decision model can judge whether an answer addresses the request, but it cannot verify facts, so the cascade suits the cases where a cheap check can tell a good answer from a bad one. For the same reason, a cheap tier should be grounded, for instance through [RAG](/tutorials/rag), rather than answer from what its model happens to know. The decision model only sees the arguments of the cascade agent and the answer of the tier, and not the chat memory or the instructions of the tiers, so the arguments must carry everything needed to judge the answer. Both the request and the answers are untrusted input, so a crafted request or answer can influence the grade: the cascade trades cost against quality, it is not a security or review boundary, and a step that must always reach a more capable tier or a human has to enforce it on its own, for instance through an [activation condition](#activation-conditions). Probabilities are not calibrated in the same way by different decision models, so the acceptance threshold should be tuned on your own requests, and tuned again when you change the decision model or its version. As for the decision router, the arguments of the cascade agent are sent to the decision model as they are, so they can be strings, numbers, booleans, or maps and lists of them, or `Content`s such as images, and an argument of any other type is rejected by the decision model with an error explaining which types are supported: this leaves to you the choice of what is sent to the provider of the decision model, which can differ from the provider of the chat models of the tiers. The answer of a tier is sent as it is when it is such a value, and converted to maps and lists through a JSON round trip otherwise, so a tier can return a typed value. A failure of the decision model fails the invocation of the cascade. Finally, the execution state is saved only after the grade, so a crash during the grading call itself makes the tier being graded run again when the cascade is resumed, and since the execution state refers to the tiers by their position, a cascade whose subagents changed after a suspension cannot be resumed and fails with an `IllegalStateException`.
+By default, a failure of the decision model fails the invocation of the cascade. When the decision model is a hosted service, a fallback strategy keeps an outage of that service from failing the whole workflow:
+
+```java
+ConfidenceCascadePlanner.builder()
+        .decisionModel(decisionModel)
+        .acceptanceThreshold(0.5)
+        .fallbackStrategy(ConfidenceCascadePlanner.FallbackStrategy.ESCALATE)
+        .build()
+```
+
+With `ESCALATE`, an answer that cannot be graded is handled like a rejected answer, so the next tier is tried. With `ACCEPT`, it is returned without a grade. `FAIL`, the default, fails the invocation of the cascade. An answer cannot be graded when the call to the decision model fails, for instance because of a timeout, a rate limit or a server error, when the response of the decision model is invalid, or when the decision model refuses to answer. A warning is logged each time. Errors that would happen again for every request fail the invocation of the cascade whatever the fallback strategy, so that a wrong configuration does not go unnoticed: an invalid API key, an unknown model, an input that the decision model does not support, such as an image for a text-only decision model, or an invalid argument, such as a missing model name. A cancellation or an interruption also fails the invocation.
+
+A few things to keep in mind. The cascade saves money and time only when most requests are accepted at a cheap tier: an escalated request pays for every tier it went through, plus one decision call for each graded answer, and these calls run one after the other. The grade is a relevance and completeness signal, not a proof of correctness: the decision model can judge whether an answer addresses the request, but it cannot verify facts, so the cascade suits the cases where a cheap check can tell a good answer from a bad one. For the same reason, a cheap tier should be grounded, for instance through [RAG](/tutorials/rag), rather than answer from what its model happens to know. The decision model only sees the arguments of the cascade agent and the answer of the tier, and not the chat memory or the instructions of the tiers, so the arguments must carry everything needed to judge the answer. Both the request and the answers are untrusted input, so a crafted request or answer can influence the grade: the cascade trades cost against quality, it is not a security or review boundary, and a step that must always reach a more capable tier or a human has to enforce it on its own, for instance through an [activation condition](#activation-conditions). Probabilities are not calibrated in the same way by different decision models, so the acceptance threshold should be tuned on your own requests, and tuned again when you change the decision model or its version. As for the decision router, the arguments of the cascade agent are sent to the decision model as they are, so they can be strings, numbers, booleans, or maps and lists of them, or `Content`s such as images, and an argument of any other type is rejected by the decision model with an error explaining which types are supported: this leaves to you the choice of what is sent to the provider of the decision model, which can differ from the provider of the chat models of the tiers. The answer of a tier is sent as it is when it is such a value, and converted to maps and lists through a JSON round trip otherwise, so a tier can return a typed value. A failure of the decision model fails the invocation of the cascade, unless a fallback strategy is set, as described below. Finally, the execution state is saved only after the grade, so a crash during the grading call itself makes the tier being graded run again when the cascade is resumed, and since the execution state refers to the tiers by their position, a cascade whose subagents changed after a suspension cannot be resumed and fails with an `IllegalStateException`.
 
 The response of each grading call is notified to the `onPlannerModelResponse` method of the [listeners](#observability). It holds the answer to the question named `ConfidenceCascadePlanner.QUESTION_NAME`, so `decisionResponse.yesNo(QUESTION_NAME).probability()` is the probability that the answer is acceptable. The `AgentMonitor` counts the tokens of all the grading calls on the invocation of the cascade, separately from the ones of its tiers.
 
@@ -3665,7 +3696,7 @@ A failure of the decision model, an invalid response and a refusal fail the invo
 
 Every invocation of a decision agent makes one blocking call to the decision model. Its response, with the answers and their probabilities, the name of the model and its token usage, is reported to the listeners through the `decisionResponse()` method of the `AgentResponse`, next to the chat request and response reported by AI agents, and recorded by the `AgentMonitor`: the `decisionResponse()`, `tokenUsage()` and `modelName()` methods of the `AgentInvocation` return it, so the tokens of decision agents are counted in the [monitoring](#monitoring) reports like the ones of LLM calls, and the HTML report shows decision agents with a "Decision" badge and their answers, with their probabilities, in the tooltip of their output. A decision agent has no chat memory, tools, retrieval, guardrails or streaming: it answers a question, it does not converse.
 
-The answers of decision agents survive the JSON serialization of the `AgenticScope` discussed in the [recoverability](#agenticscope-and-agentic-systems-recoverability) section: `YesNoAnswer`, `Choice` and `Scale` values are converted to a persistable form when the scope is saved and restored when it is loaded, while a `DecisionResult` is not persisted, like a `TokenStream`, and neither is a record, or object, answering several questions with fields of these three types, whose fields cannot be converted in place. A recoverable system should therefore not return a `DecisionResult`, and its records answering several questions should have `boolean` and enum fields.
+The answers of decision agents survive the JSON serialization of the `AgenticScope` discussed in the [recoverability](#agenticscope-and-agentic-systems-recoverability) section: `YesNoAnswer`, `Choice` and `Scale` values are converted to a persistable form when the scope is saved and restored when it is loaded, while a `DecisionResult` is not persisted, like a `TokenStream` or a `Flow.Publisher`, and neither is a record, or object, answering several questions with fields of these three types, whose fields cannot be converted in place. A recoverable system should therefore not return a `DecisionResult`, and its records answering several questions should have `boolean` and enum fields.
 
 ### Declarative decision agents
 
@@ -3733,7 +3764,7 @@ MedicalExpertWithMemory medicalExpert = AgenticServices
 Generally this is enough for single agents used in isolation, but can be limiting for agents participating in an agentic system. Supposing that also the technical and legal experts have been provided with a memory, and also the `ExpertRouterAgent` has been redefined to have it:
 
 ```java
-public interface ExpertRouterAgentWithMemory {
+public interface ExpertRouterAgentWithMemory extends AgenticScopeAccess {
 
     @Agent
     String ask(@MemoryId String memoryId, @V("request") String request);
@@ -3841,15 +3872,28 @@ The store set on the builder wins over the global one, while a system without it
 
 The store is used when the agentic system is invoked directly. When the same system runs as a subagent of another one, it works on the `AgenticScope` of that system, which is persisted in the store of the root agent, so the store set on its own builder is not used.
 
-In a declarative agentic system, the store is set through the `configurator` of an `AgentConfigurator`, described in the section on [helper objects](#helper-objects). The configurator is called for every workflow, supervisor and planner agent of the system, so the following one gives the same store to all of them, and the one of the root agent is used:
+In a declarative agentic system, the store is returned by a static method annotated with `@AgenticScopeStoreSupplier`:
 
 ```java
 public interface StoryCreatorWithMemory {
 
+    AgenticScopeStore STORE = new MyAgenticScopeStore();
+
     @SequenceAgent(outputKey = "story", subAgents = { CreativeWriter.class, AudienceEditor.class })
     String write(@MemoryId String memoryId, @V("topic") String topic, @V("audience") String audience);
-}
 
+    @AgenticScopeStoreSupplier
+    static AgenticScopeStore store() {
+        return STORE;
+    }
+}
+```
+
+This method is invoked each time the agentic system is created, so return a shared store, as above. With a new store each time, an agentic system that is created again doesn't find the `AgenticScope`s of the previous one. When the method returns `null`, the global store is used. Like the other helper methods, it can also be an instance method of a [helper object](#helper-objects), and its parameters can be provided by a `SupplierParameterResolver`, for example to receive a store managed by a dependency injection container. It is rejected on an agent that orchestrates no subagents, like an AI agent, which works on the `AgenticScope` of the agentic system it is part of.
+
+To give the same store to several declarative agentic systems, set it through the `configurator` of an `AgentConfigurator` instead. The configurator is called for every workflow, supervisor and planner agent of the system, so the following one gives the same store to all of them, and the one of the root agent is used. It is applied after the helper methods, so the store it sets replaces the one returned by a `@AgenticScopeStoreSupplier` method:
+
+```java
 AgenticScopeStore store = new MyAgenticScopeStore();
 
 AgentConfigurator configurator = new AgentConfigurator(context -> {
@@ -3863,6 +3907,19 @@ StoryCreatorWithMemory storyCreator = AgenticServices
 ```
 
 A store identifies an `AgenticScope` by the type of the root agent of its agentic system together with its memory ID. So two agentic systems built from the same agent interface, for instance with different subagents, are indistinguishable for a store they share: when they are invoked with the same memory IDs and their `AgenticScope`s must not mix, give each of them its own store, or use different IDs.
+
+The module also provides a store that is ready to use, the `InMemoryAgenticScopeStore`, which keeps the `AgenticScope`s in the memory of the JVM, serialized as JSON:
+
+```java
+ExpertRouterAgentWithMemory expertRouterAgent = AgenticServices
+        .sequenceBuilder(ExpertRouterAgentWithMemory.class)
+        .subAgents(routerAgent, expertsAgent)
+        .outputKey("response")
+        .agenticScopeStore(new InMemoryAgenticScopeStore())
+        .build();
+```
+
+What it holds is lost with the JVM, so it does not make an agentic system survive a restart, and it keeps every `AgenticScope` until it is [evicted](#agenticscope-registry-and-persistence). It is meant for tests and for trying the features that need a store, and it is the simplest way to give the `AgenticScope`s a history, since it also keeps their [checkpoints](#checkpoints-rollback-and-fork). As it reads the scopes back from JSON, the domain objects that the agents write to them have to be registered as described in the next section.
 
 ### AgenticScope JSON serialization
 
@@ -3882,6 +3939,8 @@ AgenticScopeSerializer.allowDeserializationPackagePrefix("com.acme.myapp.");
 
 Attempting to deserialize an unregistered type throws an `UnserializableAgenticScopeException` whose message names the rejected class and suggests how to register it.
 
+The messages that the `AgenticScope` keeps, in its context and as the [chat memories](#chat-memories) of its checkpoints, can have attributes set by the model provider, whose types are not always registered. An attribute that could not be read back is left out of the copy of the message in the `AgenticScope`, with a warning. It stays in the chat memory of the agent, until a rollback writes that copy back. Register its type to keep it in both.
+
 ### AgenticScope and agentic systems recoverability
 
 When an `AgenticScopeStore` is configured, the `langchain4j-agentic` module provides built-in recoverability support that allows agentic systems to resume execution from where they left off after a crash or process restart. This is especially valuable for long-running agentic systems that include human-in-the-loop steps, where the process may be intentionally stopped and restarted later.
@@ -3889,6 +3948,10 @@ When an `AgenticScopeStore` is configured, the `langchain4j-agentic` module prov
 Recoverability is based on two mechanisms working together: **per-step checkpointing** and **planner execution state persistence**.
 
 After each agent invocation, the current `AgenticScope` is automatically checkpointed to the configured store. This means that all intermediate state written by agents (via `writeState`) is durably persisted. Additionally, the execution loop saves the planner's internal position (e.g., which agent in a sequence has been reached) so that on recovery the workflow resumes from the correct step rather than restarting from scratch.
+
+The store is called after each agent of the root agentic system that completes, is skipped or suspends the system, each time with the whole `AgenticScope`. A nested agentic system is one of those agents, so it is saved when it completes, and a system interrupted in the middle of a nested one runs that one again from its start. The styled writer made of a writer followed by a review loop, for instance, is saved after the writer and after the whole loop: interrupted in the second iteration of the loop, it resumes with the first one.
+
+A store that keeps [checkpoints](#checkpoints-rollback-and-fork) is called after the agents of the nested agentic systems too, at any depth, with the position of their own planner and of the ones around it. With such a store the same styled writer, interrupted right after the story was scored again in the second iteration, resumes by invoking only the editor of that iteration. The price is one more write for each agent at every depth, which is why the other stores are not asked for it.
 
 An implementation of the `Planner` interface can optionally participate in this mechanism through two methods:
 
@@ -3903,14 +3966,15 @@ default void restoreExecutionState(Map<String, Object> state) { }
 For instance, stateful planners like the sequential and the loop ones implement these methods to save and restore their cursor position and iteration counters. Stateless planners (like `ParallelPlanner`) use the default no-op implementations. Custom `Planner` implementations can override these methods to participate in recoverability as well. The execution loop also tracks its own internal state alongside the planner state:
 
 - which subagents of the action being executed have completed, so that on resume only the ones that haven't finished are re-dispatched. These are the subagents of that action only: when the planner calls the same subagents again in a later action, like the debaters of a new round, all of them run;
-- that the planner has completed, with its result, once its last subagent is done. A call resuming from the scope saved at that point returns that result without asking the planner again and without invoking any subagent. This is not recorded when the result is not in the saved scope, because the last subagent returned a `TokenStream` or is waiting for a human, or when the result that the planner returned cannot be read back from a saved scope, like a value of a type that is not registered with the `AgenticScopeSerializer`: the planner is then asked again when the call is resumed;
-- which asynchronous subagents were still running. Their pending results are not part of a saved scope, so when the scope is loaded from the store and the call is resumed, they are submitted again before the planner goes on. Only the direct subagents of the agentic system that was invoked are tracked in this way.
+- that the planner has completed, with its result, once its last subagent is done. A call resuming from the scope saved at that point returns that result without asking the planner again and without invoking any subagent. This is not recorded when the result is not in the saved scope, because the last subagent returned a `TokenStream` or a `Flow.Publisher`, or is waiting for a human, or when the result that the planner returned cannot be read back from a saved scope, like a value of a type that is not registered with the `AgenticScopeSerializer`: the planner is then asked again when the call is resumed;
 
 A planner asked again in this way can find that all its subagents had completed. If it computes its result itself, as the `VotingPlanner` does with the votes it collected, its `firstAction` has to return `done(result)` then: an action calling subagents that all completed would otherwise be completed by the loop without a result.
 
 All of this is kept in the state of the `AgenticScope`, under keys reserved to the framework that start with `__planner_state_`, from the first step of a call until it ends. An agent reading the state of the scope can see them, but they are not part of the input map that an untyped agent receives, so they are not recorded with its invocation either.
 
 Resuming is at-least-once: a subagent that was running when the scope was last saved runs again, so a subagent with side effects should be idempotent. The [compensating actions](#cross-agent-compensation) do not cover this case: the tool calls to compensate are kept in memory only, so after a restart the ones made before it are not compensated. The subagents that completed are not invoked again. What each pattern does when it is resumed in the middle of a run is the following:
+
+When several instances of an application share the store, two of them can resume the same call at once, for example after a redelivered message. A store can prevent this by returning `true` from `AgenticScopeStore.checksVersion()` and implementing `save(key, scope, expectedVersion)`, saving the scope only when the copy it holds still has `expectedVersion` and returning `false` otherwise. The registry then saves each scope with a version, and the first instance to save goes on while the call of the other one fails with an `AgenticScopeConflictException`. The call fails in the same way when the step that could not be saved is the one of a nested agentic system, and the exception is not passed to the [error handler](#error-handling): it is not the failure of an agent. By default stores don't check versions: the last save wins, as before, and the saved scopes have no version.
 
 | Pattern | When resumed |
 |---|---|
@@ -3928,17 +3992,25 @@ Resuming is at-least-once: a subagent that was running when the scope was last s
 
 A pattern that asks a model can decide differently, in the steps that follow, from what it would have decided without the interruption, so a resumed run is not a replay. One case is not covered: a peer-to-peer system interrupted while several subagents were running, one of which had completed and had its input written again by another, fails when resumed, with the error of a planner that cannot make progress.
 
-Asynchronous agents are submitted again only when they are direct subagents of the agentic system that was invoked, which leaves three other cases not covered:
+The pending result of an [asynchronous agent](#asynchronous-agents) is not part of a saved scope, so the `AgenticScope` records each asynchronous agent that is running, with the arguments it was invoked with, from the moment it is submitted until it completes or fails. This record is saved with the scope, and it covers every asynchronous agent of the system: the ones of a nested agentic system, the instances of a parallel mapper, each with its item, and the ones without an output key, also when more invocations of the same agent are running at once, as in a loop. When an agent with an output key is invoked again before it completed, only its last invocation is recorded, which is the one whose result the scope is waiting for. When a root call starts on a scope that was loaded from the store, the agents recorded in it are invoked again before the planner is asked:
 
-- an asynchronous agent of a nested agentic system is not submitted again. The nested system completes without waiting for it, so nothing records that it was still running, and when the call is resumed an agent reading its output fails for a missing argument;
-- the instances of a parallel mapper whose agent is asynchronous are not submitted again either: the resumed mapper returns `null` in place of the results that were still pending;
-- an agent that is submitted again reads its arguments from the `AgenticScope` as it is when the call is resumed. If one of them was written again after the agent was first invoked, it now runs on the new value.
+- a call that resumes an interrupted one goes on while they run, and the agents reading their results wait for them as usual;
+- they are invoked again in the order they were submitted, since one of them can read what another one writes;
+- a new call, on a scope whose previous call had ended while they were running, invokes them one at a time and waits for them before it writes its inputs to the scope, so they find there the inputs of the call they belong to. An `AgentMonitor` records each of them as an execution of its own, which ends when the agent completes, after its [error handler](#error-handling) ran if it failed. If one of them fails then, its failure is logged and the call goes on. One that suspends the agentic system leaves its pending response in the scope, where the call that starts finds it, and no execution is recorded for it;
+- an agent whose output key holds a value is not invoked again, and its record is dropped: something else wrote that key after the agent was submitted, and its result would be discarded, as the one of an agent that completes after its output key was written again;
+- an agent with a typed method is invoked with the arguments it had the first time, also when one of them was written again in the meantime. An agent that receives the whole state, like an untyped agent or an `AgenticScope` function, reads the `AgenticScope` as it is when it is invoked again. If the agent fails and the [error handler](#error-handling) retries it, its arguments are read from the `AgenticScope`, as for any other retry, so that the handler can fix them there. An instance of a parallel mapper keeps its item;
+- an agent that cannot be invoked again is not pending anymore: its record is dropped, with a warning that names it, and the call goes on. This is the case of an agent that is no longer part of the agentic system, because the system changed in the meantime, that is skipped, because its activation condition does not hold anymore, or that fails before it starts;
+- the agents of a call that failed, and whose tools were [compensated](#cross-agent-compensation), are not invoked again: what that call did was undone.
+
+Nothing tells whether an agent recorded in a saved scope was lost, or is still running in another instance of the application: a call made on a second instance while the first one still runs it invokes it again, also when the store checks versions. So send the calls with the same memory id to one instance at a time, and to another one only when the first is gone.
+
+A scope that was suspended and is resumed in the same JVM still holds the responses of its asynchronous agents, so nothing is invoked again.
 
 Only a call that was interrupted, by a crash or a restart, or [suspended](#human-in-the-loop) is resumed. A call that fails with an exception is over: the [compensating actions](#cross-agent-compensation) of the tools that its agents called, when they are enabled, have run, and the position of its planners is discarded. The next call with the same memory id is then a new call, which starts from the first subagent with its own arguments, also when they are the ones of the failed call, and so does a nested agentic system retried by the [error handler](#error-handling). To retry only the agent that failed, without invoking again the ones before it, use the error handler. What the failed call wrote stays in the `AgenticScope`, as after a call that completed.
 
 After a crash, instead, the saved scope is all that is left of the interrupted call, and nothing tells whether the next call with that memory id is meant to continue it. That call resumes it, whatever its arguments: they are written to the scope, and the subagents that had completed are not invoked again on them. A caller that wants a new call instead has to [evict](#agenticscope-registry-and-persistence) the `AgenticScope` first, or to use another memory id.
 
-A call interrupted before an upgrade of LangChain4j may not resume after it. What the planners and the execution loop save in the `AgenticScope` changed in version 1.25.0, so a scope saved in the middle of a run by an earlier version lacks what some patterns now need to go on: a parallel mapper resumed from it returns `null`, for instance, and a debate fails or returns `null`. Let the calls in progress complete before upgrading, or [evict](#agenticscope-registry-and-persistence) the `AgenticScope` of the ones that were interrupted, so that they start again.
+A call interrupted before an upgrade of LangChain4j may not resume after it, and an `AgenticScope` saved by an earlier version is not guaranteed to be loaded by a later one. For instance, a scope saved by 1.25.0 while asynchronous agents were running only names them, without the arguments they were invoked with: the call that is resumed does not invoke them again, and a warning names the ones whose results are missing. Let the calls in progress complete before upgrading, or [evict](#agenticscope-registry-and-persistence) the `AgenticScope` of the ones that were interrupted, so that they start again.
 
 To give a practical example of how this works, consider an order processing workflow where a large order must be reviewed by a human before it is fulfilled. The workflow has three steps: validate the order, wait for human approval, and ship the order.
 
@@ -3991,6 +4063,14 @@ try {
     // Store the scope/pendingIds for your UI / REST API to present to the human
 }
 ```
+
+Once the human has answered, complete the response, as the examples below show, and invoke the agent method again with the same memory id: the workflow goes on from the answer. The question is asked only once. If the agent method is invoked again before the answer is there, the workflow suspends again without asking the question again. Only completing the response answers it: an argument of that call with the same name as the output key of the human-in-the-loop step is not taken for the answer, and the call fails with an `IllegalStateException` that tells to complete the response first.
+
+The human-in-the-loop step can also be:
+
+- the last step of the workflow, for instance when the result of the workflow is the approval itself.
+- inside a loop that goes on until the human is satisfied. The exit condition of the loop is evaluated when the workflow is resumed, so it can read the answer.
+- in a branch of a parallel workflow. The agents that are already running in the other branches complete, but no other agent starts until the workflow is resumed. If the answer arrives while other branches are still running, the call does not end as suspended, since there would be nothing left to answer: once those branches completed, it goes on from the answer and invokes the agents that follow the human-in-the-loop step.
 
 In alternative to `SuspendedResponse`, the human-in-the-loop can return an instance of the `PendingResponse` class to block the calling thread until the human response is provided. In essence:
 
@@ -4056,6 +4136,339 @@ To let a person approve or reject the tool calls of an LLM before they run, in a
 [Tool Approval](/tutorials/tool-approval). Agents whose tools require approval are not supported yet: building an
 agent with a `@Tool` method that requires approval fails, and an agent whose tool provider gives a tool that requires
 approval fails when it is invoked.
+
+### Checkpoints, rollback and fork
+
+The copy of the `AgenticScope` that is saved after each agent, as described in the previous section, is replaced by the next one: an `AgenticScopeStore` holds the latest copy only. A store that also implements the `AgenticScopeCheckpointStore` interface keeps each of those copies instead, and is also given one after each agent of the nested agentic systems. Each of them is a **checkpoint** of the scope. The checkpoints of an `AgenticScope` are its history, and the scope offers five operations on it:
+
+- `history()` lists them all, from the oldest: what happened to the scope;
+- `checkpoints()` lists the ones that led to what the scope holds now, from the newest: where it can go back to;
+- `checkpoint(name)` saves one on request, in addition to the ones saved by the framework;
+- `rollback(checkpointId)` gives the scope the content it had at a checkpoint, so that the next call goes on from there;
+- `fork(checkpointId, newMemoryId)` creates another `AgenticScope` of the same agentic system from a checkpoint, under another memory id, and leaves the first one as it is.
+
+The `InMemoryAgenticScopeStore` is a store of this kind, so setting it on the root agent of an agentic system is all it takes. The examples of this section use the styled writer, a writer followed by a loop that scores and edits the story until its style is good enough. It is built from the `CreativeWriter`, `StyleScorer` and `StyleEditor` agents of the [first sections](#sequential-workflow), with a name for each, and its interface has a `@MemoryId` parameter, since only a scope with a memory id is saved:
+
+```java
+public interface StyledWriter extends AgenticScopeAccess {
+
+    @Agent
+    String writeStoryWithStyle(@MemoryId String memoryId, @V("topic") String topic, @V("style") String style);
+}
+
+CreativeWriter writer = AgenticServices.agentBuilder(CreativeWriter.class)
+        .chatModel(BASE_MODEL)
+        .name("writer")
+        .outputKey("story")
+        .build();
+StyleScorer scorer = AgenticServices.agentBuilder(StyleScorer.class)
+        .chatModel(BASE_MODEL)
+        .name("scorer")
+        .outputKey("score")
+        .build();
+StyleEditor editor = AgenticServices.agentBuilder(StyleEditor.class)
+        .chatModel(BASE_MODEL)
+        .name("editor")
+        .outputKey("story")
+        .build();
+
+UntypedAgent review = AgenticServices.loopBuilder()
+        .subAgents(scorer, editor)
+        .maxIterations(3)
+        .exitCondition(scope -> scope.readState("score", 0.0) >= 0.8)
+        .build();
+
+StyledWriter styledWriter = AgenticServices.sequenceBuilder(StyledWriter.class)
+        .subAgents(writer, review)
+        .outputKey("story")
+        .agenticScopeStore(new InMemoryAgenticScopeStore())
+        .build();
+```
+
+Only such a scope has a history. For a scope without one, or whose store keeps no checkpoints, `history()` and `checkpoints()` return an empty list and the other three operations throw an `IllegalStateException`.
+
+#### The history of an AgenticScope
+
+After a call, the history of its scope tells what happened, step by step:
+
+```java
+String story = styledWriter.writeStoryWithStyle("story-1", "dragons and wizards", "comedy");
+
+AgenticScope scope = styledWriter.getAgenticScope("story-1");
+for (AgenticScopeCheckpoint checkpoint : scope.history()) {
+    System.out.println(checkpoint.id() + " " + checkpoint.event() + " " + checkpoint.agentName());
+}
+```
+
+```
+1 CREATED null
+2 AGENT_COMPLETED writer
+3 AGENT_COMPLETED scorer
+4 AGENT_COMPLETED editor
+5 AGENT_COMPLETED scorer
+6 AGENT_COMPLETED Loop
+7 CALL_ENDED null
+```
+
+Each `AgenticScopeCheckpoint` has an `id`, which is a number growing with each save of that scope, starting from 1 and not used again, also after a restart; the `event` it was saved for; the `agentName` and the `agentId` of the agent that the event is about, if any; the `name` it was given, for a named one; its `source`, for the ones that record a rollback or a fork; its `compensatedSince`, for the end of a call that [compensated](#rolling-back-time-travel) the tools of its agents; and the instant it was `createdAt`. The events are the following:
+
+| Event | The scope was saved |
+|---|---|
+| `CREATED` | when it was created, by the first call with its memory id. It is still empty. |
+| `AGENT_COMPLETED` | after an agent completed, at any depth of the agentic system. A nested agentic system has one of its own when it completes, like the `Loop` above. An asynchronous agent has it when it is submitted, with its result still pending. |
+| `AGENT_SKIPPED` | after an agent was skipped, because one of its arguments was missing or its activation condition was false. |
+| `SUSPENDED` | after an agent suspended the agentic system, like a human-in-the-loop step returning a `SuspendedResponse`. It holds the pending response. |
+| `CALL_ENDED`, `CALL_FAILED` | when a call of the root agent returned its result, or failed. |
+| `ASYNC_COMPLETED` | when an asynchronous agent, or an agent streaming its answer, completed after the call that invoked it had returned. |
+| `NAMED` | because `checkpoint(name)` was called. |
+| `ROLLED_BACK` | after it was rolled back. The `source` is the checkpoint it was rolled back to. |
+| `FORKED` | when it was created as a fork. It is the first checkpoint of a fork, and its `source` is the scope and the checkpoint it comes from. |
+
+A history has a cost: every checkpoint is a copy of the whole scope, with all its agent invocations and its context, and one is saved at each step. For this reason the `InMemoryAgenticScopeStore` keeps at most 100 checkpoints for each scope, or the number passed to its constructor or to its builder. When that number is exceeded it discards the oldest checkpoint saved for an agent (`AGENT_COMPLETED`, `AGENT_SKIPPED` and `ASYNC_COMPLETED`), then, when there are none left, the oldest of the ones saved for a call or for the scope itself (`CREATED`, `SUSPENDED`, `CALL_ENDED`, `CALL_FAILED`, `ROLLED_BACK` and `FORKED`), and a named one only when nothing else is left. A `ROLLED_BACK` checkpoint is kept as long as one of the steps that the rollback discarded, so that `checkpoints()` does not list that step again, and the `CALL_ENDED` or `CALL_FAILED` checkpoint of a call that [compensated](#rolling-back-time-travel) the tools of its agents as long as one of those that cannot be rolled back to because of it. The checkpoint that the scope is being rolled back to is kept for last. A checkpoint that was discarded is no longer listed. `evictAgenticScope` deletes the checkpoints together with the scope.
+
+To keep the checkpoints in a durable storage, implement `AgenticScopeCheckpointStore`, which adds three methods to implement to the ones of `AgenticScopeStore`:
+
+```java
+public interface AgenticScopeCheckpointStore extends AgenticScopeStore {
+
+    void saveCheckpoint(AgenticScopeKey key, AgenticScopeCheckpoint checkpoint, DefaultAgenticScope agenticScope);
+
+    List<AgenticScopeCheckpoint> checkpoints(AgenticScopeKey key);
+
+    Optional<DefaultAgenticScope> loadCheckpoint(AgenticScopeKey key, long checkpointId);
+}
+```
+
+`saveCheckpoint` is called in place of `save` for a scope with a memory id, while the scope of an agentic system without a memory id, which is deleted when its call ends, is saved with `save`: it has to make the given scope the one that `load` returns, and to keep it as that checkpoint. The scope goes on changing after the call, so the store keeps a copy of it, like the JSON returned by `AgenticScopeSerializer.toJson`, and `loadCheckpoint` returns a new instance read from that copy. How many checkpoints are kept, and for how long, is up to the store, which should not discard the one that a scope is being rolled back to, the `source` of the `ROLLED_BACK` checkpoint it is saving, nor a `ROLLED_BACK` checkpoint before the steps that this rollback discarded, which `checkpoints()` would list again, nor a checkpoint that has a `compensatedSince()`, which is the one that ended a call, before the ones saved after the checkpoint it names, which would no longer be refused. Its `delete` method has to delete them with the scope. Its `checkpoints` method can return them in any order, since `history()` and `checkpoints()` of the scope sort them by their id. The store creates again the checkpoints it lists from what it saved of them:
+
+```java
+AgenticScopeCheckpoint checkpoint = AgenticScopeCheckpoint.builder()
+        .id(row.getLong("id"))
+        .event(AgenticScopeCheckpoint.Event.valueOf(row.getString("event")))
+        .agentName(row.getString("agent_name"))
+        .agentId(row.getString("agent_id"))
+        .name(row.getString("name"))
+        .source(sourceOf(row)) // AgenticScopeCheckpoint.Source.from(memoryId, checkpointId), or null
+        .compensatedSince(row.getObject("compensated_since", Long.class))
+        .createdAt(row.getTimestamp("created_at").toInstant())
+        .build();
+```
+
+The ids are counted by each instance of the scope. When two instances of an application work on the same scope at once they can give the same id to different checkpoints, unless the store checks versions, as follows.
+
+A store shared by several instances of an application can also [check the version](#agenticscope-and-agentic-systems-recoverability) of the scopes it saves, by returning `true` from `checksVersion()`. A store that keeps checkpoints then has to implement the check in `saveCheckpoint(key, checkpoint, scope, expectedVersion)` too, a method of `AgenticScopeCheckpointStore` that is called in place of `saveCheckpoint(key, checkpoint, scope)` for it: it saves the scope and keeps the checkpoint only when the copy it holds still has `expectedVersion`, and returns `false` otherwise, as `save(key, scope, expectedVersion)` does. A store that checks versions and does not implement it fails at its first save with an `UnsupportedOperationException`, instead of saving its checkpoints without the check. An instance whose save is refused has its call fail with an `AgenticScopeConflictException` and adds nothing to the history. A rollback is saved as the next version of the scope, whatever the version of the checkpoint it goes back to, and a fork starts the versions of its own scope.
+
+#### Rolling back: time travel
+
+A rollback puts the scope back to one of its checkpoints. The next call with that memory id then goes on from there, exactly as a call [resumed](#agenticscope-and-agentic-systems-recoverability) after a crash at that point would: the agents that had completed by then are not invoked again, and the others are. Between the rollback and the call, the scope can be edited. In the following example the caller is not satisfied with the story, goes back to the checkpoint taken after the draft, replaces the draft with one written by hand, and has it reviewed:
+
+```java
+AgenticScopeCheckpoint afterTheDraft = scope.checkpoints().stream()
+        .filter(checkpoint -> "writer".equals(checkpoint.agentName()))
+        .findFirst().orElseThrow();
+
+scope.rollback(afterTheDraft.id());
+scope.writeState("story", "Ember the dragon filed a formal complaint with the wizards' guild: "
+        + "the wizard next door kept borrowing her fire to toast marshmallows, and never once offered her one.");
+
+String reviewed = styledWriter.writeStoryWithStyle("story-1", "dragons and wizards", "comedy");
+```
+
+The second call does not invoke the writer: it resumes inside the sequence, with the review loop, which scores the new draft. Nothing is removed from the history. The rollback is recorded in it, followed by the steps of the second call, and the discarded steps are still there, so a rollback can be undone by rolling back to the checkpoint that was the last one before it, here the number 7:
+
+```
+...
+7 CALL_ENDED null
+8 ROLLED_BACK null
+9 AGENT_COMPLETED scorer
+10 AGENT_COMPLETED Loop
+11 CALL_ENDED null
+```
+
+`checkpoints()` is the list to choose a checkpoint from, as in the example above. It starts from the newest one, so the first checkpoint that matches a condition is the last time that it happened: the last draft also when the story was written by several calls. And it leaves out the discarded steps, so it lists 11, 10, 9, 8, 2 and 1 here: what led to the story that the scope holds now. After rolling back to the number 7 it lists the steps from 3 to 7 again, and no longer the ones from 8 to 11. A discarded step can still be rolled back to with its id, taken from `history()`.
+
+What the call after a rollback does depends on the checkpoint:
+
+- a checkpoint taken in the middle of a call, like the ones of an agent, makes the next call resume that call. What each pattern does then is in the table of the section on [recoverability](#agenticscope-and-agentic-systems-recoverability), and it holds at any depth: a rollback to a checkpoint taken inside the review loop resumes inside it, in the same iteration;
+- a checkpoint taken when a call ended, or when the scope was created, leaves nothing to resume, so the next call is a new one. This is how the last answer of a conversation is regenerated, as shown below;
+- a `SUSPENDED` checkpoint leaves the scope waiting for its pending response again. Once it is completed, the next call goes on with the step after it.
+
+A value written with `writeState` after the rollback is the one that the next agents read, and it is saved with the next checkpoint, or at once by calling `checkpoint(name)`. Two things can overwrite it. The call writes its own arguments to the scope, so an argument of the root agent is changed by passing another value to the call, not by editing the scope. And the `beforeCall` function of the root agent, if it has one, runs again, so a key that it initializes cannot be edited in this way.
+
+A rollback is refused with an `IllegalStateException` while a call of the root agent is running on the scope, which means that an agent cannot roll back the scope it is working on, and with an `IllegalArgumentException` when the store has no checkpoint with that id, because it never existed or was discarded, or when the tools of the agents whose results the checkpoint holds were compensated, as explained below. It waits for the asynchronous agents of the previous call that are still running, so one of those agents cannot ask for it either, and the ones that were running at the checkpoint are invoked again by the next call. An agent must never roll back the scope it is working on: an asynchronous agent that asks for it on the thread it runs on is refused with an `IllegalStateException`, but what it runs on another thread, like a tool executed concurrently by the executor given to `executeToolsConcurrently`, is not recognized as part of it, and the rollback then waits forever for the agent that is waiting for that tool. A rollback and a call that starts at the same time on the same scope are not excluded from each other, as an eviction and a call are not: start the next call once `rollback` has returned. It does not wait for a `TokenStream` that the previous call returned and that is still open: its agent adds the answer to its chat memory when the stream completes, also after the rollback, so consume the stream first.
+
+A rollback does not undo what the discarded steps did outside the `AgenticScope`: the effects of the tools they called stay, and their [compensating actions](#cross-agent-compensation) are not run. What a remote agent remembers on its server, like an A2A agent, is not reached either.
+
+The opposite case needs the same care. The checkpoints of a call that failed stay in the history like the others, and a rollback to one of them resumes that call from there, which is how a call is tried again from its last good step. When the agentic system has `compensateOnError(true)`, though, the compensating actions of the tools that the agents of that call had called were run. A checkpoint taken after those agents still holds their results, and the resumed call would not invoke them again, while what their tools did was undone: a transfer whose withdrawal was compensated would be resumed with the deposit only. So a rollback to such a checkpoint is refused with an `IllegalArgumentException`, and a fork of it too. The `CALL_FAILED` checkpoint tells where the refused ones start: its `compensatedSince()` is the id of the last checkpoint saved before the first of the compensated tools was called, or `null` when no tool was compensated, in which case nothing is refused. It is 0 when the scope had no checkpoint yet, because it was last saved before its store kept them: all the checkpoints of that call are then refused. When the store cannot save the `CALL_FAILED` checkpoint, for instance because it is not reachable when the call fails, the scope saves it before its history is read or used again and before the next call, which fail as that save does until the store takes it. An application that stops before then leaves no trace of the compensation in the store. `checkpoints()` leaves the refused ones out, so the one that it lists right after the failure is the last good step, whether or not something was compensated:
+
+```java
+AgenticScopeCheckpoint lastGoodStep = scope.checkpoints().stream()
+        .dropWhile(checkpoint -> checkpoint.event() != AgenticScopeCheckpoint.Event.CALL_FAILED)
+        .skip(1) // the failure
+        .findFirst().orElseThrow();
+scope.rollback(lastGoodStep.id());
+```
+
+When nothing of the failed call can be kept, this is the end of the previous call, or the creation of the scope, and the next call is a new one.
+
+A call that ends with a result is protected in the same way. The tools of its agents are also compensated when a tool fails and the call goes on, because the LLM is sent the error or an error handler recovers. The `CALL_ENDED` checkpoint of such a call has a `compensatedSince()` too, the checkpoints saved between the two are refused, and the scope saves it later in the same way when its store cannot take it. While the call that compensated is still running the scope refuses those checkpoints itself, and `checkpoints()` already leaves them out: a fork asked for by a listener that is told of the result of that call, or of its failure, is refused as it is once the call is over.
+
+A call that is [suspended](#human-in-the-loop) after its tools were compensated is not protected: nothing is saved of that compensation when the call returns to its caller, so its checkpoints are not refused, neither while it is suspended nor after it was resumed.
+
+The rolled back scope is saved, as the `ROLLED_BACK` checkpoint, before any chat memory is written back. If the store fails to save it, or refuses it to an instance that no longer has the latest copy, the rollback throws and nothing has changed: the scope, its copy in the store and the chat memories are the ones of before. If a chat memory cannot be written afterwards, for example because its `ChatMemoryStore` is not reachable, the failure is thrown with the scope already rolled back and saved, and with the chat memories that could not be written still holding the discarded messages, while the others are written: rolling back to the same checkpoint again writes them again.
+
+#### Chat memories
+
+A rollback that left the chat memories of the agents as they are would resume from a past state with agents that remember the discarded steps. So an `AgenticScope` with a history also records the chat memory of each AI agent, when an invocation of that agent completes, and the one of the planner agent of a [supervisor](#pure-agentic-ai), each time it decided what to do next. These messages are saved with each checkpoint, so a store keeps a copy of every conversation for as long as it keeps the checkpoints, also after the `ChatMemoryStore` of an agent deleted it. A rollback writes them back: the chat memory of each agent gets the messages it had at the checkpoint, through its own `ChatMemory`, so also in its `ChatMemoryStore` when it has one, and the chat memory of an agent that had none at the checkpoint is cleared and evicted, also when only its `ChatMemoryStore` still holds it, as after a restart.
+
+Agents given the same `ChatMemoryStore` have one conversation there, under the memory id of the scope, which a rollback makes the one that was recorded last.
+
+This makes it possible to regenerate the last answer of a conversation. With the `ExpertRouterAgentWithMemory` of the section on [memory](#memory-and-context-engineering), whose experts have a chat memory each, built on an `InMemoryAgenticScopeStore`:
+
+```java
+expertRouterAgent.ask("Mario", "I broke my leg, what should I do?");
+expertRouterAgent.ask("Mario", "Should I sue my neighbor who caused this damage?");
+
+// back to the end of the previous turn: the last one never happened
+AgenticScope scope = expertRouterAgent.getAgenticScope("Mario");
+AgenticScopeCheckpoint endOfThePreviousTurn = scope.checkpoints().stream()
+        .filter(checkpoint -> checkpoint.event() == AgenticScopeCheckpoint.Event.CALL_ENDED)
+        .skip(1) // the end of the last turn
+        .findFirst().orElseThrow();
+scope.rollback(endOfThePreviousTurn.id());
+
+String answer = expertRouterAgent.ask("Mario", "How long does it usually take for the bone to heal?");
+```
+
+The request that the medical expert sends to its model for the last question contains the first exchange and nothing of the second one, and the legal expert has no chat memory for Mario anymore. The same works for a supervisor, whose planner agent decides from the conversation as it was at the end of the first turn.
+
+Not every chat memory follows a rollback:
+
+- a chat memory is bound to an `AgenticScope` when the method of its agent has a `@MemoryId` parameter, which receives the memory id of the scope, and the agent has a `chatMemoryProvider`. An agent without that parameter, or configured with a single `chatMemory`, uses one chat memory for all the scopes. That chat memory is not recorded, and keeps the messages of the discarded steps. A warning naming the agent is logged the first time a scope of its agentic system is rolled back or forked;
+- the chat memories are recorded only when the store keeps checkpoints, so what an agentic system with another store saves does not change. When a scope created with such a store is then kept by one with checkpoints, nothing tells which conversations it had before: a rollback leaves a chat memory without a record as it is, with a warning;
+- a store can refuse them, by returning `false` from `recordsChatMemories()`, for instance because of the rules on personal data of an application. This is what an `InMemoryAgenticScopeStore` built with `InMemoryAgenticScopeStore.builder().recordsChatMemories(false).build()` does. A rollback then leaves all the chat memories as they are, and the agents of a fork start without a conversation. The planning conversation of a [supervisor](#pure-agentic-ai) is not saved either, so one that uses its default chat memory goes on without it when it is resumed after a restart. The state, the agent invocations and the context of the scope are saved anyway, and they hold what the agents were given and what they answered;
+- a chat memory is recorded under the id of its agent, which tells the position of the agent in its agentic system. Adding an agent, or a workflow containing it, to a second agentic system changes its id in the first one too, and the checkpoints taken before that have no chat memory for the new id: a rollback to one of them clears the chat memory of that agent, and a call resumed from it starts again a workflow that was interrupted in the middle. So build separate instances of the agents for each agentic system whose store keeps checkpoints;
+- an agent streaming its answer has its chat memory recorded when the stream completes. If the call has returned by then, the scope is saved again, as an `ASYNC_COMPLETED` checkpoint;
+- when a call fails in the middle of an invocation of an agent, what is recorded for that agent is its chat memory after its last invocation that completed;
+- a conversation that a `ChatMemoryStore` already held under the memory id when the scope was created is not in its first checkpoint, so a rollback to the `CREATED` one deletes it. It is what `evictAgenticScope` leaves there: use [`deleteAgenticScope`](#agenticscope-registry-and-persistence) when the memory id is going to be used again for something else.
+
+#### Going back to a decision
+
+Since a suspension is a checkpoint, a decision taken by a human can be taken again. The following workflow implements the `OrderWorkflow` interface of the section on [recoverability](#agenticscope-and-agentic-systems-recoverability). An order is assessed by an agent, `assessor`, waits for the decision of a manager, and is then confirmed by the `fulfilment` agent or rejected by the `rejection` agent:
+
+```java
+HumanInTheLoop manager = AgenticServices.humanInTheLoopBuilder()
+        .description("Asks a manager whether the order is approved")
+        .outputKey("decision")
+        .responseProvider(scope -> new SuspendedResponse<>("decision-of-the-manager"))
+        .build();
+
+UntypedAgent outcome = AgenticServices.conditionalBuilder()
+        .subAgents(scope -> "approved".equals(scope.readState("decision")), fulfilment)
+        .subAgents(scope -> !"approved".equals(scope.readState("decision")), rejection)
+        .build();
+
+OrderWorkflow orders = AgenticServices.sequenceBuilder(OrderWorkflow.class)
+        .subAgents(assessor, manager, outcome)
+        .outputKey("letter")
+        .agenticScopeStore(new InMemoryAgenticScopeStore())
+        .build();
+```
+
+The first call suspends the workflow. The manager approves the order and the next call returns the confirmation for the customer:
+
+```java
+String order = "200 office chairs, delivered by Friday";
+try {
+    orders.processOrder("order-42", order);
+} catch (AgenticSystemSuspendedException e) {
+    // waiting for the manager
+}
+
+AgenticScope scope = orders.getAgenticScope("order-42");
+scope.completePendingResponse("approved");
+String confirmationLetter = orders.processOrder("order-42", order);
+```
+
+When the approval is overruled, the scope is rolled back to the checkpoint of its suspension, where it is waiting for the decision again:
+
+```java
+AgenticScopeCheckpoint suspension = scope.checkpoints().stream()
+        .filter(checkpoint -> checkpoint.event() == AgenticScopeCheckpoint.Event.SUSPENDED)
+        .findFirst().orElseThrow();
+scope.rollback(suspension.id());
+
+scope.pendingResponseIds();                  // → ["decision-of-the-manager"]
+scope.completePendingResponse("rejected");
+String rejectionLetter = orders.processOrder("order-42", order);
+```
+
+The assessment, made before the suspension, is not made again, and `history()` shows both decisions, the first one before the `ROLLED_BACK` checkpoint, while `checkpoints()` shows the second one only.
+
+#### Named checkpoints
+
+`checkpoint(name)` saves the scope at once and keeps that copy as a `NAMED` checkpoint, which it returns. Between two calls it is the way to save an edit, or to mark a point to come back to:
+
+```java
+scope.writeState("story", editedStory);
+AgenticScopeCheckpoint edited = scope.checkpoint("edited by hand");
+```
+
+It can also be called by an agent while it runs. That agent had not completed at that point, so a rollback to that checkpoint runs it again. Two checkpoints can have the same name, since their ids tell them apart, and a `null` or blank name is refused with an `IllegalArgumentException`. The `InMemoryAgenticScopeStore` discards the named checkpoints last.
+
+#### Forking: what if
+
+A fork answers the question of what would have happened with other inputs, without losing what did happen. It creates a new `AgenticScope` with the content of a checkpoint, registered under the memory id it is given, so that a call with that memory id goes on from the checkpoint. In the following example a story is written and edited as a comedy, then three forks of the checkpoint taken after the draft are edited in three other styles, at the same time. The draft is written once:
+
+```java
+String comedy = styledWriter.writeStoryWithStyle("comedy", "dragons and wizards", "comedy");
+
+AgenticScope origin = styledWriter.getAgenticScope("comedy");
+AgenticScopeCheckpoint afterTheDraft = origin.checkpoints().stream()
+        .filter(checkpoint -> "writer".equals(checkpoint.agentName()))
+        .findFirst().orElseThrow();
+
+List<CompletableFuture<String>> stories = Stream.of("horror", "noir", "fairy tale")
+        .map(style -> CompletableFuture.supplyAsync(() -> {
+            origin.fork(afterTheDraft.id(), style);
+            return styledWriter.writeStoryWithStyle(style, "dragons and wizards", style);
+        }))
+        .toList();
+
+List<String> otherStyles = stories.stream().map(CompletableFuture::join).toList();
+```
+
+A fork has:
+
+- the state, the agent invocations and the context of the checkpoint, where the memory id that the call had written is replaced by the new one;
+- the chat memories recorded in the checkpoint, written under the new memory id, so that the fork and its origin have separate conversations from there on;
+- a history of its own, which starts with a `FORKED` checkpoint whose `source` names the origin and the checkpoint. It can be rolled back and forked like any other scope;
+- its own pending responses: completing the one of a fork of a suspended scope leaves the origin suspended.
+
+The origin is not touched, and nothing is added to its history. It can even have a call running, since the fork reads the checkpoint from the store. Evicting it later leaves its forks. The asynchronous agents that were running at the checkpoint are invoked again by the first call on the fork, with the new memory id where their arguments held the one of the origin. The fork is refused with an `IllegalArgumentException` when the agentic system already has a scope with the new memory id, in memory or in its store, when the checkpoint does not exist, or when a rollback to it would be refused because of [compensated tools](#rolling-back-time-travel). The new memory id must not be in use in the chat memory stores of the agents either, where nothing checks it: the messages found there, for instance the ones that `evictAgenticScope` left of an earlier scope, are replaced with the ones of the checkpoint, or deleted. A fork that fails does not exist. It is saved before its chat memories are written, so a fork that the store cannot save leaves no chat memory under the new memory id. And when one of its chat memories cannot be written, the fork is taken out of the store again and the chat memories already written for it are cleared, as far as they can still be reached, before the failure is thrown. For the same reason another instance of the application, or another thread, that calls the agentic system with the new memory id before `fork` has returned can find the scope without its chat memories: start using a fork once `fork` has returned it.
+
+As for a rollback, what is outside the `AgenticScope` is not copied, so a fork shares it with its origin: the effects of the tools, a chat memory used by all the scopes, and the state of a remote agent, so that a fork of a scope waiting for an A2A task answers the same remote task as its origin.
+
+#### Listening to rollbacks and forks
+
+An `AgentListener` is told of a rollback through its `afterAgenticScopeRolledBack` method, which receives the scope, with the content it now has, and the `ROLLED_BACK` checkpoint that records it. It is told once the scope is saved and before the chat memories are written back, so also of a rollback that then fails because one of them cannot be written. A fork is a new scope, so it is notified with `afterAgenticScopeCreated`:
+
+```java
+StyledWriter styledWriter = AgenticServices.sequenceBuilder(StyledWriter.class)
+        .subAgents(writer, review)
+        .outputKey("story")
+        .agenticScopeStore(new InMemoryAgenticScopeStore())
+        .listener(new AgentListener() {
+            @Override
+            public void afterAgenticScopeRolledBack(AgenticScope agenticScope, AgenticScopeCheckpoint checkpoint) {
+                System.out.println("The scope " + agenticScope.memoryId()
+                        + " was rolled back to its checkpoint " + checkpoint.source().checkpointId());
+            }
+        })
+        .build();
+```
+
+An `AgentMonitor` records the call that follows a rollback as a new execution, as explained in the [monitoring](#monitoring) section.
 
 ## Agents Registry
 

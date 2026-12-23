@@ -8,6 +8,7 @@ import static dev.langchain4j.spi.ServiceHelper.loadFactories;
 import dev.langchain4j.Experimental;
 import dev.langchain4j.Internal;
 import dev.langchain4j.exception.HttpException;
+import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.http.client.HttpClient;
 import dev.langchain4j.http.client.HttpClientBuilder;
 import dev.langchain4j.http.client.HttpClientBuilderLoader;
@@ -115,6 +116,9 @@ public class StreamableHttpMcpTransport implements McpTransport {
         if (builder.httpClientBuilder != null || builder.httpClient != null) {
             String supplied = builder.httpClient != null ? "httpClient(...)" : "httpClientBuilder(...)";
             List<String> conflicting = jdkOnlyOptions(builder);
+            if (builder.followRedirects) {
+                conflicting.add("followRedirects(true)");
+            }
             if (builder.httpClient != null && builder.timeout != null) {
                 conflicting.add("timeout(...)");
             }
@@ -200,6 +204,14 @@ public class StreamableHttpMcpTransport implements McpTransport {
         clientBuilder.connectTimeout(timeout);
         clientBuilder.readTimeout(
                 Duration.ZERO); // MCP responses and notification streams can stay idle for a long time
+        try {
+            clientBuilder.followRedirects(builder.followRedirects);
+        } catch (UnsupportedFeatureException e) {
+            throw new UnsupportedFeatureException(clientBuilder.getClass().getName()
+                    + " cannot configure HTTP redirects, so the transport cannot make sure that redirects are "
+                    + (builder.followRedirects ? "followed" : "not followed")
+                    + "; configure redirects on the HTTP client and pass it with httpClientBuilder(...) instead");
+        }
         return ensureNotNull(clientBuilder.build(), "httpClientBuilder.build()");
     }
 
@@ -210,9 +222,6 @@ public class StreamableHttpMcpTransport implements McpTransport {
         }
         if (builder.forceHttpVersion1_1) {
             options.add("setHttpVersion1_1()");
-        }
-        if (builder.followRedirects) {
-            options.add("followRedirects(true)");
         }
         return options;
     }
@@ -1062,8 +1071,10 @@ public class StreamableHttpMcpTransport implements McpTransport {
          * <p>
          * The transport does not override the backend's read timeout, and MCP responses and SSE streams
          * can stay idle for a long time. Some backends have a short default read timeout (10 seconds for OkHttp),
-         * so disable or raise it. Some backends follow redirects by default (OkHttp, Apache), which can send
-         * custom headers and the request body to another host; disable redirects on the backend if not needed.
+         * so disable or raise it. The transport does not change the redirect setting of the supplied builder.
+         * Some backends follow redirects by default (OkHttp, Apache), which can send custom headers and the request
+         * body to another host; turn redirects off on the builder unless the server needs them, for example with
+         * {@link HttpClientBuilder#followRedirects(boolean) followRedirects(false)}.
          *
          * @param httpClientBuilder the HTTP client builder
          * @return this builder
@@ -1239,13 +1250,23 @@ public class StreamableHttpMcpTransport implements McpTransport {
 
         /**
          * Enables or disables following HTTP redirects (3xx status codes).
-         * When enabled, the transport will automatically follow redirects
-         * using {@link java.net.http.HttpClient.Redirect#NORMAL} policy (always redirect,
-         * except from HTTPS to HTTP).
-         * Defaults to {@code false}.
-         * Enabling it works only with the JDK HTTP client, and cannot be combined with
-         * {@link #httpClientBuilder(HttpClientBuilder)} or {@link #httpClient(HttpClient)};
+         * Defaults to {@code false}: the transport does not follow redirects, whichever HTTP client it uses,
+         * and a 3xx response fails the request.
+         * <p>
+         * When enabled, the request to the redirect target can carry the custom headers of the transport
+         * (for example API keys and the MCP session ID) and, for {@code 307} and {@code 308} responses, the request
+         * body, also when the target is another host. Enable it only for MCP servers you trust.
+         * With the JDK HTTP client, redirects are followed with the
+         * {@link java.net.http.HttpClient.Redirect#NORMAL} policy (always redirect, except from HTTPS to HTTP).
+         * <p>
+         * Cannot be combined with {@link #httpClientBuilder(HttpClientBuilder)} or {@link #httpClient(HttpClient)};
          * configure redirects on the HTTP client instead.
+         * If the transport selects an HTTP client whose builder cannot configure redirects
+         * (see {@link HttpClientBuilder#followRedirects(boolean)}), creating the transport fails with an
+         * {@link UnsupportedFeatureException}.
+         *
+         * @param followRedirects whether to follow HTTP redirects
+         * @return this builder
          */
         public StreamableHttpMcpTransport.Builder followRedirects(boolean followRedirects) {
             this.followRedirects = followRedirects;

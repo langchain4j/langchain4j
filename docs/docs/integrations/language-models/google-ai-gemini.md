@@ -1,5 +1,6 @@
 ---
 sidebar_position: 7
+description: "Use Google Gemini models in Java with the Gemini API: chat and streaming, tools, structured outputs, thinking, multimodal input, files, caching and batches."
 ---
 
 # Google AI Gemini
@@ -790,18 +791,45 @@ support [thinking](https://ai.google.dev/gemini-api/docs/thinking).
 
 The following parameters also control thinking behaviour:
 - `GeminiThinkingConfig.includeThoughts` and `thinkingBudget`: enables thinking, see more details [here](https://ai.google.dev/gemini-api/docs/thinking).
-- `returnThinking`: controls whether to return thinking (if available) inside `AiMessage.thinking()`
+- `returnThinking`: controls whether to return the thinking text (if available) inside `AiMessage.thinking()`
   and whether to invoke `StreamingChatResponseHandler.onPartialThinking()` and `TokenStream.onPartialThinking()`
   callbacks when using `GoogleAiGeminiStreamingChatModel`.
-  Disabled by default. If enabled, tinking signatures will also be stored and returned inside the `AiMessage.attributes()`.
-- `sendThinking`: controls whether to send thinking and signatures stored in `AiMessage` to the LLM in follow-up requests.
-- Disabled by default.
+  Not set by default (see the note below).
+- `sendThinking`: controls whether to send the thinking text of previous responses back to the LLM in follow-up requests.
+  Disabled by default.
+
+Neither of these options is needed for [thought signatures](https://ai.google.dev/gemini-api/docs/thought-signatures).
+Gemini returns these encrypted signatures with its responses and needs them back in follow-up requests,
+for example to continue a conversation with tool calls.
+When a part of a response carries a thought signature, all parts of the response are kept, in order,
+in the `content_parts` attribute of the `AiMessage` (see `AiMessage.attributes()`),
+and sent back in follow-up requests in the same order, so that each signature stays in its part.
+The attribute is a list of maps with the field names of the Gemini API.
+It holds the whole response (text, tool calls and their arguments, code execution results, generated media),
+so it makes stored messages larger.
+When `returnThinking` is `false`, the thinking text is not kept in this attribute,
+and when `sendThinking` is `false`, the thinking text is not sent back.
+
+For this to work, keep the `AiMessage` as it was returned, for example in a `ChatMemory`.
+A chat memory store that serializes messages with `ChatMessageSerializer` keeps the attributes.
+The `content_parts_fingerprint` attribute holds a hash of the text and thinking of the `AiMessage`,
+to see later whether they were changed.
+If you change the text, the thinking or the tool calls of an `AiMessage`, it is sent with the changed text,
+thinking and tool calls, and some of its thought signatures can be lost.
+The `langchain4j-google-genai` module stores both attributes in the same format,
+so a conversation can continue with either module when both call the Gemini Developer API.
+
+Messages created by earlier versions of LangChain4j do not have the `content_parts` attribute.
+For them, a thought signature is sent back only when `sendThinking` is `true`, as before.
 
 :::note
 Please note that when `returnThinking` is not set (is `null`) and `thinkingConfig` is set,
 thinking text will be prepended to the actual response inside the `AiMessage.text()` field
 and `StreamingChatResponseHandler.onPartialResponse()` will be invoked
 instead of `StreamingChatResponseHandler.onPartialThinking()`.
+The thinking text is then part of the answer text, so it is also sent back in follow-up requests,
+even when `sendThinking` is `false`.
+Set `returnThinking` to `true` or `false` to keep the thinking text out of `AiMessage.text()`.
 :::
 
 Here is an example of how to configure thinking:
@@ -831,16 +859,14 @@ GoogleAiGeminiChatModel modelHigh = GoogleAiGeminiChatModel.builder()
         .thinkingConfig(GeminiThinkingConfig.builder()
                 .thinkingLevel(LOW) // or HIGH
                 .build())
-        .sendThinking(true)
-        .returnThinking(true)
         .build();
 ```
 
 You can pass either a string `"high"` / `"low"` or a `GeminiThinkingConfig.GeminiThinkingLevel.HIGH`
 / `GeminiThinkingConfig.GeminiThinkingLevel.LOW` enum value.
 
-When using Gemini 3 Pro, it's mandatory to configure `sendThinking()` and `returnThinking()` to `true`,
-to ensure [thought signatures](https://ai.google.dev/gemini-api/docs/thought-signatures) are properly passed around to the model.
+Gemini 3 models need their [thought signatures](https://ai.google.dev/gemini-api/docs/thought-signatures) back in follow-up requests.
+This works without extra configuration, as described above.
 
 ## Gemini Files API
 

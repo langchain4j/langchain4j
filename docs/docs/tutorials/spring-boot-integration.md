@@ -1,6 +1,6 @@
 ---
 sidebar_position: 27
-description: "Use LangChain4j with Spring Boot 3 and 4: starters for models and stores, declarative AI Services with @AiService, observability and testing."
+description: "Use LangChain4j with Spring Boot 3 and 4: Spring Boot starters for LLMs and embedding stores, declarative AI Services with @AiService, observability and testing."
 ---
 
 # Spring Boot Integration
@@ -154,6 +154,9 @@ The following components will be automatically wired into the AI Service if avai
 - `ToolProvider`
 - `ToolExecutionErrorHandler` and `ToolArgumentsErrorHandler` (see [Error Handling](/tutorials/tools#error-handling))
 - All methods of any `@Component` or `@Service` class that are annotated with `@Tool`
+
+A `ToolCallPolicy` and a `ToolCallApprover` are never wired automatically: see [Approving Tool Calls](#approving-tool-calls).
+
 An example:
 ```java
 @Component
@@ -216,6 +219,100 @@ interface OllamaAssistant {
 
 :::note
 In this case, you must explicitly specify **all** components.
+:::
+
+#### Approving Tool Calls
+
+Since version `1.26.0-beta36` of the starters, `@AiService` can wire the two components of
+[tool approval](/tutorials/tool-approval):
+
+- a `ToolCallPolicy` decides which tool calls must be approved before they run;
+- a `ToolCallApprover` decides about these calls automatically, for example with your own code or with a model, before
+  a person is asked.
+
+When a call must be approved, the invocation of the AI Service suspends: it returns a `Result` that holds the calls
+that wait for approval, and your application resumes the invocation later. So such an AI Service needs:
+
+- a chat memory: in an application with several users, a `ChatMemoryProvider` and a `@MemoryId` parameter;
+- methods that return a `Result`;
+- a resume method, which takes a `ToolApprovalResponse`.
+
+If one of them is missing, the application fails at startup with a message that says what is missing.
+
+These two components are wired only in the explicit wiring mode. With the automatic wiring mode, every AI Service of the
+application would get them, also the AI Services that cannot suspend. So setting `toolCallPolicy` or
+`toolCallApprover` with the automatic wiring mode fails at startup.
+
+An example, with a tool whose calls must be approved:
+```java
+@Component
+class BankingTools {
+
+    @Tool("Transfers money to the given person")
+    String transferMoney(String recipient, double amount) {
+        return "Transferred " + amount + " EUR to " + recipient;
+    }
+}
+
+@Configuration
+class BankingConfiguration {
+
+    @Bean
+    ChatMemoryProvider chatMemoryProvider() {
+        return memoryId -> MessageWindowChatMemory.builder()
+                .id(memoryId)
+                .maxMessages(20)
+                .build();
+    }
+
+    @Bean
+    ToolCallPolicy bankingPolicy() {
+        return ToolCallPolicy.requireApprovalFor("transferMoney");
+    }
+}
+
+@AiService(
+        wiringMode = EXPLICIT,
+        chatModel = "openAiChatModel",
+        chatMemoryProvider = "chatMemoryProvider",
+        tools = "bankingTools",
+        toolCallPolicy = "bankingPolicy"
+)
+interface BankingAssistant {
+
+    Result<String> chat(@MemoryId String userId, @UserMessage String message);
+
+    Result<String> resume(@MemoryId String userId, ToolApprovalResponse response);
+}
+```
+
+Each user has their own chat memory, so the calls that wait for approval of one user do not block the other users.
+Call the AI Service, and resume it when a call waits for approval:
+```java
+Result<String> result = bankingAssistant.chat("alice", "Transfer 100 EUR to Bob");
+
+ToolApprovalRequest approvalRequest = result.toolApprovalRequest();
+if (approvalRequest != null) {
+    // show approvalRequest.pendingToolCalls() to the user, and ask whether they approve
+    result = bankingAssistant.resume("alice", approvalRequest.approveAll());
+}
+```
+
+`toolApprovalRequest()` is `null` when no call waits for approval. A resumed invocation can suspend again, when the LLM
+calls the tool once more: check `toolApprovalRequest()` of every `Result`. To reject the calls, resume with
+`approvalRequest.rejectAll("The user rejected the transfer")`: the calls do not run, and the LLM gets this text as the
+result of each call. The chat memory in this example is kept in memory only, so a pending approval is lost when the
+application restarts: to keep it, use a persistent `ChatMemoryStore`, as in
+[Tool approval in a web application](/tutorials/tool-approval#tool-approval-in-a-web-application).
+
+A `ToolCallApprover` bean is wired the same way, with `toolCallApprover = "myApprover"`. The approver decides first, so
+the invocation suspends only for the calls that the approver escalates to your application, and for the calls that the
+policy keeps for your application (see [Only the application decides](/tutorials/tool-approval#only-the-application-decides)).
+
+:::caution
+A policy applies only to the AI Service that it is wired to. Another AI Service with the same tools runs them without
+this policy: for example, an AI Service with the automatic wiring mode gets every `@Tool` method of the application.
+For a tool whose calls must always be approved, in every AI Service, use `@Tool(requiresApproval = true)`.
 :::
 
 #### Choosing Components via Configuration

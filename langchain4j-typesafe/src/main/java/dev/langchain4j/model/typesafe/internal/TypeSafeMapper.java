@@ -7,12 +7,15 @@ import static dev.langchain4j.internal.Utils.isNullOrEmpty;
 
 import dev.langchain4j.Internal;
 import dev.langchain4j.exception.InvalidDecisionResponseException;
+import dev.langchain4j.data.image.Image;
 import dev.langchain4j.data.message.Content;
+import dev.langchain4j.data.message.ImageContent;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.exception.UnsupportedFeatureException;
+import dev.langchain4j.http.client.SuccessfulHttpResponse;
 import dev.langchain4j.internal.DecisionModelInputUtils;
 import dev.langchain4j.model.decision.request.ChoiceQuestion;
 import dev.langchain4j.model.decision.request.ContentsInput;
@@ -31,10 +34,13 @@ import dev.langchain4j.model.decision.response.ScaleAnswer;
 import dev.langchain4j.model.decision.response.YesNoAnswer;
 import dev.langchain4j.model.output.TokenUsage;
 import dev.langchain4j.model.typesafe.TypeSafeDecisionRequestParameters;
+import dev.langchain4j.model.typesafe.TypeSafeDecisionResponseMetadata;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -45,6 +51,10 @@ import org.jspecify.annotations.Nullable;
 public final class TypeSafeMapper {
 
     private static final double PROBABILITY_TOLERANCE = 1e-6;
+    private static final String REQUEST_ID_HEADER = "x-typesafe-request-id";
+
+    private static final Map<String, String> IMAGE_FORMATS =
+            Map.of("image/png", "png", "image/jpeg", "jpeg", "image/jpg", "jpg");
 
     private TypeSafeMapper() {}
 
@@ -56,7 +66,9 @@ public final class TypeSafeMapper {
         }
         TypeSafeRequest typeSafeRequest = new TypeSafeRequest();
         typeSafeRequest.model = request.modelName();
-        typeSafeRequest.state = state(request.input());
+        Assets assets = new Assets();
+        typeSafeRequest.state = state(request.input(), assets);
+        typeSafeRequest.assets = assets.byReference.isEmpty() ? null : assets.byReference;
         typeSafeRequest.questions = new LinkedHashMap<>();
         request.questions()
                 .forEach((name, question) ->
@@ -70,29 +82,40 @@ public final class TypeSafeMapper {
                         + "Either add the instructions to the questions in the custom 'questions', "
                         + "or remove the custom 'questions'");
             }
+            if (typeSafeRequest.assets != null
+                    && (customParameters.containsKey("state") || customParameters.containsKey("assets"))) {
+                throw new IllegalArgumentException("Images in the input of the DecisionRequest cannot be combined "
+                        + "with the custom parameter 'state' or 'assets': the images are sent as assets that the state "
+                        + "refers to. Either send the images only in the input, or send both 'state' and 'assets' as "
+                        + "custom parameters");
+            }
             typeSafeRequest.customParameters = customParameters;
             // a custom parameter replaces the field of the same name, which is then omitted (not sent twice)
             if (customParameters.containsKey("model")) typeSafeRequest.model = null;
             if (customParameters.containsKey("state")) typeSafeRequest.state = null;
             if (customParameters.containsKey("questions")) typeSafeRequest.questions = null;
+            if (customParameters.containsKey("assets")) typeSafeRequest.assets = null;
         }
         return typeSafeRequest;
     }
 
-    private static Object state(DecisionInput input) {
+    private static Object state(DecisionInput input, Assets assets) {
         if (input instanceof TextInput text) {
             return text.text();
         } else if (input instanceof FieldsInput fields) {
-            // text contents are sent as their text, other contents (such as images) are not supported
             Map<String, Object> state = new LinkedHashMap<>();
-            fields.fields().forEach((name, value) -> state.put(
-                    name,
-                    value instanceof Content || value instanceof List<?> list && !list.isEmpty() && list.get(0) instanceof Content
-                            ? text(value instanceof Content ? List.of(value) : (List<?>) value)
-                            : value));
+            fields.fields().forEach((name, value) -> {
+                if (value instanceof Content content) {
+                    state.put(name, text(List.of(content), assets));
+                } else if (value instanceof List<?> list && !list.isEmpty() && list.get(0) instanceof Content) {
+                    state.put(name, text(list, assets));
+                } else {
+                    state.put(name, value);
+                }
+            });
             return state;
         } else if (input instanceof ContentsInput contents) {
-            return text(contents.contents());
+            return text(contents.contents(), assets);
         } else if (input instanceof MessagesInput messages) {
             for (ChatMessage message : messages.messages()) {
                 List<Content> contents = message instanceof UserMessage userMessage
@@ -101,7 +124,7 @@ public final class TypeSafeMapper {
                 for (Content content : contents) {
                     if (!(content instanceof TextContent)) {
                         throw new UnsupportedFeatureException(
-                                "TypeSafe supports only text input, but the input contains " + content.type());
+                                "TypeSafe supports only text in a conversation, but it contains " + content.type());
                     }
                 }
             }
@@ -111,19 +134,57 @@ public final class TypeSafeMapper {
         throw new UnsupportedFeatureException("TypeSafe does not support " + input.getClass().getName() + " as input");
     }
 
-    private static String text(List<?> contents) {
+    private static String text(List<?> contents, Assets assets) {
         StringBuilder text = new StringBuilder();
         for (Object content : contents) {
-            if (!(content instanceof TextContent textContent)) {
-                throw new UnsupportedFeatureException("TypeSafe supports only text input, but the input contains "
-                        + ((Content) content).type());
-            }
             if (!text.isEmpty()) {
                 text.append("\n\n");
             }
-            text.append(textContent.text());
+            if (content instanceof TextContent textContent) {
+                text.append(textContent.text());
+            } else if (content instanceof ImageContent imageContent) {
+                text.append(assets.add(imageContent.image()));
+            } else {
+                throw new UnsupportedFeatureException("TypeSafe supports only text and image input, but the input "
+                        + "contains " + ((Content) content).type());
+            }
         }
         return text.toString();
+    }
+
+    /**
+     * Images are sent as assets, and each one is referred to in the text by its reference, which the server replaces
+     * with the image. The server replaces every occurrence of a reference in the request, so the references are
+     * random: text of the input cannot contain them by chance, or on purpose.
+     */
+    private static final class Assets {
+
+        private final String id = UUID.randomUUID().toString();
+        private final Map<String, Map<String, String>> byReference = new LinkedHashMap<>();
+
+        String add(Image image) {
+            String reference = "{{langchain4j-image-" + id + "-" + (byReference.size() + 1) + "}}";
+            byReference.put(reference, asset(image));
+            return reference;
+        }
+    }
+
+    private static Map<String, String> asset(Image image) {
+        if (isNullOrBlank(image.base64Data())) {
+            throw new UnsupportedFeatureException("TypeSafe supports only images given as base64 data, not as URLs");
+        }
+        String format = image.mimeType() == null
+                ? null
+                : IMAGE_FORMATS.get(image.mimeType().toLowerCase(Locale.ROOT));
+        if (format == null) {
+            throw new UnsupportedFeatureException(
+                    "TypeSafe supports only PNG and JPEG images, but the input contains " + image.mimeType());
+        }
+        Map<String, String> asset = new LinkedHashMap<>();
+        asset.put("type", "image");
+        asset.put("format", format);
+        asset.put("data_base64", image.base64Data());
+        return asset;
     }
 
     private static TypeSafeQuestion toQuestion(Question question, @Nullable String instructions) {
@@ -168,11 +229,25 @@ public final class TypeSafeMapper {
     }
 
     public static DecisionResponse toDecisionResponse(TypeSafeResponse response, DecisionRequest request) {
-        Map<String, TypeSafeAnswer> answers = getOrDefault(response.answers, Map.of());
-        DecisionResponse.Builder builder = DecisionResponse.builder().modelName(response.model);
-        if (response.usage != null) {
-            builder.tokenUsage(new TokenUsage(response.usage.inputTokens, response.usage.outputTokens));
+        try {
+            return mapDecisionResponse(response, request);
+        } catch (IllegalArgumentException e) {
+            // an answer that cannot be built, for example a blank choice, is an invalid response, not an invalid argument
+            throw new InvalidDecisionResponseException(
+                    "The response of the TypeSafe Decisions API is invalid: " + e.getMessage(), e);
         }
+    }
+
+    private static DecisionResponse mapDecisionResponse(TypeSafeResponse response, DecisionRequest request) {
+        Map<String, TypeSafeAnswer> answers = getOrDefault(response.answers, Map.of());
+        TypeSafeDecisionResponseMetadata.Builder metadata = TypeSafeDecisionResponseMetadata.builder()
+                .modelName(response.model)
+                .requestId(requestId(response.rawHttpResponse))
+                .rawHttpResponse(response.rawHttpResponse);
+        if (response.usage != null) {
+            metadata.tokenUsage(new TokenUsage(response.usage.inputTokens, response.usage.outputTokens));
+        }
+        DecisionResponse.Builder builder = DecisionResponse.builder().metadata(metadata.build());
         request.questions().forEach((name, question) -> {
             TypeSafeAnswer answer = answers.get(name);
             if (answer == null) {
@@ -182,6 +257,14 @@ public final class TypeSafeMapper {
             builder.answer(name, toAnswer(name, answer, question));
         });
         return builder.build();
+    }
+
+    private static String requestId(SuccessfulHttpResponse httpResponse) {
+        if (httpResponse == null) {
+            return null;
+        }
+        List<String> values = httpResponse.headers().get(REQUEST_ID_HEADER);
+        return isNullOrEmpty(values) ? null : values.get(0);
     }
 
     private static DecisionAnswer toAnswer(String name, TypeSafeAnswer answer, Question question) {

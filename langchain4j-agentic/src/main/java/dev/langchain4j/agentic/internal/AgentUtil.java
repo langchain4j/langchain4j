@@ -3,6 +3,7 @@ package dev.langchain4j.agentic.internal;
 import static dev.langchain4j.agentic.AgenticServices.createBuiltInAgentExecutor;
 import static dev.langchain4j.agentic.declarative.DeclarativeUtil.activationCondition;
 import static dev.langchain4j.agentic.declarative.DeclarativeUtil.agentListener;
+import static dev.langchain4j.agentic.declarative.DeclarativeUtil.checkNoAgenticScopeStoreSupplier;
 import static dev.langchain4j.agentic.declarative.DeclarativeUtil.checkNoDecisionSuppliers;
 import static dev.langchain4j.agentic.scope.DefaultAgenticScope.isSerializable;
 import static dev.langchain4j.internal.Utils.getAnnotatedMethod;
@@ -27,6 +28,7 @@ import dev.langchain4j.agentic.planner.AgentCondition;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.AgenticSystemConfigurationException;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.agentic.scope.AgenticScopeAccess;
 import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
 import dev.langchain4j.data.image.Image;
@@ -151,6 +153,7 @@ public class AgentUtil {
             return humanInTheLoopExecutor(agentMethod, agent, helpers);
         }
         checkNoDecisionSuppliers(helpers);
+        checkNoAgenticScopeStoreSupplier(helpers);
         return nonAiAgentToExecutor(agent, agentMethod, helpers);
     }
 
@@ -160,6 +163,7 @@ public class AgentUtil {
      */
     public static AgentExecutor humanInTheLoopExecutor(Method method, Object target, AgentHelpers helpers) {
         checkNoDecisionSuppliers(helpers);
+        checkNoAgenticScopeStoreSupplier(helpers);
         var humanInTheLoop = method.getAnnotation(HumanInTheLoop.class);
 
         HelperMethod helper = new HelperMethod(method, target);
@@ -416,11 +420,24 @@ public class AgentUtil {
     }
 
     /**
+     * Whether the scope holds a response that is not completed yet and suspends the agentic system, for example an
+     * answer that a human has still to give. While this is true, a planner must not test a condition given by its
+     * user, since the condition could read that response and block the calling thread: the planner returns
+     * {@code suspend()} instead, and tests the condition when the system is resumed.
+     */
+    public static boolean hasSuspendedResponses(AgenticScope agenticScope) {
+        return agenticScope.state().values().stream()
+                .anyMatch(value -> value instanceof SuspendedResponse<?> response && !response.isDone());
+    }
+
+    /**
      * Builds the arguments for an untyped agent, which receives the whole {@link AgenticScope} state as a single
      * {@link Map}. The map is a filtered copy rather than the state itself: a copy so that the recorded
      * {@link dev.langchain4j.agentic.scope.AgentInvocation#input()} keeps the state as it was at invocation time
      * instead of following later writes, and filtered so that values which cannot be serialized never reach the
-     * agent or the persisted invocation. The execution states of the planners, which the framework keeps in the
+     * agent or the persisted invocation. One of them is the response of an asynchronous agent that is still running,
+     * or that failed: an agent waits for the ones that it declares among its arguments, which are read before this,
+     * and does not know of the others. The execution states of the planners, which the framework keeps in the
      * scope for itself, are left out too: they are no input of an agent, and they would otherwise be recorded again
      * with each invocation, and stay in the scope after the call that they belong to.
      */
@@ -428,6 +445,7 @@ public class AgentUtil {
         Map<String, Object> args = new HashMap<>();
         for (var entry : agenticScope.state().entrySet()) {
             if (!entry.getKey().startsWith(PlannerBasedInvocationHandler.EXECUTION_STATE_PREFIX)
+                    && !(entry.getValue() instanceof AsyncResponse)
                     && isSerializable(entry.getValue())) {
                 args.put(entry.getKey(), entry.getValue());
             }
@@ -498,7 +516,8 @@ public class AgentUtil {
 
     private static Object argumentFromAgenticScope(
             AgenticScope agenticScope, AgentArgument arg, boolean writeConvertedValue) {
-        Object argValue = agenticScope.readState(arg.name());
+        Object readValue = agenticScope.readState(arg.name());
+        Object argValue = readValue;
         if (argValue == null) {
             argValue = arg.defaultValue();
             if (argValue == null) {
@@ -510,7 +529,11 @@ public class AgentUtil {
         }
         Object parsedArgument = adaptValueToType(argValue, arg.type(), arg.name());
         if (writeConvertedValue && argValue != parsedArgument) {
-            agenticScope.writeState(arg.name(), parsedArgument);
+            if (agenticScope instanceof DefaultAgenticScope scope) {
+                scope.settleReadValue(arg.name(), readValue, parsedArgument);
+            } else {
+                agenticScope.writeState(arg.name(), parsedArgument);
+            }
         }
         return parsedArgument;
     }
@@ -720,7 +743,10 @@ public class AgentUtil {
         return (T) Proxy.newProxyInstance(
                 agentServiceClass.getClassLoader(),
                 new Class<?>[] {
-                    agentServiceClass, InternalAgent.class, AgenticScopeOwner.class, AgenticScopeAccess.class
+                    agentServiceClass,
+                    InternalAgent.class,
+                    AgenticScopeOwner.class,
+                    AgenticScopeAccess.class
                 },
                 invocationHandler);
     }

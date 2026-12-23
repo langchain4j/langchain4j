@@ -2,11 +2,14 @@ package dev.langchain4j.agentic.planner;
 
 import dev.langchain4j.agentic.agent.ErrorContext;
 import dev.langchain4j.agentic.agent.ErrorRecoveryResult;
+import dev.langchain4j.agentic.declarative.AgenticScopeStoreSupplier;
 import dev.langchain4j.agentic.declarative.TypedKey;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticScopeCheckpointStore;
 import dev.langchain4j.agentic.scope.AgenticScopePersister;
 import dev.langchain4j.agentic.scope.AgenticScopeStore;
+import dev.langchain4j.agentic.scope.InMemoryAgenticScopeStore;
 import java.util.Collection;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -120,6 +123,10 @@ public interface AgenticService<T, A> {
      * or one set on the tool's {@code AiServiceTool}) are compensated in reverse
      * chronological order, making the workflow's side effects atomic.
      * Defaults to {@code false}.
+     * <p>
+     * It covers every agent that an invocation of this agentic system invokes, also through the agentic systems
+     * nested in it, which do not need to enable it themselves. An agent or an agentic system that is also a subagent
+     * of others is compensated only when it is invoked from one that enabled it, or when it enabled it itself.
      *
      * @param compensateOnError whether to enable cross-agent compensation
      * @return this builder for fluent chaining
@@ -168,6 +175,15 @@ public interface AgenticService<T, A> {
      * The store is used when this agentic system is invoked directly. When it runs as a subagent of another agentic
      * system it works on the scope of that system, persisted in the store of the root one, and the store set here
      * is not used.
+     * <p>
+     * The scope is saved after each agent of the system, so the store is called once for each of them, with the whole
+     * scope. A store that keeps those copies, which is an {@link AgenticScopeCheckpointStore} like the
+     * {@link InMemoryAgenticScopeStore}, gives the scopes a history: {@link AgenticScope#history()} lists it, and a
+     * scope can be rolled back to one of its checkpoints or forked from one. Such a store is also called once for each
+     * agent of the agentic systems nested in this one, at any depth, and its scopes also record the chat memories of
+     * the agents, so that these follow a rollback or a fork.
+     * <p>
+     * In the declarative API it is the store returned by a method annotated with {@link AgenticScopeStoreSupplier}.
      *
      * @param agenticScopeStore the store of the scopes of this agentic system
      * @return this builder for fluent chaining

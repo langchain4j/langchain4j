@@ -549,6 +549,28 @@ class OllamaDecisionModelTest {
     }
 
     @Test
+    void should_reject_a_blank_choice() {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(
+                """
+                {"model": "nimble", "answers": {"team": {"type": "choice", "choice": " "}}}
+                """));
+
+        // when-then
+        assertThatThrownBy(() -> model(httpClient)
+                        .decide(DecisionRequest.builder()
+                                .input("Hello")
+                                .question("team", ChoiceQuestion.builder()
+                                        .text("Which team?")
+                                        .option("billing")
+                                        .option("support")
+                                        .build())
+                                .build()))
+                .isInstanceOf(InvalidDecisionResponseException.class);
+    }
+
+    @Test
     void should_reject_answer_of_wrong_type() {
 
         // given
