@@ -1,8 +1,8 @@
 package dev.langchain4j.model.openai.internal.audio.transcription;
 
-import dev.langchain4j.data.audio.Audio;
-
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
+
+import dev.langchain4j.data.audio.Audio;
 
 public class AudioFile {
 
