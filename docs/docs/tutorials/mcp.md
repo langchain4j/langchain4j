@@ -993,12 +993,13 @@ contains information about the name and arguments of the prompt.
 To render the actual contents of a prompt, use `client.getPrompt(name, arguments)`. A rendered prompt can contain one to many
 messages and these are represented as `McpPromptMessage` objects. Each `McpPromptMessage` contains the role of the message (`user`, `assistant`,...)
 and the actual content of the message. The supported message content types at the moment
-are: `McpTextContent`, `McpImageContent`, and `McpEmbeddedResource`. 
+are: `McpTextContent`, `McpImageContent`, `McpAudioContent`, and `McpEmbeddedResource`.
 
 You can use `McpPromptMessage.toChatMessage()` to convert it into a generic `dev.langchain4j.data.message.ChatMessage`
 from the LangChain4j core API. This is not possible in all cases though. For example, it will throw an
-exception if the prompt message's `role` is `assistant` and it contains content other than text. Converting
-messages with binary blob content to a `ChatMessage` is unsupported regardless of the role.
+exception if the prompt message's `role` is `assistant` and it contains content other than text. An embedded
+binary blob resource is converted according to its MIME type (image, audio, video, PDF or text); a blob with
+any other MIME type, or without one, cannot be converted to a `ChatMessage`.
 
 ## Using the GitHub MCP server through Docker
 
