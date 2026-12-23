@@ -41,7 +41,8 @@ import org.jsoup.select.Elements;
  */
 public class OracleDocumentLoader {
 
-    private static final Json.JsonCodec CODEC = ProviderJson.codec(ProviderJsonSpec.builder().build());
+    private static final Json.JsonCodec CODEC =
+            ProviderJson.codec(ProviderJsonSpec.builder().build());
 
     private final Connection conn;
 
@@ -144,7 +145,8 @@ public class OracleDocumentLoader {
                     Path path = Paths.get(filename);
                     metadata.put(Document.FILE_NAME, path.getFileName().toString());
                     metadata.put(
-                            Document.ABSOLUTE_DIRECTORY_PATH, path.getParent().toString());
+                            Document.ABSOLUTE_DIRECTORY_PATH,
+                            path.toAbsolutePath().getParent().toString());
                     document = Document.from(text, metadata);
                 }
             }
@@ -217,5 +219,4 @@ public class OracleDocumentLoader {
             }
         }
     }
-
 }
