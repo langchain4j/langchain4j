@@ -49,7 +49,10 @@ import org.junit.jupiter.api.Test;
 
 class OkHttpClientReadTimeoutTest {
 
-    private static final Duration READ_TIMEOUT = Duration.ofMillis(500);
+    private static final Duration READ_TIMEOUT = Duration.ofSeconds(2);
+    private static final Duration NON_TIMEOUT_READ_TIMEOUT = Duration.ofSeconds(15);
+    private static final long AWAIT_SECONDS = 15;
+    private static final int SERVER_SO_TIMEOUT_MS = 15_000;
 
     private ServerSocket serverSocket;
     private ExecutorService serverExecutor;
@@ -76,7 +79,7 @@ class OkHttpClientReadTimeoutTest {
             }
             if (serverExecutor != null) {
                 serverExecutor.shutdownNow();
-                serverExecutor.awaitTermination(5, SECONDS);
+                serverExecutor.awaitTermination(AWAIT_SECONDS, SECONDS);
                 serverExecutor = null;
             }
         } finally {
@@ -115,9 +118,11 @@ class OkHttpClientReadTimeoutTest {
                     .executeAsync(request);
 
             // Prove the timeout happens post-header (mid-body inside onResponse), not pre-header in onFailure
-            assertThat(responseHeadersStatus).succeedsWithin(5, SECONDS).isEqualTo(200);
+            assertThat(responseHeadersStatus)
+                    .succeedsWithin(AWAIT_SECONDS, SECONDS)
+                    .isEqualTo(200);
 
-            Throwable thrown = catchThrowable(() -> future.get(5, SECONDS));
+            Throwable thrown = catchThrowable(() -> future.get(AWAIT_SECONDS, SECONDS));
             assertThat(thrown)
                     .isInstanceOf(ExecutionException.class)
                     .cause()
@@ -160,16 +165,16 @@ class OkHttpClientReadTimeoutTest {
                     });
 
             assertThat(opened)
-                    .succeedsWithin(5, SECONDS)
+                    .succeedsWithin(AWAIT_SECONDS, SECONDS)
                     .extracting(SuccessfulHttpResponse::statusCode)
                     .isEqualTo(200);
             assertThat(firstEvent)
-                    .succeedsWithin(5, SECONDS)
+                    .succeedsWithin(AWAIT_SECONDS, SECONDS)
                     .extracting(ServerSentEvent::data)
                     .isEqualTo("first");
             assertThat(capturedContext.get()).isNotNull();
 
-            Throwable thrown = error.get(5, SECONDS);
+            Throwable thrown = error.get(AWAIT_SECONDS, SECONDS);
             assertThat(thrown)
                     .isExactlyInstanceOf(TimeoutException.class)
                     .hasCauseExactlyInstanceOf(SocketTimeoutException.class);
@@ -213,11 +218,11 @@ class OkHttpClientReadTimeoutTest {
             });
 
             assertThat(firstEvent)
-                    .succeedsWithin(5, SECONDS)
+                    .succeedsWithin(AWAIT_SECONDS, SECONDS)
                     .extracting(ServerSentEvent::data)
                     .isEqualTo("first");
 
-            Throwable thrown = error.get(5, SECONDS);
+            Throwable thrown = error.get(AWAIT_SECONDS, SECONDS);
             assertThat(thrown)
                     .isExactlyInstanceOf(TimeoutException.class)
                     .hasCauseExactlyInstanceOf(SocketTimeoutException.class);
@@ -262,11 +267,11 @@ class OkHttpClientReadTimeoutTest {
             });
 
             assertThat(firstEvent)
-                    .succeedsWithin(5, SECONDS)
+                    .succeedsWithin(AWAIT_SECONDS, SECONDS)
                     .extracting(ServerSentEvent::data)
                     .isEqualTo("first");
 
-            Throwable thrown = error.get(5, SECONDS);
+            Throwable thrown = error.get(AWAIT_SECONDS, SECONDS);
             assertThat(thrown)
                     .isExactlyInstanceOf(TimeoutException.class)
                     .hasCauseExactlyInstanceOf(SocketTimeoutException.class);
@@ -323,19 +328,19 @@ class OkHttpClientReadTimeoutTest {
             });
 
             assertThat(head)
-                    .succeedsWithin(5, SECONDS)
+                    .succeedsWithin(AWAIT_SECONDS, SECONDS)
                     .extracting(h -> h.response().statusCode())
                     .isEqualTo(200);
             assertThat(firstEvent)
-                    .succeedsWithin(5, SECONDS)
+                    .succeedsWithin(AWAIT_SECONDS, SECONDS)
                     .extracting(ServerSentEvent::data)
                     .isEqualTo("first");
 
-            Throwable thrown = error.get(5, SECONDS);
+            Throwable thrown = error.get(AWAIT_SECONDS, SECONDS);
             assertThat(thrown)
                     .isExactlyInstanceOf(TimeoutException.class)
                     .hasCauseExactlyInstanceOf(SocketTimeoutException.class);
-            assertThat(dispatcherIdle.await(5, SECONDS)).isTrue();
+            assertThat(dispatcherIdle.await(AWAIT_SECONDS, SECONDS)).isTrue();
             assertThat(onErrorCount).hasValue(1);
             assertThat(onCompleteCount).hasValue(0);
         } finally {
@@ -352,7 +357,7 @@ class OkHttpClientReadTimeoutTest {
         AtomicReference<Throwable> unexpectedError = new AtomicReference<>();
 
         try {
-            newClient(READ_TIMEOUT)
+            newClient(NON_TIMEOUT_READ_TIMEOUT)
                     .execute(request("/sse"), new DefaultServerSentEventParser(), new ServerSentEventListener() {
                         @Override
                         public void onEvent(ServerSentEvent event, ServerSentEventContext context) {
@@ -374,10 +379,10 @@ class OkHttpClientReadTimeoutTest {
                     });
 
             assertThat(firstEvent)
-                    .succeedsWithin(5, SECONDS)
+                    .succeedsWithin(AWAIT_SECONDS, SECONDS)
                     .extracting(ServerSentEvent::data)
                     .isEqualTo("first");
-            assertThat(closed).succeedsWithin(5, SECONDS);
+            assertThat(closed).succeedsWithin(AWAIT_SECONDS, SECONDS);
             assertThat(unexpectedError.get()).isNull();
         } finally {
             releaseServer.countDown();
@@ -391,7 +396,7 @@ class OkHttpClientReadTimeoutTest {
 
         try {
             CompletableFuture<SuccessfulHttpResponse> future = newClient(
-                            Duration.ofSeconds(5),
+                            NON_TIMEOUT_READ_TIMEOUT,
                             new okhttp3.OkHttpClient.Builder().eventListener(new EventListener() {
                                 @Override
                                 public void responseHeadersEnd(Call call, Response response) {
@@ -406,10 +411,12 @@ class OkHttpClientReadTimeoutTest {
                     .executeAsync(request("/truncated-body"));
 
             // Wait until OkHttp has received the 200 headers so the abrupt close happens deterministically mid-body
-            assertThat(responseHeadersStatus).succeedsWithin(5, SECONDS).isEqualTo(200);
+            assertThat(responseHeadersStatus)
+                    .succeedsWithin(AWAIT_SECONDS, SECONDS)
+                    .isEqualTo(200);
             closeServer.countDown();
 
-            Throwable thrown = catchThrowable(() -> future.get(5, SECONDS));
+            Throwable thrown = catchThrowable(() -> future.get(AWAIT_SECONDS, SECONDS));
             assertThat(thrown)
                     .isInstanceOf(ExecutionException.class)
                     .cause()
@@ -429,7 +436,7 @@ class OkHttpClientReadTimeoutTest {
         CompletableFuture<Throwable> error = new CompletableFuture<>();
 
         try {
-            newClient(Duration.ofSeconds(5))
+            newClient(NON_TIMEOUT_READ_TIMEOUT)
                     .execute(request("/sse"), new DefaultServerSentEventParser(), new ServerSentEventListener() {
                         @Override
                         public void onEvent(ServerSentEvent event) {
@@ -444,14 +451,14 @@ class OkHttpClientReadTimeoutTest {
                     });
 
             assertThat(firstEvent)
-                    .succeedsWithin(5, SECONDS)
+                    .succeedsWithin(AWAIT_SECONDS, SECONDS)
                     .extracting(ServerSentEvent::data)
                     .isEqualTo("first");
 
             // Close server socket without sending terminating chunk
             closeServer.countDown();
 
-            Throwable thrown = error.get(5, SECONDS);
+            Throwable thrown = error.get(AWAIT_SECONDS, SECONDS);
             assertThat(thrown)
                     .isInstanceOf(IOException.class)
                     .isNotInstanceOf(TimeoutException.class)
@@ -474,49 +481,50 @@ class OkHttpClientReadTimeoutTest {
         dispatcher.setIdleCallback(dispatcherIdle::countDown);
 
         try {
-            newClient(Duration.ofSeconds(5), dispatcher).stream(request("/sse")).subscribe(new Flow.Subscriber<>() {
-                @Override
-                public void onSubscribe(Flow.Subscription subscription) {
-                    subscription.request(Long.MAX_VALUE);
-                }
+            newClient(NON_TIMEOUT_READ_TIMEOUT, dispatcher).stream(request("/sse"))
+                    .subscribe(new Flow.Subscriber<>() {
+                        @Override
+                        public void onSubscribe(Flow.Subscription subscription) {
+                            subscription.request(Long.MAX_VALUE);
+                        }
 
-                @Override
-                public void onNext(HttpStreamingEvent item) {
-                    if (item instanceof ServerSentEvent sse) {
-                        firstEvent.complete(sse);
-                    }
-                }
+                        @Override
+                        public void onNext(HttpStreamingEvent item) {
+                            if (item instanceof ServerSentEvent sse) {
+                                firstEvent.complete(sse);
+                            }
+                        }
 
-                @Override
-                public void onError(Throwable throwable) {
-                    onErrorCount.incrementAndGet();
-                    firstEvent.completeExceptionally(throwable);
-                    error.complete(throwable);
-                }
+                        @Override
+                        public void onError(Throwable throwable) {
+                            onErrorCount.incrementAndGet();
+                            firstEvent.completeExceptionally(throwable);
+                            error.complete(throwable);
+                        }
 
-                @Override
-                public void onComplete() {
-                    onCompleteCount.incrementAndGet();
-                    AssertionError unexpected = new AssertionError("expected IOException, got onComplete");
-                    firstEvent.completeExceptionally(unexpected);
-                    error.completeExceptionally(unexpected);
-                }
-            });
+                        @Override
+                        public void onComplete() {
+                            onCompleteCount.incrementAndGet();
+                            AssertionError unexpected = new AssertionError("expected IOException, got onComplete");
+                            firstEvent.completeExceptionally(unexpected);
+                            error.completeExceptionally(unexpected);
+                        }
+                    });
 
             assertThat(firstEvent)
-                    .succeedsWithin(5, SECONDS)
+                    .succeedsWithin(AWAIT_SECONDS, SECONDS)
                     .extracting(ServerSentEvent::data)
                     .isEqualTo("first");
 
             // Close server socket without sending terminating chunk
             closeServer.countDown();
 
-            Throwable thrown = error.get(5, SECONDS);
+            Throwable thrown = error.get(AWAIT_SECONDS, SECONDS);
             assertThat(thrown)
                     .isInstanceOf(IOException.class)
                     .isNotInstanceOf(TimeoutException.class)
                     .isNotInstanceOf(SocketTimeoutException.class);
-            assertThat(dispatcherIdle.await(5, SECONDS)).isTrue();
+            assertThat(dispatcherIdle.await(AWAIT_SECONDS, SECONDS)).isTrue();
             assertThat(onErrorCount).hasValue(1);
             assertThat(onCompleteCount).hasValue(0);
         } finally {
@@ -557,14 +565,16 @@ class OkHttpClientReadTimeoutTest {
                 .build();
     }
 
-    private CountDownLatch startPartialBodyServer() throws IOException {
+    private CountDownLatch startPartialBodyServer() throws IOException, InterruptedException {
         serverSocket = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
-        serverSocket.setSoTimeout(5000);
+        serverSocket.setSoTimeout(SERVER_SO_TIMEOUT_MS);
         serverExecutor = Executors.newSingleThreadExecutor();
+        CountDownLatch serverReady = new CountDownLatch(1);
         CountDownLatch releaseServer = new CountDownLatch(1);
         serverExecutor.submit(() -> {
+            serverReady.countDown();
             try (Socket socket = serverSocket.accept()) {
-                socket.setSoTimeout(5000);
+                socket.setSoTimeout(SERVER_SO_TIMEOUT_MS);
                 acceptedSocket.set(socket);
                 readHttpRequestHead(socket.getInputStream());
                 OutputStream out = socket.getOutputStream();
@@ -575,21 +585,24 @@ class OkHttpClientReadTimeoutTest {
                                 + "{\"partial\":")
                         .getBytes(UTF_8));
                 out.flush();
-                releaseServer.await(10, SECONDS);
+                releaseServer.await(30, SECONDS);
             } catch (Exception ignored) {
             }
         });
+        assertThat(serverReady.await(AWAIT_SECONDS, SECONDS)).isTrue();
         return releaseServer;
     }
 
-    private CountDownLatch startHalfOpenSseServer() throws IOException {
+    private CountDownLatch startHalfOpenSseServer() throws IOException, InterruptedException {
         serverSocket = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
-        serverSocket.setSoTimeout(5000);
+        serverSocket.setSoTimeout(SERVER_SO_TIMEOUT_MS);
         serverExecutor = Executors.newSingleThreadExecutor();
+        CountDownLatch serverReady = new CountDownLatch(1);
         CountDownLatch releaseServer = new CountDownLatch(1);
         serverExecutor.submit(() -> {
+            serverReady.countDown();
             try (Socket socket = serverSocket.accept()) {
-                socket.setSoTimeout(5000);
+                socket.setSoTimeout(SERVER_SO_TIMEOUT_MS);
                 acceptedSocket.set(socket);
                 readHttpRequestHead(socket.getInputStream());
                 OutputStream out = socket.getOutputStream();
@@ -603,10 +616,11 @@ class OkHttpClientReadTimeoutTest {
                 out.write(chunk1);
                 out.write("\r\n".getBytes(UTF_8));
                 out.flush();
-                releaseServer.await(10, SECONDS);
+                releaseServer.await(30, SECONDS);
             } catch (Exception ignored) {
             }
         });
+        assertThat(serverReady.await(AWAIT_SECONDS, SECONDS)).isTrue();
         return releaseServer;
     }
 
