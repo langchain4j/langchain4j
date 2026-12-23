@@ -18,6 +18,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static dev.langchain4j.internal.Utils.getOrDefault;
+import java.util.Locale;
 
 class ShellCommandRunner {
 
@@ -205,6 +206,6 @@ class ShellCommandRunner {
     }
 
     private static boolean isWindows() {
-        return System.getProperty("os.name", "").toLowerCase().startsWith("win");
+        return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("win");
     }
 }
