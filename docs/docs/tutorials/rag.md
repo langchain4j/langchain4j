@@ -533,6 +533,19 @@ All `Metadata` entries are copied from the `Document` to each `TextSegment`.
 A unique metadata entry "index" is added to each text segment.
 The first `TextSegment` will contain `index=0`, the second `index=1`, and so on.
 
+To consume segments one at a time, use `splitToIterable(document)`:
+
+```java
+DocumentSplitter splitter = DocumentSplitters.recursive(1000, 100);
+for (TextSegment segment : splitter.splitToIterable(document)) {
+    // Process the segment or stop early.
+}
+```
+
+The built-in hierarchical splitters produce segments on demand. The document text still resides in memory,
+and sentence detection may materialize all sentences in the current input.
+Custom splitters that implement only `split` build their list when iteration starts.
+
 
 ### Text Segment Transformer
 `TextSegmentTransformer` is similar to `DocumentTransformer` (described above), but it transforms `TextSegment`s.
