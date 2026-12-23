@@ -121,15 +121,15 @@ Things to know when you use your own HTTP client:
   `sslContext(...)` and `setHttpVersion1_1()` work only with the default JDK client.
   Combining them with `httpClientBuilder(...)`, `httpClient(...)` or another client
   selected as described above fails when the transport is built.
-- **Redirects:** the transport does not follow redirects by default, also when it selects OkHttp or
-  Apache as described above (these clients follow redirects by default). `followRedirects(true)` turns
+- **Redirects:** the transport does not follow redirects by default. `followRedirects(true)` turns
   them on. On a redirect, the request to the new location can carry your custom headers (for example an
   API key) and, for `307` and `308` responses, the request body, also when the new location is another
   host. Turn redirects on only for MCP servers you trust.
   With `httpClientBuilder(...)` or `httpClient(...)`, configure redirects on the client yourself
   (`followRedirects(true)` on the transport cannot be combined with them). The transport does not change
-  the redirect setting of a builder you pass in, and OkHttp and Apache follow redirects unless you turn
-  them off, for example with `OkHttpClient.builder().followRedirects(false)`.
+  the redirect setting of a builder you pass in. The JDK, OkHttp and Apache clients do not follow redirects
+  unless you call `followRedirects(true)` on their builder, or give them your own builder of the underlying
+  library that follows redirects (see [Redirects](./customizable-http-client.md#redirects)).
 - **Timeouts:** the transport `timeout(...)` is the connection timeout. With `httpClientBuilder(...)`,
   it is set on the builder you pass in; without it, the client keeps its own connection timeout.
   The transport never sets a read timeout, so the client's own read timeout applies. MCP responses
