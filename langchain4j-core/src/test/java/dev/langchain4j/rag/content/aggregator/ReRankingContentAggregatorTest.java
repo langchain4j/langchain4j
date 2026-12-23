@@ -1,6 +1,5 @@
 package dev.langchain4j.rag.content.aggregator;
 
-import dev.langchain4j.exception.AsyncNotSupportedException;
 import static java.util.Arrays.asList;
 import static java.util.Collections.emptyList;
 import static java.util.Collections.emptyMap;
@@ -16,6 +15,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import dev.langchain4j.data.segment.TextSegment;
+import dev.langchain4j.exception.AsyncNotSupportedException;
 import dev.langchain4j.model.output.Response;
 import dev.langchain4j.model.scoring.ScoringModel;
 import dev.langchain4j.model.scoring.request.ScoringRequest;
@@ -25,6 +25,7 @@ import dev.langchain4j.rag.content.ContentMetadata;
 import dev.langchain4j.rag.query.Query;
 import dev.langchain4j.test.mock.MockScoringModel;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
@@ -39,6 +40,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ReRankingContentAggregatorTest {
 
@@ -388,7 +390,8 @@ class ReRankingContentAggregatorTest {
 
         ScoringModel scoringModel = mock(ScoringModel.class);
         when(scoringModel.scoreAsync(any(ScoringRequest.class)))
-                .thenReturn(completedFuture(ScoringResponse.builder().scores(asList(0.5, 0.7)).build()));
+                .thenReturn(completedFuture(
+                        ScoringResponse.builder().scores(asList(0.5, 0.7)).build()));
         ContentAggregator aggregator = new ReRankingContentAggregator(scoringModel);
 
         // when
@@ -432,6 +435,134 @@ class ReRankingContentAggregatorTest {
                 .cause()
                 .isExactlyInstanceOf(AsyncNotSupportedException.class)
                 .hasMessageContaining("doScoreAsync");
+    }
+
+    // "a" is ranked first in one list only, "c" is ranked fourth in both lists.
+    // With k = 60 shared presence dominates (2/64 > 1/61), with k = 1 the top rank dominates (1/2 > 2/5).
+    static final List<Content> LIST_1 =
+            asList(Content.from("a"), Content.from("x1"), Content.from("x2"), Content.from("c"));
+    static final List<Content> LIST_2 =
+            asList(Content.from("y1"), Content.from("y2"), Content.from("y3"), Content.from("c"));
+
+    @Test
+    void should_fuse_with_rrf_k_60_by_default_before_reranking() {
+
+        // given
+        Map<Query, Collection<List<Content>>> queryToContents =
+                singletonMap(Query.from("query"), asList(LIST_1, LIST_2));
+        List<String> scoredTexts = new ArrayList<>();
+        ScoringModel scoringModel = equalScoringModelRecordingInputs(scoredTexts);
+
+        // when
+        ReRankingContentAggregator.builder().scoringModel(scoringModel).build().aggregate(queryToContents);
+
+        // then
+        assertThat(scoredTexts).containsExactly("c", "a", "y1", "x1", "y2", "x2", "y3");
+    }
+
+    @Test
+    void should_fuse_with_custom_rrf_k_before_reranking() {
+
+        // given
+        Map<Query, Collection<List<Content>>> queryToContents =
+                singletonMap(Query.from("query"), asList(LIST_1, LIST_2));
+        List<String> scoredTexts = new ArrayList<>();
+        ScoringModel scoringModel = equalScoringModelRecordingInputs(scoredTexts);
+        ContentAggregator aggregator = ReRankingContentAggregator.builder()
+                .scoringModel(scoringModel)
+                .rrfK(1)
+                .maxResults(1)
+                .build();
+
+        // when
+        List<Content> aggregated = aggregator.aggregate(queryToContents);
+
+        // then
+        assertThat(scoredTexts).containsExactly("a", "y1", "c", "x1", "y2", "x2", "y3");
+        // with equal re-ranking scores, the fused order decides which contents survive maxResults
+        assertThat(aggregated).hasSize(1);
+        assertThat(aggregated.get(0).textSegment().text()).isEqualTo("a");
+    }
+
+    @Test
+    void should_fuse_with_custom_rrf_k_across_queries_before_reranking() {
+
+        // given
+        Map<Query, Collection<List<Content>>> queryToContents = new LinkedHashMap<>();
+        queryToContents.put(Query.from("query 1"), singletonList(LIST_1));
+        queryToContents.put(Query.from("query 2"), singletonList(LIST_2));
+        List<String> scoredTexts = new ArrayList<>();
+        ScoringModel scoringModel = equalScoringModelRecordingInputs(scoredTexts);
+        ContentAggregator aggregator =
+                new ReRankingContentAggregator(scoringModel, map -> Query.from("query 1"), null, null, 1);
+
+        // when
+        aggregator.aggregate(queryToContents);
+
+        // then
+        assertThat(scoredTexts).containsExactly("a", "y1", "c", "x1", "y2", "x2", "y3");
+    }
+
+    @Test
+    void aggregateAsync_should_fuse_with_custom_rrf_k_before_reranking() throws Exception {
+
+        // given
+        Map<Query, Collection<List<Content>>> queryToContents =
+                singletonMap(Query.from("query"), asList(LIST_1, LIST_2));
+        List<String> scoredTexts = new ArrayList<>();
+        ScoringModel scoringModel = mock(ScoringModel.class);
+        when(scoringModel.scoreAsync(any(ScoringRequest.class))).thenAnswer(invocation -> {
+            ScoringRequest request = invocation.getArgument(0);
+            scoredTexts.addAll(request.documents());
+            List<Double> scores = request.documents().stream().map(d -> 0.5).toList();
+            return completedFuture(ScoringResponse.builder().scores(scores).build());
+        });
+        ContentAggregator aggregator = ReRankingContentAggregator.builder()
+                .scoringModel(scoringModel)
+                .rrfK(1)
+                .build();
+
+        // when
+        aggregator.aggregateAsync(queryToContents).get(5, SECONDS);
+
+        // then
+        assertThat(scoredTexts).containsExactly("a", "y1", "c", "x1", "y2", "x2", "y3");
+    }
+
+    @Test
+    void should_default_rrf_k_when_null() {
+
+        // given
+        Map<Query, Collection<List<Content>>> queryToContents =
+                singletonMap(Query.from("query"), asList(LIST_1, LIST_2));
+        List<String> scoredTexts = new ArrayList<>();
+        ScoringModel scoringModel = equalScoringModelRecordingInputs(scoredTexts);
+
+        // when
+        new ReRankingContentAggregator(scoringModel, null, null, null, null).aggregate(queryToContents);
+
+        // then
+        assertThat(scoredTexts).containsExactly("c", "a", "y1", "x1", "y2", "x2", "y3");
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, -1})
+    void should_fail_when_rrf_k_is_not_positive(int rrfK) {
+        ScoringModel scoringModel = mock(ScoringModel.class);
+
+        assertThatThrownBy(() -> ReRankingContentAggregator.builder()
+                        .scoringModel(scoringModel)
+                        .rrfK(rrfK)
+                        .build())
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("rrfK must be greater than zero, but is: " + rrfK);
+    }
+
+    private static ScoringModel equalScoringModelRecordingInputs(List<String> scoredTexts) {
+        return (segments, query) -> {
+            segments.forEach(segment -> scoredTexts.add(segment.text()));
+            return Response.from(segments.stream().map(segment -> 0.5).toList());
+        };
     }
 
     private void assertReRankedContentOrder(List<Content> actual, Content... expectedContents) {

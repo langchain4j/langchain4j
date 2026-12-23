@@ -4,6 +4,7 @@ import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.Exceptions.illegalArgument;
 import static dev.langchain4j.internal.Utils.getOrDefault;
+import static dev.langchain4j.internal.ValidationUtils.ensureGreaterThanZero;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.rag.content.ContentMetadata.RERANKED_SCORE;
 import static java.util.Collections.emptyList;
@@ -46,6 +47,11 @@ import java.util.stream.Collectors;
  * - {@link #minScore}: the minimum score for {@link Content}s to be returned.
  * {@link Content}s scoring below this threshold (as determined by the {@link ScoringModel})
  * are excluded from the results.
+ * <br>
+ * - {@link #maxResults}: the maximum number of {@link Content}s to return.
+ * <br>
+ * - {@link #rrfK}: the Reciprocal Rank Fusion constant {@code k} used when fusing {@link Content}s
+ * before re-ranking (see {@link ReciprocalRankFuser#fuse(Collection, int)}). Defaults to 60.
  *
  * @see DefaultContentAggregator
  */
@@ -63,10 +69,13 @@ public class ReRankingContentAggregator implements ContentAggregator {
                 return queryToContents.keySet().iterator().next();
             };
 
+    private static final int DEFAULT_RRF_K = 60;
+
     private final ScoringModel scoringModel;
     private final Function<Map<Query, Collection<List<Content>>>, Query> querySelector;
     private final Double minScore;
     private final Integer maxResults;
+    private final int rrfK;
 
     public ReRankingContentAggregator(ScoringModel scoringModel) {
         this(scoringModel, DEFAULT_QUERY_SELECTOR, null);
@@ -84,10 +93,25 @@ public class ReRankingContentAggregator implements ContentAggregator {
             Function<Map<Query, Collection<List<Content>>>, Query> querySelector,
             Double minScore,
             Integer maxResults) {
+        this(scoringModel, querySelector, minScore, maxResults, null);
+    }
+
+    /**
+     * @param rrfK the Reciprocal Rank Fusion ranking constant used to fuse {@link Content}s before re-ranking.
+     *             Must be greater than zero. Defaults to 60 when {@code null}.
+     *             See {@link ReciprocalRankFuser#fuse(Collection, int)}.
+     */
+    public ReRankingContentAggregator(
+            ScoringModel scoringModel,
+            Function<Map<Query, Collection<List<Content>>>, Query> querySelector,
+            Double minScore,
+            Integer maxResults,
+            Integer rrfK) {
         this.scoringModel = ensureNotNull(scoringModel, "scoringModel");
         this.querySelector = getOrDefault(querySelector, DEFAULT_QUERY_SELECTOR);
         this.minScore = minScore;
         this.maxResults = getOrDefault(maxResults, Integer.MAX_VALUE);
+        this.rrfK = ensureGreaterThanZero(getOrDefault(rrfK, DEFAULT_RRF_K), "rrfK");
     }
 
     public static ReRankingContentAggregatorBuilder builder() {
@@ -108,7 +132,7 @@ public class ReRankingContentAggregator implements ContentAggregator {
         Map<Query, List<Content>> queryToFusedContents = fuse(queryToContents);
 
         // Fuse all contents retrieved using all queries
-        List<Content> fusedContents = ReciprocalRankFuser.fuse(queryToFusedContents.values());
+        List<Content> fusedContents = ReciprocalRankFuser.fuse(queryToFusedContents.values(), rrfK);
 
         if (fusedContents.isEmpty()) {
             return fusedContents;
@@ -132,7 +156,7 @@ public class ReRankingContentAggregator implements ContentAggregator {
             Map<Query, List<Content>> queryToFusedContents = fuse(queryToContents);
 
             // Fuse all contents retrieved using all queries
-            List<Content> fusedContents = ReciprocalRankFuser.fuse(queryToFusedContents.values());
+            List<Content> fusedContents = ReciprocalRankFuser.fuse(queryToFusedContents.values(), rrfK);
 
             if (fusedContents.isEmpty()) {
                 return CompletableFuture.completedFuture(fusedContents);
@@ -140,9 +164,8 @@ public class ReRankingContentAggregator implements ContentAggregator {
 
             // Re-rank all the fused contents against the query selected by the query selector.
             // Only the scoring call is genuine I/O; the fusion above is CPU-bound and stays synchronous.
-            List<TextSegment> segments = fusedContents.stream()
-                    .map(Content::textSegment)
-                    .collect(Collectors.toList());
+            List<TextSegment> segments =
+                    fusedContents.stream().map(Content::textSegment).collect(Collectors.toList());
 
             ScoringRequest scoringRequest = ScoringRequest.builder()
                     .documents(segments.stream().map(TextSegment::text).collect(Collectors.toList()))
@@ -152,7 +175,8 @@ public class ReRankingContentAggregator implements ContentAggregator {
                     scoringModel, "scoreAsync(ScoringRequest)", () -> scoringModel.scoreAsync(scoringRequest));
             CompletableFuture<List<Content>> result =
                     scoreFuture.thenApply(response -> toReRankedContents(fusedContents, response.scores()));
-            // Link the caller-facing derived stage back to the raw scoring call so cancellation reaches the in-flight I/O.
+            // Link the caller-facing derived stage back to the raw scoring call so cancellation reaches the in-flight
+            // I/O.
             propagateCancellation(result, scoreFuture);
             return result;
         });
@@ -162,7 +186,7 @@ public class ReRankingContentAggregator implements ContentAggregator {
         Map<Query, List<Content>> fused = new LinkedHashMap<>();
         for (Query query : queryToContents.keySet()) {
             Collection<List<Content>> contents = queryToContents.get(query);
-            fused.put(query, ReciprocalRankFuser.fuse(contents));
+            fused.put(query, ReciprocalRankFuser.fuse(contents, rrfK));
         }
         return fused;
     }
@@ -202,6 +226,7 @@ public class ReRankingContentAggregator implements ContentAggregator {
         private Function<Map<Query, Collection<List<Content>>>, Query> querySelector;
         private Double minScore;
         private Integer maxResults;
+        private Integer rrfK;
 
         ReRankingContentAggregatorBuilder() {}
 
@@ -226,9 +251,20 @@ public class ReRankingContentAggregator implements ContentAggregator {
             return this;
         }
 
+        /**
+         * @param rrfK the Reciprocal Rank Fusion ranking constant used to fuse {@link Content}s before re-ranking.
+         *             Must be greater than zero. Defaults to 60.
+         *             See {@link ReciprocalRankFuser#fuse(Collection, int)}.
+         * @return builder
+         */
+        public ReRankingContentAggregatorBuilder rrfK(Integer rrfK) {
+            this.rrfK = rrfK;
+            return this;
+        }
+
         public ReRankingContentAggregator build() {
             return new ReRankingContentAggregator(
-                    this.scoringModel, this.querySelector, this.minScore, this.maxResults);
+                    this.scoringModel, this.querySelector, this.minScore, this.maxResults, this.rrfK);
         }
     }
 }
