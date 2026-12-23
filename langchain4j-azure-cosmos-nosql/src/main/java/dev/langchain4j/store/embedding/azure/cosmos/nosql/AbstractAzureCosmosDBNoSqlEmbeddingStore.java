@@ -238,9 +238,11 @@ public class AbstractAzureCosmosDBNoSqlEmbeddingStore implements EmbeddingStore<
 
                     if ("/id".equals(this.partitionKeyPath)) {
                         partitionKeyValue = id;
-                    } else if (this.partitionKeyPath.startsWith("/metadata/") && isNullOrEmpty(embedded)) {
+                    } else if (this.partitionKeyPath.startsWith("/metadata/")) {
                         String metadataKey = this.partitionKeyPath.substring("/metadata/".length());
-                        Object value = embedded.get(ids.indexOf(id)).metadata() != null
+                        // without segments there is no metadata to read the partition key value from
+                        Object value = !isNullOrEmpty(embedded)
+                                        && embedded.get(ids.indexOf(id)).metadata() != null
                                 ? embedded.get(ids.indexOf(id))
                                         .metadata()
                                         .toMap()
