@@ -4,6 +4,8 @@ import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import dev.langchain4j.agent.tool.Tool;
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agentic.Agent;
 import dev.langchain4j.agentic.AgenticServices;
 import dev.langchain4j.agentic.JsonInMemoryAgenticScopeStore;
@@ -21,15 +23,22 @@ import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.AgenticScopeAccess;
 import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
 import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
+import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.TokenStream;
 import dev.langchain4j.service.UserMessage;
 import dev.langchain4j.service.V;
+import dev.langchain4j.service.tool.ToolErrorHandlerResult;
+import dev.langchain4j.test.mock.MockChatModel;
 import dev.langchain4j.test.mock.MockStreamingChatModel;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
@@ -267,6 +276,20 @@ class HumanStepResumeTest {
         assertThat(invoked).containsExactly("ask", "yes");
     }
 
+    /** The question is in the store also when it was left once the nested system of its agent had completed. */
+    @ParameterizedTest(name = "restarted: {0}, slow: {1}")
+    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void asynchronous_in_a_nested_sequence(boolean restarted, boolean slow) {
+        assertThat(run(
+                        () -> sequence(AgenticServices.sequenceBuilder()
+                                .subAgents(asynchronousHuman(slow))
+                                .build()),
+                        restarted,
+                        "yes"))
+                .isEqualTo("yes");
+        assertThat(invoked).containsExactly("ask", "yes");
+    }
+
     @ParameterizedTest(name = "restarted: {0}, slow: {1}")
     @CsvSource({"false,false", "false,true", "true,false", "true,true"})
     void asynchronous_followed_by_an_agent_taking_the_answer_as_argument(boolean restarted, boolean slow) {
@@ -393,6 +416,111 @@ class HumanStepResumeTest {
         TokenStream summarize(@V("input") String input);
     }
 
+    public interface AnswerChecker {
+
+        @UserMessage("Check the answer to {{input}}")
+        @Agent(outputKey = "checked")
+        String check(@V("input") String input);
+    }
+
+    public static class AnswerTool {
+
+        @Tool("Returns what the human answered")
+        public String answer(InvocationContext invocationContext) {
+            AgenticScope scope = (AgenticScope) invocationContext.managedParameters().get(AgenticScope.class);
+            return (String) scope.readState("answer");
+        }
+    }
+
+    /**
+     * A tool that reads the answer before it is there suspends the system: this is no failure of the tool to tell
+     * the model about, with the default handling of the errors of the tools and with a handler that hides them.
+     */
+    @ParameterizedTest(name = "restarted: {0}, handler: {1}")
+    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void asynchronous_followed_by_an_agent_whose_tool_reads_the_answer(boolean restarted, boolean handler) {
+        MockChatModel model = MockChatModel.thatResponds(request -> {
+                    List<ChatMessage> messages = request.messages();
+                    if (messages.get(messages.size() - 1) instanceof ToolExecutionResultMessage) {
+                        return AiMessage.from("checked");
+                    }
+                    return AiMessage.from(ToolExecutionRequest.builder()
+                            .id("1")
+                            .name("answer")
+                            .arguments("{}")
+                            .build());
+                })
+                .thenRepeats();
+        Supplier<Workflow> system = () -> {
+            var checker = AgenticServices.agentBuilder(AnswerChecker.class)
+                    .chatModel(model)
+                    .tools(new AnswerTool());
+            if (handler) {
+                checker.toolExecutionErrorHandler((error, context) -> ToolErrorHandlerResult.text("the tool failed"));
+            }
+            return sequence(asynchronousHuman(true), checker.build());
+        };
+
+        assertThat(run(system, restarted, "yes")).isEqualTo("yes");
+
+        // what the model was told by the tool, over all its calls
+        List<String> toolResults = model.requests().stream()
+                .flatMap(request -> request.messages().stream())
+                .filter(ToolExecutionResultMessage.class::isInstance)
+                .map(message -> ((ToolExecutionResultMessage) message).text())
+                .toList();
+        assertThat(toolResults).containsExactly("yes");
+    }
+
+    /**
+     * An asynchronous agent that reads the answer before it is there, also once the call returned suspended, is
+     * invoked again by the call that resumes the system, as an agent interrupted on the calling thread is.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void asynchronous_agent_reading_the_answer_is_invoked_again_once_it_is_there(boolean restarted)
+            throws InterruptedException {
+        CountDownLatch interrupted = new CountDownLatch(1);
+        AgentMonitor monitor = new AgentMonitor();
+        Supplier<Workflow> system = () -> AgenticServices.sequenceBuilder(Workflow.class)
+                .subAgents(
+                        AgenticServices.nonAiAgentBuilder(scope -> {
+                                    while (!scope.hasState("answer")) {
+                                        sleep(10);
+                                    }
+                                    try {
+                                        String read = "read " + scope.readState("answer");
+                                        invoked.add(read);
+                                        return read;
+                                    } catch (AgenticSystemSuspendedException e) {
+                                        interrupted.countDown();
+                                        throw e;
+                                    }
+                                })
+                                .name("reader")
+                                .outputKey("read")
+                                .async(true)
+                                .build(),
+                        human())
+                .outputKey("read")
+                .agenticScopeStore(store)
+                .listener(monitor)
+                .build();
+        Workflow workflow = system.get();
+        assertThatThrownBy(() -> workflow.run(MEMORY_ID, "in")).isInstanceOf(AgenticSystemSuspendedException.class);
+        assertThat(interrupted.await(10, SECONDS)).isTrue();
+
+        Workflow resumed = restarted ? system.get() : workflow;
+        resumed.getAgenticScope(MEMORY_ID).completePendingResponse("yes");
+
+        assertThat(resumed.run(MEMORY_ID, "in")).isEqualTo("read yes");
+        assertThat(invoked).containsExactly("ask", "read yes");
+        // the invocation that was interrupted is no failure of the execution, which goes on when it is resumed
+        assertThat(monitor.failedExecutions()).isEmpty();
+        assertThat(monitor.ongoingExecutions()).isEmpty();
+        assertThat(monitor.successfulExecutions()).hasSize(1);
+    }
+
     /** A branch that reads the answer of another branch before it is there is invoked again once it is there. */
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
@@ -411,6 +539,47 @@ class HumanStepResumeTest {
                         "yes"))
                 .isEqualTo("yes");
         assertThat(invoked).containsExactly("ask", "yes", "read yes");
+    }
+
+    /**
+     * A branch whose last agent completes while the question of another branch is awaited is suspended with its
+     * work done: the resumed call does not invoke that agent again.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void branch_of_a_parallel_workflow_completing_while_the_question_of_another_branch_is_awaited(boolean restarted) {
+        CountDownLatch lastAgentStarted = new CountDownLatch(1);
+        Supplier<Workflow> system = () -> {
+            Object asking = AgenticServices.sequenceBuilder()
+                    .subAgents(AgenticServices.humanInTheLoopBuilder()
+                            .description("Approves the draft")
+                            .outputKey("answer")
+                            .responseProvider(scope -> {
+                                try {
+                                    assertThat(lastAgentStarted.await(10, SECONDS)).isTrue();
+                                } catch (InterruptedException e) {
+                                    throw new IllegalStateException(e);
+                                }
+                                invoked.add("ask");
+                                return new SuspendedResponse<>("question");
+                            })
+                            .build())
+                    .build();
+            Object working = AgenticServices.sequenceBuilder()
+                    .subAgents(step("a"), AgenticServices.agentAction(scope -> {
+                        lastAgentStarted.countDown();
+                        while (!scope.hasState("answer")) {
+                            sleep(10);
+                        }
+                        invoked.add("b");
+                    }))
+                    .build();
+            return sequence(
+                    AgenticServices.parallelBuilder().subAgents(asking, working).build());
+        };
+
+        assertThat(run(system, restarted, "yes")).isEqualTo("yes");
+        assertThat(invoked).containsExactly("a", "ask", "b", "yes");
     }
 
     /** The cause chain of a failure is searched for a suspension, and a chain with a cycle fails the call too. */
@@ -852,6 +1021,46 @@ class HumanStepResumeTest {
         assertThat(scope.readState("answer")).isEqualTo("yes");
     }
 
+    /**
+     * The question can also be left by an asynchronous agent of the previous call, still running when the new call
+     * is made: that call waits for the agent before it starts, and is refused then.
+     */
+    @Test
+    void call_with_an_argument_named_as_the_answer_awaited_in_the_meantime_is_refused() {
+        AtomicBoolean calledAgain = new AtomicBoolean();
+        Revision workflow = AgenticServices.sequenceBuilder(Revision.class)
+                .subAgents(AgenticServices.humanInTheLoopBuilder()
+                        .description("Approves the draft")
+                        .outputKey("answer")
+                        .async(true)
+                        .responseProvider(scope -> {
+                            while (!calledAgain.get()) {
+                                sleep(10);
+                            }
+                            // the second call is waiting for this agent by now: when it is not there yet it finds
+                            // the question before it starts, and is refused as well
+                            sleep(100);
+                            invoked.add("ask");
+                            return new SuspendedResponse<>("question");
+                        })
+                        .build())
+                .output(scope -> "done")
+                .agenticScopeStore(store)
+                .build();
+        // the call ends without waiting for the agent, whose response nothing read
+        assertThat(workflow.revise(MEMORY_ID, "draft")).isEqualTo("done");
+
+        calledAgain.set(true);
+        assertThatThrownBy(() -> workflow.revise(MEMORY_ID, "approved by myself"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("the argument 'answer'")
+                .hasMessageContaining("pending response 'question'");
+
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+        assertThat(scope.pendingResponseIds()).as("still to be answered").containsExactly("question");
+        assertThat(invoked).containsExactly("ask");
+    }
+
     public interface WorkflowWithScope {
 
         @Agent
@@ -876,5 +1085,34 @@ class HumanStepResumeTest {
         // the next call is a new one, and asks its own question
         assertThat(workflow.run(MEMORY_ID, "in").suspended()).isTrue();
         assertThat(invoked).containsExactly("a", "ask", "a", "ask");
+    }
+
+    /**
+     * A call made before the answer is suspended also when its {@code beforeCall} function reads the answer: its
+     * caller gets a suspended result, and the listeners are told of the suspension, as for any other call.
+     */
+    @Test
+    void call_made_before_the_answer_whose_before_call_function_reads_it() {
+        AtomicInteger suspensions = new AtomicInteger();
+        WorkflowWithScope workflow = AgenticServices.sequenceBuilder(WorkflowWithScope.class)
+                .subAgents(step("a"), human())
+                .beforeCall(scope -> scope.readState("answer"))
+                .outputKey("answer")
+                .listener(new AgentListener() {
+                    @Override
+                    public void onAgenticSystemSuspended(AgenticScope scope) {
+                        suspensions.incrementAndGet();
+                    }
+                })
+                .agenticScopeStore(store)
+                .build();
+        assertThat(workflow.run(MEMORY_ID, "in").suspended()).isTrue();
+
+        ResultWithAgenticScope<String> calledAgain = workflow.run(MEMORY_ID, "in");
+
+        assertThat(calledAgain.suspended()).isTrue();
+        assertThat(suspensions).hasValue(2);
+        assertThat(calledAgain.completePendingResponse("yes").result()).isEqualTo("yes");
+        assertThat(invoked).containsExactly("a", "ask");
     }
 }

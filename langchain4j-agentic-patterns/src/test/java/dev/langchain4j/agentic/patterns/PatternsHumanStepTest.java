@@ -8,6 +8,7 @@ import static org.awaitility.Awaitility.await;
 import dev.langchain4j.agentic.Agent;
 import dev.langchain4j.agentic.AgenticServices;
 import dev.langchain4j.agentic.JsonInMemoryAgenticScopeStore;
+import dev.langchain4j.agentic.internal.AsyncResponse;
 import dev.langchain4j.agentic.internal.SuspendedResponse;
 import dev.langchain4j.agentic.patterns.bdi.BDIPlanner;
 import dev.langchain4j.agentic.patterns.bdi.Desire;
@@ -16,7 +17,10 @@ import dev.langchain4j.agentic.patterns.goap.GoalOrientedPlanner;
 import dev.langchain4j.agentic.patterns.p2p.P2PPlanner;
 import dev.langchain4j.agentic.patterns.voting.VotingPlanner;
 import dev.langchain4j.agentic.patterns.voting.VotingStrategy;
+import dev.langchain4j.agentic.planner.Action;
+import dev.langchain4j.agentic.planner.AgenticSystemConfigurationException;
 import dev.langchain4j.agentic.planner.Planner;
+import dev.langchain4j.agentic.planner.PlanningContext;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.AgenticScopeAccess;
 import dev.langchain4j.agentic.scope.AgenticScopeStore;
@@ -490,5 +494,164 @@ class PatternsHumanStepTest {
         JsonInMemoryAgenticScopeStore store = new JsonInMemoryAgenticScopeStore();
         assertThat(voteOfTheHuman(() -> voting(VotingStrategy.average(), 4, 6, store), restarted, null))
                 .isEqualTo(5.0);
+    }
+
+    /** So does a voter that returns no value, as one that is skipped. */
+    @Test
+    void voting_does_not_count_a_vote_with_no_value() {
+        Voting voting = AgenticServices.plannerBuilder(Voting.class)
+                .subAgents(voter("first", 4), voter("second", null), voter("third", 6))
+                .planner(() -> new VotingPlanner(VotingStrategy.average()))
+                .build();
+
+        assertThat(voting.vote(MEMORY_ID, "in")).isEqualTo(5.0);
+    }
+
+    private static Object voter(String name, Object vote) {
+        return AgenticServices.nonAiAgentBuilder(scope -> vote)
+                .name(name)
+                .outputKey(name + "Vote")
+                .build();
+    }
+
+    private static void waitFor(CountDownLatch latch) {
+        try {
+            assertThat(latch.await(10, SECONDS)).isTrue();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * The voting does not wait for a voter that is still running asynchronously, on the thread that told it of the
+     * last voter: it suspends with nothing to answer, and counts the votes when it is called again.
+     */
+    @Test
+    void voting_suspends_while_an_asynchronous_voter_is_still_running() {
+        CountDownLatch pollsOpen = new CountDownLatch(1);
+        Voting voting = AgenticServices.plannerBuilder(Voting.class)
+                .subAgents(
+                        voter("first", "approve"),
+                        voter("second", "reject"),
+                        AgenticServices.nonAiAgentBuilder(scope -> {
+                                    waitFor(pollsOpen);
+                                    return "approve";
+                                })
+                                .name("late")
+                                .outputKey("lateVote")
+                                .async(true)
+                                .build())
+                .planner(() -> new VotingPlanner(VotingStrategy.majority()))
+                .agenticScopeStore(new JsonInMemoryAgenticScopeStore())
+                .build();
+
+        assertThatThrownBy(() -> voting.vote(MEMORY_ID, "in")).isInstanceOf(AgenticSystemSuspendedException.class);
+        assertThat(voting.getAgenticScope(MEMORY_ID).pendingResponseIds()).isEmpty();
+
+        pollsOpen.countDown();
+        // the call waits for the voter of the suspended one, which is still running, before it starts
+        assertThat(voting.vote(MEMORY_ID, "in")).isEqualTo("approve");
+    }
+
+    /**
+     * A human asked on another thread can leave the question between the moment the planner is told of that voter
+     * and the one it looks at the vote: the vote is the answer, never the response that is still to be completed.
+     */
+    @ParameterizedTest(name = "restarted: {0}")
+    @ValueSource(booleans = {false, true})
+    void voting_counts_the_vote_of_a_human_asked_while_the_planner_is_told_of_it(boolean restarted) {
+        JsonInMemoryAgenticScopeStore store = new JsonInMemoryAgenticScopeStore();
+        CountDownLatch plannerTold = new CountDownLatch(1);
+        Supplier<Voting> system = () -> AgenticServices.plannerBuilder(Voting.class)
+                .subAgents(
+                        voter("first", 4),
+                        voter("second", 6),
+                        AgenticServices.humanInTheLoopBuilder()
+                                .description("Votes")
+                                .outputKey("humanVote")
+                                .async(true)
+                                .responseProvider(scope -> {
+                                    waitFor(plannerTold);
+                                    return new SuspendedResponse<>("vote");
+                                })
+                                .build())
+                .planner(() -> new VotingPlanner(VotingStrategy.average()) {
+                    @Override
+                    public Action nextAction(PlanningContext planningContext) {
+                        if ("askUser".equals(planningContext.previousAgentInvocation().agentName())
+                                && planningContext.agenticScope().state().get("humanVote")
+                                        instanceof AsyncResponse<?> response) {
+                            plannerTold.countDown();
+                            await().atMost(10, SECONDS).until(response::isDone);
+                        }
+                        return super.nextAction(planningContext);
+                    }
+                })
+                .agenticScopeStore(store)
+                .build();
+
+        assertThat(voteOfTheHuman(system, restarted, 8)).isEqualTo(6.0);
+    }
+
+    /** The vote of a voter that is asked or runs on another thread is read from its output key, so it needs one. */
+    @Test
+    void voting_refuses_voters_whose_vote_can_be_delayed_sharing_an_output_key() {
+        Voting voting = AgenticServices.plannerBuilder(Voting.class)
+                .subAgents(
+                        voter("first", "approve"),
+                        AgenticServices.humanInTheLoopBuilder()
+                                .description("Votes")
+                                .responseProvider(scope -> new SuspendedResponse<>("first vote"))
+                                .build(),
+                        AgenticServices.humanInTheLoopBuilder()
+                                .description("Votes too")
+                                .responseProvider(scope -> new SuspendedResponse<>("second vote"))
+                                .build())
+                .planner(VotingPlanner::new)
+                .build();
+
+        assertThatThrownBy(() -> voting.vote(MEMORY_ID, "in"))
+                .isInstanceOf(AgenticSystemConfigurationException.class)
+                .hasMessageContaining("'askUser'")
+                .hasMessageContaining("output key 'response'");
+    }
+
+    @Test
+    void voting_refuses_an_asynchronous_voter_without_output_key() {
+        Voting voting = AgenticServices.plannerBuilder(Voting.class)
+                .subAgents(
+                        voter("first", "approve"),
+                        AgenticServices.nonAiAgentBuilder(scope -> "approve")
+                                .name("late")
+                                .async(true)
+                                .build())
+                .planner(VotingPlanner::new)
+                .build();
+
+        assertThatThrownBy(() -> voting.vote(MEMORY_ID, "in"))
+                .isInstanceOf(AgenticSystemConfigurationException.class)
+                .hasMessageContaining("'late'")
+                .hasMessageContaining("output key");
+    }
+
+    public static class KeylessAsker {
+
+        @Agent(name = "asker")
+        public Object ask() {
+            return new SuspendedResponse<>("vote");
+        }
+    }
+
+    /** A voter that cannot be told from the others before it votes fails the voting when its vote is delayed. */
+    @Test
+    void voting_refuses_a_delayed_vote_without_output_key() {
+        Voting voting = AgenticServices.plannerBuilder(Voting.class)
+                .subAgents(voter("first", "approve"), new KeylessAsker())
+                .planner(VotingPlanner::new)
+                .build();
+
+        assertThatThrownBy(() -> voting.vote(MEMORY_ID, "in"))
+                .hasMessageContaining("'asker'")
+                .hasMessageContaining("output key");
     }
 }

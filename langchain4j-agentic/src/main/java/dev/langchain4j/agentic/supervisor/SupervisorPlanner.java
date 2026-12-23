@@ -7,6 +7,7 @@ import static java.util.stream.Collectors.toMap;
 import dev.langchain4j.agentic.internal.ChatMemoryRestorer;
 import dev.langchain4j.agentic.internal.Context;
 import dev.langchain4j.agentic.internal.CurrentPlanningContext;
+import dev.langchain4j.agentic.internal.DelayedResponse;
 import dev.langchain4j.agentic.planner.Action;
 import dev.langchain4j.agentic.planner.AgentArgument;
 import dev.langchain4j.agentic.agent.AgentUnavailableException;
@@ -16,6 +17,7 @@ import dev.langchain4j.agentic.planner.InitPlanningContext;
 import dev.langchain4j.agentic.planner.Planner;
 import dev.langchain4j.agentic.planner.PlanningContext;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.agentic.scope.RecordedChatMemory;
 import dev.langchain4j.data.message.ChatMessage;
@@ -284,9 +286,25 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
         }
 
         if (previousInvocation != null && !previousInvocation.skipped()) {
-            lastResponse = previousInvocation.output() == null
-                    ? ""
-                    : previousInvocation.output().toString();
+            Object response;
+            AgentInstance previousAgent = agents.get(previousInvocation.agentId());
+            if (previousAgent != null
+                    && !isNullOrBlank(previousAgent.outputKey())
+                    && planningContext.agenticScope().state().get(previousAgent.outputKey())
+                            instanceof DelayedResponse<?>) {
+                // the response is not there yet, like the one of an agent running asynchronously: the model cannot
+                // choose what comes next without it, so it is waited for
+                try {
+                    response = planningContext.agenticScope().readState(previousAgent.outputKey());
+                } catch (AgenticSystemSuspendedException e) {
+                    // that agent left a question in the meantime: its answer is read when the supervisor is resumed
+                    awaitedAgentId = previousInvocation.agentId();
+                    return suspend();
+                }
+            } else {
+                response = previousInvocation.output();
+            }
+            lastResponse = response == null ? "" : response.toString();
         }
 
         if (loopCount++ >= maxAgentsInvocations) {

@@ -451,6 +451,9 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
             // before writing the inputs of this call to the scope, which the asynchronous agents of the previous
             // call could read: the ones still running, and the ones that were lost and are invoked again
             currentScope.rootCallStarted();
+            // again, for the question that an asynchronous agent of the previous call left while this one waited
+            // for it
+            checkNoArgumentAnswersAPendingResponse(currentScope, method, args);
             if (interruptedCall) {
                 // the ones of the interrupted call are found before its inputs are written again, since one of them
                 // can be under the output key of an agent that was lost, which would look completed
@@ -460,7 +463,14 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
             }
         }
         writeAgenticScope(currentScope, method, args);
-        beforeCall.accept(currentScope);
+        boolean suspendedBeforeCall = false;
+        try {
+            beforeCall.accept(currentScope);
+        } catch (AgenticSystemSuspendedException e) {
+            // it read a response that is still to be completed, as when the call is made again before the answer:
+            // the call suspends as it does then, without asking its planner
+            suspendedBeforeCall = true;
+        }
 
         Map<String, Object> namedArgs = isRootCall() ? argToMap(method, args) : null;
         if (isRootCall()) {
@@ -472,12 +482,17 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         try {
             // they go on while this call does, as they did while the interrupted one was running
             lostAsyncInvocations.forEach(invocation -> invokeAgainLostAsyncAgent(currentScope, invocation));
-            PlannerLoop loop = plannerLoop(currentScope, compensated);
-            result = loop.loop();
-            while (loop.answeredWhileSuspending()) {
-                // nothing is left for the caller to answer: this call goes on from the answer, as the next one would
-                loop = plannerLoop(currentScope, compensated);
+            if (suspendedBeforeCall) {
+                result = defaultPlannerInstance.suspend();
+            } else {
+                PlannerLoop loop = plannerLoop(currentScope, compensated);
                 result = loop.loop();
+                while (loop.answeredWhileSuspending()) {
+                    // nothing is left for the caller to answer: this call goes on from the answer, as the next one
+                    // would
+                    loop = plannerLoop(currentScope, compensated);
+                    result = loop.loop();
+                }
             }
         } catch (AgenticSystemSuspendedException e) {
             // the planner read a response that is still to be completed before any of its agents could, like a
@@ -542,9 +557,9 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
      * is refused before it starts: it is not counted as running, it does not wait for the asynchronous agents of the
      * previous call, and nothing is written to the scope or dropped from it.
      * <p>
-     * So it does not see a question that an asynchronous agent of the previous call, still running, has not left
-     * yet: the argument is then written over that question when it arrives, as it is over the response of any
-     * asynchronous agent still running under that name.
+     * A question that an asynchronous agent of the previous call, still running, has not left yet is not there to be
+     * seen then, so this is checked again once the call has started, which waits for those agents, and before its
+     * arguments are written to the scope.
      */
     private void checkNoArgumentAnswersAPendingResponse(DefaultAgenticScope agenticScope, Method method, Object[] args) {
         Set<String> argumentNames = new HashSet<>();
@@ -978,21 +993,15 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
          * <p>
          * When the planner had completed after calling one agent, that agent is recorded as the one that the resumed
          * planner, which returns it again, is asked about instead of invoking it: it is the one that left the
-         * question, or one that completed while the question was still to be left. And the scope is saved if it was
-         * not since the question is there, so that a scope loaded from its store holds the question instead of an
-         * asynchronous agent to invoke again.
+         * question, or one that completed while the question was still to be left, like an agentic system whose
+         * asynchronous agent left it afterwards. And the scope is saved if it was not since the question is there,
+         * so that a scope loaded from its store holds the question instead of an asynchronous agent to invoke
+         * again: for the agent of this system that left the question, or for none, when it is one of a system
+         * nested in this one, whose loop had ended by then.
          */
         private void saveQuestionLeftLater() {
             lock.lock();
             try {
-                // a question left by an agent of another agentic system is saved by the loop of that one
-                AgentInstance asker = subagents.stream()
-                        .filter(this::awaitsAnswer)
-                        .findFirst()
-                        .orElse(null);
-                if (asker == null) {
-                    return;
-                }
                 boolean saved = pendingWhenSaved.containsAll(agenticScope.pendingResponseIds());
                 Action action = nextAction;
                 if (action != null
@@ -1011,7 +1020,14 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                     }
                 }
                 if (!saved) {
-                    saveStep(Event.SUSPENDED, asker.name(), asker.agentId());
+                    AgentInstance asker = subagents.stream()
+                            .filter(this::awaitsAnswer)
+                            .findFirst()
+                            .orElse(null);
+                    saveStep(
+                            Event.SUSPENDED,
+                            asker == null ? null : asker.name(),
+                            asker == null ? null : asker.agentId());
                 }
             } finally {
                 lock.unlock();

@@ -162,6 +162,9 @@ public @interface Agent {
      * When the result of the agent is a response that suspends the agentic system until somebody completes it, like
      * the question of a human-in-the-loop step, the system suspends once that response is there, and at the latest
      * where the result is read: the agents that do not read it can still be invoked before.
+     * <p>
+     * When the agent itself reads from the scope such a response, left by another agent and still to be completed,
+     * it is interrupted, and the next call on the same memory id invokes it again.
      *
      * @return true if the agent should be invoked in an asynchronous manner, false otherwise.
      */

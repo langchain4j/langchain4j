@@ -33,6 +33,7 @@ import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
@@ -246,6 +247,68 @@ class SupervisorHitlSuspensionTest {
         SuspendableSupervisor supervisor = system.get();
         assertThat(supervisor.invoke("s1", "Ask the name of the user").suspended())
                 .isTrue();
+
+        SuspendableSupervisor resumed = restarted ? system.get() : supervisor;
+        resumed.getAgenticScope("s1").completePendingResponse("user-name", "Alice");
+        ResultWithAgenticScope<String> result = resumed.invoke("s1", "Ask the name of the user");
+
+        assertThat(result.suspended()).isFalse();
+        assertThat(result.result()).isEqualTo("Alice");
+        assertThat(plannerModel.requests()).hasSize(2);
+        List<UserMessage> userMessages = plannerModel.requests().get(1).messages().stream()
+                .filter(UserMessage.class::isInstance)
+                .map(UserMessage.class::cast)
+                .toList();
+        assertThat(userMessages.get(userMessages.size() - 1).singleText())
+                .contains("The last received response is: 'Alice'");
+    }
+
+    /**
+     * A human-in-the-loop step that asks on another thread can leave its question after the supervisor was told
+     * that it was invoked: the supervisor waits for it, as for any response that is not there yet, instead of
+     * telling its model that the response is pending.
+     */
+    @ParameterizedTest(name = "restarted: {0}, slow: {1}")
+    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void supervisor_does_not_plan_with_the_question_of_an_asynchronous_human_step(boolean restarted, boolean slow) {
+        JsonInMemoryAgenticScopeStore store = new JsonInMemoryAgenticScopeStore();
+        MockChatModel plannerModel = MockChatModel.thatResponds(ChatResponse.builder()
+                        .aiMessage(AiMessage.from("""
+                                {"agentName": "askUser", "arguments": {"question": "What is your name?"}}
+                                """))
+                        .build())
+                .thenResponds(ChatResponse.builder()
+                        .aiMessage(AiMessage.from("""
+                                {"agentName": "done", "arguments": {}}
+                                """))
+                        .build());
+
+        Supplier<SuspendableSupervisor> system = () -> AgenticServices.supervisorBuilder(SuspendableSupervisor.class)
+                .chatModel(plannerModel)
+                .responseStrategy(SupervisorResponseStrategy.LAST)
+                .contextGenerationStrategy(SupervisorContextStrategy.CHAT_MEMORY)
+                .subAgents(AgenticServices.humanInTheLoopBuilder()
+                        .description("Ask the user for missing information")
+                        .outputKey("userAnswer")
+                        .async(true)
+                        .responseProvider(scope -> {
+                            if (slow) {
+                                try {
+                                    Thread.sleep(100);
+                                } catch (InterruptedException e) {
+                                    throw new IllegalStateException(e);
+                                }
+                            }
+                            return new SuspendedResponse<>("user-name");
+                        })
+                        .build())
+                .agenticScopeStore(store)
+                .build();
+
+        SuspendableSupervisor supervisor = system.get();
+        assertThat(supervisor.invoke("s1", "Ask the name of the user").suspended())
+                .isTrue();
+        assertThat(plannerModel.requests()).hasSize(1);
 
         SuspendableSupervisor resumed = restarted ? system.get() : supervisor;
         resumed.getAgenticScope("s1").completePendingResponse("user-name", "Alice");

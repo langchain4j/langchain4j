@@ -13,6 +13,7 @@ import static dev.langchain4j.agentic.scope.DefaultAgenticScope.ephemeralAgentic
 
 import dev.langchain4j.Internal;
 import dev.langchain4j.agentic.internal.AgentModelResponse;
+import dev.langchain4j.agentic.internal.AgentUtil;
 import dev.langchain4j.agentic.internal.AgenticScopeOwner;
 import dev.langchain4j.agentic.internal.ChatMemoryRestorer;
 import dev.langchain4j.agentic.internal.CrossAgentCompensation;
@@ -29,6 +30,7 @@ import dev.langchain4j.agentic.planner.AgenticSystemConfigurationException;
 import dev.langchain4j.agentic.planner.AgenticSystemTopology;
 import dev.langchain4j.agentic.planner.Planner;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.agentic.scope.RecordedChatMemory;
 import dev.langchain4j.memory.ChatMemory;
@@ -46,12 +48,16 @@ import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.ParameterNameResolver;
 import dev.langchain4j.service.memory.ChatMemoryAccess;
 import dev.langchain4j.service.memory.ChatMemoryService;
+import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Type;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import org.slf4j.Logger;
@@ -74,6 +80,8 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent,
     private boolean crossAgentCompensationEnabled;
     // whether the warning about a chat memory shared by all the scopes was logged for this agent
     private final AtomicBoolean sharedChatMemoryReported = new AtomicBoolean();
+    // the invocations that one of their tools suspended, until the tool service reports them as failed by a tool
+    private final Set<UUID> invocationsSuspendedByATool = ConcurrentHashMap.newKeySet();
 
     public AgentInvocationHandler(
             AiServiceContext context, Object agent, AgentBuilder<?, ?> builder, boolean agenticScopeDependent) {
@@ -87,6 +95,29 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent,
         this.chatModelProvider = builder.chatModelProvider;
         this.streamingChatModelProvider = builder.streamingChatModelProvider;
         context.eventListenerRegistrar = new ForwardingRegistrar(context.eventListenerRegistrar);
+        suspendWhenAToolReadsAPendingResponse();
+    }
+
+    /**
+     * A tool that reads from the scope a response that is still to be completed, like the answer that a human has
+     * still to give, suspends the agentic system: that is no failure of the tool for its error handler, which can
+     * tell it to the model and let the agent go on. So the suspension is thrown before the handler of the AI service
+     * is asked, whether it was configured or it is the default one, which is why it is wrapped here, once the AI
+     * service is built and has warned about the handlers that were not configured.
+     */
+    private void suspendWhenAToolReadsAPendingResponse() {
+        ToolExecutionErrorHandler errorHandler = context.toolService.executionErrorHandler();
+        context.toolService.executionErrorHandler((error, errorContext) -> {
+            try {
+                AgentUtil.rethrowSuspension(error);
+            } catch (AgenticSystemSuspendedException suspension) {
+                if (crossAgentCompensationEnabled) {
+                    invocationsSuspendedByATool.add(errorContext.invocationContext().invocationId());
+                }
+                throw suspension;
+            }
+            return errorHandler.handle(error, errorContext);
+        });
     }
 
     /**
@@ -293,6 +324,11 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent,
         });
 
         context.toolService.onToolExecutionError(invocationContext -> {
+            if (invocationsSuspendedByATool.remove(invocationContext.invocationId())) {
+                // the invocation is interrupted, and done again when the system is resumed: what the tools of the
+                // agents that completed before it did stays
+                return;
+            }
             var managed = invocationContext.managedParameters();
             if (compensates(managed)) {
                 var scopeManaged = managed.get(AgenticScope.class);

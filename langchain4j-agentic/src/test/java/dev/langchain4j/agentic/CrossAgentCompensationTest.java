@@ -15,9 +15,11 @@ import dev.langchain4j.agentic.agent.AgentInvocationException;
 import dev.langchain4j.agentic.agent.ErrorRecoveryResult;
 import dev.langchain4j.agentic.declarative.ChatModelSupplier;
 import dev.langchain4j.agentic.declarative.SequenceAgent;
+import dev.langchain4j.agentic.internal.SuspendedResponse;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.AgenticScopeAccess;
 import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint;
+import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
 import dev.langchain4j.agentic.scope.InMemoryAgenticScopeStore;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
@@ -25,6 +27,7 @@ import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.guardrail.ToolOutputGuardrail;
 import dev.langchain4j.guardrail.ToolOutputGuardrailResult;
+import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
@@ -1172,5 +1175,79 @@ public class CrossAgentCompensationTest {
 
         assertThat(creditService.credited).isTrue();
         assertThat(creditService.compensated).isTrue();
+    }
+
+    public interface ApprovalAgentService {
+        @Agent(description = "Checks the approval", outputKey = "approvalResult")
+        @UserMessage("Check the approval of the request: {{request}}")
+        String execute(@V("request") String request);
+    }
+
+    static class ApprovalService {
+
+        @Tool("returns the approval of the request")
+        String approval(InvocationContext invocationContext) {
+            AgenticScope scope = (AgenticScope) invocationContext.managedParameters().get(AgenticScope.class);
+            return (String) scope.readState("approval");
+        }
+    }
+
+    public interface SuspendableAgent extends AgenticScopeAccess {
+        String run(@MemoryId String memoryId, @V("request") String request);
+    }
+
+    /**
+     * A tool that reads an answer still to be given suspends the agentic system. That is no failure of the tool: what
+     * the tools of the agents before it did is not undone, since those agents are not invoked again when the system
+     * is resumed, while the agent of that tool is.
+     */
+    @Test
+    void should_not_compensate_when_a_tool_suspends_the_system_by_reading_an_answer_still_to_be_given() {
+        compensationLog.clear();
+        var creditAgent = AgenticServices.agentBuilder(CreditAgentService.class)
+                .chatModel(modelThatCallsTool("credit", "{\"amount\": 50}"))
+                .tools(new CreditService())
+                .name("creditAgent")
+                .build();
+        var approvalAgent = AgenticServices.agentBuilder(ApprovalAgentService.class)
+                .chatModel(MockChatModel.thatResponds(request -> {
+                            List<ChatMessage> messages = request.messages();
+                            return messages.get(messages.size() - 1) instanceof ToolExecutionResultMessage result
+                                    ? AiMessage.from("approval: " + result.text())
+                                    : AiMessage.from(toolCall("call-1", "approval", "{}"));
+                        })
+                        .thenRepeats())
+                .tools(new ApprovalService())
+                .name("approvalAgent")
+                .build();
+        var askApproval = AgenticServices.humanInTheLoopBuilder()
+                .description("Asks to approve the request")
+                .outputKey("approval")
+                .async(true)
+                .responseProvider(scope -> {
+                    try {
+                        // the question is left while the agent that follows is running
+                        Thread.sleep(100);
+                    } catch (InterruptedException e) {
+                        throw new IllegalStateException(e);
+                    }
+                    return new SuspendedResponse<>("approval");
+                })
+                .build();
+        SuspendableAgent sequenceAgent = AgenticServices.sequenceBuilder(SuspendableAgent.class)
+                .subAgents(creditAgent, askApproval, approvalAgent)
+                .compensateOnError(true)
+                .outputKey("approvalResult")
+                .agenticScopeStore(new InMemoryAgenticScopeStore())
+                .build();
+
+        assertThatThrownBy(() -> sequenceAgent.run("memory", "test"))
+                .isInstanceOf(AgenticSystemSuspendedException.class);
+        assertThat(compensationLog).containsExactly("credit:50");
+
+        sequenceAgent.getAgenticScope("memory").completePendingResponse("approval", "granted");
+
+        assertThat(sequenceAgent.run("memory", "test")).isEqualTo("approval: granted");
+        assertThat(compensationLog).containsExactly("credit:50");
     }
 }

@@ -555,7 +555,7 @@ public class DefaultAgenticScope implements AgenticScope {
     private Object readStateBlocking(String key, Object state) {
         while (state instanceof DelayedResponse delayedResponse) {
             if (suspendsTheSystem(delayedResponse)) {
-                throw new AgenticSystemSuspendedException(this);
+                throw new AgenticSystemSuspendedException(this, true);
             }
             state = delayedResponse.blockingGet();
             settleReadValue(key, delayedResponse, state);
@@ -697,8 +697,10 @@ public class DefaultAgenticScope implements AgenticScope {
      * The asynchronous invocations that this scope has a record of and no response for: the ones that were still
      * running when the scope was saved, in a scope that was loaded from the store since then, or whose content was
      * replaced by the one of a saved copy. An instance that submitted an agent itself still holds its response or
-     * its result, or dropped its failure, so nothing is lost for it. They are in the order they were submitted, which
-     * is the one to invoke them again in, since one of them can read what another one writes.
+     * its result, or dropped its failure, so nothing is lost for it, but the agents that were interrupted by
+     * reading a response still to be completed, whose records {@link #asyncEnded} keeps for this. They are in the
+     * order they were submitted, which is the one to invoke them again in, since one of them can read what another
+     * one writes.
      */
     public List<PendingAsyncInvocation> lostAsyncInvocations() {
         return pendingAsyncInvocations.values().stream()
@@ -967,27 +969,54 @@ public class DefaultAgenticScope implements AgenticScope {
      * longer pending, in the same saved copies that hold its result. A persistent scope whose root call already
      * ended is then saved again, with the result.
      * <p>
+     * An agent that was interrupted by reading a response that is still to be completed, like the answer that a
+     * human has still to give to another agent, did not do its work: its invocation stays pending, so that the next
+     * root call on this scope invokes it again, as it does for one whose response was lost, see
+     * {@link #lostAsyncInvocations()}. An agent that suspends the agentic system itself, with a response of its own,
+     * is not: it is invoked again by whoever invokes it.
+     * <p>
      * An agent that completed before it was tracked is completed here by the thread that tracks it, see
      * {@link #asyncPending(PendingAsyncInvocation, AsyncResponse)}. When that thread does it while the scope cannot
      * be saved, as the loop of an agentic system does, the scope is not saved here: that thread saves it afterwards.
      */
     void asyncEnded(PendingAsyncInvocation invocation, AsyncResponse<?> response) {
+        boolean interrupted = interruptedByARead(response);
         withReadLock(() -> {
             if (invocation.hasOutputKey() && !response.isFailed()) {
                 settleReadValue(invocation.outputKey(), response, response.blockingGet());
             }
-            // unless the agent was submitted again in the meantime, under the same key
-            pendingAsyncInvocations.computeIfPresent(
-                    invocation.key(), (key, pending) -> pending == invocation ? null : pending);
+            if (!interrupted) {
+                // unless the agent was submitted again in the meantime, under the same key
+                pendingAsyncInvocations.computeIfPresent(
+                        invocation.key(), (key, pending) -> pending == invocation ? null : pending);
+            }
             stepEnded(invocation.agentId());
         });
-        if (betweenRootCalls && !cannotBeSavedByThisThread()) {
+        if (!interrupted && betweenRootCalls && !cannotBeSavedByThisThread()) {
             try {
                 flush(Event.ASYNC_COMPLETED, null, invocation.agentName(), invocation.agentId(), null);
             } catch (RuntimeException e) {
                 LOG.error(
                         "Failed to save AgenticScope '{}' after the completion of its asynchronous agent", memoryId, e);
             }
+        }
+    }
+
+    /**
+     * @return whether the given asynchronous agent failed because it read from this scope a response that is still
+     *         to be completed
+     */
+    private static boolean interruptedByARead(AsyncResponse<?> response) {
+        if (!response.isFailed()) {
+            return false;
+        }
+        try {
+            response.blockingGet();
+            return false;
+        } catch (AgenticSystemSuspendedException e) {
+            return e.thrownByRead();
+        } catch (RuntimeException | Error e) {
+            return false;
         }
     }
 

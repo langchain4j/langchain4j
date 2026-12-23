@@ -1,10 +1,11 @@
 package dev.langchain4j.agentic.patterns.voting;
 
-import static dev.langchain4j.agentic.internal.AgentUtil.hasSuspendedResponses;
+import static dev.langchain4j.internal.Utils.isNullOrBlank;
 
 import dev.langchain4j.agentic.internal.DelayedResponse;
 import dev.langchain4j.agentic.planner.Action;
 import dev.langchain4j.agentic.planner.AgentInstance;
+import dev.langchain4j.agentic.planner.AgenticSystemConfigurationException;
 import dev.langchain4j.agentic.planner.AgenticSystemTopology;
 import dev.langchain4j.agentic.planner.InitPlanningContext;
 import dev.langchain4j.agentic.planner.PlanningContext;
@@ -46,6 +47,37 @@ public class VotingPlanner implements Planner {
     @Override
     public void init(InitPlanningContext initPlanningContext) {
         this.subagents = initPlanningContext.subagents();
+        subagents.stream().filter(VotingPlanner::canVoteLater).forEach(this::checkOutputKey);
+    }
+
+    /**
+     * Whether the vote of the given voter can arrive after the planner is told that it was invoked: it runs
+     * asynchronously, or it asks a human.
+     */
+    private static boolean canVoteLater(AgentInstance voter) {
+        return voter.async() || voter.topology() == AgenticSystemTopology.HUMAN_IN_THE_LOOP;
+    }
+
+    /**
+     * A vote that arrives later is read from the output key of its voter, which then has to hold nothing else.
+     */
+    private void checkOutputKey(AgentInstance voter) {
+        String outputKey = voter.outputKey();
+        if (isNullOrBlank(outputKey)) {
+            throw new AgenticSystemConfigurationException("The voter '" + voter.name() + "' of a VotingPlanner is"
+                    + " asynchronous or asks a human, so its vote can arrive later, and it has no output key where"
+                    + " the planner can read that vote when it arrives: declare an output key on that voter");
+        }
+        subagents.stream()
+                .filter(other -> other != voter && outputKey.equals(other.outputKey()))
+                .findFirst()
+                .ifPresent(other -> {
+                    throw new AgenticSystemConfigurationException("The voter '" + voter.name() + "' of a"
+                            + " VotingPlanner is asynchronous or asks a human, so its vote can arrive later, and it"
+                            + " has the output key '" + outputKey + "', where the planner reads that vote when it"
+                            + " arrives, in common with the voter '" + other.name() + "': one of the two votes would"
+                            + " be lost and the other one counted twice, so give each of them its own output key");
+                });
     }
 
     @Override
@@ -64,13 +96,21 @@ public class VotingPlanner implements Planner {
     @Override
     public Action nextAction(PlanningContext planningContext) {
         AgentInvocation invocation = planningContext.previousAgentInvocation();
-        // a skipped voter didn't vote
+        // a skipped voter didn't vote, and neither did one that returned no value
         if (!invocation.skipped()) {
             String awaitedVote = awaitedVoteKey(planningContext.agenticScope(), invocation);
             if (awaitedVote != null) {
                 awaitedVotes.add(awaitedVote);
             } else {
-                votes.add(invocation.output());
+                Object vote = invocation.output();
+                if (DelayedResponse.PENDING.equals(vote) || vote instanceof DelayedResponse<?>) {
+                    throw new IllegalStateException("The vote of the voter '" + invocation.agentName() + "' is not"
+                            + " available yet, but the voter has no output key where VotingPlanner can read it when"
+                            + " it arrives: declare an output key on every voter whose vote can be delayed");
+                }
+                if (vote != null) {
+                    votes.add(vote);
+                }
             }
         }
         completedCount++;
@@ -83,34 +123,38 @@ public class VotingPlanner implements Planner {
     }
 
     /**
-     * @return the output key of the voter of the given invocation, when it holds a response that is still to be
-     *         completed, in which case the output of the invocation is not the vote yet
+     * @return the output key of the voter of the given invocation, when it holds a response, in which case the
+     *         output of the invocation is not the vote: the response is still to be completed, or it is the one of a
+     *         voter running asynchronously that completed in the meantime, whose result can be a question that a
+     *         human has still to answer
      */
     private String awaitedVoteKey(AgenticScope agenticScope, AgentInvocation invocation) {
         return subagents.stream()
                 .filter(voter -> voter.agentId().equals(invocation.agentId()))
                 .map(AgentInstance::outputKey)
-                .filter(key -> key != null
-                        && agenticScope.state().get(key) instanceof DelayedResponse<?> response
-                        && !response.isDone())
+                .filter(key -> !isNullOrBlank(key) && agenticScope.state().get(key) instanceof DelayedResponse<?>)
                 .findFirst()
                 .orElse(null);
     }
 
     /**
-     * Counts the votes, once all the voters completed. While a vote is the answer that a human has still to give
-     * the voting suspends, and counts them when it is resumed. A vote completed with no value is no vote.
+     * Counts the votes, once all the voters completed. While a vote is not there the voting suspends, and counts
+     * them when it is called again: the answer that a human has still to give, or the vote of a voter that is still
+     * running asynchronously. That one is not waited for, since this can be the thread that the voter needs to run,
+     * when the executor has no other one to give it. A vote completed with no value is no vote.
      */
     private Action countVotes(AgenticScope agenticScope) {
         if (!awaitedVotes.isEmpty()) {
-            if (hasSuspendedResponses(agenticScope)) {
+            if (awaitedVotes.stream()
+                    .anyMatch(key ->
+                            agenticScope.state().get(key) instanceof DelayedResponse<?> vote && !vote.isDone())) {
                 return suspend();
             }
             List<Object> arrivedVotes;
             try {
                 arrivedVotes = awaitedVotes.stream().map(agenticScope::readState).toList();
             } catch (AgenticSystemSuspendedException e) {
-                // a voter running asynchronously left a question while its vote was read
+                // the result of a voter that ran asynchronously is a question still to be answered
                 return suspend();
             }
             arrivedVotes.stream().filter(Objects::nonNull).forEach(votes::add);
