@@ -342,8 +342,8 @@ public class DefaultMcpClient implements McpClient {
         try {
             initializeModern(modernVersion, true);
         } catch (McpException e) {
-            if (isModernErrorCode(e.errorCode())) {
-                if (e.errorCode() == -32022) {
+            if (isModernErrorCode(e.errorCodeAsLong())) {
+                if (e.errorCodeAsLong() == -32022) {
                     retryWithSupportedVersion(e);
                     return;
                 }
@@ -385,7 +385,7 @@ public class DefaultMcpClient implements McpClient {
         }
     }
 
-    private static boolean isModernErrorCode(int code) {
+    private static boolean isModernErrorCode(long code) {
         return code == -32022 || code == -32021 || code == -32020;
     }
 
@@ -766,7 +766,7 @@ public class DefaultMcpClient implements McpClient {
         if (httpStatus == 401 || httpStatus == 403) {
             return true;
         }
-        Integer jsonRpcCode = jsonRpcErrorCodeOf(error, rejectedResponse);
+        Long jsonRpcCode = jsonRpcErrorCodeOf(error, rejectedResponse);
         return jsonRpcCode != null && jsonRpcCode == JSON_RPC_METHOD_NOT_FOUND;
     }
 
@@ -779,10 +779,10 @@ public class DefaultMcpClient implements McpClient {
         return -1;
     }
 
-    private static Integer jsonRpcErrorCodeOf(Throwable error, String rejectedResponse) {
+    private static Long jsonRpcErrorCodeOf(Throwable error, String rejectedResponse) {
         for (Throwable t = error; t != null; t = t.getCause()) {
             if (t instanceof McpException mcp) {
-                return mcp.errorCode();
+                return mcp.errorCodeAsLong();
             }
         }
         return errorCodeOf(rejectedResponse);
@@ -1915,7 +1915,7 @@ public class DefaultMcpClient implements McpClient {
         return error == null ? "" : error.getMessage();
     }
 
-    private static Integer errorCodeOf(String response) {
+    private static Long errorCodeOf(String response) {
         McpErrorResponse.Error error = errorOf(response);
         return error == null ? null : error.getCode();
     }
