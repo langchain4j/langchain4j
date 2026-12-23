@@ -334,7 +334,7 @@ MCP server only after the skill is activated:
 ```java
 ToolProvider mcpToolProvider = McpToolProvider.builder()
         .mcpClients(mcpClient)
-        .toolFilter((tool, mcpClient) -> tool.name().startsWith("inventory_"))
+        .filter((client, tool) -> tool.name().startsWith("inventory_"))
         .build();
 
 Skill skill = Skill.builder()
