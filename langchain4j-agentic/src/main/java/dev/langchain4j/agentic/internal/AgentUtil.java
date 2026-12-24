@@ -431,20 +431,6 @@ public class AgentUtil {
     }
 
     /**
-     * Builds the arguments for an untyped agent, which receives the whole {@link AgenticScope} state as a single
-     * {@link Map}. The map is a filtered copy rather than the state itself: a copy so that the recorded
-     * {@link dev.langchain4j.agentic.scope.AgentInvocation#input()} keeps the state as it was at invocation time
-     * instead of following later writes, and filtered so that values which cannot be serialized never reach the
-     * agent or the persisted invocation. One of them is the response of an asynchronous agent that is still running,
-     * or that failed: an agent waits for the ones that it declares among its arguments, which are read before this,
-     * and does not know of the others. The execution states of the planners, which the framework keeps in the
-     * scope for itself, are left out too: they are no input of an agent, and they would otherwise be recorded again
-     * with each invocation, and stay in the scope after the call that they belong to.
-     * <p>
-     * The entry of the map under {@link UntypedAgent#MEMORY_ID_KEY} is the memory id of the scope, when the scope
-     * was created for one, and never what the state holds under that key, which any agent can write.
-     */
-    /**
      * @return the memory id that the input of an untyped agent gives it, under {@link UntypedAgent#MEMORY_ID_KEY}, or
      *         {@code null} when the input has no such entry
      * @throws IllegalArgumentException when the entry is there with a {@code null} value, as for a {@code null}
@@ -461,6 +447,20 @@ public class AgentUtil {
         return memoryId;
     }
 
+    /**
+     * Builds the arguments for an untyped agent, which receives the whole {@link AgenticScope} state as a single
+     * {@link Map}. The map is a filtered copy rather than the state itself: a copy so that the recorded
+     * {@link dev.langchain4j.agentic.scope.AgentInvocation#input()} keeps the state as it was at invocation time
+     * instead of following later writes, and filtered so that values which cannot be serialized never reach the
+     * agent or the persisted invocation. One of them is the response of an asynchronous agent that is still running,
+     * or that failed: an agent waits for the ones that it declares among its arguments, which are read before this,
+     * and does not know of the others. The execution states of the planners, which the framework keeps in the
+     * scope for itself, are left out too: they are no input of an agent, and they would otherwise be recorded again
+     * with each invocation, and stay in the scope after the call that they belong to.
+     * <p>
+     * The entry of the map under {@link UntypedAgent#MEMORY_ID_KEY} is the memory id of the scope, when the scope
+     * was created for one, and never what the state holds under that key, which any agent can write.
+     */
     public static AgentInvocationArguments untypedAgentInvocationArguments(AgenticScope agenticScope) {
         Map<String, Object> args = new HashMap<>();
         for (var entry : agenticScope.state().entrySet()) {
