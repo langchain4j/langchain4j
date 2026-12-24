@@ -1157,17 +1157,18 @@ An MCP server can return a long list of tools, resources, resource templates or 
 `DefaultMcpClient` requests the next page as long as the server returns a cursor for it,
 and collects all pages into one list.
 To protect your application from a server that never stops returning pages,
-or that returns more data than fits in memory, each list operation has two limits:
+or that keeps returning data until your application runs out of memory, each list operation has two limits:
 
 - at most 1,000 pages (`maxListPages`)
-- at most 50,000,000 characters for all pages together (`maxListSize`)
+- at most 50,000,000 characters for all pages together (`maxListSize`).
+  Each response counts once the client has received all of it, so this does not limit the size of one response.
 
 The client also stops when the server returns the same cursor twice, because such a list would never end.
 In all these cases, the list operation fails with an `IllegalResponseException`.
 A list operation must also finish within its timeout, all pages together:
 `toolExecutionTimeout` for the tool list, `resourcesTimeout` for resources and resource templates,
 and `promptsTimeout` for prompts (60 seconds each by default).
-If a server you trust has a very long list, you can raise the limits:
+If a server you trust has a very long list, you can raise the limits and the timeout:
 
 ```java
 McpClient mcpClient = new DefaultMcpClient.Builder()
@@ -1175,6 +1176,7 @@ McpClient mcpClient = new DefaultMcpClient.Builder()
     .transport(transport)
     .maxListPages(5_000)
     .maxListSize(200_000_000)
+    .toolExecutionTimeout(Duration.ofMinutes(3)) // also the timeout of each tool call
     .build();
 ```
 
