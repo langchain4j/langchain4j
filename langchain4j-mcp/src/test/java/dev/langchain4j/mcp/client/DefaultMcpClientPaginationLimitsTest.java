@@ -31,6 +31,8 @@ import org.junit.jupiter.params.provider.EnumSource;
 @Timeout(60)
 class DefaultMcpClientPaginationLimitsTest {
 
+    private static final int MAX_REQUESTS = 1_001;
+
     enum ListOperation {
         TOOLS(
                 McpListToolsRequest.class,
@@ -150,10 +152,14 @@ class DefaultMcpClientPaginationLimitsTest {
 
     @Test
     void should_fail_when_all_pages_together_take_longer_than_the_timeout() throws Exception {
-        // given: a server that answers every page after 400 ms, with a new cursor, and a 1 s timeout
+        // given: a server that answers every page after 400 ms, and a 1 s timeout;
+        // the 3rd page is the last one, but it arrives after about 1.2 s
         AtomicInteger requests = new AtomicInteger();
         McpTransport transport = transport(
-                ListOperation.PROMPTS, requests, page -> ListOperation.PROMPTS.page("cursor-" + page), 400);
+                ListOperation.PROMPTS,
+                requests,
+                page -> ListOperation.PROMPTS.page(page < 3 ? "cursor-" + page : null),
+                400);
 
         try (McpClient client = clientBuilder(transport)
                 .promptsTimeout(Duration.ofSeconds(1))
@@ -164,7 +170,7 @@ class DefaultMcpClientPaginationLimitsTest {
             assertThatThrownBy(client::listPrompts).hasRootCauseInstanceOf(TimeoutException.class);
             long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
 
-            // then: the 3rd page does not get a full second, the whole list operation stops at about 1 s
+            // then: the 3rd page does not get a full second of its own, the whole list operation stops at about 1 s
             assertThat(requests).hasValue(3);
             assertThat(elapsedMillis).isLessThan(1_500);
         }
@@ -262,7 +268,12 @@ class DefaultMcpClientPaginationLimitsTest {
             McpClientMessage message =
                     invocation.getArgument(0, McpCallContext.class).message();
             if (operation.requestType.isInstance(message)) {
-                JsonNode response = json(page.apply(requests.incrementAndGet()));
+                int request = requests.incrementAndGet();
+                if (request > MAX_REQUESTS) {
+                    // stop a test whose limit does not work before it fills the heap
+                    throw new AssertionError("Unexpected request " + request + " for " + operation.method);
+                }
+                JsonNode response = json(page.apply(request));
                 if (delayMillis == 0) {
                     return CompletableFuture.completedFuture(response);
                 }
