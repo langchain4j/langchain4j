@@ -28,8 +28,8 @@ import dev.langchain4j.agentic.planner.AgentCondition;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.AgenticSystemConfigurationException;
 import dev.langchain4j.agentic.scope.AgenticScope;
-import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.agentic.scope.AgenticScopeAccess;
+import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
 import dev.langchain4j.data.image.Image;
 import dev.langchain4j.data.message.ImageContent;
@@ -165,6 +165,9 @@ public class AgentUtil {
         checkNoDecisionSuppliers(helpers);
         checkNoAgenticScopeStoreSupplier(helpers);
         var humanInTheLoop = method.getAnnotation(HumanInTheLoop.class);
+        String description =
+                isNullOrBlank(humanInTheLoop.description()) ? humanInTheLoop.value() : humanInTheLoop.description();
+        String outputKey = AgentUtil.outputKey(humanInTheLoop.outputKey(), humanInTheLoop.typedOutputKey());
 
         HelperMethod helper = new HelperMethod(method, target);
         ResolvedParameters parameters = ResolvedParameters.of(helpers.agentType(), helper);
@@ -172,8 +175,8 @@ public class AgentUtil {
                 .filter(arg -> !arg.name().startsWith("@"))
                 .toList();
         var humanInTheLoopBuilder = AgenticServices.humanInTheLoopBuilder()
-                .description(humanInTheLoop.description())
-                .outputKey(humanInTheLoop.outputKey())
+                .description(description)
+                .outputKey(outputKey)
                 .async(humanInTheLoop.async())
                 .inputs(methodArguments.isEmpty() ? null : methodArguments)
                 .responseProvider(scope -> helper.invoke(
@@ -188,8 +191,8 @@ public class AgentUtil {
         AgentInvoker agentInvoker = nonAiAgentInvoker(
                 parameters,
                 name,
-                humanInTheLoop.description(),
-                humanInTheLoop.outputKey(),
+                description,
+                outputKey,
                 humanInTheLoop.async(),
                 false,
                 activationCondition(helpers),
@@ -596,9 +599,7 @@ public class AgentUtil {
                 case "float", "java.lang.Float" -> Float.parseFloat(s);
                 case "boolean", "java.lang.Boolean" -> Boolean.parseBoolean(s);
                 default ->
-                    type.isEnum()
-                            ? enumConstant(s, type, argumentName)
-                            : readArgument(s, declaredType, argumentName);
+                    type.isEnum() ? enumConstant(s, type, argumentName) : readArgument(s, declaredType, argumentName);
             };
         }
         if (value instanceof Number n) {
@@ -767,10 +768,7 @@ public class AgentUtil {
         return (T) Proxy.newProxyInstance(
                 agentServiceClass.getClassLoader(),
                 new Class<?>[] {
-                    agentServiceClass,
-                    InternalAgent.class,
-                    AgenticScopeOwner.class,
-                    AgenticScopeAccess.class
+                    agentServiceClass, InternalAgent.class, AgenticScopeOwner.class, AgenticScopeAccess.class
                 },
                 invocationHandler);
     }
