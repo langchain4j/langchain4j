@@ -1,5 +1,6 @@
 package dev.langchain4j.http.client;
 
+import dev.langchain4j.exception.HttpException;
 import dev.langchain4j.exception.UnsupportedFeatureException;
 import java.time.Duration;
 
@@ -34,7 +35,9 @@ public interface HttpClientBuilder {
      * The default implementation throws {@link UnsupportedFeatureException}.
      * The JDK, OkHttp and Apache HTTP client builders of LangChain4j implement this method.
      *
-     * @param followRedirects {@code true} to follow redirects, {@code false} to return the 3xx response as it is
+     * @param followRedirects {@code true} to follow redirects, {@code false} to not follow them:
+     *                        the JDK, OkHttp and Apache HTTP clients then report a 3xx response as an
+     *                        {@link HttpException} that carries its status code and body
      * @return this builder
      * @throws UnsupportedFeatureException if this builder cannot configure redirects
      * @since 1.26.0
