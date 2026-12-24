@@ -11,6 +11,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.sun.net.httpserver.HttpServer;
+import dev.langchain4j.exception.UnsupportedFeatureException;
+import dev.langchain4j.http.client.HttpClient;
 import dev.langchain4j.http.client.HttpClientBuilder;
 import dev.langchain4j.http.client.HttpClientBuilderFactory;
 import dev.langchain4j.http.client.MockHttpClient;
@@ -34,7 +36,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import javax.net.ssl.SSLContext;
@@ -122,7 +126,7 @@ class StreamableHttpMcpTransportDiscoveryTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"sslContext", "setHttpVersion1_1", "followRedirects"})
+    @ValueSource(strings = {"sslContext", "setHttpVersion1_1"})
     void should_reject_jdk_options_before_building_another_client(String option) throws Exception {
         HttpClientBuilder clientBuilder = mock(HttpClientBuilder.class, RETURNS_SELF);
         HttpClientBuilderFactory factory = () -> clientBuilder;
@@ -134,13 +138,120 @@ class StreamableHttpMcpTransportDiscoveryTest {
             switch (option) {
                 case "sslContext" -> builder.sslContext(SSLContext.getDefault());
                 case "setHttpVersion1_1" -> builder.setHttpVersion1_1();
-                case "followRedirects" -> builder.followRedirects(true);
             }
             assertThatThrownBy(builder::build)
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("only with the JDK HTTP client")
                     .hasMessageContaining(option);
             verify(clientBuilder, never()).build();
+        }
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(booleans = {true, false})
+    void should_configure_redirects_on_the_selected_client(Boolean followRedirects) throws Exception {
+        HttpClientBuilder clientBuilder = mock(HttpClientBuilder.class, RETURNS_SELF);
+        when(clientBuilder.build()).thenReturn(MockHttpClient.withScriptedStreaming());
+        HttpClientBuilderFactory factory = () -> clientBuilder;
+        System.setProperty(PROPERTY, factory.getClass().getName());
+        try (var services = mockStatic(ServiceHelper.class, CALLS_REAL_METHODS)) {
+            services.when(() -> ServiceHelper.loadFactories(HttpClientBuilderFactory.class))
+                    .thenReturn(List.of(factory));
+            var builder = StreamableHttpMcpTransport.builder().url(URL);
+            if (followRedirects != null) {
+                builder.followRedirects(followRedirects);
+            }
+            try (var transport = builder.build()) {
+                verify(clientBuilder).followRedirects(followRedirects != null && followRedirects);
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void should_fail_when_the_selected_client_cannot_configure_redirects(boolean followRedirects) {
+        BuilderWithoutRedirectSupport clientBuilder = new BuilderWithoutRedirectSupport();
+        HttpClientBuilderFactory factory = () -> clientBuilder;
+        System.setProperty(PROPERTY, factory.getClass().getName());
+        try (var services = mockStatic(ServiceHelper.class, CALLS_REAL_METHODS)) {
+            services.when(() -> ServiceHelper.loadFactories(HttpClientBuilderFactory.class))
+                    .thenReturn(List.of(factory));
+            var builder =
+                    StreamableHttpMcpTransport.builder().url(URL).followRedirects(followRedirects);
+
+            assertThatThrownBy(builder::build)
+                    .isInstanceOf(UnsupportedFeatureException.class)
+                    .hasMessageContaining(BuilderWithoutRedirectSupport.class.getName())
+                    .hasMessageContaining("cannot configure HTTP redirects")
+                    .hasMessageContaining("httpClientBuilder(...)");
+            assertThat(clientBuilder.built).isFalse();
+        }
+    }
+
+    @Test
+    void should_not_follow_a_redirect_with_okhttp_by_default() throws Exception {
+        System.setProperty(PROPERTY, OkHttpClientBuilderFactory.class.getName());
+        List<String> requestsAtTarget = new CopyOnWriteArrayList<>();
+        HttpServer target = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        target.createContext("/", exchange -> {
+            requestsAtTarget.add(exchange.getRequestHeaders().getFirst("X-Api-Key"));
+            exchange.sendResponseHeaders(500, -1);
+            exchange.close();
+        });
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/mcp", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            exchange.getResponseHeaders()
+                    .add("Location", "http://localhost:" + target.getAddress().getPort() + "/mcp");
+            exchange.sendResponseHeaders(307, -1);
+            exchange.close();
+        });
+        target.start();
+        server.start();
+        try (var transport = StreamableHttpMcpTransport.builder()
+                .url("http://127.0.0.1:" + server.getAddress().getPort() + "/mcp")
+                .customHeaders(Map.of("X-Api-Key", "key"))
+                .build()) {
+            start(transport);
+            var response = transport.sendRequest(new McpListToolsRequest(1L, null));
+
+            assertThatThrownBy(() -> response.get(5, TimeUnit.SECONDS)).isInstanceOf(ExecutionException.class);
+            assertThat(requestsAtTarget).isEmpty();
+        } finally {
+            server.stop(0);
+            target.stop(0);
+        }
+    }
+
+    private static final class BuilderWithoutRedirectSupport implements HttpClientBuilder {
+
+        private boolean built;
+
+        @Override
+        public Duration connectTimeout() {
+            return null;
+        }
+
+        @Override
+        public HttpClientBuilder connectTimeout(Duration timeout) {
+            return this;
+        }
+
+        @Override
+        public Duration readTimeout() {
+            return null;
+        }
+
+        @Override
+        public HttpClientBuilder readTimeout(Duration timeout) {
+            return this;
+        }
+
+        @Override
+        public HttpClient build() {
+            built = true;
+            return MockHttpClient.withScriptedStreaming();
         }
     }
 

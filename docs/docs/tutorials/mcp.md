@@ -117,14 +117,19 @@ every MCP request fails.
 
 Things to know when you use your own HTTP client:
 
-- **TLS, HTTP version and redirects** are configured on the HTTP client. The transport options
-  `sslContext(...)`, `setHttpVersion1_1()` and `followRedirects(true)` work only with the default
-  JDK client. Combining them with `httpClientBuilder(...)`, `httpClient(...)` or another client
+- **TLS and HTTP version** are configured on the HTTP client. The transport options
+  `sslContext(...)` and `setHttpVersion1_1()` work only with the default JDK client.
+  Combining them with `httpClientBuilder(...)`, `httpClient(...)` or another client
   selected as described above fails when the transport is built.
-- **Redirects:** the transport does not follow redirects by default, but OkHttp and Apache do.
-  On a redirect, they can send your custom headers (for example an API key) and the request body
-  to another host. If you don't need redirects, turn them off on the client, for example
-  `OkHttpClient.builder().okHttpClientBuilder(new okhttp3.OkHttpClient.Builder().followRedirects(false))`.
+- **Redirects:** the transport does not follow redirects by default, also when it selects OkHttp or
+  Apache as described above (these clients follow redirects by default). `followRedirects(true)` turns
+  them on. On a redirect, the request to the new location can carry your custom headers (for example an
+  API key) and, for `307` and `308` responses, the request body, also when the new location is another
+  host. Turn redirects on only for MCP servers you trust.
+  With `httpClientBuilder(...)` or `httpClient(...)`, configure redirects on the client yourself
+  (`followRedirects(true)` on the transport cannot be combined with them). The transport does not change
+  the redirect setting of a builder you pass in, and OkHttp and Apache follow redirects unless you turn
+  them off, for example with `OkHttpClient.builder().followRedirects(false)`.
 - **Timeouts:** the transport `timeout(...)` is the connection timeout. With `httpClientBuilder(...)`,
   it is set on the builder you pass in; without it, the client keeps its own connection timeout.
   The transport never sets a read timeout, so the client's own read timeout applies. MCP responses
@@ -1297,6 +1302,8 @@ McpRegistryClient client = DefaultMcpRegistryClient.builder()
 ```
 
 If no base URL is provided, the official registry will be used as the default (https://registry.modelcontextprotocol.io).
+The client does not follow HTTP redirects by default. If your registry needs them, call `followRedirects(true)` on the builder,
+and only for registries you trust: the client then also follows redirects to other hosts, and sends its custom headers there.
 Then, to search for MCP servers, use the `registry.listServers(McpServerListRequest)` method. A `McpServerListRequest`
 object can be built using the `McpServerListRequest.Builder` class. The Java API in LangChain4j
 closely mirrors the REST API of MCP registries as described in the official

@@ -11,6 +11,7 @@ public class ApacheHttpClientBuilder implements HttpClientBuilder {
     private Duration connectTimeout;
     private Duration readTimeout;
     private Integer streamingBufferSize;
+    private Boolean followRedirects;
 
     public org.apache.hc.client5.http.impl.classic.HttpClientBuilder httpClientBuilder() {
         return httpClientBuilder;
@@ -51,6 +52,21 @@ public class ApacheHttpClientBuilder implements HttpClientBuilder {
     @Override
     public ApacheHttpClientBuilder readTimeout(Duration readTimeout) {
         this.readTimeout = readTimeout;
+        return this;
+    }
+
+    /**
+     * @return whether redirects are followed, or {@code null} if {@link #followRedirects(boolean)} was not called
+     *         and the client keeps its own default
+     * @since 1.26.0
+     */
+    public Boolean followRedirects() {
+        return followRedirects;
+    }
+
+    @Override
+    public ApacheHttpClientBuilder followRedirects(boolean followRedirects) {
+        this.followRedirects = followRedirects;
         return this;
     }
 

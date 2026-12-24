@@ -60,8 +60,8 @@ public class AgenticScopeRegistry {
     }
 
     /**
-     * @param agentId the name of the type of the root agent, which identifies its scopes in the store together with
-     *        their memory ids
+     * @param agentId what identifies the scopes of the root agent in the store, together with their memory ids: the
+     *        name of its type or, for an untyped agentic system, its name
      * @param store the store where the scopes are persisted, or {@code null} to use the global store of
      *        {@link AgenticScopePersister}, if there is one
      */
@@ -70,8 +70,8 @@ public class AgenticScopeRegistry {
     }
 
     /**
-     * @param agentId the name of the type of the root agent, which identifies its scopes in the store together with
-     *        their memory ids
+     * @param agentId what identifies the scopes of the root agent in the store, together with their memory ids: the
+     *        name of its type or, for an untyped agentic system, its name
      * @param store the store where the scopes are persisted, or {@code null} to use the global store of
      *        {@link AgenticScopePersister}, if there is one
      * @param owner the agentic system that this registry belongs to, or {@code null} for a registry without one,
@@ -83,7 +83,10 @@ public class AgenticScopeRegistry {
         this.owner = owner;
     }
 
-    private boolean hasStore() {
+    /**
+     * @return whether the scopes of this registry that have a memory id are saved in a store
+     */
+    public boolean hasStore() {
         return store != null;
     }
 

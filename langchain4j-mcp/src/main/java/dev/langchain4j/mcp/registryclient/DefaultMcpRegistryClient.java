@@ -2,7 +2,9 @@ package dev.langchain4j.mcp.registryclient;
 
 import static java.time.format.DateTimeFormatter.ISO_LOCAL_DATE_TIME;
 
+import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.http.client.HttpClient;
+import dev.langchain4j.http.client.HttpClientBuilder;
 import dev.langchain4j.http.client.HttpClientBuilderLoader;
 import dev.langchain4j.http.client.HttpMethod;
 import dev.langchain4j.http.client.HttpRequest;
@@ -46,13 +48,17 @@ public class DefaultMcpRegistryClient implements McpRegistryClient {
             String baseUrl,
             HttpClient httpClient,
             Supplier<Map<String, String>> headers,
+            boolean followRedirects,
             boolean logRequests,
             boolean logResponses) {
         this.baseUrl = Utils.getOrDefault(baseUrl, OFFICIAL_REGISTRY_URL);
         this.headers = Utils.getOrDefault(headers, () -> HashMap::new);
-        HttpClient httpClientToUse = Utils.getOrDefault(
-                httpClient,
-                () -> HttpClientBuilderLoader.loadHttpClientBuilder().build());
+        if (httpClient != null && followRedirects) {
+            throw new IllegalArgumentException(
+                    "followRedirects(true) cannot be combined with httpClient(...); configure it on the HTTP client instead");
+        }
+        HttpClient httpClientToUse =
+                httpClient != null ? httpClient : createDiscoveredHttpClient(followRedirects);
         if (logRequests || logResponses) {
             this.httpClient = new LoggingHttpClient(httpClientToUse, logRequests, logResponses);
         } else {
@@ -78,7 +84,7 @@ public class DefaultMcpRegistryClient implements McpRegistryClient {
         Objects.requireNonNull(serverName, "serverName cannot be null");
         HttpRequest httpRequest = HttpRequest.builder()
                 .method(HttpMethod.GET)
-                .url(baseUrl, "/v0/servers/" + URLEncoder.encode(serverName, StandardCharsets.UTF_8))
+                .url(baseUrl, "/v0/servers/" + encode(serverName))
                 .addHeaders(currentHeaders())
                 .build();
         return sendAndProcessResponse(httpRequest, McpGetServerResponse.class);
@@ -141,6 +147,12 @@ public class DefaultMcpRegistryClient implements McpRegistryClient {
         if (!ALLOWED_URL_CHARACTERS.matcher(parameter).matches()) {
             throw new IllegalArgumentException("Parameter contains unsafe characters");
         }
+        for (String part : parameter.split("/", -1)) {
+            if (part.isEmpty() || part.equals(".") || part.equals("..")) {
+                throw new IllegalArgumentException("Parameter must not contain empty, '.' or '..' path segments: "
+                        + parameter);
+            }
+        }
         return URLEncoder.encode(parameter, StandardCharsets.UTF_8);
     }
 
@@ -173,6 +185,19 @@ public class DefaultMcpRegistryClient implements McpRegistryClient {
         }
     }
 
+    private static HttpClient createDiscoveredHttpClient(boolean followRedirects) {
+        HttpClientBuilder clientBuilder = HttpClientBuilderLoader.loadHttpClientBuilder();
+        try {
+            clientBuilder.followRedirects(followRedirects);
+        } catch (UnsupportedFeatureException e) {
+            throw new UnsupportedFeatureException(clientBuilder.getClass().getName()
+                    + " cannot configure HTTP redirects, so the registry client cannot make sure that redirects are "
+                    + (followRedirects ? "followed" : "not followed")
+                    + "; configure redirects on the HTTP client and pass it with httpClient(...) instead");
+        }
+        return clientBuilder.build();
+    }
+
     public static Builder builder() {
         return new Builder();
     }
@@ -181,6 +206,7 @@ public class DefaultMcpRegistryClient implements McpRegistryClient {
         private String baseUrl;
         private HttpClient httpClient;
         private Supplier<Map<String, String>> headers;
+        private boolean followRedirects = false;
         private boolean logRequests = false;
         private boolean logResponses = false;
 
@@ -211,6 +237,27 @@ public class DefaultMcpRegistryClient implements McpRegistryClient {
             return this;
         }
 
+        /**
+         * Sets whether the client follows HTTP redirects. Disabled by default: a redirect response ({@code 3xx})
+         * then fails the request.
+         * <p>
+         * When enabled, the client follows redirects, also to other hosts, and the request to the redirect target
+         * can carry the custom headers of this client (see {@link #headers(Map)}). Enable it only for registries
+         * you trust.
+         * <p>
+         * Cannot be combined with {@link #httpClient(HttpClient)}; configure redirects on the HTTP client instead.
+         * If the selected HTTP client cannot configure redirects (see {@link HttpClientBuilder#followRedirects(boolean)}),
+         * building the registry client fails with an {@link UnsupportedFeatureException}.
+         *
+         * @param followRedirects whether to follow HTTP redirects
+         * @return this builder
+         * @since 1.26.0
+         */
+        public Builder followRedirects(boolean followRedirects) {
+            this.followRedirects = followRedirects;
+            return this;
+        }
+
         public Builder logRequests(boolean logRequests) {
             this.logRequests = logRequests;
             return this;
@@ -222,7 +269,7 @@ public class DefaultMcpRegistryClient implements McpRegistryClient {
         }
 
         public DefaultMcpRegistryClient build() {
-            return new DefaultMcpRegistryClient(baseUrl, httpClient, headers, logRequests, logResponses);
+            return new DefaultMcpRegistryClient(baseUrl, httpClient, headers, followRedirects, logRequests, logResponses);
         }
     }
 }

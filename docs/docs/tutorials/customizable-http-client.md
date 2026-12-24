@@ -48,6 +48,23 @@ Passing a builder explicitly bypasses discovery and this system property.
 
 The MCP Streamable HTTP transport follows different rules: see [Custom HTTP client](./mcp.md#custom-http-client).
 
+## Redirects
+
+Each HTTP client has its own default for HTTP redirects (3xx responses): the JDK client does not follow them,
+OkHttp and Apache follow them. To choose, call `followRedirects(...)` on the builder:
+
+```java
+OkHttpClientBuilder okHttpClientBuilder = OkHttpClient.builder()
+        .followRedirects(false); // return 3xx responses instead of following them
+```
+
+When a client follows a redirect, the request to the new location can carry the headers you added
+(for example API keys) and, for `307` and `308` responses, the request body, also when the new location
+is another host. Follow redirects only for servers you trust.
+
+The JDK, OkHttp and Apache builders support `followRedirects(...)`. A builder that does not support it
+throws an `UnsupportedFeatureException`.
+
 ## Customizing JDK's `HttpClient`
 
 ```java

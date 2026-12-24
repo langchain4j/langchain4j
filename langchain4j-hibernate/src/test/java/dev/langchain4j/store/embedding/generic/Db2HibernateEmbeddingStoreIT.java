@@ -18,6 +18,7 @@ import java.util.UUID;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -120,5 +121,10 @@ class Db2HibernateEmbeddingStoreIT extends EmbeddingStoreWithFilteringIT {
                 // Disable until https://hibernate.atlassian.net/browse/HHH-20223 is fixed
                 .filter(arguments -> !(arguments.get()[0] instanceof IsNotEqualTo isNotEqualTo)
                         || !(isNotEqualTo.comparisonValue() instanceof UUID));
+    }
+
+    @Test
+    void should_reject_metadata_keys_with_json_path_characters() {
+        JsonPathMetadataKeys.assertKeysWithJsonPathCharactersAreRejected(embeddingStore(), embeddingModel());
     }
 }
