@@ -199,7 +199,10 @@ class OllamaClient {
 
             @Override
             public void onClose() {
-                onError(new RetriableException(STREAM_ENDED_EARLY)); // ignored if the stream already terminated
+                if (terminated.get()) {
+                    return;
+                }
+                onError(new RetriableException(STREAM_ENDED_EARLY));
             }
         });
     }
@@ -257,33 +260,36 @@ class OllamaClient {
                 responseBuilder.append(ollamaChatResponse);
 
                 Message message = ollamaChatResponse.getMessage();
-                if (message == null) {
-                    onUnmappedRawEvent(handler, event);
-                    return;
-                }
+                if (message != null) {
+                    String content = message.getContent();
+                    if (!isNullOrEmpty(content)) {
+                        onPartialResponse(handler, content, streamingHandle);
+                        if (streamingHandle.isCancelled()) {
+                            return;
+                        }
+                    }
 
-                String content = message.getContent();
-                if (!isNullOrEmpty(content)) {
-                    onPartialResponse(handler, content, streamingHandle);
-                }
+                    String thinking = message.getThinking();
+                    if (returnThinking && !isNullOrEmpty(thinking)) {
+                        onPartialThinking(handler, thinking, streamingHandle);
+                        if (streamingHandle.isCancelled()) {
+                            return;
+                        }
+                    }
 
-                String thinking = message.getThinking();
-                if (returnThinking && !isNullOrEmpty(thinking)) {
-                    onPartialThinking(handler, thinking, streamingHandle);
-                }
+                    List<ToolCall> toolCalls = message.getToolCalls();
+                    if (toolCalls != null) {
+                        for (ToolCall toolCall : toolCalls) {
+                            // Ollama never streams tool calls token by token: "arguments" is always
+                            // a complete JSON object, so every element is a complete tool call
+                            toolCallBuilder.updateIndex(toolCallBuilder.index() + 1);
+                            toolCallBuilder.updateId(toolCall.getId());
+                            toolCallBuilder.updateName(toolCall.getFunction().getName());
+                            toolCallBuilder.appendArguments(
+                                    toJsonWithoutIdent(toolCall.getFunction().getArguments()));
 
-                List<ToolCall> toolCalls = message.getToolCalls();
-                if (toolCalls != null) {
-                    for (ToolCall toolCall : toolCalls) {
-                        // Ollama never streams tool calls token by token: "arguments" is always
-                        // a complete JSON object, so every element is a complete tool call
-                        toolCallBuilder.updateIndex(toolCallBuilder.index() + 1);
-                        toolCallBuilder.updateId(toolCall.getId());
-                        toolCallBuilder.updateName(toolCall.getFunction().getName());
-                        toolCallBuilder.appendArguments(
-                                toJsonWithoutIdent(toolCall.getFunction().getArguments()));
-
-                        onCompleteToolCall(handler, toolCallBuilder.buildAndReset());
+                            onCompleteToolCall(handler, toolCallBuilder.buildAndReset());
+                        }
                     }
                 }
 
@@ -309,10 +315,13 @@ class OllamaClient {
 
             @Override
             public void onClose() {
+                if (terminated.get()) {
+                    return;
+                }
                 if (streamingHandle != null && streamingHandle.isCancelled()) {
                     return;
                 }
-                onError(new RetriableException(STREAM_ENDED_EARLY)); // ignored if the stream already terminated
+                onError(new RetriableException(STREAM_ENDED_EARLY));
             }
         });
     }

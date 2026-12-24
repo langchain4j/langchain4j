@@ -13,10 +13,15 @@ import dev.langchain4j.model.chat.response.PartialResponse;
 import dev.langchain4j.model.chat.response.PartialResponseContext;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import dev.langchain4j.model.output.Response;
+import dev.langchain4j.model.chat.response.StreamingHandle;
+import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.util.List;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -40,6 +45,7 @@ class OllamaStreamingTerminationTest {
     private static final String ERROR = "{\"error\":\"model runner has unexpectedly stopped\"}\n";
 
     private final BlockingQueue<Object> terminalSignals = new LinkedBlockingQueue<>();
+    private final List<String> partialResponses = new CopyOnWriteArrayList<>();
 
     private HttpServer server;
     private String body;
@@ -53,6 +59,7 @@ class OllamaStreamingTerminationTest {
             int contentLength = bytes.length + missingBytes;
             exchange.sendResponseHeaders(200, contentLength == 0 ? -1 : contentLength);
             exchange.getResponseBody().write(bytes);
+            exchange.getResponseBody().flush();
             exchange.close();
         });
         server.start();
@@ -71,6 +78,30 @@ class OllamaStreamingTerminationTest {
 
         ChatResponse response = (ChatResponse) theOnlyTerminalSignal();
         assertThat(response.aiMessage().text()).isEqualTo("Hello");
+        assertThat(partialResponses).containsExactly("Hel", "lo");
+    }
+
+    @Test
+    void chat_should_complete_once_when_last_chunk_has_no_message() throws Exception {
+        body = CHAT_CHUNK
+                + "{\"model\":\"llama3\",\"done\":true,\"done_reason\":\"stop\","
+                + "\"prompt_eval_count\":1,\"eval_count\":2}\n";
+
+        chat();
+
+        ChatResponse response = (ChatResponse) theOnlyTerminalSignal();
+        assertThat(response.aiMessage().text()).isEqualTo("Hel");
+        assertThat(response.tokenUsage().outputTokenCount()).isEqualTo(2);
+    }
+
+    @Test
+    void chat_should_ignore_chunks_after_done() throws Exception {
+        body = CHAT_CHUNK + LAST_CHAT_CHUNK + CHAT_CHUNK;
+
+        chat();
+
+        assertThat(theOnlyTerminalSignal()).isInstanceOf(ChatResponse.class);
+        assertThat(partialResponses).containsExactly("Hel", "lo");
     }
 
     @ParameterizedTest
@@ -93,11 +124,12 @@ class OllamaStreamingTerminationTest {
 
     @Test
     void chat_should_fail_once_when_stream_contains_error() throws Exception {
-        body = CHAT_CHUNK + ERROR;
+        body = CHAT_CHUNK + ERROR + CHAT_CHUNK;
 
         chat();
 
         assertThat(theOnlyTerminalSignal()).isInstanceOf(OllamaStreamingException.class);
+        assertThat(partialResponses).containsExactly("Hel");
     }
 
     @Test
@@ -107,7 +139,10 @@ class OllamaStreamingTerminationTest {
 
         chat();
 
-        assertThat(theOnlyTerminalSignal()).isInstanceOf(Exception.class).isNotInstanceOf(RetriableException.class);
+        assertThat((Throwable) theOnlyTerminalSignal())
+                .isNotInstanceOf(RetriableException.class)
+                .hasRootCauseInstanceOf(IOException.class);
+        assertThat(partialResponses).containsExactly("Hel");
     }
 
     @Test
@@ -118,20 +153,31 @@ class OllamaStreamingTerminationTest {
         chat();
 
         assertThat(theOnlyTerminalSignal()).isInstanceOf(ChatResponse.class);
+        assertThat(partialResponses).containsExactly("Hel", "lo");
     }
 
-    @Test
-    void chat_should_not_report_anything_when_cancelled_by_caller() throws Exception {
-        body = CHAT_CHUNK + CHAT_CHUNK;
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                CHAT_CHUNK + CHAT_CHUNK, // cancelled before the last chunk
+                LAST_CHAT_CHUNK // cancelled while the last chunk is handled
+            })
+    void chat_should_not_report_anything_when_cancelled_by_caller(String responseBody) throws Exception {
+        body = responseBody;
+        AtomicReference<StreamingHandle> streamingHandle = new AtomicReference<>();
 
         chatModel().chat("Hi", new RecordingChatHandler() {
             @Override
             public void onPartialResponse(PartialResponse partialResponse, PartialResponseContext context) {
+                super.onPartialResponse(partialResponse, context);
+                streamingHandle.set(context.streamingHandle());
                 context.streamingHandle().cancel();
             }
         });
 
         assertThat(terminalSignals.poll(1, SECONDS)).isNull();
+        assertThat(partialResponses).hasSize(1);
+        assertThat(streamingHandle.get().isCancelled()).isTrue();
     }
 
     @Test
@@ -142,10 +188,36 @@ class OllamaStreamingTerminationTest {
 
         Response<?> response = (Response<?>) theOnlyTerminalSignal();
         assertThat(response.content()).isEqualTo("Hello");
+        assertThat(partialResponses).containsExactly("Hel", "lo");
+    }
+
+    @Test
+    void completion_should_ignore_chunks_after_done() throws Exception {
+        body = COMPLETION_CHUNK + LAST_COMPLETION_CHUNK + COMPLETION_CHUNK;
+
+        complete();
+
+        assertThat(theOnlyTerminalSignal()).isInstanceOf(Response.class);
+        assertThat(partialResponses).containsExactly("Hel", "lo");
+    }
+
+    @Test
+    void completion_should_complete_once_when_connection_is_cut_after_done() throws Exception {
+        body = COMPLETION_CHUNK + LAST_COMPLETION_CHUNK;
+        missingBytes = 100;
+
+        complete();
+
+        assertThat(theOnlyTerminalSignal()).isInstanceOf(Response.class);
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"", COMPLETION_CHUNK})
+    @ValueSource(
+            strings = {
+                "", // empty body
+                COMPLETION_CHUNK, // the last chunk is missing
+                COMPLETION_CHUNK + "{\"model\":\"llama3\",\"respo" // the last chunk is cut off
+            })
     void completion_should_fail_once_when_stream_ends_before_done(String truncatedBody) throws Exception {
         body = truncatedBody;
 
@@ -156,11 +228,12 @@ class OllamaStreamingTerminationTest {
 
     @Test
     void completion_should_fail_once_when_stream_contains_error() throws Exception {
-        body = COMPLETION_CHUNK + ERROR;
+        body = COMPLETION_CHUNK + ERROR + COMPLETION_CHUNK;
 
         complete();
 
         assertThat(theOnlyTerminalSignal()).isInstanceOf(OllamaStreamingException.class);
+        assertThat(partialResponses).containsExactly("Hel");
     }
 
     private Object theOnlyTerminalSignal() throws InterruptedException {
@@ -190,7 +263,9 @@ class OllamaStreamingTerminationTest {
                 .build()
                 .generate("Hi", new StreamingResponseHandler<>() {
                     @Override
-                    public void onNext(String token) {}
+                    public void onNext(String token) {
+                        partialResponses.add(token);
+                    }
 
                     @Override
                     public void onComplete(Response<String> response) {
@@ -210,6 +285,11 @@ class OllamaStreamingTerminationTest {
     }
 
     private class RecordingChatHandler implements StreamingChatResponseHandler {
+
+        @Override
+        public void onPartialResponse(PartialResponse partialResponse, PartialResponseContext context) {
+            partialResponses.add(partialResponse.text());
+        }
 
         @Override
         public void onCompleteResponse(ChatResponse completeResponse) {
