@@ -38,12 +38,15 @@ import org.jsoup.select.Elements;
  * To specify a directory:
  * {"dir": "directory name"}
  * To specify a table:
- * {"owner": "owner", "tablename": "table name", "colname": "column name"}
+ * {"owner": "HR", "tablename": "DOCUMENTS", "colname": "CONTENT"}
+ * The owner, table and column names must be Oracle identifiers: either unquoted (a letter followed by
+ * letters, digits, _, $ or #) or enclosed in double quotes, which are escaped in JSON:
+ * {"owner": "HR", "tablename": "\"My Documents\"", "colname": "CONTENT"}
  */
 public class OracleDocumentLoader {
 
     private static final Json.JsonCodec CODEC = ProviderJson.codec(ProviderJsonSpec.builder().build());
-    private static final Pattern UNQUOTED_IDENTIFIER = Pattern.compile("[A-Za-z][A-Za-z0-9_$#]*");
+    private static final Pattern UNQUOTED_IDENTIFIER = Pattern.compile("\\p{L}[\\p{L}\\p{Nd}_$#]*");
     private static final Pattern QUOTED_IDENTIFIER = Pattern.compile("\"[^\"\\x00]+\"");
 
     private final Connection conn;
