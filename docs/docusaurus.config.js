@@ -9,7 +9,7 @@ import { themes as prismThemes } from 'prism-react-renderer';
 const LLMS_GUIDANCE = [
     '- Start with Get Started, AI Services, Tools and Chat Memory. Each integration page covers one provider or store.',
     '- Java 17 or newer. Group ID `dev.langchain4j`; `langchain4j-bom` keeps module versions in line. The latest release is on the Get Started page.',
-    '- The documentation is built from the main branch and can describe features that are not released yet.',
+    '- https://docs.langchain4j.dev/ describes the latest release. https://docs.langchain4j.dev/next/ is built from the main branch and can describe features that are not released yet.',
     '- Since 1.0: `ChatModel` / `StreamingChatModel` (formerly `ChatLanguageModel` / `StreamingChatLanguageModel`), called with `chat(...)` (formerly `generate(...)`); AI Services take them with `.chatModel(...)` / `.streamingChatModel(...)`. Code written for 0.x does not compile with 1.x.',
     '- Javadoc: https://docs.langchain4j.dev/apidocs/index.html',
 ];
@@ -58,7 +58,16 @@ const config = {
                     sidebarPath: './sidebars.js',
                     // Please change this to your repo.
                     // Remove this to remove the "edit this page" links.
-                    editUrl: ({docPath}) => `https://github.com/langchain4j/langchain4j/blob/main/docs/docs/${docPath}`,
+                    versions: {
+                        current: {
+                            label: 'Next (unreleased)',
+                            noIndex: true,
+                        },
+                    },
+                    editUrl: ({version, versionDocsDirPath, docPath}) =>
+                        version === 'current'
+                            ? `https://github.com/langchain4j/langchain4j/blob/main/docs/docs/${docPath}`
+                            : `https://github.com/langchain4j/langchain4j/blob/main/docs/${versionDocsDirPath}/${docPath}`,
                 },
                 blog: {
                     blogTitle: 'LangChain4j Blog',
@@ -103,6 +112,10 @@ const config = {
                     src: 'img/langchain4j-logo-256.png',
                 },
                 items: [
+                    {
+                        type: 'docsVersionDropdown',
+                        position: 'right',
+                    },
                     {
                         type: 'docSidebar',
                         sidebarId: 'tutorialSidebar',
@@ -241,7 +254,13 @@ const config = {
     },
     themes: ['@docusaurus/theme-mermaid'],
     plugins: [
-        require.resolve("docusaurus-lunr-search"),
+        [
+            require.resolve("docusaurus-lunr-search"),
+            {
+                // The index is loaded on every page view; the unreleased docs at /next/ would make it about 75% larger.
+                excludeRoutes: ['/next/**'],
+            },
+        ],
         [
             'docusaurus-plugin-llms',
             {
@@ -260,6 +279,7 @@ const config = {
                     ...LLMS_GUIDANCE,
                 ].join('\n'),
                 docsDir: '.generated/next',
+                versions: 'auto',
                 generateMarkdownFiles: true,
                 excludeImports: true,
                 removeDuplicateHeadings: true,
