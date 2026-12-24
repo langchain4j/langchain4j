@@ -249,6 +249,29 @@ class DefaultMcpClientPaginationLimitsTest {
                 .hasMessageContaining("maxListSize");
     }
 
+    @Test
+    void should_request_the_tool_list_again_after_a_failed_list_operation() throws Exception {
+        // given: a cached tool list whose first list operation fails, because the server returns too many pages
+        AtomicInteger requests = new AtomicInteger();
+        McpTransport transport = transport(
+                ListOperation.TOOLS, requests, page -> ListOperation.TOOLS.page(page <= 2 ? "cursor-" + page : null));
+
+        try (McpClient client = clientBuilder(transport)
+                .cacheToolList(true)
+                .maxListPages(2)
+                .build()) {
+            assertThatThrownBy(client::listTools).isExactlyInstanceOf(IllegalResponseException.class);
+            assertThat(requests).hasValue(2);
+
+            // when
+            List<?> tools = client.listTools();
+
+            // then: the failure was not cached as an up-to-date tool list
+            assertThat(tools).isNotNull();
+            assertThat(requests).hasValue(3);
+        }
+    }
+
     private static DefaultMcpClient.Builder clientBuilder(McpTransport transport) {
         return new DefaultMcpClient.Builder()
                 .transport(transport)

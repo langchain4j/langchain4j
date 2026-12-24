@@ -234,9 +234,9 @@ public class DefaultMcpClient implements McpClient {
                 this.toolListUpdateInProgress.set(update);
                 try {
                     obtainToolList(invocationContext);
+                    toolListOutOfDate.set(false);
                 } finally {
                     update.complete(null);
-                    toolListOutOfDate.set(false);
                     toolListUpdateInProgress.set(null);
                 }
                 return toolListRefs.get();
