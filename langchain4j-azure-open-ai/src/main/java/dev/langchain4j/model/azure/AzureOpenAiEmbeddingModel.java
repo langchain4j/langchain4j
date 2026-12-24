@@ -1,6 +1,8 @@
 package dev.langchain4j.model.azure;
 
 import static dev.langchain4j.data.embedding.Embedding.from;
+import static dev.langchain4j.internal.Utils.getOrDefault;
+import static dev.langchain4j.internal.ValidationUtils.ensureGreaterThanZero;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.model.azure.InternalAzureOpenAiHelper.setupSyncClient;
@@ -54,11 +56,12 @@ import java.util.Map;
  */
 public class AzureOpenAiEmbeddingModel extends DimensionAwareEmbeddingModel {
 
-    private static final int BATCH_SIZE = 16;
+    private static final int DEFAULT_MAX_SEGMENTS_PER_BATCH = 16;
 
     private final OpenAIClient client;
     private final String deploymentName;
     private final Integer dimensions;
+    private final int maxSegmentsPerBatch;
 
     public AzureOpenAiEmbeddingModel(Builder builder) {
         if (builder.openAIClient == null) {
@@ -108,10 +111,13 @@ public class AzureOpenAiEmbeddingModel extends DimensionAwareEmbeddingModel {
 
         this.deploymentName = ensureNotBlank(builder.deploymentName, "deploymentName");
         this.dimensions = builder.dimensions;
+        this.maxSegmentsPerBatch = ensureGreaterThanZero(
+                getOrDefault(builder.maxSegmentsPerBatch, DEFAULT_MAX_SEGMENTS_PER_BATCH), "maxSegmentsPerBatch");
     }
 
     /**
-     * Embeds the provided text segments, processing a maximum of 16 segments at a time.
+     * Embeds up to 16 text segments per request by default.
+     * Use {@link Builder#maxSegmentsPerBatch(Integer)} to change the batch size.
      * For more information, refer to the documentation <a href="https://learn.microsoft.com/en-us/azure/ai-services/openai/faq#i-am-trying-to-use-embeddings-and-received-the-error--invalidrequesterror--too-many-inputs--the-max-number-of-inputs-is-1---how-do-i-fix-this-">here</a>.
      *
      * @param textSegments A list of text segments.
@@ -130,9 +136,10 @@ public class AzureOpenAiEmbeddingModel extends DimensionAwareEmbeddingModel {
         List<Embedding> embeddings = new ArrayList<>();
 
         int inputTokenCount = 0;
-        for (int i = 0; i < texts.size(); i += BATCH_SIZE) {
-
-            List<String> batch = texts.subList(i, Math.min(i + BATCH_SIZE, texts.size()));
+        int start = 0;
+        while (start < texts.size()) {
+            int end = start + Math.min(maxSegmentsPerBatch, texts.size() - start);
+            List<String> batch = texts.subList(start, end);
             EmbeddingsOptions options = new EmbeddingsOptions(batch).setDimensions(dimensions);
 
             Embeddings response = AzureOpenAiExceptionMapper.INSTANCE.withExceptionMapper(
@@ -144,6 +151,7 @@ public class AzureOpenAiEmbeddingModel extends DimensionAwareEmbeddingModel {
             }
 
             inputTokenCount += response.getUsage().getPromptTokens();
+            start = end;
         }
 
         return Response.from(embeddings, new TokenUsage(inputTokenCount));
@@ -183,6 +191,7 @@ public class AzureOpenAiEmbeddingModel extends DimensionAwareEmbeddingModel {
         private OpenAIClient openAIClient;
         private String userAgentSuffix;
         private Integer dimensions;
+        private Integer maxSegmentsPerBatch;
         private Map<String, String> customHeaders;
 
         /**
@@ -307,6 +316,17 @@ public class AzureOpenAiEmbeddingModel extends DimensionAwareEmbeddingModel {
 
         public Builder dimensions(Integer dimensions) {
             this.dimensions = dimensions;
+            return this;
+        }
+
+        /**
+         * Sets the maximum number of text segments per embedding request.
+         *
+         * @param maxSegmentsPerBatch a positive batch size, or {@code null} to use the default of 16
+         * @return this builder
+         */
+        public Builder maxSegmentsPerBatch(Integer maxSegmentsPerBatch) {
+            this.maxSegmentsPerBatch = maxSegmentsPerBatch;
             return this;
         }
 
