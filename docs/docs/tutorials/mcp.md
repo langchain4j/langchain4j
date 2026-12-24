@@ -390,13 +390,13 @@ Bot bot = AiServices.builder(Bot.class)
 `ToolSource.mcp(..)` requires a non-blank key. Set the key of the client with `DefaultMcpClient.Builder#key(..)`:
 without it, the key is a random UUID that changes at every start, so a guardrail cannot recognize the server by it.
 
-More information on tool support in LangChain4j can be found [here](/tutorials/tools).
+More information on tool support in LangChain4j can be found [here](tools.md).
 
 ### Guarding MCP tools
 
 The text that an MCP server returns, including the text of an error result (`isError: true`), reaches the LLM, and it
 may carry [indirect prompt injection](https://genai.owasp.org/llmrisk/llm01-prompt-injection/). Use
-[tool guardrails](/tutorials/tool-guardrails) to check it. They run for MCP tools like for any other tool, so
+[tool guardrails](tool-guardrails.md) to check it. They run for MCP tools like for any other tool, so
 there is no need to wrap the `ToolExecutor` of MCP tools to validate them. A `toolWrapper` set on the `McpToolProvider`
 builder runs inside the guardrails: the input guardrails run before it, and the output guardrails after it.
 
@@ -408,11 +408,11 @@ schemas that an MCP server sends, which also reach the LLM. To vet those, use th
 :::caution
 In a Quarkus application, the tool guardrails described here are not applied yet, also to the AI Services that you
 build with `AiServices.builder(..)`: the Quarkus LangChain4j extension builds them, with its own tool loop and its
-own tool guardrails (see [Tool Guardrails](/tutorials/tool-guardrails)).
+own tool guardrails (see [Tool Guardrails](tool-guardrails.md)).
 :::
 
 Set the guardrails on the `AiServices` builder. They apply to every tool, so they tell the tools apart by the
-[`ToolSource`](/tutorials/tool-guardrails#telling-the-tools-apart-toolsource) of the request. For an MCP tool, the
+[`ToolSource`](tool-guardrails.md#telling-the-tools-apart-toolsource) of the request. For an MCP tool, the
 `McpToolProvider` sets it to a `ToolSource.Mcp` whose `serverKeys()` holds the `key` of the `McpClient` of the tool,
 when you set that key (see the warning below).
 
@@ -555,8 +555,8 @@ If the tool has icons, they are exposed under the `McpToolMetadataKeys.ICONS` ke
 
 ### Approving MCP tool calls
 
-`ToolCallPolicy.requireApprovalForSideEffects()` is a [tool call policy](/tutorials/tool-approval#tool-call-policies)
-that decides by the [hints](/tutorials/tool-approval#approval-by-what-a-tool-does-tool-hints) of a tool. For MCP tools,
+`ToolCallPolicy.requireApprovalForSideEffects()` is a [tool call policy](tool-approval.md#tool-call-policies)
+that decides by the [hints](tool-approval.md#approval-by-what-a-tool-does-tool-hints) of a tool. For MCP tools,
 the hints come from the tool annotations of the MCP server. A call runs without approval when a trusted server marks
 the tool as read-only (`readOnlyHint: true`), or as a tool that only adds data (`destructiveHint: false`) and does not
 interact with an open world of external entities (`openWorldHint: false`). So a tool that sends an email or posts a
@@ -608,10 +608,10 @@ a `CLOSED_WORLD` hint untrue.
 
 The same policy also judges the other tools of the AI Service by their hints: a `@Tool` method or a programmatic tool
 without hints waits for approval. Give your own tools hints with `@Tool(hints = ...)` (see
-[tool hints](/tutorials/tool-approval#approval-by-what-a-tool-does-tool-hints)).
+[tool hints](tool-approval.md#approval-by-what-a-tool-does-tool-hints)).
 
 The AI Service needs a chat memory, as in the example below, and a method that resumes a suspended invocation, such as
-`Result<String> resume(ToolApprovalResponse response)` (see [Tool Approval](/tutorials/tool-approval)).
+`Result<String> resume(ToolApprovalResponse response)` (see [Tool Approval](tool-approval.md)).
 
 ```java
 McpToolProvider mcpToolProvider = McpToolProvider.builder().mcpClients(trustedClient).build();
@@ -739,7 +739,7 @@ for (ToolExecution toolExecution : result.toolExecutions()) {
 The attributes are also propagated into the `ToolExecutionResultMessage`,
 so they are stored in the chat memory together with the message.
 Keep this in mind when the chat memory is persisted, and see
-[Tool Result Attributes](/tutorials/tools#tool-result-attributes) for more details.
+[Tool Result Attributes](tools.md#tool-result-attributes) for more details.
 
 If the tool returns an application-level error (`"isError": true` in the tool result), the call ends with an
 `McpApplicationErrorException`, a subclass of `ToolExecutionException`, and the `_meta` of the failed response
@@ -752,7 +752,7 @@ execution error handler that honors it, such as `ToolExecutionErrorHandler.failI
 the server's text is sent to the LLM and it can react to it. With that handler, a protocol error, which means
 the call itself went wrong, fails the AI Service invocation, and so does an application-level error without
 any text, which is a plain `ToolExecutionException`.
-See [Error Handling](/tutorials/tools#error-handling).
+See [Error Handling](tools.md#error-handling).
 
 ### Tool parameters carried as HTTP headers
 
@@ -1162,7 +1162,7 @@ ToolExecutionRequest request = ToolExecutionRequest.builder()
 String toolResult = mcpClient.executeTool(request);
 ```
 
-When your own code runs the tool calls of the LLM, as above, no [tool call policy](/tutorials/tool-approval) runs.
+When your own code runs the tool calls of the LLM, as above, no [tool call policy](tool-approval.md) runs.
 To decide which calls must be approved by the same rule as `ToolCallPolicy.requireApprovalForSideEffects()`, take the
 tools from an `McpToolProvider`: it gives each tool the hints of a trusted server, and no hints for a server whose
 hints the client does not trust. `ToolCallPolicy.hasSideEffectsToApprove(tool)` then applies the rule of the policy to
@@ -1210,7 +1210,7 @@ for (ToolExecutionRequest request : aiMessage.toolExecutionRequests()) {
 :::note
 An MCP client can execute tools without blocking a thread via `executeToolAsync(...)`, used by the asynchronous
 and reactive AI Service modes.
-See [Non-blocking and Reactive](/tutorials/non-blocking).
+See [Non-blocking and Reactive](non-blocking.md).
 :::
 
 ## Notes about Tool Caching

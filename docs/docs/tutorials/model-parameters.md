@@ -21,7 +21,7 @@ For example, OpenAI API's parameters can be found at https://platform.openai.com
 | `frequencyPenalty` | Number between -2.0 and 2.0. Positive values penalize new tokens based on their existing frequency in the text so far, decreasing the model's likelihood to repeat the same line verbatim. | `Double`  |
 | `...`              | ...                                                                                                                                                                                        | `...`     |
 
-For the full list of parameters in OpenAI LLMs, see the [OpenAI Language Model page](/integrations/language-models/open-ai).
+For the full list of parameters in OpenAI LLMs, see the [OpenAI Language Model page](../integrations/language-models/open-ai.md).
 Full lists of parameters and default values per model can be found under the separate model pages
 (under Integration, Language Model and Image Model).
 
@@ -62,7 +62,7 @@ then you can find it on localhost:8080/q/dev-ui (or wherever you deploy your app
 
 All configuration properties are listed in the
 [Quarkus LangChain4j documentation](https://docs.quarkiverse.io/quarkus-langchain4j/dev/includes/quarkus-all-config.html).
-More info on Quarkus integration can be found [here](/tutorials/quarkus-integration).
+More info on Quarkus integration can be found [here](quarkus-integration.md).
 
 ## Setting Parameters in Spring Boot
 If you are using one of our [Spring Boot starters](https://github.com/langchain4j/langchain4j-spring),
@@ -75,4 +75,4 @@ langchain4j.open-ai.chat-model.model-name=gpt-5.4-mini
 The complete list of supported properties can be found
 [here](https://github.com/langchain4j/langchain4j-spring/blob/main/langchain4j-open-ai-spring-boot-starter/src/main/java/dev/langchain4j/openai/spring/AutoConfig.java).
 
-More info on Spring Boot integration can be found [here](/tutorials/spring-boot-integration).
+More info on Spring Boot integration can be found [here](spring-boot-integration.md).

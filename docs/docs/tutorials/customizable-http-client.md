@@ -123,7 +123,7 @@ provide a builder with `.version(HttpClient.Version.HTTP_2)`.
 An `HttpClient` implementation can also provide non-blocking counterparts: `executeAsync(...)` for a single
 response and `stream(...)` for a cold `Flow.Publisher` of parsed server-sent events. The bundled JDK, OkHttp and
 Apache clients implement both, and so does `SpringRestClient` when `spring-webflux` is on the classpath.
-See [Non-blocking and Reactive](/tutorials/non-blocking).
+See [Non-blocking and Reactive](non-blocking.md).
 :::
 
 ## Customizing Spring's `RestClient`

@@ -137,12 +137,12 @@ You can see that output below is streamed in real-time.
 "Why do Java developers wear glasses? Because they can't C#"
 ```
 
-Of course, you can combine Jlama chat completion with other features like [Set Model Parameters](/tutorials/model-parameters) and [Chat Memory](/tutorials/chat-memory) to get more accurate responses.
+Of course, you can combine Jlama chat completion with other features like [Set Model Parameters](../../tutorials/model-parameters.md) and [Chat Memory](../../tutorials/chat-memory.md) to get more accurate responses.
 
-In [Chat Memory](/tutorials/chat-memory) you will learn how to pass along your chat history, so the LLM knows what has been said before. If you don't pass the chat history, like in this simple example, the LLM will not know what has been said before, so it won't be able to correctly answer the second question ('What did I just ask?').
+In [Chat Memory](../../tutorials/chat-memory.md) you will learn how to pass along your chat history, so the LLM knows what has been said before. If you don't pass the chat history, like in this simple example, the LLM will not know what has been said before, so it won't be able to correctly answer the second question ('What did I just ask?').
 
 A lot of parameters are set behind the scenes, such as timeout, model type and model parameters.
-In [Set Model Parameters](/tutorials/model-parameters) you will learn how to set these parameters explicitly.
+In [Set Model Parameters](../../tutorials/model-parameters.md) you will learn how to set these parameters explicitly.
 
 
 Jlama has some special model parameters that you can set 

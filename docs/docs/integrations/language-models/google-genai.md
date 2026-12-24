@@ -772,7 +772,7 @@ DecisionResponse response = decisionModel.decide(DecisionRequest.builder()
 double probability = response.yesNo("urgent").probability();
 ```
 
-See [Google Gen AI Decision Models](/integrations/decision-models/google-genai) for full details.
+See [Google Gen AI Decision Models](../decision-models/google-genai.md) for full details.
 
 ## Batch API
 

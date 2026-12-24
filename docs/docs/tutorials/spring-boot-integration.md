@@ -7,15 +7,15 @@ description: "Use LangChain4j with Spring Boot 3 and 4: Spring Boot starters for
 
 LangChain4j provides [Spring Boot starters](https://github.com/langchain4j/langchain4j-spring) for:
 - popular integrations
-- declarative [AI Services](/tutorials/ai-services)
+- declarative [AI Services](ai-services.md)
 
 
 ## Spring Boot Starters
 
 Spring Boot starters help with creating and configuring
-[language models](/category/language-models),
-[embedding models](/category/embedding-models),
-[embedding stores](/category/embedding-stores),
+[language models](../../category/language-models/),
+[embedding models](../../category/embedding-models/),
+[embedding stores](../../category/embedding-stores/),
 and other core LangChain4j components through properties.
 
 To use one of the [Spring Boot starters](https://github.com/langchain4j/langchain4j-spring),
@@ -89,7 +89,7 @@ langchain4j.open-ai.streaming-chat-model.api-key=${OPENAI_API_KEY}
 ## Spring Boot starter for declarative AI Services
 
 LangChain4j provides a Spring Boot starter for auto-configuring
-[AI Services](/tutorials/ai-services), [RAG](/tutorials/rag), [Tools](/tutorials/tools) etc.
+[AI Services](ai-services.md), [RAG](rag.md), [Tools](tools.md) etc.
 
 Assuming you have already imported one of the integrations starters (see above),
 import `langchain4j-spring-boot4-starter` (Spring Boot 4) or `langchain4j-spring-boot-starter` (Spring Boot 3):
@@ -152,7 +152,7 @@ The following components will be automatically wired into the AI Service if avai
 - `ContentRetriever`
 - `RetrievalAugmentor`
 - `ToolProvider`
-- `ToolExecutionErrorHandler` and `ToolArgumentsErrorHandler` (see [Error Handling](/tutorials/tools#error-handling))
+- `ToolExecutionErrorHandler` and `ToolArgumentsErrorHandler` (see [Error Handling](tools.md#error-handling))
 - All methods of any `@Component` or `@Service` class that are annotated with `@Tool`
 
 A `ToolCallPolicy` and a `ToolCallApprover` are never wired automatically: see [Approving Tool Calls](#approving-tool-calls).
@@ -224,7 +224,7 @@ In this case, you must explicitly specify **all** components.
 #### Approving Tool Calls
 
 Since version `1.26.0-beta36` of the starters, `@AiService` can wire the two components of
-[tool approval](/tutorials/tool-approval):
+[tool approval](tool-approval.md):
 
 - a `ToolCallPolicy` decides which tool calls must be approved before they run;
 - a `ToolCallApprover` decides about these calls automatically, for example with your own code or with a model, before
@@ -303,11 +303,11 @@ calls the tool once more: check `toolApprovalRequest()` of every `Result`. To re
 `approvalRequest.rejectAll("The user rejected the transfer")`: the calls do not run, and the LLM gets this text as the
 result of each call. The chat memory in this example is kept in memory only, so a pending approval is lost when the
 application restarts: to keep it, use a persistent `ChatMemoryStore`, as in
-[Tool approval in a web application](/tutorials/tool-approval#tool-approval-in-a-web-application).
+[Tool approval in a web application](tool-approval.md#tool-approval-in-a-web-application).
 
 A `ToolCallApprover` bean is wired the same way, with `toolCallApprover = "myApprover"`. The approver decides first, so
 the invocation suspends only for the calls that the approver escalates to your application, and for the calls that the
-policy keeps for your application (see [Only the application decides](/tutorials/tool-approval#only-the-application-decides)).
+policy keeps for your application (see [Only the application decides](tool-approval.md#only-the-application-decides)).
 
 :::caution
 A policy applies only to the AI Service that it is wired to. Another AI Service with the same tools runs them without
@@ -382,16 +382,16 @@ interface Assistant {
 }
 ```
 For this, please import `langchain4j-reactor` module.
-See more details [here](/tutorials/ai-services#flux).
+See more details [here](ai-services.md#flux).
 
 That module also provides `Mono<T>` and `Flux<AiServiceStreamingEvent>` for the
-[non-blocking modes](/tutorials/non-blocking), and the starter can route LangChain4j's offloaded work through
+[non-blocking modes](non-blocking.md), and the starter can route LangChain4j's offloaded work through
 Spring's own task executor with `langchain4j.executor.use-spring-task-executor=true` so that tracing, MDC and
 security context follow an asynchronous invocation.
 
 The OpenAI, Mistral AI and Ollama starters send requests with Spring's HTTP clients: `RestClient` for blocking
 calls and `WebClient` for the non-blocking modes. So when you use the non-blocking modes with one of these starters
-and a provider that supports them (see [Provider support](/tutorials/non-blocking#provider-support)), `WebClient`
+and a provider that supports them (see [Provider support](non-blocking.md#provider-support)), `WebClient`
 has to be on the classpath. `Flux<String>` and `TokenStream` do not need it.
 
 - **Spring Boot 4:** add `spring-boot-starter-webclient`.
@@ -409,7 +409,7 @@ See [HTTP client](#http-client) for how these requests are configured.
 The OpenAI, Mistral AI and Ollama starters send requests with Spring's HTTP clients, configured the way Spring Boot
 configures its own. The other starters use their own HTTP client, and this section does not apply to them. A model
 that you build yourself, with `OpenAiChatModel.builder()` for example, is not configured this way: pass it an HTTP
-client builder as shown in [Customizable HTTP Client](/tutorials/customizable-http-client).
+client builder as shown in [Customizable HTTP Client](customizable-http-client.md).
 
 - **Builders:** blocking requests are built from the application's `RestClient.Builder`, non-blocking requests from
   its `WebClient.Builder`. So the filters, default headers and observability configured on each builder apply, and a
@@ -675,7 +675,7 @@ For more details about the `langchain4j-observation` library, please check the [
 
 ## Testing
 
-The [Testing](/tutorials/testing) tutorial shows how to test AI Services with the model mocks, `capture(...)` and the
+The [Testing](testing.md) tutorial shows how to test AI Services with the model mocks, `capture(...)` and the
 judges of `langchain4j-test`. All of it works in a Spring Boot test too.
 
 To test an AI Service of the [starter](#spring-boot-starter-for-declarative-ai-services) (here an `Assistant` annotated
@@ -726,6 +726,6 @@ LangChain4j Spring Boot integration requires Java 17 and supports both:
 Both families are released together and share the same version number. Choose the set of starters that matches the Spring Boot version in your project.
 
 ## Examples
-- [Low-level Spring Boot example](https://github.com/langchain4j/langchain4j-examples/blob/main/spring-boot-example/src/main/java/dev/langchain4j/example/lowlevel/ChatModelController.java) using [ChatModel API](/tutorials/chat-and-language-models)
-- [High-level Spring Boot example](https://github.com/langchain4j/langchain4j-examples/blob/main/spring-boot-example/src/main/java/dev/langchain4j/example/aiservice/AssistantController.java) using [AI Services](/tutorials/ai-services)
+- [Low-level Spring Boot example](https://github.com/langchain4j/langchain4j-examples/blob/main/spring-boot-example/src/main/java/dev/langchain4j/example/lowlevel/ChatModelController.java) using [ChatModel API](chat-and-language-models.md)
+- [High-level Spring Boot example](https://github.com/langchain4j/langchain4j-examples/blob/main/spring-boot-example/src/main/java/dev/langchain4j/example/aiservice/AssistantController.java) using [AI Services](ai-services.md)
 - [Example of customer support agent using Spring Boot](https://github.com/langchain4j/langchain4j-examples/blob/main/customer-support-agent-example/src/main/java/dev/langchain4j/example/CustomerSupportAgentApplication.java)

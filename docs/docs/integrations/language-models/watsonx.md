@@ -24,7 +24,7 @@ This integration is built on top of the **IBM watsonx.ai Java SDK**. Every model
 
 The watsonx.ai SDK reads and writes JSON through a separate binding module. `langchain4j-watsonx` brings the
 Jackson 2 one, `com.ibm.watsonx:watsonx-ai-jackson2`. Since `1.24.0-beta34`, if your application is on Jackson 3 and
-you want to remove Jackson 2 (see [Using Jackson 3](/tutorials/jackson-3)), replace it with `com.ibm.watsonx:watsonx-ai-jackson3`, in
+you want to remove Jackson 2 (see [Using Jackson 3](../../tutorials/jackson-3.md)), replace it with `com.ibm.watsonx:watsonx-ai-jackson3`, in
 the same version as the `com.ibm.watsonx:watsonx-ai` that `langchain4j-watsonx` depends on:
 
 ```xml
@@ -620,7 +620,7 @@ System.out.println(answer);
 
 ## Structured Outputs
 
-All the watsonx.ai chat models can constrain the response to a JSON Schema. The generic LangChain4j documentation is available [here](/tutorials/structured-outputs), while this section describes the watsonx.ai specific behavior.
+All the watsonx.ai chat models can constrain the response to a JSON Schema. The generic LangChain4j documentation is available [here](../../tutorials/structured-outputs.md), while this section describes the watsonx.ai specific behavior.
 
 The `strictJsonSchema(...)` builder method controls how the schema is sent to the service and defaults to `true`. In strict mode the model is required to adhere to the schema, every property is marked as `required`, `additionalProperties` is set to `false` and the properties left out of the required list are made nullable.
 

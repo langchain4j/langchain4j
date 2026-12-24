@@ -10,7 +10,7 @@ sidebar_position: 6
 From version 9.6, the [Elasticsearch](https://www.elastic.co/) inference API has a `decision` task: it answers
 yes/no, choice and scale questions about one input in a single call, with a probability for each answer. On the
 Elastic Inference Service, the task is available with the `jina-decision-v1` model.
-`ElasticsearchDecisionModel` implements the [`DecisionModel`](/tutorials/decision-models) API on top of it.
+`ElasticsearchDecisionModel` implements the [`DecisionModel`](../../tutorials/decision-models.md) API on top of it.
 
 Your cluster must run Elasticsearch 9.6 or later. On the client side, any 9.x version of the Elasticsearch Java client
 works: `ElasticsearchDecisionModel` sends the request as JSON through the client's transport.
@@ -81,7 +81,7 @@ ChoiceAnswer team = response.choice("team");
 YesNoAnswer urgent = response.yesNo("urgent");
 ```
 
-See the [Decision Models](/tutorials/decision-models) tutorial for all question types and how to use the answers.
+See the [Decision Models](../../tutorials/decision-models.md) tutorial for all question types and how to use the answers.
 See the [Elasticsearch documentation](https://www.elastic.co/docs/reference/elasticsearch/clients/java/setup/connecting)
 on how to create an `ElasticsearchClient`.
 
@@ -127,7 +127,7 @@ of the `ElasticsearchClient`.
 The model supports the `YesNoQuestion`, `ChoiceQuestion` and `ScaleQuestion` question types. In the Elasticsearch
 documentation, yes/no questions are called "predicate" questions and scale questions are called "score" questions.
 A scale level with a description (`level(label, description)`) is sent as an object with a `label` and a
-`description`. [Instructions for all questions](/tutorials/decision-models#instructions-for-all-questions)
+`description`. [Instructions for all questions](../../tutorials/decision-models.md#instructions-for-all-questions)
 (`instructions(...)`) are added in front of the text of each question, because the decision task has no separate
 place for them.
 
@@ -142,7 +142,7 @@ Elasticsearch takes a single input per call. The input can be:
   set. The decision task has no detail level for images: an image with a detail level other than `AUTO` throws an
   `UnsupportedFeatureException` before anything is sent,
 - a conversation (`inputMessages(...)`) with text only, sent as a
-  [transcript](/tutorials/decision-models#conversations).
+  [transcript](../../tutorials/decision-models.md#conversations).
 
 Several contents, and contents other than text in named fields or in a conversation, throw an
 `UnsupportedFeatureException` before anything is sent. Which media types work depends on the model of the endpoint.
@@ -205,7 +205,7 @@ The decision task does not report token usage: `tokenUsage()` returns `null`.
 
 The input and the questions are sent to your Elasticsearch cluster, and from there to the service of the inference
 endpoint (for example the Elastic Inference Service). Check its data processing terms, and see
-[Data protection](/tutorials/decision-models#data-protection).
+[Data protection](../../tutorials/decision-models.md#data-protection).
 
 ## Response metadata
 
