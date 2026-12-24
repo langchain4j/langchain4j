@@ -2,6 +2,7 @@ package dev.langchain4j.data.document.parser.yaml;
 
 import static dev.langchain4j.internal.Exceptions.illegalArgument;
 import static dev.langchain4j.internal.Utils.getOrDefault;
+import static dev.langchain4j.internal.Utils.isNullOrBlank;
 
 import dev.langchain4j.data.document.BlankDocumentException;
 import dev.langchain4j.data.document.Document;
@@ -34,6 +35,8 @@ import org.yaml.snakeyaml.representer.Representer;
  * <p>
  * The text of the document is the content of the YAML file in Java's {@code toString()} format,
  * for example {@code {name=LangChain4j, languages=[Java, Kotlin]}}.
+ * A file can contain several YAML documents separated by {@code ---}. The text then contains all of them,
+ * separated by a blank line. Empty documents are ignored.
  * <p>
  * Create a parser with the default settings using {@code new YamlDocumentParser()},
  * or configure it with {@link #builder()}:
@@ -44,7 +47,7 @@ import org.yaml.snakeyaml.representer.Representer;
  * }</pre>
  *
  * <h2>Maximum number of characters</h2>
- * By default, the text of a document has at most 10,000,000 characters.
+ * By default, the text of a document has at most 10,000,000 characters, counting all YAML documents of the file.
  * In YAML, an alias ({@code *name}) repeats the content of an anchor ({@code &name}), so a small file can stand for
  * a very long text. If the text of a document has more characters, {@link #parse(InputStream)} throws a
  * {@link RuntimeException} instead of returning a {@link Document}. The exception message names the limit.
@@ -61,6 +64,7 @@ public class YamlDocumentParser implements DocumentParser {
 
     private static final int DEFAULT_MAX_CHARACTERS = 10_000_000;
     private static final int NO_LIMIT = -1;
+    private static final String DOCUMENT_SEPARATOR = "\n\n";
 
     private final int maxCharacters;
 
@@ -107,20 +111,35 @@ public class YamlDocumentParser implements DocumentParser {
         DumperOptions dumperOptions = new DumperOptions();
         Yaml yaml = new Yaml(constructor, new Representer(dumperOptions), dumperOptions, loaderOptions);
 
-        Node node = yaml.compose(new UnicodeReader(inputStream));
-        if (node == null) {
-            throw new BlankDocumentException();
-        }
-        if (maxCharacters != NO_LIMIT) {
-            countParts(node, new IdentityHashMap<>(), Collections.newSetFromMap(new IdentityHashMap<>()));
+        // composeAll instead of compose: compose rejects any content after a "---" separator,
+        // including the empty document that a trailing "---" starts
+        TextWriter textWriter = new TextWriter();
+        boolean hasContent = false;
+        long partsOfAllDocuments = 0;
+        for (Node node : yaml.composeAll(new UnicodeReader(inputStream))) {
+            if (maxCharacters != NO_LIMIT) {
+                partsOfAllDocuments +=
+                        countParts(node, new IdentityHashMap<>(), Collections.newSetFromMap(new IdentityHashMap<>()));
+                if (partsOfAllDocuments > maxCharacters) {
+                    throw maxCharactersExceeded();
+                }
+            }
+
+            Object obj = constructor.construct(node);
+            if (obj == null) {
+                continue; // an empty document
+            }
+            if (hasContent) {
+                textWriter.append(DOCUMENT_SEPARATOR);
+            }
+            textWriter.write(obj);
+            hasContent = true;
         }
 
-        Object obj = constructor.construct(node);
-        if (obj == null) {
+        String text = textWriter.text();
+        if (isNullOrBlank(text)) {
             throw new BlankDocumentException();
         }
-
-        String text = new TextWriter().write(obj);
         return Document.from(text);
     }
 
@@ -185,7 +204,7 @@ public class YamlDocumentParser implements DocumentParser {
         private final Deque<Container> containers = new ArrayDeque<>();
         private final Set<Object> containersBeingWritten = Collections.newSetFromMap(new IdentityHashMap<>());
 
-        String write(Object obj) {
+        void write(Object obj) {
             appendValue(obj);
             while (!containers.isEmpty()) {
                 Container container = containers.peek();
@@ -213,6 +232,9 @@ public class YamlDocumentParser implements DocumentParser {
                     containers.pop();
                 }
             }
+        }
+
+        String text() {
             return text.toString();
         }
 
