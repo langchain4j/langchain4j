@@ -40,7 +40,7 @@ public interface HttpClientBuilder {
      *                        {@link HttpException} that carries its status code and body
      * @return this builder
      * @throws UnsupportedFeatureException if this builder cannot configure redirects
-     * @since 1.26.0
+     * @since 1.25.1
      */
     default HttpClientBuilder followRedirects(boolean followRedirects) {
         throw new UnsupportedFeatureException(getClass().getName() + " cannot configure HTTP redirects");
