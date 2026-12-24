@@ -218,7 +218,8 @@ public class YamlDocumentParser implements DocumentParser {
 
         private void appendElement(@Nullable Object element, Container container) {
             if (element == container.content) {
-                append(container.textForItself); // same text as AbstractMap.toString() and AbstractCollection.toString()
+                append(container
+                        .textForItself); // same text as AbstractMap.toString() and AbstractCollection.toString()
             } else {
                 appendValue(element);
             }
@@ -236,8 +237,9 @@ public class YamlDocumentParser implements DocumentParser {
 
         private void enter(Object content, Iterator<?> elements, String start, String end, String textForItself) {
             if (!containersBeingWritten.add(content)) {
-                throw new RuntimeException("The YAML document has an alias that refers to the content that contains it, "
-                        + "so the document has no finite text and cannot be parsed.");
+                throw new RuntimeException(
+                        "The YAML document has an alias that refers to the content that contains it, "
+                                + "so the document has no finite text and cannot be parsed.");
             }
             append(start);
             containers.push(new Container(content, elements, end, textForItself));

@@ -132,10 +132,8 @@ public class YamlDocumentParserTest {
         String yaml = aliasChain(4);
         int length = Objects.toString(new Yaml().load(yaml)).length();
 
-        Document atLimit = YamlDocumentParser.builder()
-                .maxCharacters(length)
-                .build()
-                .parse(inputStream(yaml));
+        Document atLimit =
+                YamlDocumentParser.builder().maxCharacters(length).build().parse(inputStream(yaml));
         assertThat(atLimit.text()).hasSize(length);
 
         DocumentParser belowLimit =
@@ -218,7 +216,9 @@ public class YamlDocumentParserTest {
     @ValueSource(ints = {0, -2, Integer.MIN_VALUE})
     void should_reject_invalid_max_characters(int maxCharacters) {
 
-        assertThatThrownBy(() -> YamlDocumentParser.builder().maxCharacters(maxCharacters).build())
+        assertThatThrownBy(() -> YamlDocumentParser.builder()
+                        .maxCharacters(maxCharacters)
+                        .build())
                 .isExactlyInstanceOf(IllegalArgumentException.class)
                 .hasMessage("maxCharacters must be a positive number, or -1 for no limit, but was: " + maxCharacters);
     }
