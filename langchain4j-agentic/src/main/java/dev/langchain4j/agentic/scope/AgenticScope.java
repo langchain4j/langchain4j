@@ -295,7 +295,7 @@ public interface AgenticScope extends LangChain4jManaged {
      * <p>
      * A rollback does not undo what the agents did outside the scope and their chat memories, like the effects of
      * their tools, and does not run the compensating actions of those tools. It does not rewind either a chat
-     * memory that is not bound to this scope, like the single chat memory of an agent whose method has no
+     * memory that is not bound to this scope, like the single chat memory of a typed agent whose method has no
      * {@code @MemoryId} parameter, which is shared by all the scopes.
      * <p>
      * The checkpoints of a call that failed are kept like the others, and a rollback to one of them goes on with
@@ -351,8 +351,8 @@ public interface AgenticScope extends LangChain4jManaged {
      * compensated them is still running.
      * <p>
      * What the agents hold outside the scope and their chat memories is not copied: the new scope shares with this
-     * one a task waited for on a remote agent, and the chat memory of an agent whose method has no {@code @MemoryId}
-     * parameter.
+     * one a task waited for on a remote agent, and the chat memory of a typed agent whose method has no
+     * {@code @MemoryId} parameter.
      * <p>
      * A fork that fails does not exist. It is saved before its chat memories are written, so one that its store
      * cannot save leaves no chat memory under the new memory id, and one whose chat memories cannot all be written

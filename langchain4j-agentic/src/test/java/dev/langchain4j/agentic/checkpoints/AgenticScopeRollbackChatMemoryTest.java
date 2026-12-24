@@ -8,6 +8,8 @@ import static org.awaitility.Awaitility.await;
 import dev.langchain4j.agentic.Agent;
 import dev.langchain4j.agentic.AgenticServices;
 import dev.langchain4j.agentic.JsonInMemoryAgenticScopeStore;
+import dev.langchain4j.agentic.UntypedAgent;
+import dev.langchain4j.agentic.agent.UntypedAgentBuilder;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.observability.AgentResponse;
 import dev.langchain4j.agentic.scope.AgenticScope;
@@ -30,6 +32,8 @@ import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.ChatMemoryProvider;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.service.AiServiceContext;
+import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.TokenStream;
 import dev.langchain4j.service.V;
@@ -718,6 +722,98 @@ class AgenticScopeRollbackChatMemoryTest {
         assertThat(conversation(model.lastRequest()))
                 .containsExactly(
                         "one", "answer to one", "elsewhere", "answer to elsewhere", "two", "answer to two", "again");
+    }
+
+    /** An assistant without an interface, which is given the memory id of the scope with its input. */
+    private static UntypedAgent untypedAssistant(MockChatModel model, ChatMemoryProvider chatMemoryProvider) {
+        return AgenticServices.agentBuilder()
+                .chatModel(model)
+                .name("assistant")
+                .description("Answers a question")
+                .userMessage("{{question}}")
+                .inputKey(String.class, "question")
+                .outputKey("answer")
+                .chatMemoryProvider(chatMemoryProvider)
+                .build();
+    }
+
+    @ParameterizedTest
+    // the second one is also the id of the chat memory of the invocations without a memory id
+    @ValueSource(strings = {MEMORY_ID, "default"})
+    void rollback_writes_back_the_chat_memory_of_an_untyped_agent(String memoryId) {
+        MockChatModel model = model();
+        UntypedAgent assistant = untypedAssistant(model, inTheJvm());
+        Conversation conversation = conversationWith(assistant, new InMemoryAgenticScopeStore());
+        conversation.ask(memoryId, "one");
+        conversation.ask(memoryId, "two");
+        assertThat(conversation(model.lastRequest())).containsExactly("one", "answer to one", "two");
+        AgenticScope scope = conversation.getAgenticScope(memoryId);
+
+        scope.rollback(endOfTheFirstCall(scope));
+
+        assertThat(texts(((ChatMemoryAccess) assistant).getChatMemory(memoryId).messages()))
+                .containsExactly("one", "answer to one");
+        assertThat(conversation.ask(memoryId, "three")).isEqualTo("answer to three");
+        assertThat(conversation(model.lastRequest())).containsExactly("one", "answer to one", "three");
+    }
+
+    @Test
+    void untyped_agent_that_had_no_chat_memory_at_the_checkpoint_has_none_after_the_rollback() {
+        MockChatModel model = model();
+        UntypedAgent assistant = untypedAssistant(model, inTheJvm());
+        Conversation conversation = conversationWith(assistant, new InMemoryAgenticScopeStore());
+        conversation.ask(MEMORY_ID, "one");
+        assertThat(((ChatMemoryAccess) assistant).getChatMemory(MEMORY_ID)).isNotNull();
+
+        conversation.getAgenticScope(MEMORY_ID).rollback(1);
+
+        assertThat(((ChatMemoryAccess) assistant).getChatMemory(MEMORY_ID)).isNull();
+        conversation.ask(MEMORY_ID, "two");
+        assertThat(conversation(model.lastRequest())).containsExactly("two");
+    }
+
+    /**
+     * An untyped agent that uses the default chat memory id whatever its input, as where an integration computes the
+     * chat memory ids itself, without asking the resolver that the builder of an untyped agent sets.
+     */
+    private static UntypedAgent untypedAssistantIgnoringTheMemoryIdOfItsInput(
+            MockChatModel model, ChatMemoryProvider chatMemoryProvider) {
+        return new UntypedAgentBuilder() {
+                    @Override
+                    protected void build(
+                            DefaultAgenticScope agenticScope,
+                            AiServiceContext context,
+                            AiServices<UntypedAgent> aiServices) {
+                        super.build(agenticScope, context, aiServices);
+                        context.memoryIdResolver = args -> null;
+                    }
+                }
+                .chatModel(model)
+                .name("assistant")
+                .description("Answers a question")
+                .userMessage("{{question}}")
+                .inputKey(String.class, "question")
+                .outputKey("answer")
+                .chatMemoryProvider(chatMemoryProvider)
+                .build();
+    }
+
+    @Test
+    void untyped_agent_that_used_the_chat_memory_shared_by_all_the_scopes_keeps_all_its_messages() {
+        MockChatModel model = model();
+        InMemoryChatMemoryStore chatMemoryStore = new InMemoryChatMemoryStore();
+        UntypedAgent assistant = untypedAssistantIgnoringTheMemoryIdOfItsInput(model, backedBy(chatMemoryStore));
+        Conversation conversation = conversationWith(assistant, new InMemoryAgenticScopeStore());
+        conversation.ask(MEMORY_ID, "one");
+        conversation.ask("another scope", "elsewhere");
+        conversation.ask(MEMORY_ID, "two");
+        AgenticScope scope = conversation.getAgenticScope(MEMORY_ID);
+
+        scope.rollback(endOfTheFirstCall(scope));
+
+        assertThat(texts(chatMemoryStore.getMessages("default")))
+                .containsExactly("one", "answer to one", "elsewhere", "answer to elsewhere", "two", "answer to two");
+        assertThat(chatMemoryStore.getMessages(MEMORY_ID)).isEmpty();
     }
 
     @Test

@@ -1017,6 +1017,14 @@ public class DefaultAgenticScope implements AgenticScope {
     }
 
     /**
+     * @return whether this scope was created for a memory id, so that the next call with that id works on it again,
+     *         and not for a single stateless call, whose memory id is a random one
+     */
+    public boolean hasMemoryId() {
+        return kind != Kind.EPHEMERAL;
+    }
+
+    /**
      * The id of the next checkpoint of this scope. Called while the scope is being saved, under its write lock.
      */
     long nextCheckpointId() {

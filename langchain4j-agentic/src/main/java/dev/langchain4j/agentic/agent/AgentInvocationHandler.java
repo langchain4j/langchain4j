@@ -348,7 +348,7 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent,
                 || !modelResponse.isOwnedBy(this)
                 || !(managedParameters.get(AgenticScope.class) instanceof DefaultAgenticScope agenticScope)
                 || !agenticScope.recordsChatMemories()
-                || isSharedByAllScopes(chatMemoryId)) {
+                || isSharedByAllScopes(chatMemoryId, agenticScope)) {
             return;
         }
         ChatMemory chatMemory = context.chatMemoryService.getChatMemory(chatMemoryId);
@@ -370,7 +370,9 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent,
         // a chat memory shared by all the memory ids, as the agent may have been configured since it was recorded,
         // is never given the conversation of one of them
         Object chatMemoryId = recorded == null ? null : recorded.chatMemoryIdIn(agenticScope);
-        if (recorded != null && context.chatMemoryService.hasChatMemoryProvider() && !isSharedByAllScopes(chatMemoryId)) {
+        if (recorded != null
+                && context.chatMemoryService.hasChatMemoryProvider()
+                && !isSharedByAllScopes(chatMemoryId, agenticScope)) {
             ChatMemory chatMemory = context.chatMemoryService.getOrCreateChatMemory(chatMemoryId);
             if (recorded.messages().isEmpty()) {
                 chatMemory.clear();
@@ -407,20 +409,26 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent,
 
     /**
      * @return whether the chat memory under this id is the one of the invocations without a memory id, which all the
-     *         scopes share: that id is a word that can also be the memory id of a scope, so it does not tell by itself
+     *         scopes share: that id is a word that can also be the memory id of a scope, so it does not tell by
+     *         itself. It is the chat memory of the given scope only when this agent keeps one for each scope and that
+     *         word is the memory id of the scope. An untyped agent is given the memory id with its input, which an
+     *         integration computing the chat memory ids by itself does not read: there it uses the shared one.
      */
-    private boolean isSharedByAllScopes(Object chatMemoryId) {
-        return ChatMemoryService.DEFAULT.equals(chatMemoryId) && !keepsAChatMemoryForEachScope();
+    private boolean isSharedByAllScopes(Object chatMemoryId, AgenticScope agenticScope) {
+        return ChatMemoryService.DEFAULT.equals(chatMemoryId)
+                && !(keepsAChatMemoryForEachScope() && chatMemoryId.equals(agenticScope.memoryId()));
     }
 
     /**
      * @return whether the chat memory of this agent is another one for each scope, under the memory id of the scope:
-     *         its method has a {@code @MemoryId} parameter, which is given that id, and a provider creates it
+     *         its method has a {@code @MemoryId} parameter, which is given that id, or it is an untyped agent, which
+     *         is given that id with its input, and a provider creates it
      */
     private boolean keepsAChatMemoryForEachScope() {
         // asked of the AI service and not of the builder, which an integration providing the chat memories leaves out
         return context.chatMemoryService.hasChatMemoryProvider()
-                && arguments().stream().anyMatch(argument -> MEMORY_ID_ARG_NAME.equals(argument.name()));
+                && (context.memoryIdResolver != null
+                        || arguments().stream().anyMatch(argument -> MEMORY_ID_ARG_NAME.equals(argument.name())));
     }
 
     @Override

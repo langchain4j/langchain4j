@@ -202,7 +202,7 @@ public interface UntypedAgent {
 }
 ```
 
-The values in that input map are copied into the `AgenticScope` shared variables, so that they can be accessed by the subagents. The output of the `novelCreator` agent is also taken from the `AgenticScope` shared variable named "story", which has been formerly rewritten by all other agents during the novel creation and editing workflow execution.
+The values in that input map are copied into the `AgenticScope` shared variables, so that they can be accessed by the subagents. The output of the `novelCreator` agent is also taken from the `AgenticScope` shared variable named "story", which has been formerly rewritten by all other agents during the novel creation and editing workflow execution. The input map is also how an untyped agent is given a memory ID, as explained in [Memory ID of an untyped agent](#memory-id-of-an-untyped-agent).
 
 Note that also single agents can be defined as `UntypedAgent` instances, without the need of providing a typed interface. For example, the `CreativeWriter` agent could have been defined as follows:
 
@@ -3835,6 +3835,55 @@ LegalExpertWithMemory legalExpert = AgenticServices
 
 By doing so it internally sends a summarization prompt, similar to the one of the `ContextSummarizer` agent discussed before, to the same model of the agent where it has been defined. This also works for an agent configured with a `StreamingChatModel`: the summary is then generated with that streaming model, but it is fully collected before the agent sends its own request. In both cases the summarization is an additional, blocking LLM call that happens before the agent starts answering. It is also possible to add to this method a varargs of the names of the agents whose context should be summarized, so that the summarization is done only for those agents, and not for all the ones used in the agentic system.
 
+### Memory ID of an untyped agent
+
+An `UntypedAgent` has no method parameter to annotate with `@MemoryId`, so it takes its memory ID from its input map, under the key `UntypedAgent.MEMORY_ID_KEY`. For an untyped agentic system, like a workflow built without an interface, that entry does what the `@MemoryId` parameter of a typed one does:
+
+```java
+UntypedAgent expertRouterAgent = AgenticServices.sequenceBuilder()
+        .subAgents(routerAgent, expertsAgent)
+        .outputKey("response")
+        .build();
+
+Object response1 = expertRouterAgent.invoke(Map.of(
+        UntypedAgent.MEMORY_ID_KEY, "1",
+        "request", "I broke my leg, what should I do?"));
+
+Object legalResponse1 = expertRouterAgent.invoke(Map.of(
+        UntypedAgent.MEMORY_ID_KEY, "1",
+        "request", "Should I sue my neighbor who caused this damage?"));
+```
+
+The two invocations work on the same `AgenticScope`, the one with the ID "1", which is also the memory ID given to the subagents having a `@MemoryId` parameter. The entry is written to the `AgenticScope` with the rest of the input. An invocation without it is stateless, and works on an `AgenticScope` that is discarded when the invocation ends. If the `AgenticScope`s are saved in an `AgenticScopeStore`, the untyped system also needs a name of its own, as explained in [AgenticScope registry and persistence](#agenticscope-registry-and-persistence).
+
+The memory ID selects the `AgenticScope` and the chat memories of a user, so set it in your code, for instance from the authenticated user, and never take it from the data that a user sends. When the input map is built from a request, remove or overwrite the `UntypedAgent.MEMORY_ID_KEY` entry before invoking the agent. An entry whose value is `null` is refused with an `IllegalArgumentException`, like a `null` argument of a `@MemoryId` parameter, so that a caller that lost the ID of its user does not end up in the `AgenticScope` or in the chat memory of the invocations without one: leave the entry out for a stateless invocation.
+
+A single agent defined as an `UntypedAgent` uses the entry as the ID of its chat memory, when it is configured with a `chatMemoryProvider`:
+
+```java
+UntypedAgent medicalExpert = AgenticServices.agentBuilder()
+        .chatModel(BASE_MODEL)
+        .userMessage("""
+            You are a medical expert.
+            Analyze the following user request under a medical point of view and provide the best possible answer.
+            The user request is {{request}}.
+            """)
+        .inputKey(String.class, "request")
+        .chatMemoryProvider(memoryId -> MessageWindowChatMemory.withMaxMessages(10))
+        .outputKey("response")
+        .build();
+
+// the two invocations share the chat memory of the user "1"
+medicalExpert.invoke(Map.of(UntypedAgent.MEMORY_ID_KEY, "1", "request", "I broke my leg, what should I do?"));
+medicalExpert.invoke(Map.of(UntypedAgent.MEMORY_ID_KEY, "1", "request", "How long will it take to heal?"));
+```
+
+When such an agent is a subagent of an agentic system, the framework sets the entry in its input map, with the memory ID of the `AgenticScope`, however the root agent got that ID: from its own input map, from a `@MemoryId` parameter with any name, or from an integration. The agent then has one chat memory for each `AgenticScope`, and an agent writing a value under that key in the `AgenticScope` does not change it. In a stateless invocation the entry is left out, and the agent uses the one chat memory shared by all its invocations without a memory ID.
+
+An entry given to an untyped agent that has no `chatMemoryProvider` is not an error: an agent configured with a single `chatMemory` uses that one whatever the ID, and the ID is still what its `systemMessageProvider` receives.
+
+A typed interface with a `@MemoryId` parameter remains the recommended way to give a top-level agentic system its API. The entry of the input map is for the systems and the agents that are built without one.
+
 ### AgenticScope registry and persistence
 
 The `AgenticScope` is a transient data structure that is created and used during the execution of an agentic system. There is a single `AgenticScope` per user per agentic system. For stateless executions, when no memory is used, the `AgenticScope` is automatically discarded at the end of the execution, and its state is not persisted anywhere.
@@ -3867,6 +3916,19 @@ ExpertRouterAgentWithMemory expertRouterAgent = AgenticServices
 ```
 
 As with the global store, only the `AgenticScope`s of the invocations with a memory ID, here given by the `@MemoryId` parameter of the agent method, are kept in the store: the one of a stateless invocation is discarded when the invocation ends.
+
+The `AgenticScope`s of an agentic system are identified in the store by the type of its agent interface, together with their memory IDs. An untyped system has no interface of its own, so its `AgenticScope`s are identified by its name instead, and it has to be given one with the `name` method of its builder:
+
+```java
+UntypedAgent expertRouterAgent = AgenticServices.sequenceBuilder()
+        .name("expertRouter")
+        .subAgents(routerAgent, expertsAgent)
+        .outputKey("response")
+        .agenticScopeStore(new MyAgenticScopeStore())
+        .build();
+```
+
+Without it the system is named after its kind, like `Sequential` for a sequence, a name that every other unnamed sequence has too, so invoking it with a [memory ID](#memory-id-of-an-untyped-agent) and a store, global or of its own, fails with an `AgenticSystemConfigurationException`. Two untyped systems given the same name share their `AgenticScope`s in a store that they both use, which is also how a system finds them again after a restart. A stateless invocation, and one with a memory ID but no store, do not need a name.
 
 The store set on the builder wins over the global one, while a system without it keeps using the global store, if there is one. In this way different agentic systems of the same application can persist their `AgenticScope`s in different places. This is also the way to use a store managed by a dependency injection container: a store found through the Service Provider interface is created by the `ServiceLoader` itself, and the one set with `AgenticScopePersister.setStore` is a single static setting shared by the whole application.
 
@@ -3906,7 +3968,7 @@ StoryCreatorWithMemory storyCreator = AgenticServices
         .createAgenticSystem(StoryCreatorWithMemory.class, BASE_MODEL, configurator);
 ```
 
-A store identifies an `AgenticScope` by the type of the root agent of its agentic system together with its memory ID. So two agentic systems built from the same agent interface, for instance with different subagents, are indistinguishable for a store they share: when they are invoked with the same memory IDs and their `AgenticScope`s must not mix, give each of them its own store, or use different IDs.
+A store identifies an `AgenticScope` by the type of the root agent of its agentic system, or by its name for an untyped system, together with its memory ID. So two agentic systems built from the same agent interface, for instance with different subagents, or two untyped systems with the same name, are indistinguishable for a store they share: when they are invoked with the same memory IDs and their `AgenticScope`s must not mix, give each of them its own store, or use different IDs.
 
 The module also provides a store that is ready to use, the `InMemoryAgenticScopeStore`, which keeps the `AgenticScope`s in the memory of the JVM, serialized as JSON:
 
@@ -4021,7 +4083,7 @@ public interface OrderWorkflow extends AgenticScopeAccess {
 }
 ```
 
-The `@MemoryId` annotation is essential — it activates persistent scope, which is required for recoverability. Build the workflow as a sequence of three agents:
+The `@MemoryId` annotation is essential — it activates persistent scope, which is required for recoverability. An untyped agentic system gets its memory ID from the [`UntypedAgent.MEMORY_ID_KEY` entry of its input map](#memory-id-of-an-untyped-agent) instead, and needs a name of its own. Build the workflow as a sequence of three agents:
 
 ```java
 // Step 1: Validate the order and write results to shared state
@@ -4344,7 +4406,7 @@ The request that the medical expert sends to its model for the last question con
 
 Not every chat memory follows a rollback:
 
-- a chat memory is bound to an `AgenticScope` when the method of its agent has a `@MemoryId` parameter, which receives the memory id of the scope, and the agent has a `chatMemoryProvider`. An agent without that parameter, or configured with a single `chatMemory`, uses one chat memory for all the scopes. That chat memory is not recorded, and keeps the messages of the discarded steps. A warning naming the agent is logged the first time a scope of its agentic system is rolled back or forked;
+- a chat memory is bound to an `AgenticScope` when its agent is given the memory id of the scope and has a `chatMemoryProvider`. A typed agent is given it through the `@MemoryId` parameter of its method, and an [untyped agent](#memory-id-of-an-untyped-agent) with its input. A typed agent without that parameter, or any agent configured with a single `chatMemory`, uses one chat memory for all the scopes. That chat memory is not recorded, and keeps the messages of the discarded steps. A warning naming the agent is logged the first time a scope of its agentic system is rolled back or forked;
 - the chat memories are recorded only when the store keeps checkpoints, so what an agentic system with another store saves does not change. When a scope created with such a store is then kept by one with checkpoints, nothing tells which conversations it had before: a rollback leaves a chat memory without a record as it is, with a warning;
 - a store can refuse them, by returning `false` from `recordsChatMemories()`, for instance because of the rules on personal data of an application. This is what an `InMemoryAgenticScopeStore` built with `InMemoryAgenticScopeStore.builder().recordsChatMemories(false).build()` does. A rollback then leaves all the chat memories as they are, and the agents of a fork start without a conversation. The planning conversation of a [supervisor](#pure-agentic-ai) is not saved either, so one that uses its default chat memory goes on without it when it is resumed after a restart. The state, the agent invocations and the context of the scope are saved anyway, and they hold what the agents were given and what they answered;
 - a chat memory is recorded under the id of its agent, which tells the position of the agent in its agentic system. Adding an agent, or a workflow containing it, to a second agentic system changes its id in the first one too, and the checkpoints taken before that have no chat memory for the new id: a rollback to one of them clears the chat memory of that agent, and a call resumed from it starts again a workflow that was interrupted in the middle. So build separate instances of the agents for each agentic system whose store keeps checkpoints;
