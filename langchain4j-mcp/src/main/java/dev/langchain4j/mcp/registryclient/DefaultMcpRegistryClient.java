@@ -6,6 +6,7 @@ import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.http.client.HttpClient;
 import dev.langchain4j.http.client.HttpClientBuilder;
 import dev.langchain4j.http.client.HttpClientBuilderLoader;
+import dev.langchain4j.http.client.jdk.JdkHttpClient;
 import dev.langchain4j.http.client.HttpMethod;
 import dev.langchain4j.http.client.HttpRequest;
 import dev.langchain4j.http.client.SuccessfulHttpResponse;
@@ -30,6 +31,8 @@ import java.util.regex.Pattern;
 public class DefaultMcpRegistryClient implements McpRegistryClient {
 
     private static final String OFFICIAL_REGISTRY_URL = "https://registry.modelcontextprotocol.io";
+    private static final String HTTP_CLIENT_FACTORY_PROPERTY = "langchain4j.http.clientBuilderFactory";
+    private static final String JDK_HTTP_CLIENT_FACTORY = "dev.langchain4j.http.client.jdk.JdkHttpClientBuilderFactory";
     private static final DateTimeFormatter DATE_TIME_FORMATTER = new DateTimeFormatterBuilder()
             .parseCaseInsensitive()
             .append(ISO_LOCAL_DATE_TIME)
@@ -58,7 +61,7 @@ public class DefaultMcpRegistryClient implements McpRegistryClient {
                     "followRedirects(true) cannot be combined with httpClient(...); configure it on the HTTP client instead");
         }
         HttpClient httpClientToUse =
-                httpClient != null ? httpClient : createDiscoveredHttpClient(followRedirects);
+                httpClient != null ? httpClient : createDefaultHttpClient(followRedirects);
         if (logRequests || logResponses) {
             this.httpClient = new LoggingHttpClient(httpClientToUse, logRequests, logResponses);
         } else {
@@ -185,6 +188,18 @@ public class DefaultMcpRegistryClient implements McpRegistryClient {
         }
     }
 
+    private static HttpClient createDefaultHttpClient(boolean followRedirects) {
+        String selectedFactory = System.getProperty(HTTP_CLIENT_FACTORY_PROPERTY);
+        if (selectedFactory != null && !selectedFactory.equals(JDK_HTTP_CLIENT_FACTORY)) {
+            return createDiscoveredHttpClient(followRedirects);
+        }
+        try {
+            return JdkHttpClient.builder().followRedirects(followRedirects).build();
+        } catch (NoClassDefFoundError e) {
+            return createDiscoveredHttpClient(followRedirects); // the application excluded the JDK client
+        }
+    }
+
     private static HttpClient createDiscoveredHttpClient(boolean followRedirects) {
         HttpClientBuilder clientBuilder = HttpClientBuilderLoader.loadHttpClientBuilder();
         try {
@@ -215,6 +230,19 @@ public class DefaultMcpRegistryClient implements McpRegistryClient {
             return this;
         }
 
+        /**
+         * Sets the HTTP client used for all requests to the registry.
+         * Without it, the client uses the JDK HTTP client, even if other HTTP clients are on the classpath too.
+         * It uses another client only when the {@code langchain4j.http.clientBuilderFactory} system property names
+         * it, or when the JDK client is excluded from the classpath; {@link HttpClientBuilderLoader} then selects it.
+         * <p>
+         * The registry client does not change the redirect setting of the supplied client. Some HTTP clients follow
+         * redirects by default (OkHttp, Apache), which can send the custom headers to another host; turn redirects
+         * off on the client unless the registry needs them.
+         *
+         * @param httpClient the HTTP client
+         * @return this builder
+         */
         public Builder httpClient(HttpClient httpClient) {
             this.httpClient = httpClient;
             return this;
