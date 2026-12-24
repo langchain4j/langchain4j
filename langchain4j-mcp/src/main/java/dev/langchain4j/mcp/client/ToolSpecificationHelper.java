@@ -53,8 +53,17 @@ class ToolSpecificationHelper {
      */
     static List<ToolSpecification> toolSpecificationListFromMcpResponse(
             List<Map<String, Object>> tools, int maxToolSchemaSize) {
+        return toolSpecificationListFromMcpResponse(tools, new RefInlining(maxToolSchemaSize));
+    }
+
+    /**
+     * Converts the 'tools' element from a ListToolsResult MCP message to a list of ToolSpecification objects,
+     * counting the '$ref' inlining against the given budget. Pass the same budget for all pages of one tool list,
+     * so that the pages share {@code maxToolSchemaSize}.
+     */
+    static List<ToolSpecification> toolSpecificationListFromMcpResponse(
+            List<Map<String, Object>> tools, RefInlining refInlining) {
         List<ToolSpecification> result = new ArrayList<>();
-        RefInlining refInlining = new RefInlining(maxToolSchemaSize);
         for (Map<String, Object> tool : tools) {
             String toolName = string(tool.get("name"));
             final ToolSpecification.Builder builder = ToolSpecification.builder();
@@ -435,7 +444,7 @@ class ToolSpecificationHelper {
      * schema. A warning about a skipped 'allOf' entry is logged only once per tools/list response, because
      * each inlined copy would repeat it.
      */
-    private static final class RefInlining {
+    static final class RefInlining {
 
         private final Set<String> inliningRefs = new HashSet<>();
         private final Map<String, Set<Object>> loggedWarnings = new HashMap<>();
@@ -494,7 +503,7 @@ class ToolSpecificationHelper {
             inlinedSize += size;
             if (inlinedSize > maxInlinedSize) {
                 throw new SchemaTooLargeException("inlining the '$ref' definitions inside 'allOf' of the tools in"
-                        + " this tools/list response adds more than " + maxInlinedSize
+                        + " this tool list adds more than " + maxInlinedSize
                         + " characters of schema (see DefaultMcpClient.Builder.maxToolSchemaSize)");
             }
         }

@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.mcp.client.transport.McpTransport;
 import dev.langchain4j.mcp.protocol.McpClientMessage;
 import dev.langchain4j.mcp.protocol.McpListPromptsRequest;
@@ -211,6 +212,31 @@ class DefaultMcpClientPaginationLimitsTest {
 
             // then
             assertThat(prompts).hasSize(2);
+        }
+    }
+
+    @Test
+    void should_share_the_max_tool_schema_size_between_all_pages_of_the_tool_list() throws Exception {
+        // given: 2 pages, each with one tool that inlines a '$ref' definition (about 44 characters of schema),
+        // and a limit that fits one such tool, not two
+        AtomicInteger requests = new AtomicInteger();
+        McpTransport transport = transport(
+                ListOperation.TOOLS,
+                requests,
+                page -> "{\"jsonrpc\":\"2.0\",\"result\":{\"tools\":[{\"name\":\"with_ref_" + page + "\","
+                        + "\"inputSchema\":{\"type\":\"object\","
+                        + "\"$defs\":{\"A\":{\"properties\":{\"x\":{\"type\":\"string\"}}}},"
+                        + "\"allOf\":[{\"$ref\":\"#/$defs/A\"}]}}]"
+                        + (page < 2 ? ",\"nextCursor\":\"cursor-" + page + "\"" : "") + "}}");
+
+        try (McpClient client = clientBuilder(transport).maxToolSchemaSize(60).build()) {
+
+            // when
+            List<ToolSpecification> tools = client.listTools();
+
+            // then: the tool of the 2nd page goes over the limit that the 1st page has partly used up
+            assertThat(tools).extracting(ToolSpecification::name).containsExactly("with_ref_1");
+            assertThat(requests).hasValue(2);
         }
     }
 

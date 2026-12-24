@@ -1335,6 +1335,8 @@ public class DefaultMcpClient implements McpClient {
                 new McpCallContext(invocationContext, new McpListToolsRequest(idGenerator.getAndIncrement(), null));
         notifyListeners(l -> l.beforeToolsList(listenerContext));
         try {
+            // all pages of the list share one limit, so that many pages cannot add up to more than maxToolSchemaSize
+            ToolSpecificationHelper.RefInlining schemaBudget = new ToolSpecificationHelper.RefInlining(maxToolSchemaSize);
             List<ToolSpecification> list = fetchPaginatedList(
                     "tools/list",
                     (id, cursor) -> new McpListToolsRequest(id, cursor),
@@ -1352,7 +1354,7 @@ public class DefaultMcpClient implements McpClient {
                             throw new IllegalResponseException("Result does not contain 'tools' element");
                         }
                         return ToolSpecificationHelper.toolSpecificationListFromMcpResponse(
-                                parsed.getTools(), maxToolSchemaSize);
+                                parsed.getTools(), schemaBudget);
                     });
             toolListRefs.set(list);
             notifyListeners(l -> l.afterToolsList(listenerContext, list));
@@ -2097,14 +2099,14 @@ public class DefaultMcpClient implements McpClient {
         }
 
         /**
-         * The maximum size, in characters, that the client adds to the tool input schemas of one tools/list
-         * response (one page of the tool list) when it inlines the {@code $ref} definitions inside {@code allOf}.
+         * The maximum size, in characters, that the client adds to the tool input schemas of one tool list
+         * (all its pages together) when it inlines the {@code $ref} definitions inside {@code allOf}.
          * Inlining copies the referenced definition each time it is used, so a small schema can expand into
          * millions of schema nodes, use up memory and CPU, and make every request to the model very large.
          * The size is an estimate of the JSON text of the copies: each schema node, its description, property
          * names, required names and enum values.
-         * The tools of one response share this limit, in the order the server lists them.
-         * When the limit is reached, the tool that goes over it, and every later tool in the same response
+         * All tools of the list share this limit, in the order the server lists them, also across pages.
+         * When the limit is reached, the tool that goes over it, and every later tool of the list
          * that inlines {@code $ref} definitions, is left out of the tool list with a warning in the log.
          * Schemas without such {@code $ref} definitions are not counted.
          * Defaults to 10,000,000.
