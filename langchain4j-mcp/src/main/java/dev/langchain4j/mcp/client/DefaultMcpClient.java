@@ -1473,8 +1473,8 @@ public class DefaultMcpClient implements McpClient {
                         + " pages for " + listMethod + ". If the server really has that many entries, raise the limit"
                         + " with DefaultMcpClient.Builder.maxListPages(...)");
             }
-            long remainingMillis = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
-            if (remainingMillis <= 0) {
+            long remainingNanos = deadline - System.nanoTime();
+            if (remainingNanos <= 0) {
                 throw new RuntimeException(new TimeoutException(
                         "The MCP server did not return all pages for " + listMethod + " within " + timeout));
             }
@@ -1486,7 +1486,7 @@ public class DefaultMcpClient implements McpClient {
             CompletableFuture<String> resultFuture = null;
             try {
                 resultFuture = transport.sendRequest(context);
-                json = resultFuture.get(remainingMillis, TimeUnit.MILLISECONDS);
+                json = resultFuture.get(remainingNanos, TimeUnit.NANOSECONDS);
             } catch (TimeoutException e) {
                 cancelTimedOutOperation(e, operation.getId(), resultFuture);
                 throw new RuntimeException(e);
@@ -2150,7 +2150,9 @@ public class DefaultMcpClient implements McpClient {
          * The maximum total size, in characters, of the server responses for one list operation: listing the tools,
          * resources, resource templates or prompts of the server.
          * The size of all pages of the list operation is added up.
-         * This limit protects your application from a server that returns more data than fits in memory.
+         * This limit protects your application from a server that keeps returning pages until it runs out of memory.
+         * Each response counts once the client has received all of it, so this limit does not limit the size of
+         * one response.
          * When the responses are larger, the list operation fails with an {@link IllegalResponseException}.
          * Defaults to 50,000,000.
          *
