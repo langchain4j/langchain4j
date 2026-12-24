@@ -21,6 +21,7 @@ import java.util.Map;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import java.util.Locale;
 
 /**
  * Given a natural language {@link Query}, this class creates a suitable {@link Filter} using a language model.
@@ -219,22 +220,22 @@ public class LanguageModelSqlFilterBuilder {
         // TODO improve
         if (dirtySql.contains("```sql")) {
             for (String part : dirtySql.split("```sql")) {
-                if (part.toUpperCase().contains("SELECT") && part.toUpperCase().contains("WHERE")) {
+                if (part.toUpperCase(Locale.ROOT).contains("SELECT") && part.toUpperCase(Locale.ROOT).contains("WHERE")) {
                     return part.split("```")[0].trim();
                 }
             }
         } else if (dirtySql.contains("```")) {
             for (String part : dirtySql.split("```")) {
-                if (part.toUpperCase().contains("SELECT") && part.toUpperCase().contains("WHERE")) {
+                if (part.toUpperCase(Locale.ROOT).contains("SELECT") && part.toUpperCase(Locale.ROOT).contains("WHERE")) {
                     return part.split("```")[0].trim();
                 }
             }
         } else {
             for (String part : dirtySql.split("SELECT")) {
-                if (part.toUpperCase().contains("WHERE")) {
+                if (part.toUpperCase(Locale.ROOT).contains("WHERE")) {
                     if (part.contains("\n")) {
                         for (String part2 : part.split("\n")) {
-                            if (part2.toUpperCase().contains("WHERE")) {
+                            if (part2.toUpperCase(Locale.ROOT).contains("WHERE")) {
                                 return "SELECT " + part2.trim();
                             }
                         }
