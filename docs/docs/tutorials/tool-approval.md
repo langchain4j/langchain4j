@@ -10,10 +10,9 @@ Tool approval is an experimental feature. Its API and behavior might change in f
 :::
 
 :::caution
-In a Quarkus application, the builder methods and annotations described on this page are not applied yet: when the
-Quarkus LangChain4j extension is present, it builds the AI Services with its own tool loop, which does not suspend for
-approval. Calls of tools marked with `@Tool(requiresApproval = true)` then run **without approval**. Do not rely on
-`@Tool(requiresApproval = true)` or a `ToolCallPolicy` there yet.
+Quarkus LangChain4j builds AI Services through its own integration. Approval support depends on the extension
+version and the kind of tool. Check the extension's documentation and verify that a call requiring approval
+suspends before relying on it. Older versions can run the tool without asking for approval.
 :::
 
 With [tools](/tutorials/tools), the LLM decides which tools to call and with which arguments. Some calls are
@@ -326,12 +325,14 @@ fails or the application stops during it. Two resumes of the same suspension at 
 With several instances of your application sharing a chat memory store, make sure the resumes of one conversation go
 to one instance at a time, for example with sticky sessions or a lock in your application.
 
-If a resume fails or is cancelled before the results of the suspended calls are stored (for example because the client
-went away), each call without a result gets "The call was not completed: the invocation failed or was cancelled" as
-its result in the chat memory, so that the conversation can go on with a new message. A tool error that ends the
-resume is handled as in any other call: see
-[When a Tool Error Ends the Call](/tutorials/tools#when-a-tool-error-ends-the-call). If the application stops during the resume, the calls stay without results:
-remove the LLM response with the calls from the chat memory, as shown below.
+Canceling before the claim leaves the suspension available. If a resume fails or you cancel it after
+the AI Service removes the suspension but before tool execution begins, the service tries to store
+"The call was not completed: the invocation failed or was cancelled" for each unanswered call in chat memory.
+Once execution begins, [cancellation cleanup](/tutorials/tools#enabling-compensation)
+tries to save the recorded outcomes even if compensation is disabled. A tool error that ends the resume follows
+the rules in [When a Tool Error Ends the Call](/tutorials/tools#when-a-tool-error-ends-the-call).
+If the application stops during the resume, the calls stay without results. Remove the LLM response
+with the calls from chat memory, as shown below.
 
 What was decided is what runs, also when your application changed in the meantime, for example after a deploy. A resume
 does not ask the tool call policy or the automatic tool call approver again about the calls of the suspended round: the
@@ -490,7 +491,7 @@ checked either.
 | `ToolCallPolicy.requireApprovalFor("a", "b")` | Calls of the named tools must be approved; others are allowed. |
 | `ToolCallPolicy.requireApplicationApprovalFor("a", "b")` | Calls of the named tools must be approved by your application, without a decision of the automatic tool call approver; others are allowed (see [Only the application decides](#only-the-application-decides)). |
 | `ToolCallPolicy.requireApprovalForAll()` | Every call must be approved. |
-| `ToolCallPolicy.limitCalls("searchWeb", 3)` | The LLM can call `searchWeb` at most 3 times per user message; calls over the limit are denied with a text that names the limit (or your own text: `limitCalls(name, max, toolResultText)`). It also counts the calls that a small memory window no longer holds, except calls the window dropped before a suspension, which a resume no longer knows. A call limit never requires approval, so an AI Service whose only policy is a call limit needs no resume method. |
+| `ToolCallPolicy.limitCalls("searchWeb", 3)` | The LLM can call `searchWeb` at most 3 times per user message. Later calls are denied with a message naming the limit. Use `limitCalls(name, max, toolResultText)` to customize the message. The count includes denied and rejected calls and survives memory eviction during the invocation, even if a static or dynamic provider returns no tools. A resume can recover only the earlier calls still in memory. A call limit never requires approval, so an AI Service whose only policy is a call limit needs no resume method. |
 | `ToolCallPolicy.forEachToolCall((call, request) -> ...)` | Your own decision for each call (see [below](#your-own-policy)). |
 | `ToolCallPolicy.strictest(p1, p2, ...)` | Combines policies: for each call, the strictest decision wins (deny, then require approval by the application only, then require approval, then allow). When several policies give the strictest decision for a call, the decision of the first of them (in the order given) is used, with its tool result text or approval reason and its attributes. |
 | `ToolCallPolicy.requireApprovalForSideEffects()` | Calls must be approved unless the [hints](#approval-by-what-a-tool-does-tool-hints) of the tool say that it only reads, or that it only adds data and stays inside a closed world. A tool without hints is the worst case, so its calls must be approved. |
@@ -2062,7 +2063,8 @@ conflict for the other user (409), the answer (200), and a conflict for the seco
 - A suspension written by a newer version of LangChain4j may not be readable by an older one, for example during a rolling
   upgrade or after a rollback: the older version fails the resume, and the conversation goes on once the suspended LLM
   response is removed from the chat memory.
-- `maxToolCallingRoundTrips` counts the rounds of each invocation: a resumed invocation starts counting again.
+- `maxToolCallingRoundTrips` applies per tool loop. Each approval resume and each output guardrail reprompt
+  that requests tools starts with a fresh limit.
 - [Compensation](/tutorials/tools#compensating-tool-actions) (`compensateOnToolErrors`) rolls back the calls of the
   invocation that fails; calls that ran in an earlier invocation, before the suspension, are not rolled back.
 - When an [output guardrail](/tutorials/guardrails) reprompts the LLM and the LLM calls a tool that must be approved,
@@ -2106,6 +2108,11 @@ conflict for the other user (409), the answer (200), and a conflict for the seco
   Services that can suspend.
 
 ## Observability
+
+A future or publisher resume has its own listener lifecycle. Canceling it after
+`AiServiceStartedEvent` and before completion or failure produces one `AiServiceCancelledEvent`.
+Canceling during the preliminary suspension check produces neither event. A canceled subscriber
+receives no terminal signal.
 
 Two events report what happens to the tool calls, so that an audit log gets the whole route of each call. Each step that
 decides about a call (the policy, the automatic tool call approver, your application) fires one of them: a
@@ -2162,19 +2169,116 @@ whose result is the suspended result; the resume is a new invocation, with its o
 
 ## Frameworks with their own tool loop
 
-Tool approval works inside the tool-calling loop of AI Services. A framework that runs this loop itself, through
-`ToolService`, must call the steps of tool approval itself. `ToolService` is an internal class
-(`@Internal`): it can change in any release. Its Javadoc describes each step:
+To delegate the whole loop, build a `ToolLoopRequest` and call the experimental `ToolLoopRunner.run(request)`.
+Share a `ToolLoopConfig` across invocations of the same service. Supply the method key on every request when
+approval is enabled, even if no tools are available. A policy can require approval for an unknown tool.
+When the result is a `ToolLoopResult.Suspended`, return its `toolApprovalRequest()` to the application.
+To resume, supply the application's decision through `resume(response)`, the same chat memory and the
+invocation's `parameters(...)`. The runner claims the suspension before calling the supplied static
+tool resolver. It checks the stored round and the approved tools' sources before running any calls.
+
+The blocking and asynchronous overloads of `ToolService.executeInferenceAndToolsLoop(...)` and
+`executeInferenceAndToolsLoopAsync(...)`, along with `resumeInferenceAndToolsLoop(...)` and
+`resumeInferenceAndToolsLoopAsync(...)`, are deprecated for removal. They remain available while
+frameworks migrate to the runner.
+All six methods use the tools in the supplied `ToolServiceContext`. For a blocking or future resume,
+AI Services check for a stale response before preparing that context. A concurrent resume can still
+lose the claim after its providers have run. Core takes a snapshot before notifying listeners or
+calling providers. The marked reply still requires a claim even if another resume changes live memory.
+
+The helpers that pass prepared tools or an already claimed suspension to the runner are also deprecated
+for removal. New integrations should supply `staticToolResolver(...)` and `dynamicToolProviders(...)`
+on the request and let the runner claim the suspension. Use `ToolLoopResult.returnBehavior(...)` to
+check a tool's return behavior. For a guardrail reprompt, use `firstResponse(...)` and
+`reusingToolsOf(originalResult)` with the reprompt's messages. Supply no chat memory or dynamic providers.
+Use the same tool guardrail service instance as the original run, or none if it had none. Reuse requires
+the same invocation ID, or the same invocation context instance if there is no ID. Reprompts share
+the turn's tool policy counts. Resolve tools again for a new invocation, even with the same memory ID.
+
+A store that saves a new approval marker and then reports a write failure can leave a pending
+approval that the application never received. Check the stored conversation before retrying.
+
+If removing the approval marker fails, the runner checks memory before releasing the claim.
+A still-marked suspension remains available for retry. If the store saved the unmarked reply and then
+reported failure, the runner records the calls as incomplete without executing them. The original
+write error still reaches the caller.
+
+For `TokenStream` and publisher resumes, the runner resolves tools under the claim. A stale approval
+fails the preliminary check before providers run. With `TokenStream`, a stale approval and a tool source that
+no longer offers an approved tool both reach `onError` when the stream starts. With `ignoreErrors()`,
+`start()` throws the stale approval error, while a tool-source failure after the claim is logged at WARN.
+
+If your framework already calls `startResume(...)` or `startResumeAsync(...)`, you can still pass the
+unmarked reply, messages and tool context from `ResumeStart` to the corresponding deprecated resume method.
+The runner skips the claim. Your framework stores missing results if the resume fails for a reason
+other than cancellation.
+
+To stop an asynchronous resume, cancel the `cancellation` future you passed to the method.
+After a framework claim, the runner handles missing results even if the future is already canceled
+when the runner starts. Cleanup waits for any started tools and can finish after the returned future
+reports cancellation. To avoid duplicate results, skip your own writes for a `CancellationException`,
+even when wrapped in a `CompletionException`. Don't wrap the asynchronous call in
+`ToolApprovalMarker.storeMissingResultsOnFailure(...)`.
+
+To customize an AI Service's loop, decorate `ToolLoopRunner.instance()` on `AiServiceContext.toolLoopRunner`.
+Create the context with `AiServiceContext.create(YourService.class)` and pass it to `AiServices.builder(context)`.
+`AiServiceContext` and this builder overload are internal (`@Internal`) and can change in any release.
+Set the decorator before the first invocation. The service reads the field on every call and requires
+a non-null runner.
+While the deprecated methods remain, blocking and future requests carry the tools the service prepared.
+Use `request.toBuilder(config)` to change the configuration for one run while retaining the prepared
+tools, approval claim, cancellation and streaming options. The builder checks the replacement against
+the tool guardrail service bound to prepared or reused tools. For example, a decorator can change
+the round limit for one request with `request.toBuilder(request.config().toBuilder().maxToolCallingRoundTrips(3).build()).build()`.
+Decorators can also change the model invoker, parameters and messages, or post-process results.
+The service's model invoker follows the invocation's cancellation. A decorator that replaces the cancellation
+must also replace the model invoker. Use the result's `toBuilder()` to preserve the tools for reprompts
+and immediate returns. If you build a new `ReturnedImmediately` result, supply the return behaviors
+for the final round, including tools added by dynamic providers. Unlisted tools default to `TO_LLM`.
+
+If a decorator builds a new completed result from scratch, `TokenStream` and publisher guardrails can
+still validate it, including on resume. Only a retry or reprompt needs the initial request and tools.
+The streaming adapter reuses them from the delegated run. If the decorator skipped the runner entirely
+(for example, on a cache hit), the adapter prepares them from the original invocation on the first retry
+or reprompt.
+
+Blocking, future, `TokenStream` and publisher calls and their output guardrail reprompts use the loop
+settings captured at `build()`. The captured transformer applies to the first request and every
+follow-up. The captured policy, approver and approval setting apply throughout provider lookup,
+even if a provider changes the live service or returns no tools. A provider cannot enable suspension
+by returning a tool that requires approval. Replacing those settings on the builder or tool service
+alone has no effect on the built service. For both streaming modes, this includes the tool search strategy and
+the tool guardrail service. To change those settings,
+rebuild the service or replace `AiServiceContext.toolLoopConfig` after `build()`. Building again on the
+same context also replaces the configuration for services already built from it.
+Tools, providers, the four callbacks of the tool service (before and after a tool execution, a compensable
+execution and a tool error) and the event listener registrar of the context remain live. A registrar that a
+framework installs after `build()` receives the events of the tool loop.
+While the deprecated loop methods remain, blocking and future calls also get tool search and the
+tool guardrail service from the tools `ToolService` prepares on each call. Change those settings
+on `ToolService`. A replacement `toolLoopConfig` must use the same tool guardrail service instance
+as `ToolService` so that guardrail reprompts can reuse the tools.
+
+Tool calls during output guardrail reprompts go directly to the runner and bypass `ToolService` overrides.
+
+For direct runner calls, set `ToolLoopConfig.toolGuardrailService` to enable tool guardrails.
+Core does this for each AI Service. When preparing a `ToolServiceContext`, use the same tool guardrail
+service instance as the captured configuration
+(see [Running the tool guardrails in your own tool loop](/tutorials/tool-guardrails#running-the-tool-guardrails-in-your-own-tool-loop)).
+A reprompt that reuses the tools of an earlier run must use the same guardrail service instance as that run (or none,
+if it had none), and it passes no dynamic providers and no chat memory of its own.
+
+A framework that manages individual rounds through `ToolService` still needs to perform the approval steps
+itself. This class is internal (`@Internal`) and can change in any release.
 
 - `startRound(...)` starts a round of tool calls. Then `decideRound(...)` or `decideRoundAsync(...)` runs the tool
   input guardrails and asks the tool call policy and the automatic tool call approver about the calls of the round,
-  before any of them runs. `recordCallsOfTheTurn(...)` adds the calls of the turn to the context, so that a policy can
-  count them.
+  before any of them runs. The decision step records the calls of the turn in the context.
+  Use a fresh context for each invocation, even when no tools are available and the policy only allows or
+  denies calls. Reuse that context across rounds so the policy can count calls evicted from chat memory.
 - `startResume(...)` or `startResumeAsync(...)` checks the decisions of your application against the suspended
   invocation (with `ensureResumable(...)`), removes the suspension from the chat memory, and returns a `ResumeStart`.
   Then `applyApprovals(...)` sets how each call of the suspended round runs.
-- `executeInferenceAndToolsLoop(...)` runs the whole loop, and `resumeInferenceAndToolsLoop(...)` or
-  `resumeInferenceAndToolsLoopAsync(...)` continues it after a resume.
 - `toolApprovalEnabled(true)`, `toolCallPolicy(...)` and `toolCallApprover(...)` configure tool approval;
   `isToolApprovalEnabled()` and `toolsRequiringApproval()` tell whether an invocation can suspend.
 - `fireEventsOfFailedRound(...)` fires the events of the calls of a round that failed.

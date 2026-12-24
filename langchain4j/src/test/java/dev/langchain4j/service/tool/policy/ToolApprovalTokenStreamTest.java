@@ -15,6 +15,7 @@ import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.TokenStream;
+import dev.langchain4j.service.tool.ToolProviderResult;
 import dev.langchain4j.test.mock.MockStreamingChatModel;
 import java.util.List;
 import java.util.Map;
@@ -22,6 +23,7 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 class ToolApprovalTokenStreamTest {
@@ -108,6 +110,50 @@ class ToolApprovalTokenStreamTest {
         assertThat(sent.subList(sent.size() - 2, sent.size()))
                 .extracting(message -> ((ToolExecutionResultMessage) message).text())
                 .containsExactly("100 EUR", "transferred");
+    }
+
+    @Test
+    void a_stale_resume_reports_the_pre_check_failure_when_the_stream_starts() throws Exception {
+        var assistant = assistant(balanceAndTransferThen("Done."));
+        var request = (ToolApprovalRequest) run(assistant.chat("Pay Bob 5 EUR"));
+        var approval = request.approveAll();
+        assertThat(run(assistant.resume(approval))).isInstanceOf(ChatResponse.class);
+
+        var stale = assistant.resume(approval);
+        assertThat((Throwable) run(stale))
+                .isInstanceOf(ToolApprovalStateException.class)
+                .hasMessageContaining("Nothing to resume");
+        var ignoringErrors = assistant.resume(approval).ignoreErrors();
+        assertThatThrownBy(ignoringErrors::start)
+                .isInstanceOf(ToolApprovalStateException.class)
+                .hasMessageContaining("Nothing to resume");
+        assertThat(bank.calls).containsExactly("balance", "transfer Bob 5");
+    }
+
+    @Test
+    void resume_resolves_providers_only_at_start_and_reports_the_original_failure() throws Exception {
+        var resolutions = new AtomicInteger();
+        var failure = new IllegalStateException("Provider unavailable");
+        var assistant = AiServices.builder(Assistant.class)
+                .streamingChatModel(balanceAndTransferThen("unused"))
+                .chatMemory(memory)
+                .tools(bank)
+                .toolProvider(request -> {
+                    if (resolutions.incrementAndGet() > 1) {
+                        throw failure;
+                    }
+                    return new ToolProviderResult(List.of());
+                })
+                .build();
+        var request = (ToolApprovalRequest) run(assistant.chat("Pay Bob 5 EUR"));
+
+        var resume = assistant.resume(request.approveAll());
+
+        assertThat(resolutions).hasValue(1);
+        assertThat(run(resume)).isSameAs(failure);
+        assertThat(resolutions).hasValue(2);
+        assertThat(bank.calls).isEmpty();
+        assertThat(ToolApprovalMarker.suspendedRound(memory.messages())).contains(request);
     }
 
     @Test

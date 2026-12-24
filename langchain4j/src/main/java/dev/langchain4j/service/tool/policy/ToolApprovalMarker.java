@@ -234,6 +234,29 @@ public final class ToolApprovalMarker {
     }
 
     /**
+     * Writes missing results synchronously for an undelivered suspension that was canceled,
+     * or for a resume that failed or was canceled after its mark was removed.
+     * Nothing is written unless the suspended message is still last in memory, apart from any
+     * results already stored for it.
+     * This method never throws. Any failure, including an {@link Error}, fails the returned future.
+     *
+     * @since 1.26.0
+     */
+    @Internal
+    public static CompletableFuture<Void> storeMissingResultsWithoutThrowing(
+            ChatMemory memory, AiMessage suspendedReply) {
+        // Repeat the write from storeMissingResults(ChatMemory, AiMessage, Throwable) to leave the
+        // legacy method and its suppression of write failures unchanged.
+        return failOnThrow(() -> {
+            var missing = missingResults(memory.messages(), suspendedReply);
+            if (!missing.isEmpty()) {
+                memory.add(missing);
+            }
+            return CompletableFuture.completedFuture(null);
+        });
+    }
+
+    /**
      * Non-blocking counterpart of {@link #storeMissingResults(ChatMemory, AiMessage, Throwable)}: nothing is thrown,
      * a failure fails the returned future.
      */
@@ -248,6 +271,8 @@ public final class ToolApprovalMarker {
      * Returns {@code resume}, but when it fails (also when it is cancelled), it fails only once the results of the
      * calls of {@code resumedReply} that have none are stored (see
      * {@link #storeMissingResults(ChatMemory, AiMessage, Throwable)}).
+     * Do not wrap {@code ToolService.resumeInferenceAndToolsLoopAsync} in this helper.
+     * The runner stores missing results after reporting cancellation, so this helper could duplicate them.
      */
     public static <T> CompletableFuture<T> storeMissingResultsOnFailure(
             ChatMemory chatMemory, AiMessage resumedReply, CompletableFuture<T> resume) {
@@ -270,9 +295,12 @@ public final class ToolApprovalMarker {
 
     /**
      * The results to store for the calls of {@code resumedReply} that have none, when {@code messages} end with that
-     * LLM response and its results; empty otherwise.
+     * LLM response and its results. Returns an empty list otherwise.
+     *
+     * @since 1.26.0
      */
-    static List<ChatMessage> missingResults(List<ChatMessage> messages, AiMessage resumedReply) {
+    @Internal
+    public static List<ChatMessage> missingResults(List<ChatMessage> messages, AiMessage resumedReply) {
         List<ToolExecutionRequest> calls = resumedReply.toolExecutionRequests();
         int reply = messages.size() - 1;
         while (reply >= 0 && messages.get(reply) instanceof ToolExecutionResultMessage) {

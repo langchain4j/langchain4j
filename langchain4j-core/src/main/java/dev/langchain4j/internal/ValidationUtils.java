@@ -138,8 +138,9 @@ public class ValidationUtils {
     }
 
     /**
-     * Ensures that the given collection has no null element. A null collection is accepted: use
-     * {@link #ensureNotEmpty(Collection, String)} to reject it too.
+     * Ensures that the given collection has no null elements. A null collection is accepted.
+     * Use {@link #ensureNotNullAndNoNullElements(Collection, String)} to reject a null collection too.
+     * To also reject an empty collection, pass the result to {@link #ensureNotEmpty(Collection, String)}.
      *
      * @param collection The collection to check, or {@code null}.
      * @param name The name of the collection to be used in the exception message.
@@ -158,6 +159,21 @@ public class ValidationUtils {
             }
         }
         return collection;
+    }
+
+    /**
+     * Ensures that the collection is not null and contains no null elements.
+     * Unlike {@link #ensureNotEmpty(Collection, String)}, this method accepts an empty collection.
+     *
+     * @param collection The collection to check.
+     * @param name The name of the collection to use in the exception message.
+     * @param <T> The type of the collection.
+     * @return The original collection.
+     * @throws IllegalArgumentException if the collection or any of its elements is null.
+     * @since 1.26.0
+     */
+    public static <T extends Collection<?>> T ensureNotNullAndNoNullElements(@Nullable T collection, String name) {
+        return ensureNotNull(ensureNoNullElements(collection, name), name);
     }
 
     /**

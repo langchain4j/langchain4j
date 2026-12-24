@@ -27,6 +27,7 @@ import dev.langchain4j.observability.api.listener.AiServiceRequestIssuedListener
 import dev.langchain4j.observability.api.listener.ToolExecutedEventListener;
 import dev.langchain4j.service.AiServiceContext;
 import dev.langchain4j.service.tool.ToolService.CompensableToolExecution;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -46,6 +47,21 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class ToolServiceTest {
+
+    @Test
+    void a_call_limit_keeps_separate_histories_for_empty_tool_contexts() {
+        var service = new ToolService();
+        service.toolCallPolicy(ToolCallPolicy.limitCalls("test", 1));
+        service.toolProvider(request -> new ToolProviderResult(List.of()));
+        var user = UserMessage.from("Run it");
+
+        var first = service.createContext(DUMMY_CONTEXT, user, List.of(user));
+        ToolService.recordCallsOfTheTurn(first, List.of(DUMMY_REQUEST));
+        var next = service.createContext(DUMMY_CONTEXT, user, List.of(user));
+
+        assertThat(first.callsOfTheTurn()).containsExactly(DUMMY_REQUEST);
+        assertThat(next.callsOfTheTurn()).isEmpty();
+    }
 
     @Test
     void tools_with_immediate_return_names_registers_through_the_overridable_tools_method() {
@@ -79,6 +95,31 @@ class ToolServiceTest {
     private static final ToolExecutionErrorHandler DEFAULT_EXEC_HANDLER =
             (error, ctx) -> ToolErrorHandlerResult.text(error.getMessage());
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void concurrent_runner_tools_rethrow_the_original_virtual_machine_error(boolean earlierFailure) {
+        var service = new ToolService();
+        service.executeToolsConcurrently(Runnable::run);
+        service.executionErrorHandler(ToolExecutionErrorHandler.failInvocation());
+        var fatal = new StackOverflowError("tool");
+        ToolExecutor tool = (request, memoryId) -> {
+            if (earlierFailure && "first".equals(request.id())) {
+                throw new IllegalArgumentException("ordinary tool failure");
+            }
+            throw fatal;
+        };
+        var context = ToolServiceContext.builder()
+                .toolExecutors(Map.of("test", tool))
+                .build();
+        var round = service.startRound(context, DUMMY_CONTEXT, AiServiceListenerRegistrar.newInstance());
+        var calls = List.of(
+                DUMMY_REQUEST.toBuilder().id("first").build(),
+                DUMMY_REQUEST.toBuilder().id("second").build());
+
+        assertThatThrownBy(() -> service.executeToolsAndCollectOutcome(round, calls))
+                .isSameAs(fatal);
+    }
+
     @Test
     void startTool_should_return_a_failed_future_when_the_executor_rejects_the_tool() {
         ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -95,7 +136,7 @@ class ToolServiceTest {
     }
 
     @Test
-    void compensateCollectedRoundAsync_should_return_a_failed_future_when_collecting_the_tools_throws_an_error() {
+    void compensateIfNeededAsync_should_return_a_failed_future_when_collecting_the_tools_throws_an_error() {
         ToolService toolService = new ToolService();
         toolService.compensateOnToolErrors(true);
         AssertionError error = new AssertionError("broken list of compensable tools");
@@ -104,19 +145,20 @@ class ToolServiceTest {
                 .completeAsync(List.of())
                 .join();
 
-        CompletableFuture<Void> future = toolService.compensateCollectedRoundAsync(
+        var future = toolService.compensateIfNeededAsync(
                 emptyRound,
-                List.of(),
+                new ToolService.ToolResultsOutcome(true, List.of(), List.of()),
                 failingOnEveryCall(error),
-                true,
                 null,
-                null,
+                List.of(),
                 DUMMY_CONTEXT,
-                AiServiceListenerRegistrar.newInstance(),
-                null,
-                null);
+                AiServiceListenerRegistrar.newInstance());
 
-        assertThat(future).failsWithin(Duration.ofSeconds(1)).withThrowableThat().havingCause().isSameAs(error);
+        assertThat(future)
+                .failsWithin(Duration.ofSeconds(1))
+                .withThrowableThat()
+                .havingCause()
+                .isSameAs(error);
     }
 
     @Test
@@ -126,7 +168,7 @@ class ToolServiceTest {
         AssertionError error = new AssertionError("broken list of compensable tools");
 
         CompletableFuture<Void> future = toolService.compensateOnCancellationAsync(
-                null, null, failingOnEveryCall(error), null, null, DUMMY_CONTEXT,
+                null, failingOnEveryCall(error), null, null, DUMMY_CONTEXT,
                 AiServiceListenerRegistrar.newInstance());
 
         assertThat(future).failsWithin(Duration.ofSeconds(1)).withThrowableThat().havingCause().isSameAs(error);
@@ -433,6 +475,44 @@ class ToolServiceTest {
 
         assertThat(refreshed).isSameAs(context);
         assertThat(refreshed.toolExecutors()).doesNotContainKey("dynamic_tool");
+    }
+
+    @Test
+    void legacy_result_processing_adds_the_execution_before_reporting_it_even_when_the_observer_throws() {
+        var service = new ToolService();
+        var context = AiServiceContext.create(ToolServiceTest.class);
+        var executions = new ArrayList<ToolExecution>();
+        var notifications = new ArrayList<String>();
+        var failure = new IllegalStateException("registration failed");
+        var credit = AiServiceTool.builder()
+                .toolSpecification(ToolSpecification.builder().name("credit").build())
+                .toolExecutor((request, id) -> "credited")
+                .compensatingAction(execution -> CompletableFuture.completedFuture(null))
+                .build();
+        service.tools(List.<AiServiceTool>of(credit));
+        context.eventListenerRegistrar.register((ToolExecutedEventListener) event ->
+                notifications.add("event after %s".formatted(executions.size())));
+        service.onCompensableToolExecution((execution, action) -> {
+            notifications.add("registration after %s".formatted(executions.size()));
+            throw failure;
+        });
+        var user = UserMessage.from("transfer");
+        var tools = service.createContext(DUMMY_CONTEXT, user, List.of(user));
+        var round = service.startRound(tools, DUMMY_CONTEXT, context.eventListenerRegistrar);
+        var call = ToolExecutionRequest.builder()
+                .id("1")
+                .name("credit")
+                .arguments("{}")
+                .build();
+        round.executeTool(0, call, null, null);
+
+        assertThatThrownBy(() ->
+                        service.processToolResults(context, round.complete(), executions, DUMMY_CONTEXT, tools))
+                .isSameAs(failure);
+        assertThat(executions).singleElement()
+                .returns(call, ToolExecution::request)
+                .returns("credited", ToolExecution::result);
+        assertThat(notifications).containsExactly("event after 1", "registration after 1");
     }
 
     @Test

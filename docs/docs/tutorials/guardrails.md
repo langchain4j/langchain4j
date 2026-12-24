@@ -305,6 +305,13 @@ When the AI Service method returns a `TokenStream`, the `OutputGuardrailExceptio
 
 A retry or reprompt resends the conversation of the original call (the system message, the user message, any tool calls and results, and the rejected response), whether or not the AI Service has a [chat memory](/tutorials/chat-memory). Without one, the conversation is kept for the duration of the call only.
 
+In [all four AI Service modes](/tutorials/non-blocking#the-four-modes), a retry or reprompt starts with
+the tools available at the beginning of the invocation.
+A tool that a dynamic provider or tool search added in a later round is not offered in the retry or reprompt
+unless the provider or tool search offers it again there. Each retry or reprompt that requests tools gets a fresh
+`maxToolCallingRoundTrips` budget, just as an approval resume does. The retry or reprompt keeps its tool calls
+and results out of chat memory, but they still count toward the [per-turn call limit](/tutorials/tool-approval#built-in-policies).
+
 ### Declaring Output Guardrails
 
 There are several ways to declare output guardrails, listed here in order of precedence:
@@ -462,9 +469,36 @@ public interface StreamingAssistant {
 }
 ```
 
-In this scenario, the output guardrails will be executed once the entire stream is complete, or more specifically, when `TokenStream.onCompleteResponse` is called. `onPartialResponse` will be buffered and replayed once the guardrails succeed.
+The AI Service runs the output guardrails after the model finishes streaming and before it calls
+`TokenStream.onCompleteResponse`. It buffers partial responses and replays them once validation succeeds.
 
-In the situation where a **_retry_** or **_reprompt_** in the chain eventually succeeds, then the entire chain is re-executed _synchronously_. Each guardrail will be re-executed one after the other in the original order. Once the chain completes the result is passed into `TokenStream.onCompleteResponse`.
+After a retry or reprompt, the guardrails run synchronously in their original order.
+With `executeToolsConcurrently()`, a `TokenStream` can release the thread
+delivering a draft while the reprompt runs. Multiple calls in the reprompt use the configured tool
+executor. A single call runs inline. Validation resumes when the reprompt returns its answer,
+so the final callback can run on a different thread from the draft. Synchronous guardrails, chat
+memory and handler-based streaming models still work without implementing their asynchronous APIs.
+A framework that supplies its own response executor keeps synchronous validation and sequential
+reprompt tools on that executor. It can also replay buffered partial responses after validation.
+If you cancel during validation of a completed reprompt's answer, that reprompt's tool effects can
+remain in place even with [compensation](/tutorials/tools#enabling-compensation) enabled.
+
+Custom `GuardrailService` implementations keep their existing `executeGuardrails` behavior. They can
+override `executeGuardrailsWithAsyncReprompts` to release the calling thread during a retry.
+For a concurrent TokenStream without a separate processor, use `request.chatExecutor().executeAsync(history)`
+for the answer or `exchangeAsync(history)` for the request and answer. Both use the same handler-based
+model and resolve tool calls before returning the final response. The service must return a future
+of `ChatResponse`. Canceling the stream cancels a pending validation future. A synchronous guardrail
+that has already started can finish, and the model may finish a request already in flight.
+
+Existing `OutputGuardrailExecutor` subclasses still receive calls through `execute`. A custom
+synchronous retry loop should avoid waiting for work submitted to the same single worker it occupies.
+
+For a `Flow.Publisher`, the validated response must be a non-null `ChatResponse`.
+For example, `OutputGuardrailResult.successWithResult("Approved")` supplies a string and causes
+a `ClassCastException`. Use `successWith("Approved")` to rewrite the text. An incompatible or null
+response ends an active subscription with `onError` and triggers one `AiServiceErrorEvent`.
+The subscriber receives no final response or `onComplete`.
 
 If the output guardrails fail, the `OutputGuardrailException` is passed to `TokenStream.onError`. It is not thrown from `TokenStream.start()`, also when the model streams on the thread that calls `start()`.
 

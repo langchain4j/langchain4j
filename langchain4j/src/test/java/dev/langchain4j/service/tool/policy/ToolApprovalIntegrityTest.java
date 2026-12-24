@@ -21,6 +21,7 @@ import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.Result;
 import dev.langchain4j.service.UserMessage;
+import dev.langchain4j.service.tool.ToolProviderResult;
 import dev.langchain4j.service.tool.policy.ToolApprovalHarness.End;
 import dev.langchain4j.service.tool.policy.ToolApprovalHarness.Mode;
 import dev.langchain4j.service.tool.policy.ToolApprovalHarness.Model;
@@ -230,6 +231,31 @@ class ToolApprovalIntegrityTest {
         assertThat(second.failedOnCall()).isEqualTo(mode.isBlocking());
         assertThat(bank.calls).containsExactlyInAnyOrder("balance", "transfer Bob 5");
         assertThat(model.requests()).hasSize(2);
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void a_stale_resume_fails_before_any_tool_provider_runs(Mode mode) {
+        var providerCalls = new AtomicInteger();
+        Model model = balanceAndTransferThen(mode, "Done.");
+        Service service = ToolApprovalHarness.service(mode, model, services -> services.toolProvider(request -> {
+            providerCalls.incrementAndGet();
+            return ToolProviderResult.builder().build();
+        }).tools(bank));
+        ToolApprovalResponse approval = service.chat("Pay Bob 5 EUR").suspension().approveAll();
+        assertThat(service.resume(approval).answer()).isEqualTo("Done.");
+        int callsBeforeStaleResume = providerCalls.get();
+
+        End second = service.resume(approval);
+
+        assertThat(second.failure())
+                .isExactlyInstanceOf(ToolApprovalStateException.class)
+                .asInstanceOf(type(ToolApprovalStateException.class))
+                .extracting(ToolApprovalStateException::kind)
+                .isEqualTo(Kind.NOTHING_TO_RESUME);
+        assertThat(callsBeforeStaleResume).isPositive();
+        assertThat(providerCalls).hasValue(callsBeforeStaleResume);
+        assertThat(bank.calls).containsExactlyInAnyOrder("balance", "transfer Bob 5");
     }
 
     @ParameterizedTest
