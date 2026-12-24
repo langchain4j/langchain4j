@@ -1133,10 +1133,10 @@ A tool input schema can use `allOf` with `$ref` to include a definition from `$d
 so a small schema that references the same definitions many times can grow very large.
 The copies are also sent to the model in every request that includes the tool.
 To protect your application from such schemas, the copies may add at most 10,000,000 characters
-(an estimate of their JSON size) to the tools of one tools/list response (one page of the tool list).
-The tools of a response share this limit, in the order the server lists them.
+(an estimate of their JSON size) to the tools of one tool list, all its pages together.
+The tools of the list share this limit, in the order the server lists them.
 A tool that goes over the limit is left out of the tool list, and the client logs a warning that names the tool.
-When the limit is used up, later tools in the same response that use `allOf` with `$ref` are also left out.
+When the limit is used up, later tools of the list that use `allOf` with `$ref` are also left out.
 If a server you trust has tools with very large schemas, you can raise the limit:
 
 ```java
