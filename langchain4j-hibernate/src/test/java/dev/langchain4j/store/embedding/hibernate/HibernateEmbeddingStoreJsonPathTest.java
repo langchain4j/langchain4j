@@ -1,9 +1,13 @@
 package dev.langchain4j.store.embedding.hibernate;
 
+import static dev.langchain4j.store.embedding.hibernate.HibernateEmbeddingStore.jsonPathDatabaseKindOf;
 import static dev.langchain4j.store.embedding.hibernate.HibernateEmbeddingStore.jsonPathOf;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import org.hibernate.dialect.CockroachDialect;
+import org.hibernate.dialect.DB2Dialect;
+import org.hibernate.dialect.PostgreSQLDialect;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -49,5 +53,22 @@ class HibernateEmbeddingStoreJsonPathTest {
         assertThatThrownBy(() -> jsonPathOf(key, DatabaseKind.DB2))
                 .isExactlyInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("The metadata key '" + key + "' cannot be used in a filter on DB2");
+    }
+
+    @Test
+    void should_use_the_dialect_to_detect_databases_where_hibernate_emulates_json_paths() {
+        // CockroachDB shares the "jdbc:postgresql://" URL prefix with PostgreSQL
+        assertThat(jsonPathDatabaseKindOf(DatabaseKind.POSTGRESQL, new CockroachDialect()))
+                .isEqualTo(DatabaseKind.COCKROACHDB);
+        assertThat(jsonPathDatabaseKindOf(DatabaseKind.POSTGRESQL, new DB2Dialect()))
+                .isEqualTo(DatabaseKind.DB2);
+    }
+
+    @Test
+    void should_keep_the_configured_database_kind_for_other_dialects() {
+        assertThat(jsonPathDatabaseKindOf(DatabaseKind.POSTGRESQL, new PostgreSQLDialect()))
+                .isEqualTo(DatabaseKind.POSTGRESQL);
+        assertThat(jsonPathDatabaseKindOf(DatabaseKind.ORACLE, new PostgreSQLDialect()))
+                .isEqualTo(DatabaseKind.ORACLE);
     }
 }

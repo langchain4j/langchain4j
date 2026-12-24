@@ -75,6 +75,7 @@ import org.hibernate.boot.spi.MetadataBuildingContext;
 import org.hibernate.cfg.Configuration;
 import org.hibernate.cfg.JdbcSettings;
 import org.hibernate.cfg.SchemaToolingSettings;
+import org.hibernate.dialect.Dialect;
 import org.hibernate.engine.jdbc.spi.JdbcServices;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.engine.spi.SharedSessionContractImplementor;
@@ -129,6 +130,7 @@ public class HibernateEmbeddingStore<E> implements EmbeddingStore<TextSegment> {
     protected final boolean isDynamic;
     protected final SessionFactory sessionFactory;
     protected final DatabaseKind databaseKind;
+    private final DatabaseKind jsonPathDatabaseKind;
     protected final Class<E> entityClass;
     protected final EntityPersister entityPersister;
     protected final JavaType<Object> idType;
@@ -171,6 +173,9 @@ public class HibernateEmbeddingStore<E> implements EmbeddingStore<TextSegment> {
         this.isDynamic = isDynamic;
         this.sessionFactory = ensureNotNull(sessionFactory, "sessionFactory");
         this.databaseKind = ensureNotNull(databaseKind, "databaseKind");
+        this.jsonPathDatabaseKind = jsonPathDatabaseKindOf(
+                databaseKind,
+                sessionFactory.unwrap(SessionFactoryImplementor.class).getJdbcServices().getDialect());
         this.entityClass = ensureNotNull(entityClass, "entityClass");
         this.distanceFunction = ensureNotNull(distanceFunction, "distanceFunction");
         this.entityPersister = sessionFactory
@@ -299,6 +304,7 @@ public class HibernateEmbeddingStore<E> implements EmbeddingStore<TextSegment> {
         this.isDynamic = false;
         this.sessionFactory = null;
         this.databaseKind = null;
+        this.jsonPathDatabaseKind = null;
         this.entityClass = null;
         this.entityPersister = null;
         this.idType = null;
@@ -828,6 +834,16 @@ public class HibernateEmbeddingStore<E> implements EmbeddingStore<TextSegment> {
         }
     }
 
+    /**
+     * The database kind whose JSON path syntax the store uses. A database kind inferred from a JDBC URL cannot tell
+     * CockroachDB from PostgreSQL (same URL prefix), and a database kind can be a wrapper of a built-in one, so the
+     * dialect that Hibernate detected decides for the databases that do not support quoted JSON path members.
+     */
+    static DatabaseKind jsonPathDatabaseKindOf(DatabaseKind databaseKind, Dialect dialect) {
+        DatabaseKind fromDialect = DatabaseKind.determineDatabaseKind(dialect);
+        return fromDialect == DatabaseKind.COCKROACHDB || fromDialect == DatabaseKind.DB2 ? fromDialect : databaseKind;
+    }
+
     static String jsonPathOf(String metadataKey, DatabaseKind databaseKind) {
         if (databaseKind == DatabaseKind.COCKROACHDB || databaseKind == DatabaseKind.DB2) {
             // Hibernate emulates JSON paths on these databases and does not support quoted members
@@ -849,7 +865,7 @@ public class HibernateEmbeddingStore<E> implements EmbeddingStore<TextSegment> {
                 ? get(root, containsString.key())
                 : criteriaBuilder.jsonValue(
                         root.get(unmappedMetadataAttributeMapping.getAttributeName()),
-                        criteriaBuilder.literal(jsonPathOf(containsString.key(), databaseKind)));
+                        criteriaBuilder.literal(jsonPathOf(containsString.key(), jsonPathDatabaseKind)));
         return criteriaBuilder.and(
                 expression.isNotNull(),
                 criteriaBuilder.like(
@@ -875,7 +891,7 @@ public class HibernateEmbeddingStore<E> implements EmbeddingStore<TextSegment> {
         } else {
             final JpaExpression<?> valueExpression = criteriaBuilder.jsonValue(
                     root.get(unmappedMetadataAttributeMapping.getAttributeName()),
-                    criteriaBuilder.literal(jsonPathOf(isEqualTo.key(), databaseKind)),
+                    criteriaBuilder.literal(jsonPathOf(isEqualTo.key(), jsonPathDatabaseKind)),
                     isEqualTo.comparisonValue().getClass());
             return criteriaBuilder.and(
                     valueExpression.isNotNull(), criteriaBuilder.equal(valueExpression, isEqualTo.comparisonValue()));
@@ -893,7 +909,7 @@ public class HibernateEmbeddingStore<E> implements EmbeddingStore<TextSegment> {
         } else {
             final JpaExpression<?> valueExpression = criteriaBuilder.jsonValue(
                     root.get(unmappedMetadataAttributeMapping.getAttributeName()),
-                    criteriaBuilder.literal(jsonPathOf(isNotEqualTo.key(), databaseKind)),
+                    criteriaBuilder.literal(jsonPathOf(isNotEqualTo.key(), jsonPathDatabaseKind)),
                     isNotEqualTo.comparisonValue().getClass());
             return criteriaBuilder.or(
                     valueExpression.isNull(),
@@ -912,7 +928,7 @@ public class HibernateEmbeddingStore<E> implements EmbeddingStore<TextSegment> {
             return criteriaBuilder.in(
                     criteriaBuilder.jsonValue(
                             root.get(unmappedMetadataAttributeMapping.getAttributeName()),
-                            criteriaBuilder.literal(jsonPathOf(isIn.key(), databaseKind))),
+                            criteriaBuilder.literal(jsonPathOf(isIn.key(), jsonPathDatabaseKind))),
                     isIn.comparisonValues().stream().map(Object::toString).collect(Collectors.toList()));
         }
     }
@@ -930,7 +946,7 @@ public class HibernateEmbeddingStore<E> implements EmbeddingStore<TextSegment> {
         } else {
             final JpaExpression<String> valueExpression = criteriaBuilder.jsonValue(
                     root.get(unmappedMetadataAttributeMapping.getAttributeName()),
-                    criteriaBuilder.literal(jsonPathOf(isNotIn.key(), databaseKind)));
+                    criteriaBuilder.literal(jsonPathOf(isNotIn.key(), jsonPathDatabaseKind)));
             return criteriaBuilder.or(
                     valueExpression.isNull(),
                     criteriaBuilder
@@ -980,7 +996,7 @@ public class HibernateEmbeddingStore<E> implements EmbeddingStore<TextSegment> {
             return criteriaBuilder.greaterThan(
                     criteriaBuilder.jsonValue(
                             root.get(unmappedMetadataAttributeMapping.getAttributeName()),
-                            criteriaBuilder.literal(jsonPathOf(isGreaterThan.key(), databaseKind)),
+                            criteriaBuilder.literal(jsonPathOf(isGreaterThan.key(), jsonPathDatabaseKind)),
                             (Class<Y>) isGreaterThan.comparisonValue().getClass()),
                     (Y) isGreaterThan.comparisonValue());
         }
@@ -1007,7 +1023,7 @@ public class HibernateEmbeddingStore<E> implements EmbeddingStore<TextSegment> {
             return criteriaBuilder.greaterThanOrEqualTo(
                     criteriaBuilder.jsonValue(
                             root.get(unmappedMetadataAttributeMapping.getAttributeName()),
-                            criteriaBuilder.literal(jsonPathOf(isGreaterThanOrEqualTo.key(), databaseKind)),
+                            criteriaBuilder.literal(jsonPathOf(isGreaterThanOrEqualTo.key(), jsonPathDatabaseKind)),
                             (Class<Y>) isGreaterThanOrEqualTo.comparisonValue().getClass()),
                     (Y) isGreaterThanOrEqualTo.comparisonValue());
         }
@@ -1033,7 +1049,7 @@ public class HibernateEmbeddingStore<E> implements EmbeddingStore<TextSegment> {
             return criteriaBuilder.lessThan(
                     criteriaBuilder.jsonValue(
                             root.get(unmappedMetadataAttributeMapping.getAttributeName()),
-                            criteriaBuilder.literal(jsonPathOf(isLessThan.key(), databaseKind)),
+                            criteriaBuilder.literal(jsonPathOf(isLessThan.key(), jsonPathDatabaseKind)),
                             (Class<Y>) isLessThan.comparisonValue().getClass()),
                     (Y) isLessThan.comparisonValue());
         }
@@ -1060,7 +1076,7 @@ public class HibernateEmbeddingStore<E> implements EmbeddingStore<TextSegment> {
             return criteriaBuilder.lessThanOrEqualTo(
                     criteriaBuilder.jsonValue(
                             root.get(unmappedMetadataAttributeMapping.getAttributeName()),
-                            criteriaBuilder.literal(jsonPathOf(isLessThanOrEqualTo.key(), databaseKind)),
+                            criteriaBuilder.literal(jsonPathOf(isLessThanOrEqualTo.key(), jsonPathDatabaseKind)),
                             (Class<Y>) isLessThanOrEqualTo.comparisonValue().getClass()),
                     (Y) isLessThanOrEqualTo.comparisonValue());
         }
