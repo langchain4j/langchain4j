@@ -967,11 +967,13 @@ public class HibernateEmbeddingStore<E> implements EmbeddingStore<TextSegment> {
     }
 
     static String jsonPathOf(String metadataKey, DatabaseKind databaseKind) {
-        if (databaseKind == DatabaseKind.COCKROACHDB || databaseKind == DatabaseKind.DB2) {
+        // MilvusDatabaseKind is in another module, so it can only be recognized by its JDBC URL
+        final boolean isMilvus = databaseKind.isJdbcUrl("jdbc:milvus://");
+        if (isMilvus || databaseKind == DatabaseKind.COCKROACHDB || databaseKind == DatabaseKind.DB2) {
             // Hibernate emulates JSON paths on these databases and does not support quoted members
             if (UNQUOTABLE_JSON_PATH_CHARACTERS.matcher(metadataKey).find()) {
                 throw new IllegalArgumentException("The metadata key '" + metadataKey + "' cannot be used in a filter on "
-                        + (databaseKind == DatabaseKind.DB2 ? "DB2" : "CockroachDB")
+                        + (isMilvus ? "Milvus" : databaseKind == DatabaseKind.DB2 ? "DB2" : "CockroachDB")
                         + ": the characters '.', '[' and ']' and control characters cannot be used in metadata keys"
                         + " on this database. Use a key without these characters.");
             }

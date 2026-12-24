@@ -18,7 +18,7 @@ import java.util.List;
 /**
  * Checks how metadata keys with characters that have a meaning in a JSON path are handled in filters.
  */
-class JsonPathMetadataKeys {
+public class JsonPathMetadataKeys {
 
     static final List<String> KEYS = List.of("file.name", "a\"b", "a\\b", "*", "with space", "it's", "a[0]", "plain");
 
@@ -56,7 +56,8 @@ class JsonPathMetadataKeys {
      * For databases where Hibernate emulates JSON paths and quoted members are not supported:
      * keys with '.', '[' or ']' are rejected before any SQL is sent, and other keys keep working.
      */
-    static void assertKeysWithJsonPathCharactersAreRejected(EmbeddingStore<TextSegment> store, EmbeddingModel model) {
+    public static void assertKeysWithJsonPathCharactersAreRejected(
+            EmbeddingStore<TextSegment> store, EmbeddingModel model) {
         List<Embedding> embeddings = new ArrayList<>();
         List<TextSegment> segments = new ArrayList<>();
         for (int i = 0; i < KEYS_WITHOUT_JSON_PATH_CHARACTERS.size(); i++) {
