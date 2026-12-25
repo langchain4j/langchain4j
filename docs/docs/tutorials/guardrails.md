@@ -143,6 +143,11 @@ var assistant = AiServices.builder(Assistant.class)
 ```
 
 :::info
+Configure guardrails before the first invocation of an AI service created from the builder. After that, changing the
+guardrail settings on the same builder throws `IllegalStateException`; create a new builder instead.
+:::
+
+:::info
 If you want a ready-made experimental input guardrail that rewrites eligible single-text input using prompt repetition, see the community [Prompt Repetition](/integrations/prompt-repetition/) module.
 :::
 

@@ -119,6 +119,10 @@ public class AiServiceContext {
                 service -> (service != null) ? service : guardrailServiceBuilder.build());
     }
 
+    boolean isGuardrailServiceBuilt() {
+        return this.guardrailService.get() != null;
+    }
+
     /**
      * The service that executes the tool guardrails, built from {@link #toolGuardrailServiceBuilder} on first use.
      *
