@@ -1,8 +1,14 @@
 package dev.langchain4j.service.output;
 
+import static dev.langchain4j.internal.Utils.generateUUIDFrom;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import dev.langchain4j.model.chat.request.json.JsonArraySchema;
+import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
+import dev.langchain4j.model.chat.request.json.JsonReferenceSchema;
+import dev.langchain4j.model.chat.request.json.JsonSchema;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
@@ -15,6 +21,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 class PojoSetOutputParserTest {
 
     record Person(String name) {}
+
+    record Category(String name, Set<Category> children) {}
 
     @ParameterizedTest
     @MethodSource
@@ -144,5 +152,64 @@ class PojoSetOutputParserTest {
         Set<Person> set2 = new PojoSetOutputParser<>(Person.class).parse(json2);
 
         assertThat(set1).isEqualTo(set2);
+    }
+
+    @Test
+    void should_put_definitions_of_recursive_pojo_at_the_root_of_json_schema() {
+
+        // when
+        JsonSchema jsonSchema =
+                new PojoSetOutputParser<>(Category.class).jsonSchema().get();
+
+        // then
+        String reference = generateUUIDFrom(Category.class.getName());
+        JsonObjectSchema category = JsonObjectSchema.builder()
+                .addStringProperty("name")
+                .addProperty(
+                        "children",
+                        JsonArraySchema.builder()
+                                .items(JsonReferenceSchema.builder()
+                                        .reference(reference)
+                                        .build())
+                                .build())
+                .build();
+
+        assertThat(jsonSchema)
+                .isEqualTo(JsonSchema.builder()
+                        .name("Set_of_Category")
+                        .rootElement(JsonObjectSchema.builder()
+                                .addProperty(
+                                        "values",
+                                        JsonArraySchema.builder()
+                                                .items(category)
+                                                .build())
+                                .required("values")
+                                .definitions(Map.of(reference, category))
+                                .build())
+                        .build());
+    }
+
+    @Test
+    void should_not_add_definitions_to_json_schema_of_non_recursive_pojo() {
+
+        // when
+        JsonSchema jsonSchema =
+                new PojoSetOutputParser<>(Person.class).jsonSchema().get();
+
+        // then
+        assertThat(jsonSchema)
+                .isEqualTo(JsonSchema.builder()
+                        .name("Set_of_Person")
+                        .rootElement(JsonObjectSchema.builder()
+                                .addProperty(
+                                        "values",
+                                        JsonArraySchema.builder()
+                                                .items(JsonObjectSchema.builder()
+                                                        .addStringProperty("name")
+                                                        .build())
+                                                .build())
+                                .required("values")
+                                .build())
+                        .build());
     }
 }
