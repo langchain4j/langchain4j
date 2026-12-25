@@ -2,6 +2,7 @@ package dev.langchain4j.model.nomic;
 
 import static dev.langchain4j.internal.RetryUtils.withRetryMappingExceptions;
 import static dev.langchain4j.internal.Utils.getOrDefault;
+import static dev.langchain4j.internal.ValidationUtils.ensureGreaterThanZero;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static java.time.Duration.ofSeconds;
 import static java.util.stream.Collectors.toList;
@@ -51,7 +52,7 @@ public class NomicEmbeddingModel extends DimensionAwareEmbeddingModel {
                 .build();
         this.modelName = ensureNotBlank(modelName, "modelName");
         this.taskType = taskType;
-        this.maxSegmentsPerBatch = getOrDefault(maxSegmentsPerBatch, 500);
+        this.maxSegmentsPerBatch = ensureGreaterThanZero(getOrDefault(maxSegmentsPerBatch, 500), "maxSegmentsPerBatch");
         this.maxRetries = getOrDefault(maxRetries, 2);
     }
 
@@ -67,7 +68,8 @@ public class NomicEmbeddingModel extends DimensionAwareEmbeddingModel {
                 .build();
         this.modelName = ensureNotBlank(builder.modelName, "modelName");
         this.taskType = builder.taskType;
-        this.maxSegmentsPerBatch = getOrDefault(builder.maxSegmentsPerBatch, 500);
+        this.maxSegmentsPerBatch =
+                ensureGreaterThanZero(getOrDefault(builder.maxSegmentsPerBatch, 500), "maxSegmentsPerBatch");
         this.maxRetries = getOrDefault(builder.maxRetries, 2);
     }
 

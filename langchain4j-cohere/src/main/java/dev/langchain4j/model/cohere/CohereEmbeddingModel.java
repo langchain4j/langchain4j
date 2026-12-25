@@ -3,6 +3,7 @@ package dev.langchain4j.model.cohere;
 import static dev.langchain4j.internal.ExceptionMapper.mappingException;
 import static dev.langchain4j.internal.Utils.copy;
 import static dev.langchain4j.internal.Utils.getOrDefault;
+import static dev.langchain4j.internal.ValidationUtils.ensureGreaterThanZero;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static java.time.Duration.ofSeconds;
 import static java.util.Arrays.stream;
@@ -79,7 +80,8 @@ public class CohereEmbeddingModel extends DimensionAwareEmbeddingModel {
                 .build();
         this.modelName = modelName;
         this.inputType = inputType;
-        this.maxSegmentsPerBatch = getOrDefault(maxSegmentsPerBatch, DEFAULT_MAX_SEGMENTS_PER_BATCH);
+        this.maxSegmentsPerBatch = ensureGreaterThanZero(
+                getOrDefault(maxSegmentsPerBatch, DEFAULT_MAX_SEGMENTS_PER_BATCH), "maxSegmentsPerBatch");
         this.listeners = List.of();
     }
 
@@ -105,7 +107,8 @@ public class CohereEmbeddingModel extends DimensionAwareEmbeddingModel {
                 .build();
         this.modelName = builder.modelName;
         this.inputType = builder.inputType;
-        this.maxSegmentsPerBatch = getOrDefault(builder.maxSegmentsPerBatch, DEFAULT_MAX_SEGMENTS_PER_BATCH);
+        this.maxSegmentsPerBatch = ensureGreaterThanZero(
+                getOrDefault(builder.maxSegmentsPerBatch, DEFAULT_MAX_SEGMENTS_PER_BATCH), "maxSegmentsPerBatch");
         this.listeners = copy(builder.listeners);
     }
 
@@ -171,7 +174,8 @@ public class CohereEmbeddingModel extends DimensionAwareEmbeddingModel {
         for (int i = 0; i < inputs.size(); i += maxSegmentsPerBatch) {
             List<EmbeddingInput> batch = inputs.subList(i, Math.min(i + maxSegmentsPerBatch, inputs.size()));
 
-            EmbedV2Response response = mappingException(() -> v2Client.embedV2(buildV2Request(batch, effectiveInputType)));
+            EmbedV2Response response =
+                    mappingException(() -> v2Client.embedV2(buildV2Request(batch, effectiveInputType)));
 
             if (response.getEmbeddings() != null && response.getEmbeddings().getFloatEmbeddings() != null) {
                 embeddings.addAll(response.getEmbeddings().getFloatEmbeddings().stream()
@@ -214,7 +218,8 @@ public class CohereEmbeddingModel extends DimensionAwareEmbeddingModel {
                 return EmbedV2Request.V2Content.imageUrl(image.url().toString());
             }
             if (image.base64Data() != null) {
-                String dataUrl = "data:" + getOrDefault(image.mimeType(), "image/png") + ";base64," + image.base64Data();
+                String dataUrl =
+                        "data:" + getOrDefault(image.mimeType(), "image/png") + ";base64," + image.base64Data();
                 return EmbedV2Request.V2Content.imageUrl(dataUrl);
             }
             throw new UnsupportedFeatureException("ImageContent must have either a URL or base64 data");
