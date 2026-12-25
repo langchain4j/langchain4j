@@ -106,6 +106,7 @@ class StreamingRequestExecutor<Response> {
             volatile SuccessfulHttpResponse response;
             volatile StreamingHandle streamingHandle;
             volatile boolean eventReceived;
+            volatile boolean failed;
 
             @Override
             public void onOpen(SuccessfulHttpResponse response) {
@@ -129,7 +130,7 @@ class StreamingRequestExecutor<Response> {
                 }
                 try {
                     if ("error".equals(event.event())) {
-                        errorHandler.accept(new RuntimeException(event.data()));
+                        fail(new RuntimeException(event.data()));
                         return;
                     }
                     Response parsedResponse = Json.fromJson(event.data(), responseClass);
@@ -143,12 +144,17 @@ class StreamingRequestExecutor<Response> {
                         partialResponseHandler.accept(parsedAndRawResponse); // do not handle exception, fail-fast
                     }
                 } catch (Exception e) {
-                    errorHandler.accept(e);
+                    fail(e);
                 }
             }
 
             @Override
             public void onClose() {
+                if (failed) {
+                    // the HTTP client calls onClose() also after a failure during the stream (e.g. a lost
+                    // connection), which was already reported with onError(): the response is incomplete
+                    return;
+                }
                 if (!eventReceived) {
                     errorHandler.accept(new InternalServerException(NO_CHOICES_ERROR_MESSAGE));
                 } else if (streamingHandle == null || !streamingHandle.isCancelled()) {
@@ -158,6 +164,11 @@ class StreamingRequestExecutor<Response> {
 
             @Override
             public void onError(Throwable t) {
+                fail(t);
+            }
+
+            private void fail(Throwable t) {
+                failed = true;
                 errorHandler.accept(t);
             }
         };
