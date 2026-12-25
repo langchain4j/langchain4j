@@ -1088,4 +1088,61 @@ class DefaultToolExecutorTest implements WithAssertions {
                 .extracting(content -> ((TextContent) content).text())
                 .containsExactly("a", "b");
     }
+
+    @Test
+    void should_coerce_list_of_strings() throws Exception {
+        Method method = ListTool.class.getDeclaredMethod("options", List.class);
+        Object result = coerceArgument(asList("a", "b"), "options", List.class, method.getGenericParameterTypes()[0]);
+        assertThat(result).isEqualTo(asList("a", "b"));
+    }
+
+    @Test
+    void should_report_pojo_with_wrong_shape_as_illegal_argument() {
+        Map<String, Object> wrongFieldType = new HashMap<>();
+        wrongFieldType.put("name", "Klaus");
+        wrongFieldType.put("age", singletonMap("years", 42));
+
+        assertThatExceptionOfType(IllegalArgumentException.class)
+                .isThrownBy(() -> coerceArgument(wrongFieldType, "person", Person.class, Person.class))
+                .withMessageContaining(
+                        "Argument \"person\" is not convertable to dev.langchain4j.service.tool.DefaultToolExecutorTest$Person")
+                .withCauseInstanceOf(RuntimeException.class);
+
+        assertThatExceptionOfType(IllegalArgumentException.class)
+                .isThrownBy(() -> coerceArgument(asList("Klaus", 42), "person", Person.class, Person.class))
+                .withMessageContaining("Argument \"person\" is not convertable to");
+
+        assertThatExceptionOfType(IllegalArgumentException.class)
+                .isThrownBy(() -> coerceArgument("not json", "person", Person.class, Person.class))
+                .withMessageContaining("Argument \"person\" is not convertable to")
+                .withMessageContaining("not json");
+    }
+
+    @Test
+    void should_report_list_of_strings_receiving_objects_as_illegal_argument() throws Exception {
+        Method method = ListTool.class.getDeclaredMethod("options", List.class);
+        assertThatExceptionOfType(IllegalArgumentException.class)
+                .isThrownBy(() -> coerceArgument(
+                        asList(singletonMap("label", "a")),
+                        "options",
+                        List.class,
+                        method.getGenericParameterTypes()[0]))
+                .withMessageContaining("Argument \"options\" is not convertable to java.util.List<java.lang.String>")
+                .withMessageContaining("label");
+    }
+
+    @Test
+    void should_report_invalid_uuid_as_illegal_argument_naming_the_parameter() {
+        assertThatExceptionOfType(IllegalArgumentException.class)
+                .isThrownBy(() -> coerceArgument("not-a-uuid", "orderId", UUID.class, UUID.class))
+                .withMessageContaining("Argument \"orderId\" is not convertable to java.util.UUID")
+                .withMessageContaining("not-a-uuid")
+                .withCauseInstanceOf(IllegalArgumentException.class);
+    }
+
+    private static class ListTool {
+
+        @Tool
+        void options(List<String> options) {}
+    }
 }
