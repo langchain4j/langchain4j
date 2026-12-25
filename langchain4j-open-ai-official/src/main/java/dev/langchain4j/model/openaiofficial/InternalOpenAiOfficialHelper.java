@@ -4,6 +4,7 @@ import static dev.langchain4j.internal.Exceptions.illegalArgument;
 import static dev.langchain4j.internal.JsonSchemaElementUtils.toMap;
 import static dev.langchain4j.internal.ToolSpecificationUtils.isEffectivelyStrict;
 import static dev.langchain4j.internal.Utils.isNotNullOrBlank;
+import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.model.chat.request.ResponseFormat.JSON;
 import static dev.langchain4j.model.chat.request.ResponseFormatType.TEXT;
@@ -172,6 +173,8 @@ class InternalOpenAiOfficialHelper {
         return builder.build();
     }
 
+    private static final String DEFAULT_IMAGE_MIME_TYPE = "image/jpeg";
+
     private static final ChatCompletionContentPartText.PromptCacheBreakpoint PROMPT_CACHE_BREAKPOINT_TEXT =
             ChatCompletionContentPartText.PromptCacheBreakpoint.builder()
                     .mode(JsonValue.from(OpenAiOfficialPromptCacheBreakpoint.MODE_EXPLICIT))
@@ -240,7 +243,12 @@ class InternalOpenAiOfficialHelper {
                 } else if (imageContent.image().base64Data() != null) {
                     // The URL field can contain either a URL of the image or the base64 encoded image, as documented in
                     // https://github.com/openai/openai-java/blob/e5b8e55762ecde475fa2de081b770d28537c9cd3/openai-java-core/src/main/kotlin/com/openai/models/ChatCompletionContentPartImage.kt#L130
-                    imageUrlBuilder.url("data:" + imageContent.image().mimeType() + ";base64,"
+                    // an image without a MIME type (e.g. a generated image) would otherwise be sent as
+                    // "data:null;base64,..."
+                    String mimeType = isNullOrBlank(imageContent.image().mimeType())
+                            ? DEFAULT_IMAGE_MIME_TYPE
+                            : imageContent.image().mimeType();
+                    imageUrlBuilder.url("data:" + mimeType + ";base64,"
                             + imageContent.image().base64Data());
                     imageUrlBuilder.detail(toImageDetail(imageContent.detailLevel()));
                     parts.add(ChatCompletionContentPart.ofImageUrl(ChatCompletionContentPartImage.builder()

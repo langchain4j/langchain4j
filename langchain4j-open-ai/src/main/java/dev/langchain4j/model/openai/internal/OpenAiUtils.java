@@ -243,6 +243,8 @@ public class OpenAiUtils {
         throw illegalArgument("Unknown message type: " + message.type());
     }
 
+    private static final String DEFAULT_IMAGE_MIME_TYPE = "image/jpeg";
+
     private static final PromptCacheBreakpoint PROMPT_CACHE_BREAKPOINT = PromptCacheBreakpoint.builder()
             .mode(OpenAiPromptCacheBreakpoint.MODE_EXPLICIT)
             .build();
@@ -373,7 +375,9 @@ public class OpenAiUtils {
         if (image.url() != null) {
             return image.url().toString();
         }
-        return format("data:%s;base64,%s", image.mimeType(), image.base64Data());
+        // an image without a MIME type (e.g. a generated image) would otherwise be sent as "data:null;base64,..."
+        String mimeType = isNullOrBlank(image.mimeType()) ? DEFAULT_IMAGE_MIME_TYPE : image.mimeType();
+        return format("data:%s;base64,%s", mimeType, image.base64Data());
     }
 
     private static String toVideoUrl(Video video) {
@@ -457,7 +461,9 @@ public class OpenAiUtils {
 
     public static String noChoicesErrorMessage(SuccessfulHttpResponse rawHttpResponse) {
         String providerErrorMessage = rawHttpResponse == null ? null : providerErrorMessageFrom(rawHttpResponse.body());
-        return providerErrorMessage != null ? "Chat completion failed: " + providerErrorMessage : NO_CHOICES_ERROR_MESSAGE;
+        return providerErrorMessage != null
+                ? "Chat completion failed: " + providerErrorMessage
+                : NO_CHOICES_ERROR_MESSAGE;
     }
 
     /**
