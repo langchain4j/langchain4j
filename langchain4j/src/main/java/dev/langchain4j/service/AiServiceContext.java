@@ -18,10 +18,13 @@ import dev.langchain4j.service.guardrail.ToolGuardrailService;
 import dev.langchain4j.service.memory.ChatMemoryService;
 import dev.langchain4j.service.tool.ToolService;
 import dev.langchain4j.spi.services.AiServiceContextFactory;
+import java.time.Instant;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 
 @Internal
@@ -81,6 +84,16 @@ public class AiServiceContext {
      * parameters. The invocation uses the default chat memory id when this is {@code null} or returns {@code null}.
      */
     public @Nullable Function<Object[], Object> memoryIdResolver;
+
+    /**
+     * Supplies {@link dev.langchain4j.invocation.InvocationContext#invocationId()} of every invocation.
+     */
+    public Supplier<UUID> invocationIdSupplier = UUID::randomUUID;
+
+    /**
+     * Supplies {@link dev.langchain4j.invocation.InvocationContext#timestamp()} of every invocation.
+     */
+    public Supplier<Instant> invocationTimestampSupplier = Instant::now;
 
     protected AiServiceContext(Class<?> aiServiceClass) {
         this.aiServiceClass = aiServiceClass;
