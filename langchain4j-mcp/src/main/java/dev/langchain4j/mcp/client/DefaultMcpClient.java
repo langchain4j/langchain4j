@@ -137,6 +137,9 @@ public class DefaultMcpClient implements McpClient {
     private final AtomicReference<List<McpResourceTemplate>> resourceTemplateRefs = new AtomicReference<>();
     private final AtomicReference<List<McpPrompt>> promptRefs = new AtomicReference<>();
     private final AtomicReference<List<ToolSpecification>> toolListRefs = new AtomicReference<>();
+    // System.nanoTime() until which the cached tool list is fresh (MCP caching, ttlMs); null when the server sent no
+    // ttlMs, so the list stays cached until a list-changed notification, as before
+    private volatile Long toolListFreshUntilNanos;
     private final AtomicReference<CompletableFuture<List<ToolSpecification>>> toolListUpdateInProgress =
             new AtomicReference<>(null);
     private final AtomicReference<CompletableFuture<List<McpResource>>> resourceListUpdateInProgress =
@@ -181,7 +184,8 @@ public class DefaultMcpClient implements McpClient {
         maxToolSchemaSize = ensureGreaterThanZero(
                 getOrDefault(builder.maxToolSchemaSize, ToolSpecificationHelper.DEFAULT_MAX_TOOL_SCHEMA_SIZE),
                 "maxToolSchemaSize");
-        maxListPages = ensureGreaterThanZero(getOrDefault(builder.maxListPages, DEFAULT_MAX_LIST_PAGES), "maxListPages");
+        maxListPages =
+                ensureGreaterThanZero(getOrDefault(builder.maxListPages, DEFAULT_MAX_LIST_PAGES), "maxListPages");
         maxListSize = ensureGreaterThanZero(getOrDefault(builder.maxListSize, DEFAULT_MAX_LIST_SIZE), "maxListSize");
         try {
             key = getOrDefault(builder.key, () -> UUID.randomUUID().toString());
@@ -948,11 +952,17 @@ public class DefaultMcpClient implements McpClient {
     public List<ToolSpecification> listTools(InvocationContext invocationContext) {
         assertNotClosed();
         return retrieveWithPossibleCaching(
-                cacheToolList,
-                this::obtainToolList,
-                toolListUpdateInProgress,
-                () -> toolListRefs.get(),
-                invocationContext);
+                cacheToolList, this::obtainToolList, toolListUpdateInProgress, this::freshToolList, invocationContext);
+    }
+
+    private List<ToolSpecification> freshToolList() {
+        List<ToolSpecification> tools = toolListRefs.get();
+        Long freshUntil = toolListFreshUntilNanos;
+        if (tools == null || freshUntil == null || System.nanoTime() - freshUntil < 0) {
+            return tools;
+        }
+        // stale: the next listTools() fetches it again; the old list stays in toolListRefs for Mcp-Param headers
+        return null;
     }
 
     /**
@@ -1707,6 +1717,9 @@ public class DefaultMcpClient implements McpClient {
         McpCallContext listenerContext =
                 new McpCallContext(invocationContext, new McpListToolsRequest(idGenerator.getAndIncrement(), null));
         notifyListeners(l -> l.beforeToolsList(listenerContext));
+        // the freshness clock starts before the first page is requested, so it never runs longer than the server's
+        long requestedAtNanos = System.nanoTime();
+        AtomicReference<Long> shortestTtlMs = new AtomicReference<>();
         try {
             List<ToolSpecification> list = fetchPaginatedList(
                     "tools/list",
@@ -1724,11 +1737,19 @@ public class DefaultMcpClient implements McpClient {
                             log.warn("Result does not contain 'tools' element: {}", result);
                             throw new IllegalResponseException("Result does not contain 'tools' element");
                         }
+                        if (parsed.getTtlMs() != null) {
+                            // a negative ttlMs counts as 0; each page has its own, so the list is fresh only while
+                            // every page is
+                            long ttlMs = Math.max(0, parsed.getTtlMs());
+                            shortestTtlMs.accumulateAndGet(ttlMs, (a, b) -> a == null ? b : Math.min(a, b));
+                        }
                         return new McpPage<>(
                                 ToolSpecificationHelper.toolSpecificationListFromMcpResponse(
                                         parsed.getTools(), maxToolSchemaSize),
                                 parsed.getNextCursor());
                     });
+            Long ttlMs = shortestTtlMs.get();
+            toolListFreshUntilNanos = ttlMs == null ? null : requestedAtNanos + freshNanos(ttlMs);
             toolListRefs.set(list);
             notifyListeners(l -> l.afterToolsList(listenerContext, list));
             return list;
@@ -1736,6 +1757,11 @@ public class DefaultMcpClient implements McpClient {
             notifyListeners(l -> l.onToolsListError(listenerContext, e));
             throw e;
         }
+    }
+
+    private static long freshNanos(long ttlMs) {
+        // cap far below Long.MAX_VALUE nanoseconds (~292 years), so that adding it to System.nanoTime() can't overflow
+        return TimeUnit.MILLISECONDS.toNanos(Math.min(ttlMs, TimeUnit.DAYS.toMillis(365)));
     }
 
     private List<McpResource> obtainResourceList(InvocationContext invocationContext) {
@@ -2391,7 +2417,9 @@ public class DefaultMcpClient implements McpClient {
         /**
          * If set to true, the client will cache the tool list obtained
          * from the server until it's notified by the server that the tools
-         * have changed or until the cache is evicted. If set to false,
+         * have changed or until the cache is evicted. If the server sends a
+         * {@code ttlMs} caching hint with the list, the list is also fetched
+         * again on the first {@code listTools()} call after it expires. If set to false,
          * there is no tool caching and the client will always fetch the
          * tool list from the server.
          * The default is true.
