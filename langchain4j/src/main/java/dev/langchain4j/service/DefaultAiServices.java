@@ -93,6 +93,7 @@ import java.lang.reflect.Parameter;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Proxy;
 import java.lang.reflect.Type;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -2877,7 +2878,7 @@ class DefaultAiServices<T> extends AiServices<T> {
         if (inputStream == null) {
             return null;
         }
-        try (Scanner scanner = new Scanner(inputStream);
+        try (Scanner scanner = new Scanner(inputStream, StandardCharsets.UTF_8);
                 Scanner s = scanner.useDelimiter("\\A")) {
             return s.hasNext() ? s.next() : "";
         }

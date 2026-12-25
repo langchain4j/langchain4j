@@ -52,6 +52,7 @@ public @interface UserMessage {
      * <p>
      * The resource will be read by calling {@link Class#getResourceAsStream(String)}
      * on the AI Service class (interface).
+     * The resource must be encoded in UTF-8.
      */
     String fromResource() default "";
 }
