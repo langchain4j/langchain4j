@@ -28,6 +28,8 @@ import dev.langchain4j.guardrail.config.OutputGuardrailsConfig;
 import dev.langchain4j.guardrail.config.ToolInputGuardrailsConfig;
 import dev.langchain4j.guardrail.config.ToolOutputGuardrailsConfig;
 import dev.langchain4j.invocation.InvocationContext;
+import dev.langchain4j.invocation.UsageLimitExceededException;
+import dev.langchain4j.invocation.UsageLimits;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.ChatMemoryProvider;
 import dev.langchain4j.model.ModelProvider;
@@ -53,19 +55,19 @@ import dev.langchain4j.service.guardrail.InputGuardrails;
 import dev.langchain4j.service.guardrail.OutputGuardrails;
 import dev.langchain4j.service.guardrail.ToolInputGuardrails;
 import dev.langchain4j.service.guardrail.ToolOutputGuardrails;
-import dev.langchain4j.service.tool.policy.ToolCallPolicy;
-import dev.langchain4j.service.tool.policy.ToolCallApprover;
-import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
 import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.BeforeToolExecution;
 import dev.langchain4j.service.tool.DefaultToolExecutor;
 import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
+import dev.langchain4j.service.tool.ToolCompensatingAction;
 import dev.langchain4j.service.tool.ToolErrorHandlerResult;
 import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
-import dev.langchain4j.service.tool.ToolCompensatingAction;
 import dev.langchain4j.service.tool.ToolExecutor;
 import dev.langchain4j.service.tool.ToolProvider;
+import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
+import dev.langchain4j.service.tool.policy.ToolCallApprover;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.service.tool.search.ToolSearchStrategy;
 import dev.langchain4j.spi.services.AiServicesFactory;
 import java.util.Collection;
@@ -712,6 +714,28 @@ public abstract class AiServices<T> {
      */
     public AiServices<T> executeToolsConcurrently(Executor executor) {
         context.toolService.executeToolsConcurrently(executor);
+        return this;
+    }
+
+    /**
+     * Sets limits on what each invocation of the AI Service may use: model requests, tokens and tool calls, counted
+     * across the whole invocation (the tool loop, guardrail retries and reprompts, and the AI Service invocations
+     * nested in it, which share its budget). When a limit is reached, the invocation fails with a
+     * {@link UsageLimitExceededException} that tells which limit it was and carries the usage so far.
+     * <p>
+     * The token limit can only be checked once a response is received, so the response that crosses it is not
+     * stopped: the next model request or tool call is. Unlike {@link #maxToolCallingRoundTrips(int)}, which bounds a
+     * single tool loop, these limits bound the whole invocation.
+     * <p>
+     * By default, there are no limits.
+     *
+     * @param usageLimits the limits, or {@code null} for none
+     * @return builder
+     * @since 1.26.0
+     */
+    @Experimental
+    public AiServices<T> usageLimits(UsageLimits usageLimits) {
+        context.usageLimits = usageLimits;
         return this;
     }
 

@@ -1,14 +1,15 @@
 package dev.langchain4j.guardrail;
 
-import dev.langchain4j.exception.AsyncNotSupportedException;
-import dev.langchain4j.internal.AsyncNotSupported;
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 import dev.langchain4j.Internal;
 import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.exception.AsyncNotSupportedException;
+import dev.langchain4j.internal.AsyncNotSupported;
 import dev.langchain4j.invocation.InvocationContext;
+import dev.langchain4j.invocation.UsageBudgets;
 import dev.langchain4j.model.chat.ChatExchange;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
@@ -63,7 +64,8 @@ abstract class AbstractChatExecutor implements ChatExecutor {
     @Override
     public CompletableFuture<ChatExchange> exchangeAsync(List<ChatMessage> chatMessages) {
         return failOnThrow(() -> {
-            var newChatRequest = this.chatRequest.toBuilder().messages(chatMessages).build();
+            var newChatRequest =
+                    this.chatRequest.toBuilder().messages(chatMessages).build();
             return ChatExchanges.exchangeAsync(newChatRequest, executeAndFireResponseReceivedAsync(newChatRequest));
         });
     }
@@ -83,6 +85,8 @@ abstract class AbstractChatExecutor implements ChatExecutor {
     }
 
     private void fireResponseReceivedEvent(ChatRequest chatRequest, ChatResponse chatResponse) {
+        UsageBudgets.afterModelResponse(
+                this.invocationContext, chatResponse == null ? null : chatResponse.tokenUsage());
         if (this.eventListenerRegistrar != null) {
             this.eventListenerRegistrar.fireEvent(AiServiceResponseReceivedEvent.builder()
                     .invocationContext(this.invocationContext)
@@ -93,6 +97,7 @@ abstract class AbstractChatExecutor implements ChatExecutor {
     }
 
     private ChatResponse executeInternal(ChatRequest chatRequest) {
+        UsageBudgets.beforeModelRequest(this.invocationContext);
         fireRequestIssuedEvent(chatRequest);
         return execute(chatRequest);
     }
@@ -100,7 +105,8 @@ abstract class AbstractChatExecutor implements ChatExecutor {
     @Override
     public CompletableFuture<ChatResponse> executeAsync(List<ChatMessage> chatMessages) {
         return failOnThrow(() -> {
-            var newChatRequest = this.chatRequest.toBuilder().messages(chatMessages).build();
+            var newChatRequest =
+                    this.chatRequest.toBuilder().messages(chatMessages).build();
             return executeAndFireResponseReceivedAsync(newChatRequest);
         });
     }
@@ -122,6 +128,7 @@ abstract class AbstractChatExecutor implements ChatExecutor {
 
     private CompletableFuture<ChatResponse> executeInternalAsync(ChatRequest chatRequest) {
         return failOnThrow(this, "executeAsync(ChatRequest)", () -> {
+            UsageBudgets.beforeModelRequest(this.invocationContext);
             fireRequestIssuedEvent(chatRequest);
             return executeAsync(chatRequest);
         });

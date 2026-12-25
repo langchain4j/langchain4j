@@ -1188,6 +1188,35 @@ or configure a `ToolCallPolicy`. When a call must be approved, an automatic tool
 the AI Service has one, can approve or reject it first. For the calls left to your application, the AI Service suspends
 and returns the calls to approve, and your application resumes it with the answers.
 
+### Limiting Usage per Invocation
+
+One AI Service call can make many model requests: tool round trips, guardrail retries and reprompts, and calls to other
+AI Services from tools. `maxToolCallingRoundTrips` bounds a single tool loop; to bound the whole invocation, set
+`UsageLimits` (experimental):
+
+```java
+Assistant assistant = AiServices.builder(Assistant.class)
+        .chatModel(chatModel)
+        .tools(new Tools())
+        .usageLimits(UsageLimits.builder()
+                .maxModelRequests(20)
+                .maxTotalTokens(50_000)
+                .maxToolCalls(30)
+                .build())
+        .build();
+```
+
+Each limit is optional. Everything the invocation does counts against them, including AI Services called from its
+tools (they share its budget, and their own limits, if any, apply too). Model request and tool call limits are checked
+before each request and tool call. The token limit is checked against the token usage of the responses received so
+far, before the next request or tool call, so the response that crosses it is not stopped and the total can be higher
+than the limit.
+
+When a limit is reached, the invocation fails with a `UsageLimitExceededException`: `limit()` tells which limit it was
+(`MODEL_REQUESTS`, `TOTAL_TOKENS` or `TOOL_CALLS`) and `usage()` gives the usage so far. When the limit is reached
+inside an AI Service called from a tool, that call fails like any other tool error (by default, the LLM gets the error
+message), and the next request or tool call of the enclosing invocation fails if it is over its own budget.
+
 ### Specifying Tools Programmatically
 
 When using AI Services, tools can also be specified programmatically.
