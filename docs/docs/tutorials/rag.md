@@ -195,7 +195,7 @@ EmbeddingStoreIngestor.ingest(documents, embeddingStore);
 
 1. The `EmbeddingStoreIngestor` loads a `DocumentSplitter` from the `langchain4j-easy-rag` dependency through SPI.
 Each `Document` is split into smaller pieces (`TextSegment`s) each consisting of no more than 300 tokens
-and with a 30-token overlap.
+with up to 30 tokens of overlap between adjacent segments.
 
 2. The `EmbeddingStoreIngestor` loads an `EmbeddingModel` from the `langchain4j-easy-rag` dependency through SPI.
 Each `TextSegment` is converted into an `Embedding` using the `EmbeddingModel`.
@@ -534,6 +534,31 @@ A unique metadata entry "index" is added to each text segment.
 The first `TextSegment` will contain `index=0`, the second `index=1`, and so on.
 
 
+#### How much text do adjacent segments share?
+
+The second argument to `DocumentSplitters.recursive` sets the maximum overlap.
+The splitter works backwards from the end of a segment, keeping whole sentences that fit.
+If the last sentence alone exceeds the limit, the next segment starts without any overlap.
+The splitter uses OpenNLP's English sentence model to find these boundaries.
+For text in other languages, check the resulting segments against a sample of your documents.
+
+```java
+Document document = Document.from("The sun rose. Birds sang. Rain fell.");
+DocumentSplitter splitter = DocumentSplitters.recursive(25, 12);
+splitter.split(document).forEach(segment -> System.out.println(segment.text()));
+```
+
+Here the limits are in characters. The last sentence of the first segment, `Birds sang.`,
+fits in 12 characters, so it appears in both segments.
+
+```text
+The sun rose. Birds sang.
+Birds sang. Rain fell.
+```
+
+With `DocumentSplitters.recursive(25, 8)`, the second segment contains only `Rain fell.`
+To specify both limits in tokens, pass a `TokenCountEstimator` as the third argument.
+
 ### Text Segment Transformer
 `TextSegmentTransformer` is similar to `DocumentTransformer` (described above), but it transforms `TextSegment`s.
 
@@ -840,7 +865,7 @@ EmbeddingStoreIngestor ingestor = EmbeddingStoreIngestor.builder()
         return document;
     })
 
-    // splitting each Document into TextSegments of 1000 tokens each, with a 200-token overlap
+    // splitting each Document into TextSegments of up to 1000 tokens each, with up to 200 tokens of overlap
     .documentSplitter(DocumentSplitters.recursive(1000, 200, new OpenAiTokenCountEstimator("gpt-6-luna")))
 
     // adding a name of the Document to each TextSegment to improve the quality of search
