@@ -258,6 +258,7 @@ class GeminiService {
 
             AtomicInteger toolIndex = new AtomicInteger(0);
             volatile StreamingHandle streamingHandle;
+            volatile boolean failed;
 
             @Override
             public void onEvent(ServerSentEvent event) {
@@ -297,6 +298,11 @@ class GeminiService {
 
             @Override
             public void onClose() {
+                if (failed) {
+                    // the HTTP client calls onClose() also after a failure during the stream (e.g. a lost
+                    // connection), which was already reported with onError(): the response is incomplete
+                    return;
+                }
                 if (streamingHandle == null || !streamingHandle.isCancelled()) {
                     ChatResponse completeResponse = responseBuilder.build();
                     onCompleteResponse(handler, completeResponse);
@@ -305,6 +311,7 @@ class GeminiService {
 
             @Override
             public void onError(Throwable error) {
+                failed = true;
                 RuntimeException mappedError = ExceptionMapper.DEFAULT.mapException(error);
                 withLoggingExceptions(() -> handler.onError(mappedError));
             }

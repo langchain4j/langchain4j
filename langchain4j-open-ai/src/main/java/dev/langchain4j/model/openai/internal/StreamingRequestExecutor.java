@@ -1,19 +1,18 @@
 package dev.langchain4j.model.openai.internal;
 
+import static dev.langchain4j.http.client.sse.ServerSentEventParsingHandleUtils.toStreamingHandle;
+import static dev.langchain4j.model.openai.internal.OpenAiUtils.NO_CHOICES_ERROR_MESSAGE;
+
 import dev.langchain4j.exception.InternalServerException;
 import dev.langchain4j.http.client.HttpClient;
 import dev.langchain4j.http.client.HttpRequest;
 import dev.langchain4j.http.client.SuccessfulHttpResponse;
+import dev.langchain4j.http.client.sse.CancellationUnsupportedHandle;
 import dev.langchain4j.http.client.sse.ServerSentEvent;
 import dev.langchain4j.http.client.sse.ServerSentEventContext;
 import dev.langchain4j.http.client.sse.ServerSentEventListener;
-import dev.langchain4j.http.client.sse.CancellationUnsupportedHandle;
 import dev.langchain4j.model.chat.response.StreamingHandle;
-
 import java.util.function.Consumer;
-
-import static dev.langchain4j.http.client.sse.ServerSentEventParsingHandleUtils.toStreamingHandle;
-import static dev.langchain4j.model.openai.internal.OpenAiUtils.NO_CHOICES_ERROR_MESSAGE;
 
 class StreamingRequestExecutor<Response> {
 
@@ -107,6 +106,7 @@ class StreamingRequestExecutor<Response> {
             volatile SuccessfulHttpResponse response;
             volatile StreamingHandle streamingHandle;
             volatile boolean eventReceived;
+            volatile boolean failed;
 
             @Override
             public void onOpen(SuccessfulHttpResponse response) {
@@ -130,7 +130,7 @@ class StreamingRequestExecutor<Response> {
                 }
                 try {
                     if ("error".equals(event.event())) {
-                        errorHandler.accept(new RuntimeException(event.data()));
+                        fail(new RuntimeException(event.data()));
                         return;
                     }
                     Response parsedResponse = Json.fromJson(event.data(), responseClass);
@@ -144,12 +144,17 @@ class StreamingRequestExecutor<Response> {
                         partialResponseHandler.accept(parsedAndRawResponse); // do not handle exception, fail-fast
                     }
                 } catch (Exception e) {
-                    errorHandler.accept(e);
+                    fail(e);
                 }
             }
 
             @Override
             public void onClose() {
+                if (failed) {
+                    // the HTTP client calls onClose() also after a failure during the stream (e.g. a lost
+                    // connection), which was already reported with onError(): the response is incomplete
+                    return;
+                }
                 if (!eventReceived) {
                     errorHandler.accept(new InternalServerException(NO_CHOICES_ERROR_MESSAGE));
                 } else if (streamingHandle == null || !streamingHandle.isCancelled()) {
@@ -159,6 +164,11 @@ class StreamingRequestExecutor<Response> {
 
             @Override
             public void onError(Throwable t) {
+                fail(t);
+            }
+
+            private void fail(Throwable t) {
+                failed = true;
                 errorHandler.accept(t);
             }
         };
