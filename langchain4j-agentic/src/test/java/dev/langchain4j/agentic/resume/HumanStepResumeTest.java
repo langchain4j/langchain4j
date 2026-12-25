@@ -36,6 +36,7 @@ import dev.langchain4j.test.mock.MockChatModel;
 import dev.langchain4j.test.mock.MockStreamingChatModel;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -470,6 +471,50 @@ class HumanStepResumeTest {
                 .map(message -> ((ToolExecutionResultMessage) message).text())
                 .toList();
         assertThat(toolResults).containsExactly("yes");
+    }
+
+    public interface FutureChecker {
+
+        @UserMessage("Check the answer to {{input}}")
+        @Agent(outputKey = "checked")
+        CompletableFuture<String> check(@V("input") String input);
+    }
+
+    public static class FailingTool {
+
+        @Tool("Returns what the human answered")
+        public String answer() {
+            throw new IllegalStateException("secret internal detail");
+        }
+    }
+
+    /**
+     * Suspending for a tool that reads the answer leaves the other failures of the tools to the handler that the
+     * agent would have without it. With none configured, that is the default one of the kind of method it has: for
+     * a method returning a future the failure of a tool fails the invocation, and is not sent to the model as it
+     * is for a blocking one.
+     */
+    @Test
+    void tool_failure_of_an_agent_returning_a_future_fails_the_invocation_by_default() {
+        MockChatModel model = MockChatModel.thatResponds(request -> {
+                    List<ChatMessage> messages = request.messages();
+                    if (messages.get(messages.size() - 1) instanceof ToolExecutionResultMessage) {
+                        return AiMessage.from("checked");
+                    }
+                    return AiMessage.from(ToolExecutionRequest.builder()
+                            .id("1")
+                            .name("answer")
+                            .arguments("{}")
+                            .build());
+                })
+                .thenRepeats();
+        FutureChecker checker = AgenticServices.agentBuilder(FutureChecker.class)
+                .chatModel(model)
+                .tools(new FailingTool())
+                .build();
+
+        assertThatThrownBy(() -> checker.check("in").get(10, SECONDS)).hasRootCauseMessage("secret internal detail");
+        assertThat(model.requests()).as("the model is not told").hasSize(1);
     }
 
     /**

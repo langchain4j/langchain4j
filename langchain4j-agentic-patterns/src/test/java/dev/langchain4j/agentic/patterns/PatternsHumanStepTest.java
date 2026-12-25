@@ -522,35 +522,39 @@ class PatternsHumanStepTest {
         }
     }
 
+    public interface VotingWithoutMemoryId {
+
+        @Agent
+        Object vote(@V("input") String input);
+    }
+
+    private static Object asynchronousVoter(String name, Object vote, long millis) {
+        return AgenticServices.nonAiAgentBuilder(scope -> {
+                    Thread.sleep(millis);
+                    return vote;
+                })
+                .name(name)
+                .outputKey(name + "Vote")
+                .async(true)
+                .build();
+    }
+
     /**
-     * The voting does not wait for a voter that is still running asynchronously, on the thread that told it of the
-     * last voter: it suspends with nothing to answer, and counts the votes when it is called again.
+     * The votes of the voters that are still running asynchronously are waited for, as the result of an asynchronous
+     * agent is wherever it is read: the voting returns its result in one call, also without a memory id, with which
+     * a call that suspended could not be resumed.
      */
     @Test
-    void voting_suspends_while_an_asynchronous_voter_is_still_running() {
-        CountDownLatch pollsOpen = new CountDownLatch(1);
-        Voting voting = AgenticServices.plannerBuilder(Voting.class)
+    void voting_waits_for_the_votes_of_asynchronous_voters() {
+        VotingWithoutMemoryId voting = AgenticServices.plannerBuilder(VotingWithoutMemoryId.class)
                 .subAgents(
-                        voter("first", "approve"),
-                        voter("second", "reject"),
-                        AgenticServices.nonAiAgentBuilder(scope -> {
-                                    waitFor(pollsOpen);
-                                    return "approve";
-                                })
-                                .name("late")
-                                .outputKey("lateVote")
-                                .async(true)
-                                .build())
+                        asynchronousVoter("first", "approve", 0),
+                        asynchronousVoter("second", "reject", 0),
+                        asynchronousVoter("late", "approve", 300))
                 .planner(() -> new VotingPlanner(VotingStrategy.majority()))
-                .agenticScopeStore(new JsonInMemoryAgenticScopeStore())
                 .build();
 
-        assertThatThrownBy(() -> voting.vote(MEMORY_ID, "in")).isInstanceOf(AgenticSystemSuspendedException.class);
-        assertThat(voting.getAgenticScope(MEMORY_ID).pendingResponseIds()).isEmpty();
-
-        pollsOpen.countDown();
-        // the call waits for the voter of the suspended one, which is still running, before it starts
-        assertThat(voting.vote(MEMORY_ID, "in")).isEqualTo("approve");
+        assertThat(voting.vote("in")).isEqualTo("approve");
     }
 
     /**

@@ -3,6 +3,7 @@ package dev.langchain4j.agentic.patterns.voting;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
 
 import dev.langchain4j.agentic.internal.DelayedResponse;
+import dev.langchain4j.agentic.internal.SuspendedResponse;
 import dev.langchain4j.agentic.planner.Action;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.AgenticSystemConfigurationException;
@@ -138,23 +139,24 @@ public class VotingPlanner implements Planner {
     }
 
     /**
-     * Counts the votes, once all the voters completed. While a vote is not there the voting suspends, and counts
-     * them when it is called again: the answer that a human has still to give, or the vote of a voter that is still
-     * running asynchronously. That one is not waited for, since this can be the thread that the voter needs to run,
-     * when the executor has no other one to give it. A vote completed with no value is no vote.
+     * Counts the votes, once all the voters completed. While a vote is the answer that a human has still to give
+     * the voting suspends, and counts them when it is resumed. The vote of a voter that is still running
+     * asynchronously is waited for, as the result of an asynchronous agent is wherever it is read. A vote completed
+     * with no value is no vote.
      */
     private Action countVotes(AgenticScope agenticScope) {
         if (!awaitedVotes.isEmpty()) {
             if (awaitedVotes.stream()
                     .anyMatch(key ->
-                            agenticScope.state().get(key) instanceof DelayedResponse<?> vote && !vote.isDone())) {
+                            agenticScope.state().get(key) instanceof SuspendedResponse<?> vote && !vote.isDone())) {
+                // at once, without waiting for the voters still running
                 return suspend();
             }
             List<Object> arrivedVotes;
             try {
                 arrivedVotes = awaitedVotes.stream().map(agenticScope::readState).toList();
             } catch (AgenticSystemSuspendedException e) {
-                // the result of a voter that ran asynchronously is a question still to be answered
+                // the result of a voter running asynchronously is a question still to be answered
                 return suspend();
             }
             arrivedVotes.stream().filter(Objects::nonNull).forEach(votes::add);

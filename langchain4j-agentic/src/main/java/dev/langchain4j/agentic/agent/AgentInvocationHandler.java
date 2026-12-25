@@ -10,6 +10,7 @@ import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.beforeA
 import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.beforeAgentToolExecution;
 import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.onAgentAiServiceEvent;
 import static dev.langchain4j.agentic.scope.DefaultAgenticScope.ephemeralAgenticScope;
+import static dev.langchain4j.service.TypeUtils.typeHasRawClass;
 
 import dev.langchain4j.Internal;
 import dev.langchain4j.agentic.internal.AgentModelResponse;
@@ -57,7 +58,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import org.slf4j.Logger;
@@ -104,9 +108,16 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent,
      * tell it to the model and let the agent go on. So the suspension is thrown before the handler of the AI service
      * is asked, whether it was configured or it is the default one, which is why it is wrapped here, once the AI
      * service is built and has warned about the handlers that were not configured.
+     * <p>
+     * The tool service takes the wrapper for a handler that was configured, and so gives it to every method of the
+     * agent. When none was, the default handler is not the same for all of them: the methods returning a future or
+     * a publisher have one of their own, so the wrapper asks the handler that the method being invoked would have
+     * had. A return type that is one of those through an adapter is not recognized, and gets the handler of the
+     * blocking methods.
      */
     private void suspendWhenAToolReadsAPendingResponse() {
         ToolExecutionErrorHandler errorHandler = context.toolService.executionErrorHandler();
+        ToolExecutionErrorHandler asyncErrorHandler = context.toolService.asyncExecutionErrorHandler();
         context.toolService.executionErrorHandler((error, errorContext) -> {
             try {
                 AgentUtil.rethrowSuspension(error);
@@ -116,8 +127,16 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent,
                 }
                 throw suspension;
             }
-            return errorHandler.handle(error, errorContext);
+            Type returnType = errorContext.invocationContext().methodReturnType();
+            return (returnsAFutureOrAPublisher(returnType) ? asyncErrorHandler : errorHandler)
+                    .handle(error, errorContext);
         });
+    }
+
+    private static boolean returnsAFutureOrAPublisher(Type returnType) {
+        return typeHasRawClass(returnType, CompletableFuture.class)
+                || typeHasRawClass(returnType, CompletionStage.class)
+                || typeHasRawClass(returnType, Flow.Publisher.class);
     }
 
     /**
