@@ -47,6 +47,25 @@ class IsInTest {
     }
 
     @Test
+    void shouldReturnFalseWhenActualValueIsNonUUIDStringAndComparisonValueIsUUID() {
+        UUID uuid = UUID.randomUUID();
+        IsIn isIn = new IsIn("key", List.of(uuid));
+
+        assertThat(isIn.test(new Metadata(Map.of("key", "not-a-uuid")))).isFalse();
+        assertThat(isIn.test(new Metadata(Map.of("key", "")))).isFalse();
+        assertThat(isIn.test(new Metadata(Map.of("key", uuid.toString() + "extra"))))
+                .isFalse();
+    }
+
+    @Test
+    void shouldReturnTrueWhenActualValueIsUppercaseUUIDString() {
+        UUID uuid = UUID.randomUUID();
+        IsIn isIn = new IsIn("key", List.of(uuid));
+        Metadata metadata = new Metadata(Map.of("key", uuid.toString().toUpperCase()));
+        assertThat(isIn.test(metadata)).isTrue();
+    }
+
+    @Test
     void shouldReturnTrueWhenComparingDifferentNumberTypes() {
         IsIn isIn = new IsIn("key", List.of(1L));
         Metadata metadata = new Metadata(Map.of("key", 1));
