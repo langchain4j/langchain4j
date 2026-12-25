@@ -2818,7 +2818,7 @@ class DefaultAiServices<T> extends AiServices<T> {
         }
     }
 
-    private static Optional<Object> findMemoryId(Method method, Object[] args) {
+    private Optional<Object> findMemoryId(Method method, Object[] args) {
         Parameter[] parameters = method.getParameters();
         for (int i = 0; i < parameters.length; i++) {
             if (parameters[i].isAnnotationPresent(MemoryId.class)) {
@@ -2830,6 +2830,9 @@ class DefaultAiServices<T> extends AiServices<T> {
                 }
                 return Optional.of(memoryId);
             }
+        }
+        if (context.memoryIdResolver != null) {
+            return Optional.ofNullable(context.memoryIdResolver.apply(args));
         }
         return Optional.empty();
     }

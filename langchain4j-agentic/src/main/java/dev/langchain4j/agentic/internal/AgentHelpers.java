@@ -6,6 +6,7 @@ import dev.langchain4j.agentic.declarative.A2AClientCustomizer;
 import dev.langchain4j.agentic.declarative.A2AServerUrlSupplier;
 import dev.langchain4j.agentic.declarative.ActivationCondition;
 import dev.langchain4j.agentic.declarative.AgentListenerSupplier;
+import dev.langchain4j.agentic.declarative.AgenticScopeStoreSupplier;
 import dev.langchain4j.agentic.declarative.BeforeCall;
 import dev.langchain4j.agentic.declarative.ChatMemoryProviderSupplier;
 import dev.langchain4j.agentic.declarative.ChatMemorySupplier;
@@ -85,6 +86,7 @@ public final class AgentHelpers {
             ChatMemorySupplier.class,
             ChatMemoryProviderSupplier.class,
             AgentListenerSupplier.class,
+            AgenticScopeStoreSupplier.class,
             SystemMessageProviderSupplier.class,
             UserMessageProviderSupplier.class,
             McpClientSupplier.class,

@@ -10,10 +10,24 @@ public class AsyncResponse<T> implements DelayedResponse<T> {
 
     private final CompletableFuture<T> futureResponse;
     private final AtomicBoolean failureReported = new AtomicBoolean();
+    // transient since a response can be in the input recorded for an agent, which is saved with its scope
+    private transient volatile Thread thread;
 
     public AsyncResponse(Supplier<T> responseSupplier) {
-        this.futureResponse =
-                CompletableFuture.supplyAsync(responseSupplier, DefaultExecutorProvider.getDefaultExecutor());
+        this.futureResponse = CompletableFuture.supplyAsync(
+                () -> {
+                    thread = Thread.currentThread();
+                    return responseSupplier.get();
+                },
+                DefaultExecutorProvider.getDefaultExecutor());
+    }
+
+    /**
+     * @return whether the thread that provides this response, and that tells its completion, is the current one. When
+     *         that is not over yet, waiting for it here would last forever
+     */
+    public boolean isProvidedByCurrentThread() {
+        return thread == Thread.currentThread();
     }
 
     /**

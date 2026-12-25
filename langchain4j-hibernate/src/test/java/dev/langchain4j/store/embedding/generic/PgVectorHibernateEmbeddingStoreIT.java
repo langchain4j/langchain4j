@@ -194,4 +194,9 @@ class PgVectorHibernateEmbeddingStoreIT extends EmbeddingStoreWithFilteringIT {
         // It must retrieve the second embedding
         assertThat(match.embeddingId()).isEqualTo(ids.get(1));
     }
+
+    @Test
+    void should_match_metadata_keys_with_json_path_characters_as_plain_keys() {
+        JsonPathMetadataKeys.assertKeysAreMatchedAsPlainKeys(embeddingStore(), embeddingModel());
+    }
 }

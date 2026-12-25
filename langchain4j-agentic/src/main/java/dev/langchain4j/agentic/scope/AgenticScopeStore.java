@@ -18,6 +18,15 @@ import java.util.Set;
  * A store is called by all the invocations of the agentic systems using it, also by concurrent ones, and by the
  * asynchronous agents saving their results on the threads of their executor, also after the invocation has
  * returned. So it must be thread-safe, and must not depend on the context of the thread invoking the agentic system.
+ * <p>
+ * A scope is saved after each agent of the root agentic system completed, was skipped or suspended it, and when a call
+ * of the root agent ends. Each time the store is given the whole scope, so an agentic system of many steps calls
+ * {@link #save} as many times. An agentic system nested in the root one is one of its agents, so the scope is saved
+ * when it completes, and not after its own agents.
+ * <p>
+ * A store that also implements {@link AgenticScopeCheckpointStore} keeps those copies instead of only the latest
+ * one, which gives its scopes a history. Such a store is also given a copy after each agent of the nested agentic
+ * systems, at any depth. The {@link InMemoryAgenticScopeStore} is one.
  */
 public interface AgenticScopeStore {
 
@@ -73,7 +82,7 @@ public interface AgenticScopeStore {
     Optional<DefaultAgenticScope> load(AgenticScopeKey key);
 
     /**
-     * Deletes a AgenticScope by its ID.
+     * Deletes a AgenticScope by its ID. An {@link AgenticScopeCheckpointStore} deletes its checkpoints with it.
      *
      * @param key the ID of the AgenticScope to delete
      * @return true if the AgenticScope was found and deleted

@@ -28,6 +28,7 @@ import static java.util.Collections.synchronizedList;
 import dev.langchain4j.Internal;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.exception.RetriableException;
 import dev.langchain4j.http.client.HttpClient;
 import dev.langchain4j.http.client.HttpClientBuilder;
 import dev.langchain4j.http.client.HttpClientBuilderLoader;
@@ -86,6 +87,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.Flow.Publisher;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
@@ -301,6 +303,11 @@ public class DefaultAnthropicClient extends AnthropicClient {
      *   <li>{@code error}: Error event from the API</li>
      * </ul>
      *
+     * <p>Exactly one terminal callback is delivered to the handler: {@code onCompleteResponse} when
+     * {@code message_stop} is received, or {@code onError} when an {@code error} event or a transport failure is
+     * received, or when the stream ends before {@code message_stop} (reported as a {@link RetriableException}).
+     * No terminal callback is delivered when the caller cancels the stream through its {@link StreamingHandle}.</p>
+     *
      * @param request the message creation request (should have {@code stream: true})
      * @param options options controlling what data to return (e.g., thinking outputs, server tool results)
      * @param handler the callback handler for streaming events
@@ -430,6 +437,8 @@ public class DefaultAnthropicClient extends AnthropicClient {
             final AtomicReference<SuccessfulHttpResponse> rawHttpResponse = new AtomicReference<>();
             final Queue<ServerSentEvent> rawServerSentEvents = new ConcurrentLinkedQueue<>();
 
+            final AtomicBoolean terminated = new AtomicBoolean();
+
             @Override
             public void onOpen(SuccessfulHttpResponse response) {
                 rawHttpResponse.set(response);
@@ -442,6 +451,10 @@ public class DefaultAnthropicClient extends AnthropicClient {
 
             @Override
             public void onEvent(ServerSentEvent event, ServerSentEventContext context) {
+                if (terminated.get()) {
+                    return;
+                }
+
                 if (streamingHandle == null) {
                     streamingHandle = toStreamingHandle(context.parsingHandle());
                 }
@@ -683,8 +696,17 @@ public class DefaultAnthropicClient extends AnthropicClient {
             }
 
             private void handleMessageStop() {
-                ChatResponse completeResponse = build();
-                onCompleteResponse(handler, completeResponse);
+                ChatResponse completeResponse;
+                try {
+                    completeResponse = build();
+                } catch (Exception e) {
+                    // the SSE parser only logs exceptions thrown from onEvent()
+                    failOnce(e);
+                    return;
+                }
+                if (terminated.compareAndSet(false, true)) {
+                    onCompleteResponse(handler, completeResponse);
+                }
             }
 
             private ChatResponse build() {
@@ -757,14 +779,33 @@ public class DefaultAnthropicClient extends AnthropicClient {
             }
 
             private void handleError(AnthropicStreamingData data) {
-                withLoggingExceptions(
-                        () -> handler.onError(new AnthropicStreamingException(data.error.message, data.error.type)));
+                failOnce(new AnthropicStreamingException(data.error.message, data.error.type));
             }
 
             @Override
             public void onError(Throwable error) {
-                RuntimeException mappedError = ExceptionMapper.DEFAULT.mapException(error);
-                withLoggingExceptions(() -> handler.onError(mappedError));
+                failOnce(ExceptionMapper.DEFAULT.mapException(error));
+            }
+
+            @Override
+            public void onClose() {
+                if (terminated.get()) {
+                    return;
+                }
+                if (streamingHandle != null && streamingHandle.isCancelled()) {
+                    return;
+                }
+                String message = "Anthropic stream ended before the message_stop event";
+                if (stopReason != null) {
+                    message += " (stop_reason '" + stopReason + "' was received)";
+                }
+                failOnce(new RetriableException(message));
+            }
+
+            private void failOnce(Throwable error) {
+                if (terminated.compareAndSet(false, true)) {
+                    withLoggingExceptions(() -> handler.onError(error));
+                }
             }
         };
     }
@@ -793,8 +834,12 @@ public class DefaultAnthropicClient extends AnthropicClient {
                             if (item instanceof HttpResponseReceived responseReceived) {
                                 eventListener.onOpen(responseReceived.response());
                             } else if (item instanceof ServerSentEvent serverSentEvent) {
-                                eventListener.onEvent(
-                                        serverSentEvent, new ServerSentEventContext(NO_OP_PARSING_HANDLE));
+                                try {
+                                    eventListener.onEvent(
+                                            serverSentEvent, new ServerSentEventContext(NO_OP_PARSING_HANDLE));
+                                } catch (Exception e) {
+                                    eventListener.onError(e);
+                                }
                             }
                         }
 

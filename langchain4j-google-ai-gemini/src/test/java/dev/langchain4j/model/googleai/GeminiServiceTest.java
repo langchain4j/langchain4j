@@ -58,7 +58,10 @@ class GeminiServiceTest {
             GeminiGenerateContentResponse actualResponse = subject.generateContent(TEST_MODEL_NAME, request);
 
             // Then
-            assertThat(actualResponse).isEqualTo(expectedResponse);
+            assertThat(actualResponse)
+                    .usingRecursiveComparison()
+                    .ignoringFieldsMatchingRegexes(".*rawParts")
+                    .isEqualTo(expectedResponse);
         }
 
         @Test
@@ -480,7 +483,10 @@ class GeminiServiceTest {
             GeminiGenerateContentResponse actualResponse = subject.generateContent(TEST_MODEL_NAME, request);
 
             // Then
-            assertThat(actualResponse).isEqualTo(expectedResponse);
+            assertThat(actualResponse)
+                    .usingRecursiveComparison()
+                    .ignoringFieldsMatchingRegexes(".*rawParts")
+                    .isEqualTo(expectedResponse);
         }
     }
 
