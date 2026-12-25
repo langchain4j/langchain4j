@@ -3,6 +3,7 @@ package dev.langchain4j.agentic.supervisor;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import dev.langchain4j.agentic.AgenticServices;
+import dev.langchain4j.agentic.JsonInMemoryAgenticScopeStore;
 import dev.langchain4j.agentic.internal.SuspendedResponse;
 import dev.langchain4j.agentic.observability.AgentInvocation;
 import dev.langchain4j.agentic.observability.AgentMonitor;
@@ -14,6 +15,7 @@ import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
 import dev.langchain4j.agentic.workflow.HumanInTheLoop;
 import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
@@ -27,8 +29,12 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Supervisor + HumanInTheLoop via {@link SuspendedResponse}: the planner must not make another
@@ -205,5 +211,117 @@ class SupervisorHitlSuspensionTest {
         // the resumed call continues the invocation recorded before the suspension, with the tokens it had spent
         AgentInvocation invocation = monitor.successfulExecutionsFor("s1").get(0).topLevelInvocations();
         assertThat(invocation.tokenUsage()).contains(new TokenUsage(140, 27));
+    }
+
+    /**
+     * The answer of the human is the response of the agent that asked: the model is told it when it chooses what
+     * comes next, and it is what a supervisor returning the last response returns.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void resumed_supervisor_takes_the_answer_as_the_last_response(boolean restarted) {
+        JsonInMemoryAgenticScopeStore store = new JsonInMemoryAgenticScopeStore();
+        MockChatModel plannerModel = MockChatModel.thatResponds(ChatResponse.builder()
+                        .aiMessage(AiMessage.from("""
+                                {"agentName": "askUser", "arguments": {"question": "What is your name?"}}
+                                """))
+                        .build())
+                .thenResponds(ChatResponse.builder()
+                        .aiMessage(AiMessage.from("""
+                                {"agentName": "done", "arguments": {}}
+                                """))
+                        .build());
+
+        Supplier<SuspendableSupervisor> system = () -> AgenticServices.supervisorBuilder(SuspendableSupervisor.class)
+                .chatModel(plannerModel)
+                .responseStrategy(SupervisorResponseStrategy.LAST)
+                .contextGenerationStrategy(SupervisorContextStrategy.CHAT_MEMORY)
+                .subAgents(AgenticServices.humanInTheLoopBuilder()
+                        .description("Ask the user for missing information")
+                        .outputKey("userAnswer")
+                        .responseProvider(scope -> new SuspendedResponse<>("user-name"))
+                        .build())
+                .agenticScopeStore(store)
+                .build();
+
+        SuspendableSupervisor supervisor = system.get();
+        assertThat(supervisor.invoke("s1", "Ask the name of the user").suspended())
+                .isTrue();
+
+        SuspendableSupervisor resumed = restarted ? system.get() : supervisor;
+        resumed.getAgenticScope("s1").completePendingResponse("user-name", "Alice");
+        ResultWithAgenticScope<String> result = resumed.invoke("s1", "Ask the name of the user");
+
+        assertThat(result.suspended()).isFalse();
+        assertThat(result.result()).isEqualTo("Alice");
+        assertThat(plannerModel.requests()).hasSize(2);
+        List<UserMessage> userMessages = plannerModel.requests().get(1).messages().stream()
+                .filter(UserMessage.class::isInstance)
+                .map(UserMessage.class::cast)
+                .toList();
+        assertThat(userMessages.get(userMessages.size() - 1).singleText())
+                .contains("The last received response is: 'Alice'");
+    }
+
+    /**
+     * A human-in-the-loop step that asks on another thread can leave its question after the supervisor was told
+     * that it was invoked: the supervisor waits for it, as for any response that is not there yet, instead of
+     * telling its model that the response is pending.
+     */
+    @ParameterizedTest(name = "restarted: {0}, slow: {1}")
+    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void supervisor_does_not_plan_with_the_question_of_an_asynchronous_human_step(boolean restarted, boolean slow) {
+        JsonInMemoryAgenticScopeStore store = new JsonInMemoryAgenticScopeStore();
+        MockChatModel plannerModel = MockChatModel.thatResponds(ChatResponse.builder()
+                        .aiMessage(AiMessage.from("""
+                                {"agentName": "askUser", "arguments": {"question": "What is your name?"}}
+                                """))
+                        .build())
+                .thenResponds(ChatResponse.builder()
+                        .aiMessage(AiMessage.from("""
+                                {"agentName": "done", "arguments": {}}
+                                """))
+                        .build());
+
+        Supplier<SuspendableSupervisor> system = () -> AgenticServices.supervisorBuilder(SuspendableSupervisor.class)
+                .chatModel(plannerModel)
+                .responseStrategy(SupervisorResponseStrategy.LAST)
+                .contextGenerationStrategy(SupervisorContextStrategy.CHAT_MEMORY)
+                .subAgents(AgenticServices.humanInTheLoopBuilder()
+                        .description("Ask the user for missing information")
+                        .outputKey("userAnswer")
+                        .async(true)
+                        .responseProvider(scope -> {
+                            if (slow) {
+                                try {
+                                    Thread.sleep(100);
+                                } catch (InterruptedException e) {
+                                    throw new IllegalStateException(e);
+                                }
+                            }
+                            return new SuspendedResponse<>("user-name");
+                        })
+                        .build())
+                .agenticScopeStore(store)
+                .build();
+
+        SuspendableSupervisor supervisor = system.get();
+        assertThat(supervisor.invoke("s1", "Ask the name of the user").suspended())
+                .isTrue();
+        assertThat(plannerModel.requests()).hasSize(1);
+
+        SuspendableSupervisor resumed = restarted ? system.get() : supervisor;
+        resumed.getAgenticScope("s1").completePendingResponse("user-name", "Alice");
+        ResultWithAgenticScope<String> result = resumed.invoke("s1", "Ask the name of the user");
+
+        assertThat(result.suspended()).isFalse();
+        assertThat(result.result()).isEqualTo("Alice");
+        assertThat(plannerModel.requests()).hasSize(2);
+        List<UserMessage> userMessages = plannerModel.requests().get(1).messages().stream()
+                .filter(UserMessage.class::isInstance)
+                .map(UserMessage.class::cast)
+                .toList();
+        assertThat(userMessages.get(userMessages.size() - 1).singleText())
+                .contains("The last received response is: 'Alice'");
     }
 }

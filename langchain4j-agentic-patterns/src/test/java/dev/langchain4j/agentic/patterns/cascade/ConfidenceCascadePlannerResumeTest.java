@@ -175,6 +175,37 @@ class ConfidenceCascadePlannerResumeTest {
     }
 
     @Test
+    void shouldGradeTheAnswerOfAnAsynchronousHumanInTheMiddleOnceOnResume() {
+        AgenticScopePersister.setStore(new JsonInMemoryStore());
+        MockDecisionModel model = modelGradingInTurn(0.1, 0.1);
+        AtomicInteger questions = new AtomicInteger();
+        HumanInTheLoop asynchronousOperator = AgenticServices.humanInTheLoopBuilder()
+                .description("A support operator")
+                .outputKey("operatorAnswer")
+                .async(true)
+                .responseProvider(scope -> {
+                    try {
+                        Thread.sleep(100); // still running when the cascade grades the tier
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return new SuspendedResponse<>("ticket " + questions.incrementAndGet());
+                })
+                .build();
+        ResumableCascade cascade = cascade(model, faqAgent, asynchronousOperator, expertAgent);
+
+        suspensionOf(() -> cascade.ask("s7", REQUEST));
+        simulateCrash(cascade);
+        cascade.getAgenticScope("s7").completePendingResponse("ticket 1", "operator answer");
+
+        assertThat(cascade.ask("s7", REQUEST)).isEqualTo("expert answer");
+        assertThat(questions).hasValue(1);
+        assertThat(model.requests()).hasSize(2);
+        assertThat(model.requests().get(1).input())
+                .isEqualTo(FieldsInput.from(Map.of("request", REQUEST, ANSWER_KEY, "operator answer")));
+    }
+
+    @Test
     void shouldAcceptTheAnswerOfAHumanInTheMiddleOnResume() {
         AgenticScopePersister.setStore(new JsonInMemoryStore());
         MockDecisionModel model = modelGradingInTurn(0.1, 0.9);

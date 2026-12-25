@@ -8,6 +8,7 @@ import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.observability.PlannerModelResponse;
 import dev.langchain4j.agentic.scope.AgentInvocation;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.decision.response.DecisionResponse;
 import org.jspecify.annotations.Nullable;
@@ -40,7 +41,10 @@ public record PlanningContext(
      * The condition is evaluated each time this method is called and once more when the agent is invoked, so the
      * agent can still be skipped if the state changed in between: the planner must handle a
      * {@link AgentInvocation#skipped() skipped} invocation anyway. A condition throwing an exception is considered to
-     * hold here, so that the failure is raised, and handled by the error handler, when the agent is invoked.
+     * hold here, so that the failure is raised, and handled by the error handler, when the agent is invoked. A
+     * condition that reads a response still to be completed, like the answer of a human, throws an
+     * {@link AgenticSystemSuspendedException} instead, which suspends the agentic system and is not handled by the
+     * error handler.
      *
      * @param agent a subagent of the planner
      * @return {@code true} if the agent has no activation condition, was already activated, or its condition holds

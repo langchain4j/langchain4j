@@ -5,6 +5,7 @@ import static dev.langchain4j.agentic.declarative.DeclarativeUtil.configureOutpu
 import static dev.langchain4j.agentic.declarative.DeclarativeUtil.predicateHelper;
 import static dev.langchain4j.agentic.internal.AgentUtil.AGENTIC_SCOPE_ARG_NAME;
 import static dev.langchain4j.agentic.internal.AgentUtil.LOOP_COUNTER_ARG_NAME;
+import static dev.langchain4j.agentic.internal.AgentUtil.rethrowSuspension;
 import static dev.langchain4j.agentic.internal.AgentUtil.validateAgentClass;
 
 import dev.langchain4j.agentic.UntypedAgent;
@@ -141,6 +142,7 @@ public class LoopAgentServiceImpl<T> extends AbstractServiceBuilder<T, LoopAgent
                         .positionalArgs();
                 return (boolean) predicateMethod.invoke(predicateHelper.target(), args);
             } catch (Exception e) {
+                rethrowSuspension(e);
                 throw new RuntimeException("Error invoking exit predicate method: " + predicateMethod.getName(), e);
             }
         };

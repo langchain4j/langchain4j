@@ -31,6 +31,7 @@ public record HelperMethod(Method method, Object target) {
         try {
             return (T) method.invoke(target, args);
         } catch (IllegalAccessException | InvocationTargetException e) {
+            AgentUtil.rethrowSuspension(e);
             throw new RuntimeException(e);
         }
     }
