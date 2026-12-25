@@ -23,6 +23,10 @@ public class AnthropicContent {
     public String content;
     public AnthropicCacheControl cacheControl;
 
+    public String thinking;
+    public String signature;
+    public String data;
+
     public AnthropicContent() {}
 
     public AnthropicContent(String type, String text) {
@@ -61,6 +65,21 @@ public class AnthropicContent {
         content.type = "tool_result";
         content.toolUseId = toolUseId;
         content.content = text;
+        return content;
+    }
+
+    public static AnthropicContent thinking(String thinking, String signature) {
+        AnthropicContent content = new AnthropicContent();
+        content.type = "thinking";
+        content.thinking = thinking;
+        content.signature = signature;
+        return content;
+    }
+
+    public static AnthropicContent redactedThinking(String data) {
+        AnthropicContent content = new AnthropicContent();
+        content.type = "redacted_thinking";
+        content.data = data;
         return content;
     }
 }
