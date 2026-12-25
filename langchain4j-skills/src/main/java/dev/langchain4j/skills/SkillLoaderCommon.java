@@ -92,10 +92,19 @@ class SkillLoaderCommon {
     private static String readFileInsideSkillDirectory(Path file, Path realSkillDirectory) throws IOException {
         Path realFile = file.toRealPath();
         if (!realFile.startsWith(realSkillDirectory)) {
-            throw new IllegalArgumentException(("'%s' is a symbolic link to a file outside of the skill directory '%s'. "
-                            + "Copy the file into the skill directory instead.")
-                    .formatted(file, realSkillDirectory));
+            throw new IllegalArgumentException(
+                    ("'%s' is a symbolic link to a file outside of the skill directory '%s'. "
+                                    + "Copy the file into the skill directory instead.")
+                            .formatted(file, realSkillDirectory));
         }
-        return Files.readString(realFile);
+        return stripByteOrderMark(Files.readString(realFile));
+    }
+
+    /**
+     * Removes the UTF-8 byte order mark that some editors (for example Windows PowerShell 5.1) write at the start
+     * of a file. It is not part of the text, and it keeps the front matter of {@code SKILL.md} from being recognized.
+     */
+    private static String stripByteOrderMark(String text) {
+        return text.startsWith("\uFEFF") ? text.substring(1) : text;
     }
 }
