@@ -12,10 +12,16 @@ import dev.langchain4j.service.V;
 import java.lang.reflect.Method;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.net.URI;
+import java.net.URL;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TimeZone;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
@@ -25,6 +31,8 @@ import org.junit.jupiter.api.Test;
  * than pass on the JSON library's own wording.
  */
 class AgentArgumentConversionTest {
+
+    private static final UUID ORDER_ID = UUID.fromString("123e4567-e89b-12d3-a456-426614174000");
 
     static class NotConstructible {
         private final String author;
@@ -130,6 +138,58 @@ class AgentArgumentConversionTest {
     interface AgeAgent {
         @Agent("checks an age")
         String check(@V("doc") int age);
+    }
+
+    interface DateAgent {
+        @Agent("books a date")
+        String book(@V("doc") LocalDate date);
+    }
+
+    interface DateTimeAgent {
+        @Agent("books a date and time")
+        String book(@V("doc") LocalDateTime dateTime);
+    }
+
+    interface OrderAgent {
+        @Agent("finds an order")
+        String find(@V("doc") UUID orderId);
+    }
+
+    interface LinkAgent {
+        @Agent("opens a link")
+        String open(@V("doc") URI link);
+    }
+
+    interface PageAgent {
+        @Agent("downloads a page")
+        String download(@V("doc") URL page);
+    }
+
+    interface GradeAgent {
+        @Agent("grades something")
+        String grade(@V("doc") char grade);
+    }
+
+    interface TimeZoneAgent {
+        @Agent("sets a time zone")
+        String set(@V("doc") TimeZone timeZone);
+    }
+
+    public static class Title {
+        private final String text;
+
+        public Title(String text) {
+            this.text = text;
+        }
+
+        public String getText() {
+            return text;
+        }
+    }
+
+    interface TitleAgent {
+        @Agent("registers a title")
+        String register(@V("doc") Title title);
     }
 
     @Test
@@ -271,12 +331,94 @@ class AgentArgumentConversionTest {
     }
 
     @Test
+    void a_plain_text_is_converted_to_a_date_an_id_or_a_link() {
+        assertThat(arguments(DateAgent.class, "2026-12-24")).isEqualTo(LocalDate.of(2026, 12, 24));
+        assertThat(arguments(DateTimeAgent.class, "2026-12-24T10:15:30"))
+                .isEqualTo(LocalDateTime.of(2026, 12, 24, 10, 15, 30));
+        assertThat(arguments(OrderAgent.class, ORDER_ID.toString())).isEqualTo(ORDER_ID);
+        assertThat(arguments(LinkAgent.class, "https://docs.langchain4j.dev"))
+                .isEqualTo(URI.create("https://docs.langchain4j.dev"));
+        assertThat(arguments(PageAgent.class, "https://docs.langchain4j.dev"))
+                .isInstanceOf(URL.class)
+                .hasToString("https://docs.langchain4j.dev");
+    }
+
+    @Test
+    void a_text_of_one_character_is_converted_to_that_character() {
+        assertThat(arguments(GradeAgent.class, "A")).isEqualTo('A');
+        assertThat(arguments(GradeAgent.class, "5")).isEqualTo('5');
+        assertThat(arguments(GradeAgent.class, " ")).isEqualTo(' ');
+        assertThatThrownBy(() -> arguments(GradeAgent.class, "AB"))
+                .isInstanceOf(AgentInvocationException.class)
+                .hasMessageContaining("Cannot read agent argument 'doc' as char");
+    }
+
+    @Test
+    void a_json_text_is_still_read_as_a_date_an_id_or_a_character() {
+        assertThat(arguments(DateAgent.class, "\"2026-12-24\"")).isEqualTo(LocalDate.of(2026, 12, 24));
+        assertThat(arguments(DateAgent.class, "{\"year\": 2026, \"month\": 12, \"day\": 24}"))
+                .isEqualTo(LocalDate.of(2026, 12, 24));
+        assertThat(arguments(GradeAgent.class, "\"A\"")).isEqualTo('A');
+        assertThat(arguments(OrderAgent.class, "\"" + ORDER_ID + "\"")).isEqualTo(ORDER_ID);
+    }
+
+    @Test
+    void a_text_that_is_not_a_date_names_the_argument_without_the_remedy_for_other_types() {
+        assertThatThrownBy(() -> arguments(DateAgent.class, "tomorrow"))
+                .isInstanceOf(AgentInvocationException.class)
+                .hasMessage("Cannot read agent argument 'doc' as java.time.LocalDate.");
+    }
+
+    @Test
+    void a_blank_text_is_not_converted_to_an_empty_value() {
+        assertThatThrownBy(() -> arguments(OrderAgent.class, ""))
+                .isInstanceOf(AgentInvocationException.class)
+                .hasMessage("Cannot read agent argument 'doc' as java.util.UUID.");
+        assertThatThrownBy(() -> arguments(LinkAgent.class, " "))
+                .isInstanceOf(AgentInvocationException.class)
+                .hasMessage("Cannot read agent argument 'doc' as java.net.URI.");
+    }
+
+    @Test
+    void a_text_is_not_converted_to_a_jdk_type_that_accepts_any_text() {
+        assertThatThrownBy(() -> arguments(TimeZoneAgent.class, "Europe/Londn"))
+                .isInstanceOf(AgentInvocationException.class)
+                .hasMessageContaining("Cannot read agent argument 'doc' as java.util.TimeZone");
+    }
+
+    @Test
+    void a_text_that_is_not_json_is_not_passed_to_the_constructor_of_another_type() {
+        assertThatThrownBy(() -> arguments(TitleAgent.class, "{\"text\": "))
+                .isInstanceOf(AgentInvocationException.class)
+                .hasMessageContaining("Cannot read agent argument 'doc' as " + Title.class.getName())
+                .hasMessageContaining("@JsonCreator");
+    }
+
+    public static class Booker {
+        @Agent(description = "books a date", outputKey = "booking")
+        public String book(@V("date") LocalDate date) {
+            return "booked " + date;
+        }
+    }
+
+    @Test
+    void an_agent_with_a_date_argument_can_be_invoked_with_a_plain_text() {
+        UntypedAgent agent = AgenticServices.sequenceBuilder()
+                .subAgents(new Booker())
+                .outputKey("booking")
+                .build();
+
+        assertThat(agent.invoke(Map.of("date", "2026-12-24"))).isEqualTo("booked 2026-12-24");
+    }
+
+    @Test
     void the_error_handler_can_fix_an_argument_that_cannot_be_converted_and_retry() {
         AtomicReference<AgentInvocationException> failure = new AtomicReference<>();
         UntypedAgent agent = AgenticServices.sequenceBuilder()
                 .subAgents(new Tagger())
                 .errorHandler(errorContext -> {
-                    if (errorContext.agentName().equals("tag") && failure.compareAndSet(null, errorContext.exception())) {
+                    if (errorContext.agentName().equals("tag")
+                            && failure.compareAndSet(null, errorContext.exception())) {
                         errorContext.agenticScope().writeState("tags", List.of("urgent", "legal"));
                         return ErrorRecoveryResult.retry();
                     }
@@ -298,7 +440,8 @@ class AgentArgumentConversionTest {
                 .outputKey("tagged")
                 .build();
 
-        assertThat(agent.invoke(Map.of("tags", List.of(Map.of("name", "urgent"))))).isEqualTo("not tagged");
+        assertThat(agent.invoke(Map.of("tags", List.of(Map.of("name", "urgent")))))
+                .isEqualTo("not tagged");
     }
 
     @Test

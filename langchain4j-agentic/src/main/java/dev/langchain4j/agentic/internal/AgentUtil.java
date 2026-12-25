@@ -28,8 +28,8 @@ import dev.langchain4j.agentic.planner.AgentCondition;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.AgenticSystemConfigurationException;
 import dev.langchain4j.agentic.scope.AgenticScope;
-import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.agentic.scope.AgenticScopeAccess;
+import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
 import dev.langchain4j.data.image.Image;
 import dev.langchain4j.data.message.ImageContent;
@@ -48,6 +48,8 @@ import java.lang.reflect.Proxy;
 import java.lang.reflect.Type;
 import java.lang.reflect.WildcardType;
 import java.math.BigDecimal;
+import java.net.URI;
+import java.net.URL;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -57,6 +59,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
@@ -595,10 +598,14 @@ public class AgentUtil {
                 case "double", "java.lang.Double" -> Double.parseDouble(s);
                 case "float", "java.lang.Float" -> Float.parseFloat(s);
                 case "boolean", "java.lang.Boolean" -> Boolean.parseBoolean(s);
-                default ->
-                    type.isEnum()
-                            ? enumConstant(s, type, argumentName)
-                            : readArgument(s, declaredType, argumentName);
+                case "char", "java.lang.Character" ->
+                    s.length() == 1 ? s.charAt(0) : readArgument(s, declaredType, argumentName);
+                default -> {
+                    if (type.isEnum()) {
+                        yield enumConstant(s, type, argumentName);
+                    }
+                    yield hasStrictTextFormat(type) ? textValue(s, type) : readArgument(s, declaredType, argumentName);
+                }
             };
         }
         if (value instanceof Number n) {
@@ -708,6 +715,24 @@ public class AgentUtil {
         }
     }
 
+    private static boolean hasStrictTextFormat(Class<?> type) {
+        return type.getPackageName().equals("java.time")
+                || type == UUID.class
+                || type == URI.class
+                || type == URL.class;
+    }
+
+    private static Object textValue(String value, Class<?> type) {
+        try {
+            return Json.fromJson(value, type);
+        } catch (RuntimeException e) {
+            if (value.isBlank()) {
+                throw e;
+            }
+            return Json.fromJson(Json.toJson(value), type);
+        }
+    }
+
     /**
      * A planner describes an argument as JSON, so a type used as an agent argument has to be one a
      * JSON library can build: a record, a type with a no-arg constructor, or one whose constructor
@@ -767,10 +792,7 @@ public class AgentUtil {
         return (T) Proxy.newProxyInstance(
                 agentServiceClass.getClassLoader(),
                 new Class<?>[] {
-                    agentServiceClass,
-                    InternalAgent.class,
-                    AgenticScopeOwner.class,
-                    AgenticScopeAccess.class
+                    agentServiceClass, InternalAgent.class, AgenticScopeOwner.class, AgenticScopeAccess.class
                 },
                 invocationHandler);
     }
