@@ -3,6 +3,7 @@ package dev.langchain4j.agentic.internal;
 import static dev.langchain4j.agentic.internal.AgentUtil.AGENTIC_SCOPE_ARG_NAME;
 import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.afterAgentInvocation;
 import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.agentError;
+import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.agentSuspended;
 import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.beforeAgentInvocation;
 
 import dev.langchain4j.agentic.UntypedAgent;
@@ -26,6 +27,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 
 public interface AgentInvoker extends AgentInstance, InternalAgent {
 
@@ -80,14 +82,20 @@ public interface AgentInvoker extends AgentInstance, InternalAgent {
      *                    compensation, which the invocation of the workflow invoking the agent decided (see
      *                    {@link CrossAgentCompensation}). The agent cannot tell it: it can be a subagent of several
      *                    workflows, and it only knows the last one that got it.
+     * @param invocationId the {@link #newInvocationId() id} of this invocation, carried by all the events notified to
+     *                     the listeners for it
      */
     default Object invoke(
-            DefaultAgenticScope agenticScope, Object agent, AgentInvocationArguments args, boolean compensated)
+            DefaultAgenticScope agenticScope,
+            Object agent,
+            AgentInvocationArguments args,
+            boolean compensated,
+            UUID invocationId)
             throws AgentInvocationException {
         AgentListener listener = listener();
-        beforeAgentInvocation(listener, agenticScope, this, args.namedArgs());
-        AgentModelResponse modelResponse = new AgentModelResponse();
-        Object result = internalInvoke(agenticScope, listener, agent, args, modelResponse, compensated);
+        beforeAgentInvocation(listener, agenticScope, this, args.namedArgs(), invocationId);
+        AgentModelResponse modelResponse = new AgentModelResponse(agent instanceof InternalAgent ? invocationId : null);
+        Object result = internalInvoke(agenticScope, listener, agent, args, modelResponse, compensated, invocationId);
         afterAgentInvocation(
                 listener,
                 new AgentResponse(
@@ -97,7 +105,8 @@ public interface AgentInvoker extends AgentInstance, InternalAgent {
                         result,
                         modelResponse.chatRequest(),
                         modelResponse.chatResponse(),
-                        modelResponse.decisionResponse()));
+                        modelResponse.decisionResponse(),
+                        invocationId));
         agenticScope.registerContext(this, agent, modelResponse.lastUserMessage(), result);
         return result;
     }
@@ -108,7 +117,8 @@ public interface AgentInvoker extends AgentInstance, InternalAgent {
             Object agent,
             AgentInvocationArguments args,
             AgentModelResponse modelResponse,
-            boolean compensated) {
+            boolean compensated,
+            UUID invocationId) {
         Map<Class<? extends LangChain4jManaged>, LangChain4jManaged> callerParameters = LangChain4jManaged.current();
         LangChain4jManaged.setCurrent(managedParameters(agenticScope, modelResponse, compensated));
         try {
@@ -116,6 +126,7 @@ public interface AgentInvoker extends AgentInstance, InternalAgent {
         } catch (Exception e) {
             Throwable cause = e instanceof java.lang.reflect.InvocationTargetException ? e.getCause() : e;
             if (cause instanceof AgenticSystemSuspendedException suspended) {
+                agentSuspended(listener, agenticScope, this, args.namedArgs(), invocationId);
                 throw suspended;
             }
             if (cause instanceof AgenticScopeConflictException conflict) {
@@ -127,7 +138,7 @@ public interface AgentInvoker extends AgentInstance, InternalAgent {
             }
             AgentInvocationException invocationException =
                     new AgentInvocationException("Failed to invoke agent method: " + method(), e);
-            agentError(listener, agenticScope, this, args.namedArgs(), invocationException);
+            agentError(listener, agenticScope, this, args.namedArgs(), invocationException, invocationId);
             throw invocationException;
         } finally {
             LangChain4jManaged.restore(callerParameters);
