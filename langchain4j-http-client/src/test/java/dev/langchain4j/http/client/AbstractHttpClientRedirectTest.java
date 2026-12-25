@@ -28,7 +28,11 @@ public abstract class AbstractHttpClientRedirectTest {
 
     protected abstract HttpClientBuilder clientBuilder();
 
-    protected abstract boolean followsRedirectsByDefault();
+    /**
+     * @return a builder with a builder of the underlying library that follows redirects,
+     *         and without a call to {@link HttpClientBuilder#followRedirects(boolean)}
+     */
+    protected abstract HttpClientBuilder clientBuilderWithNativeBuilderThatFollowsRedirects();
 
     protected boolean followsCrossHost307RedirectsOfRequestsWithAuthorization() {
         return true;
@@ -105,18 +109,38 @@ public abstract class AbstractHttpClientRedirectTest {
         assertThat(requestsAtTarget).isEmpty();
     }
 
-    @Test
-    void keeps_the_default_of_the_client_when_not_configured() {
-        redirectStatus = 302;
+    @ParameterizedTest
+    @ValueSource(ints = {301, 302, 303, 307, 308})
+    void does_not_follow_redirects_by_default(int status) {
+        redirectStatus = status;
         HttpClient client = clientBuilder().build();
 
-        if (followsRedirectsByDefault()) {
-            assertThat(client.execute(request()).statusCode()).isEqualTo(200);
-            assertThat(requestsAtTarget).hasSize(1);
-        } else {
-            assertThatThrownBy(() -> client.execute(request())).isInstanceOf(HttpException.class);
-            assertThat(requestsAtTarget).isEmpty();
-        }
+        assertThatThrownBy(() -> client.execute(request()))
+                .isInstanceOf(HttpException.class)
+                .satisfies(e -> assertThat(((HttpException) e).statusCode()).isEqualTo(status));
+        assertThat(requestsAtTarget).isEmpty();
+    }
+
+    @Test
+    void uses_the_redirect_setting_of_the_native_builder_when_not_configured() {
+        redirectStatus = 302;
+        HttpClient client = clientBuilderWithNativeBuilderThatFollowsRedirects().build();
+
+        assertThat(client.execute(request()).statusCode()).isEqualTo(200);
+        assertThat(requestsAtTarget).hasSize(1);
+    }
+
+    @Test
+    void followRedirects_false_overrides_the_native_builder() {
+        redirectStatus = 302;
+        HttpClient client = clientBuilderWithNativeBuilderThatFollowsRedirects()
+                .followRedirects(false)
+                .build();
+
+        assertThatThrownBy(() -> client.execute(request()))
+                .isInstanceOf(HttpException.class)
+                .satisfies(e -> assertThat(((HttpException) e).statusCode()).isEqualTo(302));
+        assertThat(requestsAtTarget).isEmpty();
     }
 
     protected List<ReceivedRequest> requestsAtTarget() {

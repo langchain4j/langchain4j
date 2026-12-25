@@ -11,7 +11,7 @@ class OkHttpClientRedirectTest extends AbstractHttpClientRedirectTest {
     }
 
     @Override
-    protected boolean followsRedirectsByDefault() {
-        return true;
+    protected HttpClientBuilder clientBuilderWithNativeBuilderThatFollowsRedirects() {
+        return OkHttpClient.builder().okHttpClientBuilder(new okhttp3.OkHttpClient.Builder());
     }
 }

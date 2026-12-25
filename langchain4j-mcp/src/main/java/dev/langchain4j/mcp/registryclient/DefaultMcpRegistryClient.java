@@ -251,7 +251,7 @@ public class DefaultMcpRegistryClient implements McpRegistryClient {
          *
          * @param followRedirects whether to follow HTTP redirects
          * @return this builder
-         * @since 1.26.0
+         * @since 1.25.1
          */
         public Builder followRedirects(boolean followRedirects) {
             this.followRedirects = followRedirects;
