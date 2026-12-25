@@ -1,8 +1,9 @@
 package dev.langchain4j.model.openai.internal.audio.transcription;
 
-import dev.langchain4j.data.audio.Audio;
-
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
+
+import dev.langchain4j.data.audio.Audio;
+import java.util.Locale;
 
 public class AudioFile {
 
@@ -45,17 +46,22 @@ public class AudioFile {
         return new AudioFile(audio);
     }
 
+    /**
+     * OpenAI detects the audio format from the file name, so the extension must match the MIME type.
+     * Parameters such as {@code ;codecs=opus} (as set by {@code MediaRecorder} in browsers) and case are ignored.
+     */
     private String getAudioExtension(String mimeType) {
         if (mimeType == null) return "";
 
-        return switch (mimeType) {
-            case "audio/flac" -> ".flac";
-            case "audio/mpeg", "audio/mpeg3" -> ".mp3";
+        String baseMimeType = mimeType.split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
+        return switch (baseMimeType) {
+            case "audio/flac", "audio/x-flac" -> ".flac";
+            case "audio/mpeg", "audio/mpeg3", "audio/mp3" -> ".mp3";
             case "audio/mp4", "video/mp4" -> ".mp4";
             case "audio/mpga" -> ".mpga";
-            case "audio/m4a" -> ".m4a";
+            case "audio/m4a", "audio/x-m4a" -> ".m4a";
             case "audio/ogg" -> ".ogg";
-            case "audio/x-wav", "audio/wave", "audio/wav" -> ".wav";
+            case "audio/x-wav", "audio/wave", "audio/wav", "audio/vnd.wave" -> ".wav";
             case "audio/webm", "video/webm" -> ".webm";
             case "audio/x-mpegurl", "audio/mpegurl" -> ".m3u";
             default -> ""; // Unknown; return empty or throw
