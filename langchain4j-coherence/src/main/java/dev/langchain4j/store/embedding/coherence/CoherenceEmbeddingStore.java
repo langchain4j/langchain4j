@@ -131,14 +131,10 @@ public class CoherenceEmbeddingStore implements EmbeddingStore<TextSegment> {
 
     @Override
     public EmbeddingSearchResult<TextSegment> search(EmbeddingSearchRequest request) {
-        Embedding queryEmbedding = request.queryEmbedding();
-        if (normalizeEmbeddings) {
-            queryEmbedding.normalize();
-        }
         double minScore = request.minScore();
         boolean checkMin = minScore != 0.0f;
         Filter<DocumentChunk> filter = CoherenceMetadataFilterMapper.map(request.filter());
-        Float32Vector vector = new Float32Vector(queryEmbedding.vector());
+        Float32Vector vector = toVector(request.queryEmbedding());
 
         SimilaritySearch<DocumentChunk.Id, DocumentChunk, float[]> aggregator =
                 new SimilaritySearch<>(EXTRACTOR, vector, request.maxResults());
@@ -236,12 +232,20 @@ public class CoherenceEmbeddingStore implements EmbeddingStore<TextSegment> {
         Map<String, Object> metadata =
                 segment == null ? Collections.emptyMap() : segment.metadata().toMap();
         DocumentChunk chunk = new DocumentChunk(text, metadata);
-        if (normalizeEmbeddings) {
-            embedding.normalize();
-        }
-        Float32Vector vector = new Float32Vector(embedding.vector());
-        chunk.setVector(vector);
+        chunk.setVector(toVector(embedding));
         return chunk;
+    }
+
+    /**
+     * Normalizes a copy of the embedding, if needed, since {@link Embedding#normalize()} changes it in place.
+     */
+    private Float32Vector toVector(Embedding embedding) {
+        if (!normalizeEmbeddings) {
+            return new Float32Vector(embedding.vector());
+        }
+        Embedding normalized = new Embedding(embedding.vector().clone());
+        normalized.normalize();
+        return new Float32Vector(normalized.vector());
     }
 
     /**
