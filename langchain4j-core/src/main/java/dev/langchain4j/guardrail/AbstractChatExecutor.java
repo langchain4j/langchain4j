@@ -1,13 +1,13 @@
 package dev.langchain4j.guardrail;
 
-import dev.langchain4j.exception.AsyncNotSupportedException;
-import dev.langchain4j.internal.AsyncNotSupported;
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 import dev.langchain4j.Internal;
 import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.exception.AsyncNotSupportedException;
+import dev.langchain4j.internal.AsyncNotSupported;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.invocation.UsageBudgets;
 import dev.langchain4j.model.chat.ChatExchange;
@@ -64,7 +64,8 @@ abstract class AbstractChatExecutor implements ChatExecutor {
     @Override
     public CompletableFuture<ChatExchange> exchangeAsync(List<ChatMessage> chatMessages) {
         return failOnThrow(() -> {
-            var newChatRequest = this.chatRequest.toBuilder().messages(chatMessages).build();
+            var newChatRequest =
+                    this.chatRequest.toBuilder().messages(chatMessages).build();
             return ChatExchanges.exchangeAsync(newChatRequest, executeAndFireResponseReceivedAsync(newChatRequest));
         });
     }
@@ -104,7 +105,8 @@ abstract class AbstractChatExecutor implements ChatExecutor {
     @Override
     public CompletableFuture<ChatResponse> executeAsync(List<ChatMessage> chatMessages) {
         return failOnThrow(() -> {
-            var newChatRequest = this.chatRequest.toBuilder().messages(chatMessages).build();
+            var newChatRequest =
+                    this.chatRequest.toBuilder().messages(chatMessages).build();
             return executeAndFireResponseReceivedAsync(newChatRequest);
         });
     }
