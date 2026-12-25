@@ -120,6 +120,7 @@ This will be converted into a `SystemMessage` behind the scenes and sent to the 
 
 `@SystemMessage` can also load a prompt template from resources:
 `@SystemMessage(fromResource = "my-prompt-template.txt")`
+The resource must be encoded in UTF-8.
 
 `@SystemMessage` can also be declared on the AI Service interface,
 in which case it applies to all methods exposed by that AI Service, including inherited ones:
@@ -211,6 +212,7 @@ This annotation is necessary only when the `-parameters` option is *not* enabled
 
 `@UserMessage` can also load a prompt template from resources:
 `@UserMessage(fromResource = "my-prompt-template.txt")`
+The resource must be encoded in UTF-8.
 
 ## Programmatic ChatRequest rewriting
 

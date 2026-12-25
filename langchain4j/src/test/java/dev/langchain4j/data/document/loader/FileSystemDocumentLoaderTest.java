@@ -176,6 +176,7 @@ class FileSystemDocumentLoaderTest implements WithAssertions {
                         "test-file-utf8.txt",
                         "chefs-prompt-based-on-ingredients.txt",
                         "chefs-prompt-system-message.txt",
+                        "prompt-with-non-ascii-characters.txt",
                         "chefs-prompt-based-on-ingredients-in-root.txt",
                         "chefs-prompt-based-on-ingredients-in-subdirectory.txt",
                         "test-file-2.banana",

@@ -1,11 +1,11 @@
 package dev.langchain4j.service;
 
-import java.lang.annotation.Retention;
-import java.lang.annotation.Target;
-
 import static java.lang.annotation.ElementType.METHOD;
 import static java.lang.annotation.ElementType.PARAMETER;
 import static java.lang.annotation.RetentionPolicy.RUNTIME;
+
+import java.lang.annotation.Retention;
+import java.lang.annotation.Target;
 
 /**
  * Specifies either a complete user message or a user message template to be used each time an AI service is invoked.
@@ -52,6 +52,7 @@ public @interface UserMessage {
      * <p>
      * The resource will be read by calling {@link Class#getResourceAsStream(String)}
      * on the AI Service class (interface).
+     * The resource must be encoded in UTF-8.
      */
     String fromResource() default "";
 }
