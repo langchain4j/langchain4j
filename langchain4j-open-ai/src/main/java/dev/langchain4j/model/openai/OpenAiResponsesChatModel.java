@@ -84,6 +84,7 @@ public class OpenAiResponsesChatModel implements ChatModel {
                 .strictTools(getOrDefault(builder.strictTools, responsesParameters.strictTools()))
                 .strictJsonSchema(getOrDefault(builder.strictJsonSchema, responsesParameters.strictJsonSchema()))
                 .serverTools(getOrDefault(builder.serverTools, responsesParameters.serverTools()))
+                .customParameters(responsesParameters.customParameters())
                 .build();
 
         this.listeners = copy(builder.listeners);

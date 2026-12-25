@@ -129,6 +129,7 @@ class OpenAiResponsesClient {
     private static final String FIELD_MODEL = "model";
     private static final String FIELD_INPUT = "input";
     private static final String FIELD_STREAM = "stream";
+    private static final String FIELD_BACKGROUND = "background";
     private static final String FIELD_STORE = "store";
     private static final String FIELD_TEMPERATURE = "temperature";
     private static final String FIELD_TOP_P = "top_p";
@@ -188,6 +189,33 @@ class OpenAiResponsesClient {
     private static final String TYPE_FUNCTION_CALL_OUTPUT = "function_call_output";
     private static final String TYPE_JSON_OBJECT = "json_object";
     private static final String TYPE_JSON_SCHEMA = "json_schema";
+
+    // Keep typed and transport-owned fields reserved even when omitted from a particular payload.
+    private static final Set<String> RESERVED_REQUEST_FIELDS = Set.of(
+            FIELD_MODEL,
+            FIELD_INPUT,
+            FIELD_STREAM,
+            FIELD_BACKGROUND,
+            FIELD_STREAM_OPTIONS,
+            FIELD_STORE,
+            FIELD_TEMPERATURE,
+            FIELD_TOP_P,
+            FIELD_MAX_OUTPUT_TOKENS,
+            FIELD_MAX_TOOL_CALLS,
+            FIELD_PARALLEL_TOOL_CALLS,
+            FIELD_PREVIOUS_RESPONSE_ID,
+            FIELD_TOP_LOGPROBS,
+            FIELD_TRUNCATION,
+            FIELD_INCLUDE,
+            FIELD_SERVICE_TIER,
+            FIELD_SAFETY_IDENTIFIER,
+            FIELD_PROMPT_CACHE_KEY,
+            FIELD_PROMPT_CACHE_RETENTION,
+            FIELD_PROMPT_CACHE_OPTIONS,
+            FIELD_REASONING,
+            FIELD_TOOLS,
+            FIELD_TOOL_CHOICE,
+            FIELD_TEXT);
 
     private final HttpClient httpClient;
     private final String baseUrl;
@@ -482,6 +510,12 @@ class OpenAiResponsesClient {
         if (textConfig != null) {
             payload.put(FIELD_TEXT, textConfig);
         }
+
+        parameters.customParameters().forEach((name, value) -> {
+            if (!RESERVED_REQUEST_FIELDS.contains(name) && !payload.containsKey(name)) {
+                payload.put(name, value);
+            }
+        });
 
         return payload;
     }
