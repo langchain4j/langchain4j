@@ -363,7 +363,7 @@ BatchResponse<Response<Embedding>> response = batchModel.submit(GeminiBatchReque
 
 ### Configuration
 
-The `GoogleAiGeminiBatchEmbeddingModel` supports the same configuration options as `GoogleAiEmbeddingModel`:
+Unlike `GoogleAiEmbeddingModel`, `GoogleAiGeminiBatchEmbeddingModel` does not use the `maxRetries` setting. Omit it when configuring the batch model:
 
 ```java
 GoogleAiGeminiBatchEmbeddingModel batchModel = GoogleAiGeminiBatchEmbeddingModel.builder()
@@ -372,7 +372,6 @@ GoogleAiGeminiBatchEmbeddingModel batchModel = GoogleAiGeminiBatchEmbeddingModel
     .taskType(GoogleAiEmbeddingModel.TaskType.RETRIEVAL_DOCUMENT)
     .outputDimensionality(768)
     .titleMetadataKey("title")
-    .maxRetries(3)
     .timeout(Duration.ofSeconds(30))
     .logRequestsAndResponses(true)
     .build();
