@@ -4,12 +4,12 @@ import static dev.langchain4j.agentic.internal.AgentUtil.hasSuspendedResponses;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static java.util.stream.Collectors.toMap;
 
+import dev.langchain4j.agentic.agent.AgentUnavailableException;
 import dev.langchain4j.agentic.internal.ChatMemoryRestorer;
 import dev.langchain4j.agentic.internal.Context;
 import dev.langchain4j.agentic.internal.CurrentPlanningContext;
 import dev.langchain4j.agentic.planner.Action;
 import dev.langchain4j.agentic.planner.AgentArgument;
-import dev.langchain4j.agentic.agent.AgentUnavailableException;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.ChatMemoryAccessProvider;
 import dev.langchain4j.agentic.planner.InitPlanningContext;
@@ -30,18 +30,36 @@ import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.IllegalConfigurationException;
 import dev.langchain4j.service.ParameterNameResolver;
 import dev.langchain4j.service.memory.ChatMemoryAccess;
+import java.io.File;
 import java.lang.reflect.Field;
 import java.lang.reflect.GenericArrayType;
+import java.lang.reflect.Modifier;
+import java.lang.reflect.Parameter;
 import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.RecordComponent;
 import java.lang.reflect.Type;
+import java.net.URI;
+import java.net.URL;
+import java.nio.file.Path;
+import java.time.ZoneId;
+import java.time.temporal.TemporalAccessor;
+import java.time.temporal.TemporalAmount;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Currency;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.OptionalDouble;
+import java.util.OptionalInt;
+import java.util.OptionalLong;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
@@ -309,24 +327,30 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
      * was expected.
      */
     static String argumentDescription(Type type, String name) {
+        return argumentDescription(type, name, new HashSet<>());
+    }
+
+    private static String argumentDescription(Type type, String name, Set<Class<?>> visiting) {
         if (name == null) {
             return "";
         }
 
-        return name + ": " + typeDescription(type);
+        return name + ": " + typeDescription(type, visiting);
     }
 
-    private static String typeDescription(Type type) {
+    private static String typeDescription(Type type, Set<Class<?>> visiting) {
         if (type instanceof GenericArrayType genericArrayType) {
-            return typeDescription(genericArrayType.getGenericComponentType()) + "[]";
+            return typeDescription(genericArrayType.getGenericComponentType(), visiting) + "[]";
         }
 
         if (type instanceof ParameterizedType parameterizedType) {
             Class<?> rawType = (Class<?>) parameterizedType.getRawType();
-            if (Collection.class.isAssignableFrom(rawType) || Map.class.isAssignableFrom(rawType)) {
+            if (Collection.class.isAssignableFrom(rawType)
+                    || Map.class.isAssignableFrom(rawType)
+                    || isSimpleType(rawType)) {
                 return typeName(parameterizedType);
             }
-            return objectDescription(rawType);
+            return objectDescription(rawType, visiting);
         }
 
         if (!(type instanceof Class<?> clazz)) {
@@ -334,7 +358,7 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
         }
 
         if (clazz.isArray()) {
-            return typeDescription(clazz.getComponentType()) + "[]";
+            return typeDescription(clazz.getComponentType(), visiting) + "[]";
         }
 
         if (isSimpleType(clazz)
@@ -344,27 +368,63 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
             return clazz.getSimpleName();
         }
 
-        return objectDescription(clazz);
+        return objectDescription(clazz, visiting);
     }
 
     private static boolean isSimpleType(Class<?> type) {
         return type.isPrimitive()
                 || type.isEnum()
-                || type == String.class
+                || CharSequence.class.isAssignableFrom(type)
                 || type == Boolean.class
-                || Number.class.isAssignableFrom(type);
+                || type == Character.class
+                || Number.class.isAssignableFrom(type)
+                || TemporalAccessor.class.isAssignableFrom(type)
+                || TemporalAmount.class.isAssignableFrom(type)
+                || ZoneId.class.isAssignableFrom(type)
+                || Date.class.isAssignableFrom(type)
+                || type == UUID.class
+                || type == URI.class
+                || type == URL.class
+                || type == Locale.class
+                || type == Currency.class
+                || type == File.class
+                || Path.class.isAssignableFrom(type)
+                || type == Class.class
+                || type == Optional.class
+                || type == OptionalInt.class
+                || type == OptionalLong.class
+                || type == OptionalDouble.class;
     }
 
-    private static String objectDescription(Class<?> type) {
-        String fieldsDescription = type.isRecord()
-                ? Stream.of(type.getDeclaredConstructors()[0].getParameters())
-                        .map(p -> argumentDescription(p.getParameterizedType(), ParameterNameResolver.name(p)))
-                        .collect(Collectors.joining(", "))
-                : fieldsIncludingInherited(type).stream()
-                        .map(f -> argumentDescription(f.getGenericType(), f.getName()))
-                        .collect(Collectors.joining(", "));
+    private static String objectDescription(Class<?> type, Set<Class<?>> visiting) {
+        if (!visiting.add(type)) {
+            return type.getSimpleName();
+        }
+        try {
+            String fieldsDescription = type.isRecord()
+                    ? Stream.of(recordCanonicalParameters(type))
+                            .map(p -> argumentDescription(
+                                    p.getParameterizedType(), ParameterNameResolver.name(p), visiting))
+                            .collect(Collectors.joining(", "))
+                    : fieldsIncludingInherited(type).stream()
+                            .map(f -> argumentDescription(f.getGenericType(), f.getName(), visiting))
+                            .collect(Collectors.joining(", "));
 
-        return "{" + fieldsDescription + "}";
+            return "{" + fieldsDescription + "}";
+        } finally {
+            visiting.remove(type);
+        }
+    }
+
+    private static Parameter[] recordCanonicalParameters(Class<?> recordType) {
+        Class<?>[] componentTypes = Stream.of(recordType.getRecordComponents())
+                .map(RecordComponent::getType)
+                .toArray(Class<?>[]::new);
+        try {
+            return recordType.getDeclaredConstructor(componentTypes).getParameters();
+        } catch (NoSuchMethodException e) {
+            return recordType.getDeclaredConstructors()[0].getParameters();
+        }
     }
 
     private static String typeName(Type type) {
@@ -402,6 +462,9 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
         }
         collectFields(type.getSuperclass(), fields);
         for (Field field : type.getDeclaredFields()) {
+            if (Modifier.isStatic(field.getModifiers()) || field.isSynthetic()) {
+                continue;
+            }
             fields.removeIf(inherited -> inherited.getName().equals(field.getName()));
             fields.add(field);
         }
