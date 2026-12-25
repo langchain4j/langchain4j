@@ -16,6 +16,7 @@ import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import dev.langchain4j.model.chat.request.json.JsonReferenceSchema;
 import dev.langchain4j.model.chat.request.json.JsonSchemaElement;
 import dev.langchain4j.model.chat.request.json.JsonStringSchema;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -252,12 +253,17 @@ class ToolSpecificationHelper {
         } else if (typeNode instanceof String) {
             String nodeType = (String) typeNode;
             if (nodeType.equals("string")) {
-                if (node.containsKey("enum")) {
+                // only the string values of an enum apply to a string: a nullable enum also lists null
+                List<String> enumValues = array(node.get("enum")).stream()
+                        .filter(String.class::isInstance)
+                        .map(String.class::cast)
+                        .toList();
+                if (!enumValues.isEmpty()) {
                     JsonEnumSchema.Builder builder = JsonEnumSchema.builder();
                     if (node.containsKey("description")) {
                         builder.description(string(node.get("description")));
                     }
-                    builder.enumValues(toStringArray(node.get("enum")));
+                    builder.enumValues(enumValues);
                     return builder.build();
                 } else {
                     JsonStringSchema.Builder builder = JsonStringSchema.builder();
@@ -317,7 +323,7 @@ class ToolSpecificationHelper {
                 throw new IllegalArgumentException("Unknown element type: " + nodeType);
             }
         } else {
-            // this represents an array with multiple allowed types for items
+            // this represents a node with multiple allowed types
             // for example:
             // "type": "array",
             //  "items": {
@@ -340,9 +346,13 @@ class ToolSpecificationHelper {
             //       }
             //   ]
             // }
+            //
+            // Each type is converted like a single "type", so it keeps the keywords that apply to it:
+            // the Go and Rust MCP SDKs generate {"type": ["null", "array"], "items": {...}} for slices,
+            // and ["null", "object"] with "properties" for pointers.
             JsonAnyOfSchema.Builder anyOf = JsonAnyOfSchema.builder();
             JsonSchemaElement[] types = array(typeNode).stream()
-                    .map(ToolSpecificationHelper::toTypeElement)
+                    .map(type -> jsonNodeToJsonSchemaElement(singleTypeNode(node, type), definitions, refInlining))
                     .toArray(JsonSchemaElement[]::new);
             anyOf.anyOf(types);
             if (node.containsKey("description")) {
@@ -595,27 +605,57 @@ class ToolSpecificationHelper {
         return "object".equals(node.get("type"));
     }
 
-    private static JsonSchemaElement toTypeElement(Object node) {
-        if (!(node instanceof String)) {
-            throw new IllegalArgumentException(node + " is not a string");
+    /**
+     * Narrows a node whose "type" lists several types to one of them. The description stays on the
+     * enclosing anyOf, the enum keeps only the values of that type, and items that accept any value
+     * ({} or true, as generated for []any or Vec<serde_json::Value>) are left out, so that the array
+     * keeps accepting any item.
+     */
+    private static Map<String, Object> singleTypeNode(Map<String, Object> node, Object type) {
+        if (!(type instanceof String)) {
+            throw new IllegalArgumentException(type + " is not a string");
         }
-        switch ((String) node) {
-            case "string":
-                return JsonStringSchema.builder().build();
-            case "number":
-                return JsonNumberSchema.builder().build();
-            case "integer":
-                return JsonIntegerSchema.builder().build();
-            case "boolean":
-                return JsonBooleanSchema.builder().build();
-            case "array":
-                return JsonArraySchema.builder().build();
-            case "object":
-                return JsonObjectSchema.builder().build();
-            case "null":
-                return new JsonNullSchema();
-            default:
-                throw new IllegalArgumentException("Unsupported type: " + node);
+        Map<String, Object> singleTypeNode = new LinkedHashMap<>(node);
+        singleTypeNode.put("type", type);
+        singleTypeNode.remove("description");
+        if ("array".equals(type) && object(node.get("items")).isEmpty()) {
+            singleTypeNode.remove("items");
+        }
+        if (node.get("enum") instanceof List<?> values) {
+            List<?> valuesOfType = values.stream()
+                    .filter(value -> hasType(value, (String) type))
+                    .toList();
+            if (valuesOfType.isEmpty()) {
+                singleTypeNode.remove("enum");
+            } else {
+                singleTypeNode.put("enum", valuesOfType);
+            }
+        }
+        return singleTypeNode;
+    }
+
+    private static boolean hasType(Object value, String type) {
+        return switch (type) {
+            case "string" -> value instanceof String;
+            case "integer" -> value instanceof Number number && isWholeNumber(number);
+            case "number" -> value instanceof Number;
+            case "boolean" -> value instanceof Boolean;
+            case "array" -> value instanceof List;
+            case "object" -> value instanceof Map;
+            case "null" -> value == null;
+            default -> true;
+        };
+    }
+
+    /**
+     * Whole numbers beyond the range of {@code long} count as integers here, so that the integer branch
+     * omits the enum instead of quietly dropping those values.
+     */
+    private static boolean isWholeNumber(Number number) {
+        try {
+            return new BigDecimal(number.toString()).stripTrailingZeros().scale() <= 0;
+        } catch (NumberFormatException e) {
+            return false;
         }
     }
 
