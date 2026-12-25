@@ -117,4 +117,41 @@ class GoogleAiGeminiTokenUsageTest {
         assertThat(result.cachedContentTokenCount()).isEqualTo(5);
         assertThat(result.thoughtsTokenCount()).isEqualTo(15);
     }
+
+    @Test
+    void should_include_thoughts_in_output_token_count_including_thinking() {
+        GoogleAiGeminiTokenUsage tokenUsage = GoogleAiGeminiTokenUsage.builder()
+                .inputTokenCount(120)
+                .outputTokenCount(20)
+                .totalTokenCount(220)
+                .thoughtsTokenCount(80)
+                .build();
+
+        assertThat(tokenUsage.outputTokenCount()).isEqualTo(20);
+        assertThat(tokenUsage.outputTokenCountIncludingThinking()).isEqualTo(100);
+    }
+
+    @Test
+    void should_return_output_token_count_including_thinking_when_thoughts_are_not_reported() {
+        GoogleAiGeminiTokenUsage tokenUsage =
+                GoogleAiGeminiTokenUsage.builder().outputTokenCount(20).build();
+
+        assertThat(tokenUsage.outputTokenCountIncludingThinking()).isEqualTo(20);
+        assertThat(GoogleAiGeminiTokenUsage.builder().build().outputTokenCountIncludingThinking())
+                .isNull();
+    }
+
+    @Test
+    void should_keep_thoughts_in_output_token_count_including_thinking_after_adding() {
+        GoogleAiGeminiTokenUsage tokenUsage = GoogleAiGeminiTokenUsage.builder()
+                .outputTokenCount(20)
+                .thoughtsTokenCount(80)
+                .build();
+
+        TokenUsage sumWithBaseOnTheLeft = new TokenUsage(1, 2, 3).add(tokenUsage);
+        TokenUsage sumOfTwo = tokenUsage.add(tokenUsage);
+
+        assertThat(sumWithBaseOnTheLeft.outputTokenCountIncludingThinking()).isEqualTo(102);
+        assertThat(sumOfTwo.outputTokenCountIncludingThinking()).isEqualTo(200);
+    }
 }

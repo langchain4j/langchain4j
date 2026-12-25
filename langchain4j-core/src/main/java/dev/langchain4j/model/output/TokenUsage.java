@@ -1,8 +1,8 @@
 package dev.langchain4j.model.output;
 
-import java.util.Objects;
-
 import static dev.langchain4j.internal.Utils.getOrDefault;
+
+import java.util.Objects;
 
 /**
  * Represents the token usage of a response.
@@ -71,6 +71,23 @@ public class TokenUsage {
     }
 
     /**
+     * Returns the output token count including the tokens the model generated while thinking (reasoning),
+     * or null if unknown.
+     *
+     * <p>Some providers report thinking tokens separately from {@link #outputTokenCount()}, although both are
+     * generated and billed as output. Subclasses for such providers override this method to add them, so
+     * that consumers such as metrics can report every output token without knowing the provider.
+     *
+     * <p>By default, this returns {@link #outputTokenCount()}: either the provider includes thinking tokens
+     * in the output token count already, or it does not report them.
+     *
+     * @return the output token count including thinking tokens, or null if unknown.
+     */
+    public Integer outputTokenCountIncludingThinking() {
+        return outputTokenCount();
+    }
+
+    /**
      * Returns the total token count, or null if unknown.
      *
      * @return the total token count, or null if unknown.
@@ -130,8 +147,7 @@ public class TokenUsage {
         return new TokenUsage(
                 sum(this.inputTokenCount, that.inputTokenCount),
                 sum(this.outputTokenCount, that.outputTokenCount),
-                sum(this.totalTokenCount, that.totalTokenCount)
-        );
+                sum(this.totalTokenCount, that.totalTokenCount));
     }
 
     /**
@@ -179,10 +195,9 @@ public class TokenUsage {
 
     @Override
     public String toString() {
-        return "TokenUsage {" +
-                " inputTokenCount = " + inputTokenCount +
-                ", outputTokenCount = " + outputTokenCount +
-                ", totalTokenCount = " + totalTokenCount +
-                " }";
+        return "TokenUsage {" + " inputTokenCount = "
+                + inputTokenCount + ", outputTokenCount = "
+                + outputTokenCount + ", totalTokenCount = "
+                + totalTokenCount + " }";
     }
 }
