@@ -1,13 +1,12 @@
 package dev.langchain4j.agent.tool;
 
 import static dev.langchain4j.internal.Utils.copy;
-import static dev.langchain4j.internal.Utils.mutableCopy;
 import static dev.langchain4j.internal.Utils.quoted;
 
 import dev.langchain4j.internal.ToolSpecificationJsonUtils;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
@@ -154,7 +153,7 @@ public class ToolSpecification {
                 .name(name)
                 .description(description)
                 .parameters(parameters)
-                .metadata(mutableCopy(metadata))
+                .metadata(metadata)
                 .strict(strict);
     }
 
@@ -182,7 +181,7 @@ public class ToolSpecification {
          * Creates a {@link Builder}.
          */
         private Builder() {
-            this.metadata = new HashMap<>();
+            this.metadata = new LinkedHashMap<>();
         }
 
         /**
@@ -219,13 +218,13 @@ public class ToolSpecification {
         }
 
         /**
-         * Sets the {@code metadata}.
+         * Replaces the metadata with a shallow copy of the supplied map.
          *
-         * @param metadata
+         * @param metadata the metadata to copy, or {@code null} to clear all entries
          * @return {@code this}
          */
         public Builder metadata(Map<String, Object> metadata) {
-            this.metadata = metadata;
+            this.metadata = metadata == null ? new LinkedHashMap<>() : new LinkedHashMap<>(metadata);
             return this;
         }
 

@@ -153,6 +153,10 @@ Currently, tool metadata is supported only by the `langchain4j-anthropic` module
 When tools are provided by the [McpToolProvider](/tutorials/mcp#mcp-tool-provider),
 `metadata` can contain MCP-specific entries.
 
+The `ToolSpecification` builder makes a shallow copy of the map passed to `metadata()`.
+You can pass an immutable map and then call `addMetadata()` without modifying the original map.
+Calling `metadata(null)` clears all entries. You can still add entries with `addMetadata()`.
+
 It is recommended to provide as much information about the tool as possible:
 a clear name, a comprehensive description, and a description for each parameter, etc.
 
