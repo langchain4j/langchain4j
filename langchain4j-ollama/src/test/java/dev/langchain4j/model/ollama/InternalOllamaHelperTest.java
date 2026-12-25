@@ -2,12 +2,16 @@ package dev.langchain4j.model.ollama;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.agent.tool.ToolSpecifications;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ImageContent;
 import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -120,8 +124,7 @@ class InternalOllamaHelperTest {
                         .build())
                 .build();
 
-        String json =
-                OllamaJsonUtils.toJsonWithoutIdent(InternalOllamaHelper.toOllamaChatRequest(chatRequest, false));
+        String json = OllamaJsonUtils.toJsonWithoutIdent(InternalOllamaHelper.toOllamaChatRequest(chatRequest, false));
 
         // truncate is a sibling of model and messages, not a member of options, which carries num_ctx.
         assertThat(json).contains("\"truncate\":false");
@@ -138,9 +141,51 @@ class InternalOllamaHelperTest {
                         .build())
                 .build();
 
-        String json =
-                OllamaJsonUtils.toJsonWithoutIdent(InternalOllamaHelper.toOllamaChatRequest(chatRequest, false));
+        String json = OllamaJsonUtils.toJsonWithoutIdent(InternalOllamaHelper.toOllamaChatRequest(chatRequest, false));
 
         assertThat(json).doesNotContain("truncate");
+    }
+
+    record TreeNode(String name, List<TreeNode> children) {}
+
+    static class TreeTools {
+
+        @Tool("Adds a tree")
+        void addTree(TreeNode root) {}
+    }
+
+    @Test
+    void toOllamaTools_keepsDefinitionsReferencedByToolParameters() throws Exception {
+        ToolSpecification toolSpecification =
+                ToolSpecifications.toolSpecificationsFrom(TreeTools.class).get(0);
+        JsonObjectSchema parameters = toolSpecification.parameters();
+        assertThat(parameters.definitions()).isNotEmpty();
+        String reference = parameters.definitions().keySet().iterator().next();
+
+        String json =
+                OllamaJsonUtils.toJsonWithoutIdent(InternalOllamaHelper.toOllamaTools(List.of(toolSpecification)));
+
+        assertThat(json).contains("\"$ref\":\"#/$defs/" + reference + "\"");
+        assertThat(json).contains("\"$defs\":{\"" + reference + "\":{");
+        assertThat(json).doesNotContain("\"defs\"");
+    }
+
+    @Test
+    void toOllamaTools_omitsDefinitionsWhenThereAreNone() throws Exception {
+        ToolSpecification toolSpecification = ToolSpecification.builder()
+                .name("weather")
+                .parameters(JsonObjectSchema.builder()
+                        .addStringProperty("city")
+                        .required("city")
+                        .build())
+                .build();
+
+        String json =
+                OllamaJsonUtils.toJsonWithoutIdent(InternalOllamaHelper.toOllamaTools(List.of(toolSpecification)));
+
+        assertThat(json)
+                .contains(
+                        "\"parameters\":{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\"}},\"required\":[\"city\"]}")
+                .doesNotContain("$defs");
     }
 }
