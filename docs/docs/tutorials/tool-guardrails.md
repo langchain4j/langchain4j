@@ -507,11 +507,41 @@ For content that the LLM should simply skip, prefer `failure(..)` with a message
 "The result was blocked. Do not retry.", and keep `fatal(..)` for the cases where the whole invocation must stop.
 :::
 
-### No retry and no reprompt
+### No reprompt, and retry only for idempotent tools
 
-There is no counterpart of `retry` or `reprompt` of [output guardrails](/tutorials/guardrails#output-guardrails),
-and no `maxRetries`. The failure message already is the feedback to the LLM: it decides what to do next. A model
-that keeps calling a tool will be stopped by `maxToolCallingRoundTrips` (default: 100).
+There is no counterpart of `reprompt` of [output guardrails](/tutorials/guardrails#output-guardrails). The failure
+message already is the feedback to the LLM: it decides what to do next. A model that keeps calling a tool will be
+stopped by `maxToolCallingRoundTrips` (default: 100).
+
+A tool that can run again with the same arguments without additional effect can be marked with the
+[hint](/tutorials/tool-approval#approval-by-what-a-tool-does-tool-hints) `ToolHint.IDEMPOTENT`. When a non-fatal
+output guardrail failure rejects its result, it runs again with the same call, up to `maxAttempts` runs in total,
+before the failure message goes to the LLM:
+
+```java
+class Tools {
+
+    @Tool(hints = ToolHint.IDEMPOTENT)
+    String latestPrice(String ticker, @ToolCallId String callId) {
+        ...
+    }
+}
+
+Assistant assistant = AiServices.builder(Assistant.class)
+        .chatModel(chatModel)
+        .tools(new Tools())
+        .toolOutputGuardrails(new CompletePriceGuardrail())
+        .toolOutputGuardrailsConfig(ToolOutputGuardrailsConfig.builder()
+                .maxAttempts(3) // the first run plus up to 2 retries
+                .build())
+        .build();
+```
+
+`maxAttempts` defaults to 1 (no retry). Only an output guardrail failure is retried: a fatal failure, a rewrite and an
+input guardrail failure (the tool did not run) are not. A `READ_ONLY` tool is idempotent too: it has no effect to
+repeat. A programmatic tool gets the hint with `AiServiceTool.builder().hints(ToolHint.IDEMPOTENT)`, and a tool of an
+`McpToolProvider` gets it from `idempotentHint: true` when its client trusts the hints of its server. Every run gets the
+same tool call, so a tool can use its id ([`@ToolCallId`](/tutorials/tools#toolcallid)) as an idempotency key.
 
 ## Declaring tool guardrails
 

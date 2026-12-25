@@ -766,12 +766,15 @@ The `@Tool` annotation has these fields:
 see [Tool Approval](/tutorials/tool-approval). It is enforced by AI Services built with `AiServices`; the Quarkus
 extension does not support it yet and runs such tools without approval.
 - `hints`: safe claims about what the tool does, such as `ToolHint.READ_ONLY` (the tool only reads),
-`ToolHint.NON_DESTRUCTIVE` (it only adds data) and `ToolHint.CLOSED_WORLD` (it does not reach the outside world).
+`ToolHint.NON_DESTRUCTIVE` (it only adds data), `ToolHint.CLOSED_WORLD` (it does not reach the outside world) and
+`ToolHint.IDEMPOTENT` (a second call with the same arguments has no additional effect).
 A [tool call policy](/tutorials/tool-approval#approval-by-what-a-tool-does-tool-hints) such as
 `ToolCallPolicy.requireApprovalForSideEffects()` uses them to decide which calls run without approval. A tool without
 hints is treated as the worst case. This is the other way round from `requiresApproval`: `requiresApproval` marks
 the tools that must be approved, and hints mark the tools that are safe. Without such a policy, the hints change
-nothing. The hints are not sent to the LLM.
+nothing. `IDEMPOTENT` also lets the tool run again when a
+[tool output guardrail](/tutorials/tool-guardrails#no-reprompt-and-retry-only-for-idempotent-tools) rejects its
+result. The hints are not sent to the LLM.
 - `metadata`: a valid JSON string that contains LLM-provider-specific tool metadata entries.
 By default, it is not sent to the LLM provider, you must explicitly specify which metadata keys should be sent
 when creating a `ChatModel`.
@@ -1048,6 +1051,21 @@ String answer = assistant.chat("Tomorrow I will have a meeting with Klaus at 14:
 ```
 
 The value provided to the AI Service method will be automatically passed to the `@Tool` method.
+
+### `@ToolCallId`
+A `String` parameter of a `@Tool` method annotated with `@ToolCallId` gets the id of the tool call
+(`ToolExecutionRequest.id()`). It is not part of the tool's JSON schema, so the LLM does not see it.
+The id is `null` when the LLM provider sends no id.
+
+```java
+class Tools {
+    @Tool
+    String sendInvoice(String customerId, @ToolCallId String callId) {
+        // use callId as an idempotency key, so a retried call does not send the invoice twice
+        ...
+    }
+}
+```
 This feature is useful if you have multiple users and/or multiple chats/memories per user
 and wish to distinguish between them inside the `@Tool` method.
 

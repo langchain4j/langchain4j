@@ -23,6 +23,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.Test;
 
@@ -119,6 +120,7 @@ class DefaultToolGuardrailServiceTest {
                 service,
                 ToolSpecification.builder().name("search").build(),
                 ToolSource.programmatic(),
+                Set.of(),
                 inputExecutor,
                 outputExecutor);
     }
@@ -184,9 +186,7 @@ class DefaultToolGuardrailServiceTest {
     void an_executor_without_guardrails_does_not_count_as_guardrails() {
         var service = service();
         var key = keyOf(
-                service,
-                Optional.of(new NullInputExecutor(List.of())),
-                Optional.of(new NullOutputExecutor(List.of())));
+                service, Optional.of(new NullInputExecutor(List.of())), Optional.of(new NullOutputExecutor(List.of())));
 
         assertThat(service.hasInputGuardrails(key)).isFalse();
         assertThat(service.hasOutputGuardrails(key)).isFalse();

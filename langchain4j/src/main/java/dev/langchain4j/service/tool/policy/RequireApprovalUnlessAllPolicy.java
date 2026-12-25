@@ -31,9 +31,8 @@ final class RequireApprovalUnlessAllPolicy implements ToolCallPolicy {
     @Override
     public ToolCallPolicyResult decide(ToolCallPolicyRequest request) {
         ensureNotNull(request, "request");
-        return ToolCallPolicyResult.from(request.toolCalls().stream()
-                .map(call -> decide(call.tool()))
-                .toList());
+        return ToolCallPolicyResult.from(
+                request.toolCalls().stream().map(call -> decide(call.tool())).toList());
     }
 
     private ToolCallPolicyDecision decide(@Nullable AiServiceTool tool) {
@@ -65,6 +64,7 @@ final class RequireApprovalUnlessAllPolicy implements ToolCallPolicy {
             case READ_ONLY -> "change data";
             case NON_DESTRUCTIVE -> "delete or overwrite data";
             case CLOSED_WORLD -> "reach the outside world";
+            case IDEMPOTENT -> "have more effect when called again";
             default -> "do what the " + missingHint + " hint rules out";
         };
     }

@@ -1,7 +1,8 @@
 package dev.langchain4j.mcp.client;
 
-import static dev.langchain4j.agent.tool.ToolHint.NON_DESTRUCTIVE;
 import static dev.langchain4j.agent.tool.ToolHint.CLOSED_WORLD;
+import static dev.langchain4j.agent.tool.ToolHint.IDEMPOTENT;
+import static dev.langchain4j.agent.tool.ToolHint.NON_DESTRUCTIVE;
 import static dev.langchain4j.agent.tool.ToolHint.READ_ONLY;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -36,8 +37,7 @@ class McpToolProviderToolHintsTest {
             .methodName("chat")
             .build();
 
-    private static final String TOOLS =
-            """
+    private static final String TOOLS = """
             [{"name":"read_file","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}},
              {"name":"search_web","inputSchema":{"type":"object"},
               "annotations":{"readOnlyHint":true,"openWorldHint":true}},
@@ -62,18 +62,39 @@ class McpToolProviderToolHintsTest {
                 .mcpClients(client("trusted", true, decode(TOOLS)))
                 .build());
 
-        assertThat(tools.get("read_file").hints()).containsExactly(READ_ONLY, NON_DESTRUCTIVE);
-        assertThat(tools.get("search_web").hints()).containsExactly(READ_ONLY, NON_DESTRUCTIVE);
+        assertThat(tools.get("read_file").hints()).containsExactly(READ_ONLY, NON_DESTRUCTIVE, IDEMPOTENT);
+        assertThat(tools.get("search_web").hints()).containsExactly(READ_ONLY, NON_DESTRUCTIVE, IDEMPOTENT);
         assertThat(tools.get("create_note").hints()).containsExactly(NON_DESTRUCTIVE, CLOSED_WORLD);
         assertThat(tools.get("send_email").hints()).containsExactly(NON_DESTRUCTIVE);
         assertThat(tools.get("delete_note").hints()).containsExactly(CLOSED_WORLD);
         assertThat(tools.get("no_annotations").hints()).isEmpty();
         assertThat(tools.get("not_booleans").hints()).isEmpty();
-        assertThat(tools.get("meta_only").hints()).containsExactly(READ_ONLY, NON_DESTRUCTIVE, CLOSED_WORLD);
+        assertThat(tools.get("meta_only").hints())
+                .containsExactly(READ_ONLY, NON_DESTRUCTIVE, CLOSED_WORLD, IDEMPOTENT);
         assertThat(tools.get("annotation_wins_over_meta").hints()).isEmpty();
         assertThat(tools.get("meta_not_booleans").hints()).isEmpty();
         assertThat(tools.get("meta_not_booleans").toolSpecification().metadata())
                 .containsEntry(McpToolMetadataKeys.READ_ONLY_HINT, "true");
+    }
+
+    @Test
+    void maps_idempotent_hint_true_of_a_trusted_server_to_idempotent() {
+        Map<String, AiServiceTool> tools = provideTools(McpToolProvider.builder()
+                .mcpClients(client("trusted", true, decode("""
+                                [{"name":"set_status","inputSchema":{"type":"object"},
+                                  "annotations":{"destructiveHint":true,"idempotentHint":true}},
+                                 {"name":"send_email","inputSchema":{"type":"object"},
+                                  "annotations":{"idempotentHint":false}},
+                                 {"name":"not_boolean","inputSchema":{"type":"object"},
+                                  "annotations":{"idempotentHint":"true"}},
+                                 {"name":"meta_only","inputSchema":{"type":"object"},
+                                  "_meta":{"idempotentHint":true}}]""")))
+                .build());
+
+        assertThat(tools.get("set_status").hints()).containsExactly(IDEMPOTENT);
+        assertThat(tools.get("send_email").hints()).isEmpty();
+        assertThat(tools.get("not_boolean").hints()).isEmpty();
+        assertThat(tools.get("meta_only").hints()).containsExactly(IDEMPOTENT);
     }
 
     @Test
@@ -107,8 +128,8 @@ class McpToolProviderToolHintsTest {
                         DefaultMcpResourcesAsToolsPresenter.builder().build())
                 .build());
 
-        assertThat(tools.get("list_resources").hints()).containsExactly(READ_ONLY, NON_DESTRUCTIVE);
-        assertThat(tools.get("get_resource").hints()).containsExactly(READ_ONLY, NON_DESTRUCTIVE);
+        assertThat(tools.get("list_resources").hints()).containsExactly(READ_ONLY, NON_DESTRUCTIVE, IDEMPOTENT);
+        assertThat(tools.get("get_resource").hints()).containsExactly(READ_ONLY, NON_DESTRUCTIVE, IDEMPOTENT);
     }
 
     @Test
@@ -124,17 +145,15 @@ class McpToolProviderToolHintsTest {
     @Test
     void the_general_policy_relies_only_on_the_hints_of_trusted_servers() {
         McpToolProvider toolProvider = McpToolProvider.builder()
-                .mcpClients(
-                        client("trusted", true, decode(TOOLS)),
-                        client("untrusted", false, decode(
-                                """
+                .mcpClients(client("trusted", true, decode(TOOLS)), client("untrusted", false, decode("""
                                 [{"name":"read_other_file","inputSchema":{"type":"object"},
                                   "annotations":{"readOnlyHint":true}}]""")))
                 .build();
         List<AiServiceTool> tools = List.copyOf(provideTools(toolProvider).values());
         List<String> names = List.of("read_file", "create_note", "send_email", "read_other_file");
         ToolCallPolicyRequest request = ToolCallPolicyRequest.builder()
-                .toolExecutionRequests(names.stream().map(McpToolProviderToolHintsTest::call).toList())
+                .toolExecutionRequests(
+                        names.stream().map(McpToolProviderToolHintsTest::call).toList())
                 .tools(tools)
                 .aiMessage(AiMessage.from(
                         names.stream().map(McpToolProviderToolHintsTest::call).toList()))
@@ -144,9 +163,7 @@ class McpToolProviderToolHintsTest {
         List<ToolCallPolicyDecision> decisions =
                 ToolCallPolicy.requireApprovalForSideEffects().decide(request).decisions();
 
-        assertThat(decisions)
-                .extracting(ToolCallPolicyDecision::isAllowed)
-                .containsExactly(true, true, false, false);
+        assertThat(decisions).extracting(ToolCallPolicyDecision::isAllowed).containsExactly(true, true, false, false);
         assertThat(decisions.get(3).approvalRequiredReason())
                 .isEqualTo("The tool may change data (no READ_ONLY hint), may delete or overwrite data "
                         + "(no NON_DESTRUCTIVE hint) and may reach the outside world (no CLOSED_WORLD hint).");

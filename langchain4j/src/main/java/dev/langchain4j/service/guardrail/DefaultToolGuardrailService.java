@@ -13,6 +13,7 @@ import dev.langchain4j.guardrail.ToolInputGuardrailResult;
 import dev.langchain4j.guardrail.ToolOutputGuardrailRequest;
 import dev.langchain4j.guardrail.ToolOutputGuardrailResult;
 import dev.langchain4j.guardrail.config.ToolInputGuardrailsConfig;
+import dev.langchain4j.guardrail.config.ToolOutputGuardrailsConfig;
 import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.ToolProvider;
 import java.util.Optional;
@@ -55,6 +56,11 @@ final class DefaultToolGuardrailService implements ToolGuardrailService {
     }
 
     @Override
+    public ToolOutputGuardrailsConfig toolOutputGuardrailsConfig() {
+        return this.chainResolver.outputConfig();
+    }
+
+    @Override
     public ToolKey bind(AiServiceTool tool) {
         return this.chainResolver.resolve(this, tool);
     }
@@ -79,9 +85,8 @@ final class DefaultToolGuardrailService implements ToolGuardrailService {
     @Override
     public CompletableFuture<ToolOutputGuardrailResult> executeOutputGuardrailsAsync(
             ToolKey key, ToolOutputGuardrailRequest request) {
-        return failOnThrow(
-                () -> executeAsync(
-                        matchingKey(key, request).outputExecutor(), request, ToolOutputGuardrailResult.success()));
+        return failOnThrow(() ->
+                executeAsync(matchingKey(key, request).outputExecutor(), request, ToolOutputGuardrailResult.success()));
     }
 
     @Override
@@ -134,12 +139,13 @@ final class DefaultToolGuardrailService implements ToolGuardrailService {
     private static void ensureMatches(
             ToolKey key, String toolName, ToolSpecification toolSpecification, ToolSource toolSource) {
         if (!key.toolName().equals(toolName)) {
-            throw new IllegalArgumentException(
-                    "The request is for the tool '%s', but the key is for the tool '%s'".formatted(toolName, key.toolName()));
+            throw new IllegalArgumentException("The request is for the tool '%s', but the key is for the tool '%s'"
+                    .formatted(toolName, key.toolName()));
         }
         if (!key.toolSpecification().equals(toolSpecification)) {
             throw new IllegalArgumentException(
-                    "The request for the tool '%s' does not carry the tool specification of its key".formatted(toolName));
+                    "The request for the tool '%s' does not carry the tool specification of its key"
+                            .formatted(toolName));
         }
         if (!key.toolSource().equals(toolSource)) {
             throw new IllegalArgumentException("The request for the tool '%s' has the source %s, but its key has %s"

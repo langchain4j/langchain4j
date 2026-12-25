@@ -1,7 +1,8 @@
 package dev.langchain4j.service.tool;
 
-import static dev.langchain4j.agent.tool.ToolHint.NON_DESTRUCTIVE;
 import static dev.langchain4j.agent.tool.ToolHint.CLOSED_WORLD;
+import static dev.langchain4j.agent.tool.ToolHint.IDEMPOTENT;
+import static dev.langchain4j.agent.tool.ToolHint.NON_DESTRUCTIVE;
 import static dev.langchain4j.agent.tool.ToolHint.READ_ONLY;
 import static dev.langchain4j.agent.tool.ToolSpecifications.toolSpecificationFrom;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -24,7 +25,9 @@ class AiServiceToolHintsTest {
 
     static class Notes {
 
-        @Tool(description = "Adds a note", hints = {CLOSED_WORLD, NON_DESTRUCTIVE})
+        @Tool(
+                description = "Adds a note",
+                hints = {CLOSED_WORLD, NON_DESTRUCTIVE})
         String addNote(String note) {
             return "added";
         }
@@ -69,7 +72,7 @@ class AiServiceToolHintsTest {
         Map<String, AiServiceTool> tools = byName(ToolService.findTools(new Notes()));
 
         assertThat(tools.get("addNote").hints()).containsExactly(NON_DESTRUCTIVE, CLOSED_WORLD);
-        assertThat(tools.get("readNotes").hints()).containsExactly(READ_ONLY, NON_DESTRUCTIVE);
+        assertThat(tools.get("readNotes").hints()).containsExactly(READ_ONLY, NON_DESTRUCTIVE, IDEMPOTENT);
         assertThat(tools.get("deleteNotes").hints()).isEmpty();
     }
 
@@ -114,9 +117,12 @@ class AiServiceToolHintsTest {
     @Test
     void a_read_only_tool_is_also_non_destructive() {
         assertThat(programmaticTool().toBuilder().hints(READ_ONLY).build().hints())
-                .containsExactly(READ_ONLY, NON_DESTRUCTIVE);
-        assertThat(programmaticTool().toBuilder().hints(READ_ONLY, NON_DESTRUCTIVE).build().hints())
-                .containsExactly(READ_ONLY, NON_DESTRUCTIVE);
+                .containsExactly(READ_ONLY, NON_DESTRUCTIVE, IDEMPOTENT);
+        assertThat(programmaticTool().toBuilder()
+                        .hints(READ_ONLY, NON_DESTRUCTIVE)
+                        .build()
+                        .hints())
+                .containsExactly(READ_ONLY, NON_DESTRUCTIVE, IDEMPOTENT);
         assertThat(programmaticTool().toBuilder().hints(NON_DESTRUCTIVE).build().hints())
                 .containsExactly(NON_DESTRUCTIVE);
     }
@@ -147,7 +153,7 @@ class AiServiceToolHintsTest {
                 .hints(CLOSED_WORLD, READ_ONLY, CLOSED_WORLD)
                 .build();
 
-        assertThat(tool.hints()).containsExactly(READ_ONLY, NON_DESTRUCTIVE, CLOSED_WORLD);
+        assertThat(tool.hints()).containsExactly(READ_ONLY, NON_DESTRUCTIVE, CLOSED_WORLD, IDEMPOTENT);
     }
 
     @Test
@@ -156,7 +162,7 @@ class AiServiceToolHintsTest {
         AiServiceTool.Builder builder = programmaticTool().toBuilder().hints(hints);
         hints.add(CLOSED_WORLD);
 
-        assertThat(builder.build().hints()).containsExactly(READ_ONLY, NON_DESTRUCTIVE);
+        assertThat(builder.build().hints()).containsExactly(READ_ONLY, NON_DESTRUCTIVE, IDEMPOTENT);
     }
 
     @Test
@@ -204,7 +210,7 @@ class AiServiceToolHintsTest {
                         .toolExecutor(new DefaultToolExecutor(new Notes(), readNotes))
                         .build()
                         .hints())
-                .containsExactly(READ_ONLY, NON_DESTRUCTIVE);
+                .containsExactly(READ_ONLY, NON_DESTRUCTIVE, IDEMPOTENT);
         assertThat(annotated.toBuilder()
                         .toolExecutor((request, memoryId) -> "wrapped")
                         .build()
@@ -214,7 +220,7 @@ class AiServiceToolHintsTest {
                         .toolExecutor(new DefaultToolExecutor(new Notes(), readNotes))
                         .build()
                         .hints())
-                .containsExactly(READ_ONLY, NON_DESTRUCTIVE);
+                .containsExactly(READ_ONLY, NON_DESTRUCTIVE, IDEMPOTENT);
     }
 
     @Test
@@ -229,17 +235,18 @@ class AiServiceToolHintsTest {
                         .hints(readOnly.hints())
                         .build()
                         .hints())
-                .containsExactly(READ_ONLY, NON_DESTRUCTIVE);
+                .containsExactly(READ_ONLY, NON_DESTRUCTIVE, IDEMPOTENT);
         assertThat(readOnly.toBuilder()
-                        .toolSpecification(ToolSpecification.builder().name("renamed").build())
+                        .toolSpecification(
+                                ToolSpecification.builder().name("renamed").build())
                         .build()
                         .hints())
-                .containsExactly(READ_ONLY, NON_DESTRUCTIVE);
+                .containsExactly(READ_ONLY, NON_DESTRUCTIVE, IDEMPOTENT);
         assertThat(readOnly.toBuilder()
                         .toolExecutor(readOnly.toolExecutor())
                         .build()
                         .hints())
-                .containsExactly(READ_ONLY, NON_DESTRUCTIVE);
+                .containsExactly(READ_ONLY, NON_DESTRUCTIVE, IDEMPOTENT);
     }
 
     @Test
@@ -251,7 +258,7 @@ class AiServiceToolHintsTest {
         assertThat(readOnlyCopy).isEqualTo(readOnly).hasSameHashCodeAs(readOnly);
         assertThat(readOnly).isNotEqualTo(withoutHints);
         assertThat(readOnly.toBuilder().hints().build()).isEqualTo(withoutHints);
-        assertThat(readOnly.toString()).contains("hints=[READ_ONLY, NON_DESTRUCTIVE]");
+        assertThat(readOnly.toString()).contains("hints=[READ_ONLY, NON_DESTRUCTIVE, IDEMPOTENT]");
         assertThat(withoutHints.toString()).contains("hints=[]");
     }
 }
