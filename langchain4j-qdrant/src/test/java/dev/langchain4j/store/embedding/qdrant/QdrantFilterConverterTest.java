@@ -251,6 +251,8 @@ class QdrantFilterConverterTest {
         assertThat(convertedFilter.getMustCount()).isEqualTo(1);
         assertThat(convertedFilter
                         .getMust(0)
+                        .getFilter()
+                        .getShould(0)
                         .getField()
                         .getMatch()
                         .getExceptIntegers()
@@ -263,6 +265,8 @@ class QdrantFilterConverterTest {
         assertThat(convertedFilter.getMustCount()).isEqualTo(1);
         assertThat(convertedFilter
                         .getMust(0)
+                        .getFilter()
+                        .getShould(0)
                         .getField()
                         .getMatch()
                         .getExceptKeywords()
@@ -271,19 +275,36 @@ class QdrantFilterConverterTest {
     }
 
     @Test
+    void nInFilter_alsoMatchesPointsWithoutTheKey() {
+        // Qdrant's "except" match does not match points that don't have the key, but IsNotIn does
+        for (Filter filter :
+                Arrays.asList(new IsNotIn("key", Arrays.asList("a", "b")), new IsNotIn("key", Arrays.asList(1, 2)))) {
+            Common.Filter convertedFilter = QdrantFilterConverter.convertExpression(filter);
+
+            assertThat(convertedFilter.getMustCount()).isEqualTo(1);
+            Common.Filter notIn = convertedFilter.getMust(0).getFilter();
+            assertThat(notIn.getShouldCount()).isEqualTo(2);
+            assertThat(notIn.getShould(0).getField().getKey()).isEqualTo("key");
+            assertThat(notIn.getShould(1).getIsEmpty().getKey()).isEqualTo("key");
+        }
+    }
+
+    @Test
     void isEqualToFilter_floatValue_rangeBoundMustEqualStoredValue() {
         float value = 0.1f;
 
         // What Qdrant actually persists for metadata.put("k", 0.1f):
-        double stored =
-                ValueMapFactory.valueMap(Collections.singletonMap("k", value)).get("k").getDoubleValue();
+        double stored = ValueMapFactory.valueMap(Collections.singletonMap("k", value))
+                .get("k")
+                .getDoubleValue();
 
         // What the IsEqualTo filter searches for:
         Common.Filter convertedFilter = QdrantFilterConverter.convertExpression(new IsEqualTo("k", value));
         double searchedGte = convertedFilter.getMust(0).getField().getRange().getGte();
 
         assertThat(searchedGte)
-                .as("equality range bound must equal the stored representation, otherwise IsEqualTo(0.1f) never matches a row stored with put(\"k\", 0.1f)")
+                .as(
+                        "equality range bound must equal the stored representation, otherwise IsEqualTo(0.1f) never matches a row stored with put(\"k\", 0.1f)")
                 .isEqualTo(stored);
     }
 }
