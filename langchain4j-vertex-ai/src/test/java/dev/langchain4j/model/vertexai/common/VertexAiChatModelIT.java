@@ -95,4 +95,9 @@ class VertexAiChatModelIT extends AbstractChatModelIT {
     protected boolean assertFinishReason() {
         return false; // TODO implement
     }
+
+    @Override
+    protected boolean supportsCustomHttpHeaders() {
+        return false; // not supported by VertexAiChatModel
+    }
 }

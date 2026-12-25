@@ -1,5 +1,6 @@
 package dev.langchain4j.model.vertexai.anthropic;
 
+import static dev.langchain4j.internal.ChatRequestValidationUtils.validateNoHttpParameters;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.model.ModelProvider.*;
@@ -53,6 +54,7 @@ public class VertexAiAnthropicStreamingChatModel implements StreamingChatModel, 
         ChatRequestParameters commonParameters = builder.defaultRequestParameters != null
                 ? builder.defaultRequestParameters
                 : DefaultChatRequestParameters.EMPTY;
+        validateNoHttpParameters(commonParameters);
 
         String modelName = ensureNotBlank(getOrDefault(builder.modelName, commonParameters.modelName()), "modelName");
 
@@ -98,8 +100,8 @@ public class VertexAiAnthropicStreamingChatModel implements StreamingChatModel, 
             }
             return;
         }
-
         try {
+            validateNoHttpParameters(parameters);
             String requestModelName = determineRequestModelName(chatRequest.parameters());
             AnthropicRequest anthropicRequest = buildAnthropicRequest(chatRequest, requestModelName);
 

@@ -1,5 +1,7 @@
 package dev.langchain4j.model.openaiofficial;
 
+import static dev.langchain4j.model.openaiofficial.InternalOpenAiOfficialHelper.userAgentHeaderOf;
+import static dev.langchain4j.model.openaiofficial.InternalOpenAiOfficialHelper.addPerRequestHeaders;
 import static dev.langchain4j.internal.InternalStreamingChatResponseHandlerUtils.onPartialResponse;
 import static dev.langchain4j.internal.InternalStreamingChatResponseHandlerUtils.onPartialThinking;
 import static dev.langchain4j.internal.InternalStreamingChatResponseHandlerUtils.onPartialToolCall;
@@ -104,6 +106,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -172,6 +175,7 @@ public class OpenAiOfficialResponsesStreamingChatModel implements StreamingChatM
                 .toolSpecifications(getOrDefault(builder.toolSpecifications, commonParameters.toolSpecifications()))
                 .toolChoice(getOrDefault(builder.toolChoice, commonParameters.toolChoice()))
                 .responseFormat(getOrDefault(builder.responseFormat, commonParameters.responseFormat()))
+                .httpParameters(commonParameters.httpParameters())
                 .previousResponseId(getOrDefault(builder.previousResponseId, responsesParameters.previousResponseId()))
                 .maxToolCalls(getOrDefault(builder.maxToolCalls, responsesParameters.maxToolCalls()))
                 .parallelToolCalls(getOrDefault(builder.parallelToolCalls, responsesParameters.parallelToolCalls()))
@@ -218,7 +222,7 @@ public class OpenAiOfficialResponsesStreamingChatModel implements StreamingChatM
         Future<?> streamingFuture = null;
 
         try {
-            var params = buildRequestParams(chatRequest, parameters);
+            var params = buildRequestParams(chatRequest, parameters, () -> userAgentHeaderOf(client::withOptions));
             var streamResponse = client.responses().createStreaming(params);
 
             ResponsesStreamingHandle streamingHandle = new ResponsesStreamingHandle(() -> {
@@ -422,7 +426,9 @@ public class OpenAiOfficialResponsesStreamingChatModel implements StreamingChatM
     }
 
     static ResponseCreateParams buildRequestParams(
-            ChatRequest chatRequest, OpenAiOfficialResponsesChatRequestParameters parameters) {
+            ChatRequest chatRequest,
+            OpenAiOfficialResponsesChatRequestParameters parameters,
+            Supplier<Map<String, String>> clientUserAgentHeader) {
         var paramsBuilder = ResponseCreateParams.builder()
                 .model(ResponsesModel.ofChat(ChatModel.of(parameters.modelName())))
                 .store(parameters.store());
@@ -514,6 +520,8 @@ public class OpenAiOfficialResponsesStreamingChatModel implements StreamingChatM
         if (textConfig != null) {
             paramsBuilder.text(textConfig);
         }
+
+        addPerRequestHeaders(clientUserAgentHeader, parameters, paramsBuilder::replaceAdditionalHeaders);
 
         return paramsBuilder.build();
     }

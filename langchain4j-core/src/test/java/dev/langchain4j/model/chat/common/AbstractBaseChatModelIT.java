@@ -24,6 +24,7 @@ import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.exception.UnsupportedFeatureException;
+import dev.langchain4j.http.HttpParameters;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
@@ -48,6 +49,7 @@ import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -78,6 +80,9 @@ public abstract class AbstractBaseChatModelIT<M> {
 
     static final String WHAT_IS_THE_CAPITAL_OF_GERMANY = "What is the capital of Germany?";
     static final String WHAT_IS_THE_CAPITAL_OF_GERMANY_AND_MATH_QUESTION = "What is the capital of Germany? How much is 2 + 2?";
+
+    static final Map<String, String> CUSTOM_HTTP_HEADERS =
+            Map.of("X-Correlation-Id", "langchain4j-it", "User-Agent", "langchain4j-it/1.0");
 
     static final String CAT_IMAGE_RESOURCE = "/images/cat.jpg";
     static final String DICE_IMAGE_RESOURCE = "/images/dice.jpg";
@@ -1843,7 +1848,70 @@ public abstract class AbstractBaseChatModelIT<M> {
         }
     }
 
+    // CUSTOM HTTP HEADERS
+
+    @ParameterizedTest
+    @MethodSource("models")
+    @EnabledIf("supportsCustomHttpHeaders")
+    protected void should_accept_custom_http_headers(M model) {
+
+        // given
+        ChatRequest chatRequest = ChatRequest.builder()
+                .messages(UserMessage.from(WHAT_IS_THE_CAPITAL_OF_GERMANY))
+                .customHeaders(CUSTOM_HTTP_HEADERS)
+                .build();
+
+        // when
+        ChatResponse chatResponse = chat(model, chatRequest).chatResponse();
+
+        // then
+        assertThat(chatResponse.aiMessage().text()).containsIgnoringCase("Berlin");
+    }
+
+    @ParameterizedTest
+    @MethodSource("models")
+    @DisabledIf("supportsCustomHttpHeaders")
+    protected void should_fail_if_custom_http_headers_are_not_supported(M model) {
+
+        // given
+        ChatRequest chatRequest = ChatRequest.builder()
+                .messages(UserMessage.from(WHAT_IS_THE_CAPITAL_OF_GERMANY))
+                .customHeaders(CUSTOM_HTTP_HEADERS)
+                .build();
+
+        // when-then
+        assertCustomHttpHeadersNotSupported(assertThatThrownBy(() -> chat(model, chatRequest)));
+
+        if (supportsDefaultRequestParameters()) {
+            ChatRequestParameters parameters = ChatRequestParameters.builder()
+                    .httpParameters(HttpParameters.builder()
+                            .customHeaders(CUSTOM_HTTP_HEADERS)
+                            .build())
+                    .build();
+            ChatRequest chatRequestWithoutHeaders = ChatRequest.builder()
+                    .messages(UserMessage.from(WHAT_IS_THE_CAPITAL_OF_GERMANY))
+                    .build();
+
+            // the model may fail when it is built or when it is called, but it must never ignore the headers
+            assertCustomHttpHeadersNotSupported(
+                    assertThatThrownBy(() -> chat(createModelWith(parameters), chatRequestWithoutHeaders)));
+        }
+    }
+
+    private void assertCustomHttpHeadersNotSupported(AbstractThrowableAssert<?, ?> throwableAssert) {
+        if (assertExceptionType()) {
+            throwableAssert
+                    .isExactlyInstanceOf(UnsupportedFeatureException.class)
+                    .hasMessageContaining("header")
+                    .hasMessageContaining("not support");
+        }
+    }
+
     protected boolean supportsDefaultRequestParameters() {
+        return true;
+    }
+
+    protected boolean supportsCustomHttpHeaders() {
         return true;
     }
 

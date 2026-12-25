@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class OllamaClientThinkingIT extends AbstractOllamaThinkingModelInfrastructure {
@@ -27,7 +28,7 @@ class OllamaClientThinkingIT extends AbstractOllamaThinkingModelInfrastructure {
         OllamaChatResponse ollamaChatResponse = ollamaClient.chat(OllamaChatRequest.builder().think(true).stream(false)
                 .model(MODEL_NAME)
                 .messages(List.of(whySkyIsBlueMessage))
-                .build());
+                .build(), Map.of());
 
         assertThat(ollamaChatResponse.getMessage().getThinking()).isNotEmpty();
         assertThat(ollamaChatResponse.getMessage().getContent()).isNotEmpty();
@@ -41,7 +42,7 @@ class OllamaClientThinkingIT extends AbstractOllamaThinkingModelInfrastructure {
         OllamaChatResponse ollamaChatResponse = ollamaClient.chat(OllamaChatRequest.builder().think(false).stream(false)
                 .model(MODEL_NAME)
                 .messages(List.of(whySkyIsBlueMessage))
-                .build());
+                .build(), Map.of());
 
         assertThat(ollamaChatResponse.getMessage().getThinking()).isNullOrEmpty();
         assertThat(ollamaChatResponse.getMessage().getContent()).isNotEmpty();
@@ -55,7 +56,7 @@ class OllamaClientThinkingIT extends AbstractOllamaThinkingModelInfrastructure {
         OllamaChatResponse ollamaChatResponse = ollamaClient.chat(OllamaChatRequest.builder().stream(false)
                 .model(MODEL_NAME)
                 .messages(List.of(whySkyIsBlueMessage))
-                .build());
+                .build(), Map.of());
 
         assertThat(ollamaChatResponse.getMessage().getThinking()).isNotEmpty();
         assertThat(ollamaChatResponse.getMessage().getContent()).isNotEmpty();

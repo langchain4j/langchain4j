@@ -1,5 +1,6 @@
 package dev.langchain4j.model.google.genai;
 
+import static dev.langchain4j.internal.CustomHeadersUtils.customHeadersOf;
 import static dev.langchain4j.data.message.AiMessage.GENERATED_AUDIO_KEY;
 import static dev.langchain4j.data.message.AiMessage.GENERATED_IMAGES_KEY;
 import static dev.langchain4j.internal.InternalStreamingChatResponseHandlerUtils.onCompleteResponse;
@@ -88,6 +89,7 @@ public class GoogleGenAiStreamingChatModel implements StreamingChatModel {
     private final List<String> responseModalities;
     private final Boolean automaticContinuation;
     private final Consumer<GenerateContentConfig.Builder> generateContentConfigCustomizer;
+    private final Map<String, String> clientHeaders;
 
     private final Executor executor;
 
@@ -116,6 +118,8 @@ public class GoogleGenAiStreamingChatModel implements StreamingChatModel {
         this.automaticContinuation = builder.automaticContinuation;
         this.generateContentConfigCustomizer = builder.generateContentConfigCustomizer;
 
+        this.clientHeaders =
+                builder.client != null ? Map.of() : GoogleGenAiHttpHeaders.clientHeaders(builder.customHeaders);
         this.client = builder.client != null
                 ? builder.client
                 : GoogleGenAiClientFactory.createClient(
@@ -148,6 +152,7 @@ public class GoogleGenAiStreamingChatModel implements StreamingChatModel {
                 .toolSpecifications(commonParameters.toolSpecifications())
                 .toolChoice(commonParameters.toolChoice())
                 .responseFormat(getOrDefault(builder.responseFormat, commonParameters.responseFormat()))
+                .httpParameters(commonParameters.httpParameters())
                 .cachedContent(getOrDefault(builder.cachedContent, genAiParameters.cachedContent()))
                 .labels(getOrDefault(this.labels, genAiParameters.labels()))
                 .automaticContinuation(
@@ -197,13 +202,16 @@ public class GoogleGenAiStreamingChatModel implements StreamingChatModel {
                     GoogleGenAiConfigBuilder.withMaskedHttpHeaders(config));
         }
 
+        GenerateContentConfig configWithHeaders =
+                GoogleGenAiHttpHeaders.withPerRequestHeaders(config, customHeadersOf(parameters), clientHeaders);
+
         MappingTrackingStreamingChatResponseHandler trackingHandler =
                 new MappingTrackingStreamingChatResponseHandler(handler);
 
         executor.execute(() -> {
             GoogleGenAiStreamingHandle streamingHandle = null;
             try (ResponseStream<GenerateContentResponse> stream =
-                    client.models.generateContentStream(modelName, contents, config)) {
+                    client.models.generateContentStream(modelName, contents, configWithHeaders)) {
                 streamingHandle = new GoogleGenAiStreamingHandle(stream);
 
                 StringBuilder textBuilder = new StringBuilder();
@@ -454,6 +462,10 @@ public class GoogleGenAiStreamingChatModel implements StreamingChatModel {
          * Gemini Developer API), while the client that this builder creates uses {@link #apiVersion(String)}
          * ({@code v1beta} by default). Some features and model aliases are available on {@code v1beta} only: set
          * {@code HttpOptions.builder().apiVersion("v1beta")} on your client to use them.
+         * <p>
+         * Per-request custom HTTP headers ({@code ChatRequestParameters.httpParameters()}) are still sent.
+         * The headers of this client are not known to the model, so when a per-request header has the same name as a
+         * header of the client but different letter case, which value is sent is not defined: use the same spelling.
          *
          * @param client the pre-configured client
          * @return {@code this}
@@ -920,6 +932,10 @@ public class GoogleGenAiStreamingChatModel implements StreamingChatModel {
 
         /**
          * Sets extra HTTP headers to include in every request to the Google GenAI API.
+         * <p>
+         * A header whose name differs only in letter case from a header that the Google GenAI SDK sends itself
+         * (for example {@code User-Agent}) is sent with the spelling of the SDK. A {@code User-Agent} set here
+         * replaces the default {@code LangChain4j} one, and the SDK adds it after its own.
          *
          * @param customHeaders a map of header names to values
          * @return {@code this}
