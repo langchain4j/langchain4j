@@ -132,10 +132,8 @@ public class YamlDocumentParserTest {
         String yaml = aliasChain(4);
         int length = Objects.toString(new Yaml().load(yaml)).length();
 
-        Document atLimit = YamlDocumentParser.builder()
-                .maxCharacters(length)
-                .build()
-                .parse(inputStream(yaml));
+        Document atLimit =
+                YamlDocumentParser.builder().maxCharacters(length).build().parse(inputStream(yaml));
         assertThat(atLimit.text()).hasSize(length);
 
         DocumentParser belowLimit =
@@ -218,9 +216,72 @@ public class YamlDocumentParserTest {
     @ValueSource(ints = {0, -2, Integer.MIN_VALUE})
     void should_reject_invalid_max_characters(int maxCharacters) {
 
-        assertThatThrownBy(() -> YamlDocumentParser.builder().maxCharacters(maxCharacters).build())
+        assertThatThrownBy(() -> YamlDocumentParser.builder()
+                        .maxCharacters(maxCharacters)
+                        .build())
                 .isExactlyInstanceOf(IllegalArgumentException.class)
                 .hasMessage("maxCharacters must be a positive number, or -1 for no limit, but was: " + maxCharacters);
+    }
+
+    @Test
+    void should_parse_all_documents_of_a_multi_document_file() {
+        String yaml = """
+                apiVersion: v1
+                kind: Service
+                ---
+                apiVersion: apps/v1
+                kind: Deployment
+                """;
+
+        Document document = new YamlDocumentParser().parse(inputStream(yaml));
+
+        assertThat(document.text()).isEqualTo("{apiVersion=v1, kind=Service}\n\n{apiVersion=apps/v1, kind=Deployment}");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"name: a\n", "---\nname: a\n", "name: a\n---\n", "---\n---\nname: a\n---\n...\n"})
+    void should_ignore_empty_documents(String yaml) {
+
+        Document document = new YamlDocumentParser().parse(inputStream(yaml));
+
+        assertThat(document.text()).isEqualTo("{name=a}");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "---\n", "---\n---\n", "# only a comment\n---\n~\n", "\"  \"\n"})
+    void should_throw_BlankDocumentException_when_all_documents_are_empty(String yaml) {
+
+        assertThatThrownBy(() -> new YamlDocumentParser().parse(inputStream(yaml)))
+                .isExactlyInstanceOf(BlankDocumentException.class);
+    }
+
+    @Test
+    void should_throw_DuplicateKeyException_in_a_later_document() {
+        String yaml = """
+                name: a
+                ---
+                name: b
+                name: c
+                """;
+
+        assertThatThrownBy(() -> new YamlDocumentParser().parse(inputStream(yaml)))
+                .isExactlyInstanceOf(DuplicateKeyException.class);
+    }
+
+    @Test
+    void should_apply_max_characters_to_all_documents_together() {
+        // "[a, b]" has 6 characters, the text of both documents "[a, b]\n\n[c, d]" has 14
+        String yaml = "[a, b]\n---\n[c, d]\n";
+
+        assertThat(YamlDocumentParser.builder()
+                        .maxCharacters(14)
+                        .build()
+                        .parse(inputStream(yaml))
+                        .text())
+                .isEqualTo("[a, b]\n\n[c, d]");
+        assertThatThrownBy(() ->
+                        YamlDocumentParser.builder().maxCharacters(13).build().parse(inputStream(yaml)))
+                .hasMessageContaining("more than 13 characters");
     }
 
     private static String aliasChain(int levels) {
