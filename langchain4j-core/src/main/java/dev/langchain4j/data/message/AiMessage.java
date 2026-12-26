@@ -12,6 +12,7 @@ import dev.langchain4j.Experimental;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.audio.Audio;
 import dev.langchain4j.data.image.Image;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -215,7 +216,15 @@ public class AiMessage implements ChatMessage {
                 + quoted(text) + ", thinking = "
                 + quoted(thinking) + ", toolExecutionRequests = "
                 + toolExecutionRequests + ", attributes = "
-                + attributes + " }";
+                + attributesForDiagnostics() + " }";
+    }
+
+    /** Attribute values that may carry encrypted reasoning are not shown in diagnostic strings. */
+    private Map<String, Object> attributesForDiagnostics() {
+        Map<String, Object> result = new LinkedHashMap<>();
+        attributes.forEach((key, value) ->
+                result.put(key, key.contains("encrypted") || key.contains("responses_output_items") ? "***" : value));
+        return result;
     }
 
     /**

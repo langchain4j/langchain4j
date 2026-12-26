@@ -176,6 +176,13 @@ class OpenAiResponsesClient {
     static final String ENCRYPTED_REASONING_KEY =
             "encrypted_reasoning"; // do not change, will break backward compatibility!
 
+    /**
+     * Ordered Responses output items (reasoning, message and function-call items) as a JSON string,
+     * kept on the {@link AiMessage} so a stateless ({@code store(false)}) conversation can be
+     * persisted and replayed in the original order, including interleaved encrypted reasoning.
+     */
+    static final String RESPONSES_OUTPUT_ITEMS_KEY = "openai_responses_output_items";
+
     private static final String TYPE_FUNCTION = "function";
     private static final String TYPE_FUNCTION_CALL = "function_call";
     private static final String TYPE_MESSAGE = "message";
@@ -605,6 +612,106 @@ class OpenAiResponsesClient {
         return null;
     }
 
+    /**
+     * Attributes for the returned message: the first encrypted reasoning content under the
+     * long-standing key, plus every replayable output item in order. The ordered items are only
+     * kept when encrypted reasoning is present, which is when stateless replay needs them.
+     */
+    private static Map<String, Object> aiMessageAttributes(Object output) {
+        String encryptedContent = extractReasoningEncryptedContent(output);
+        if (encryptedContent == null) {
+            return Map.of();
+        }
+        Map<String, Object> attributes = new LinkedHashMap<>();
+        attributes.put(ENCRYPTED_REASONING_KEY, encryptedContent);
+        attributes.put(RESPONSES_OUTPUT_ITEMS_KEY, CODEC.toJson(extractReplayItems(output)));
+        return attributes;
+    }
+
+    private static List<Map<String, Object>> extractReplayItems(Object output) {
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (Object item : arr(output)) {
+            String type = str(at(item, FIELD_TYPE));
+            if (TYPE_REASONING.equals(type)) {
+                var reasoningItem = new LinkedHashMap<String, Object>();
+                reasoningItem.put(FIELD_TYPE, TYPE_REASONING);
+                putIfPresent(reasoningItem, FIELD_ID, at(item, FIELD_ID));
+                reasoningItem.put(FIELD_SUMMARY, copySummary(at(item, FIELD_SUMMARY)));
+                putIfPresent(reasoningItem, FIELD_ENCRYPTED_CONTENT, at(item, FIELD_ENCRYPTED_CONTENT));
+                items.add(reasoningItem);
+            } else if (TYPE_FUNCTION_CALL.equals(type)) {
+                var functionCall = new LinkedHashMap<String, Object>();
+                functionCall.put(FIELD_TYPE, TYPE_FUNCTION_CALL);
+                putIfPresent(functionCall, FIELD_ID, at(item, FIELD_ID));
+                functionCall.put(FIELD_CALL_ID, str(at(item, FIELD_CALL_ID), str(at(item, FIELD_ID), null)));
+                functionCall.put(FIELD_NAME, str(at(item, FIELD_NAME)));
+                functionCall.put(FIELD_ARGUMENTS, str(at(item, FIELD_ARGUMENTS), "{}"));
+                items.add(functionCall);
+            } else if (TYPE_MESSAGE.equals(type)) {
+                String text = extractText(List.of(item));
+                if (text != null && !text.isEmpty()) {
+                    items.add(createMessageEntry(ROLE_ASSISTANT, List.of(createOutputTextContent(text))));
+                }
+            }
+        }
+        return items;
+    }
+
+    private static List<Map<String, Object>> copySummary(Object summary) {
+        List<Map<String, Object>> summaryItems = new ArrayList<>();
+        for (Object summaryItem : arr(summary)) {
+            var copy = new LinkedHashMap<String, Object>();
+            copy.put(FIELD_TYPE, str(at(summaryItem, FIELD_TYPE), FIELD_SUMMARY_TEXT));
+            copy.put(FIELD_TEXT, str(at(summaryItem, FIELD_TEXT)));
+            summaryItems.add(copy);
+        }
+        return summaryItems;
+    }
+
+    private static void putIfPresent(Map<String, Object> item, String field, Object value) {
+        if (value != null) {
+            item.put(field, value);
+        }
+    }
+
+    /**
+     * Parses the ordered output items kept by {@link #aiMessageAttributes(Object)} back into input
+     * items, or returns {@code null} when the message carries none (for example a message persisted
+     * before ordered replay existed), so the caller can fall back to the single-item path.
+     */
+    private static List<Map<String, Object>> replayItems(AiMessage aiMessage) {
+        String json = aiMessage.attribute(RESPONSES_OUTPUT_ITEMS_KEY, String.class);
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (Object item : arr(CODEC.fromJson(json, List.class))) {
+            String type = str(at(item, FIELD_TYPE));
+            if (TYPE_REASONING.equals(type)) {
+                var reasoningItem = new LinkedHashMap<String, Object>();
+                reasoningItem.put(FIELD_TYPE, TYPE_REASONING);
+                putIfPresent(reasoningItem, FIELD_ID, at(item, FIELD_ID));
+                reasoningItem.put(FIELD_SUMMARY, copySummary(at(item, FIELD_SUMMARY)));
+                putIfPresent(reasoningItem, FIELD_ENCRYPTED_CONTENT, at(item, FIELD_ENCRYPTED_CONTENT));
+                items.add(reasoningItem);
+            } else if (TYPE_FUNCTION_CALL.equals(type)) {
+                var functionCall = new LinkedHashMap<String, Object>();
+                functionCall.put(FIELD_TYPE, TYPE_FUNCTION_CALL);
+                putIfPresent(functionCall, FIELD_ID, at(item, FIELD_ID));
+                functionCall.put(FIELD_CALL_ID, requireNonBlank(str(at(item, FIELD_CALL_ID), null), "call_id"));
+                functionCall.put(FIELD_NAME, requireNonBlank(str(at(item, FIELD_NAME), null), "name"));
+                functionCall.put(FIELD_ARGUMENTS, requireNonBlank(str(at(item, FIELD_ARGUMENTS), null), "arguments"));
+                items.add(functionCall);
+            } else if (TYPE_MESSAGE.equals(type)) {
+                String text = extractText(List.of(item));
+                if (text != null && !text.isEmpty()) {
+                    items.add(createMessageEntry(ROLE_ASSISTANT, List.of(createOutputTextContent(text))));
+                }
+            }
+        }
+        return items.isEmpty() ? null : items;
+    }
+
     private static List<ToolExecutionRequest> extractToolExecutionRequests(Object output) {
         List<ToolExecutionRequest> toolExecutionRequests = new ArrayList<>();
         for (Object item : arr(output)) {
@@ -685,14 +792,13 @@ class OpenAiResponsesClient {
         Object outputNode = at(responseNode, FIELD_OUTPUT);
         String text = extractText(outputNode);
         String thinking = extractReasoningSummary(outputNode);
-        String encryptedContent = extractReasoningEncryptedContent(outputNode);
         List<ToolExecutionRequest> toolExecutionRequests = extractToolExecutionRequests(outputNode);
 
-        AiMessage.Builder aiMessageBuilder =
-                AiMessage.builder().text(text).thinking(thinking).toolExecutionRequests(toolExecutionRequests);
-        if (encryptedContent != null) {
-            aiMessageBuilder.attributes(Map.of(ENCRYPTED_REASONING_KEY, encryptedContent));
-        }
+        AiMessage.Builder aiMessageBuilder = AiMessage.builder()
+                .text(text)
+                .thinking(thinking)
+                .toolExecutionRequests(toolExecutionRequests)
+                .attributes(aiMessageAttributes(outputNode));
         AiMessage aiMessage = aiMessageBuilder.build();
 
         OpenAiResponsesChatResponseMetadata.Builder metadataBuilder = OpenAiResponsesChatResponseMetadata.builder()
@@ -764,6 +870,11 @@ class OpenAiResponsesClient {
                         + OpenAiPromptCacheBreakpoint.ATTRIBUTE_KEY
                         + "\" on an AiMessage. Mark a SystemMessage, a UserMessage "
                         + "or a ToolExecutionResultMessage instead.");
+            }
+
+            List<Map<String, Object>> replayItems = replayItems(aiMessage);
+            if (replayItems != null) {
+                return replayItems;
             }
 
             List<Map<String, Object>> items = new ArrayList<>();
@@ -839,7 +950,8 @@ class OpenAiResponsesClient {
         } else {
             throw new UnsupportedFeatureException(
                     "Unsupported message type: " + msg.getClass().getName()
-                            + ". Only SystemMessage, UserMessage, AiMessage, and ToolExecutionResultMessage are supported.");
+                            + ". Only SystemMessage, UserMessage, AiMessage, and ToolExecutionResultMessage are"
+                            + " supported.");
         }
     }
 
@@ -977,7 +1089,8 @@ class OpenAiResponsesClient {
             if (!(jsonSchema.rootElement() instanceof JsonObjectSchema
                     || jsonSchema.rootElement() instanceof JsonRawSchema)) {
                 throw new IllegalArgumentException(
-                        "For OpenAI, the root element of the JSON Schema must be either a JsonObjectSchema or a JsonRawSchema, but it was: "
+                        "For OpenAI, the root element of the JSON Schema must be either a JsonObjectSchema or a"
+                                + " JsonRawSchema, but it was: "
                                 + jsonSchema.rootElement().getClass());
             }
 
@@ -1224,15 +1337,11 @@ class OpenAiResponsesClient {
             Object outputNode = at(responseNode, FIELD_OUTPUT);
             String text = extractText(outputNode);
             String thinking = extractReasoningSummary(outputNode);
-            String encryptedContent = extractReasoningEncryptedContent(outputNode);
-
             AiMessage.Builder aiMessageBuilder = AiMessage.builder()
                     .text(text)
                     .thinking(thinking)
-                    .toolExecutionRequests(List.copyOf(completedToolCalls.values()));
-            if (encryptedContent != null) {
-                aiMessageBuilder.attributes(Map.of(ENCRYPTED_REASONING_KEY, encryptedContent));
-            }
+                    .toolExecutionRequests(List.copyOf(completedToolCalls.values()))
+                    .attributes(aiMessageAttributes(outputNode));
             var aiMessage = aiMessageBuilder.build();
 
             OpenAiResponsesChatResponseMetadata.Builder metadataBuilder = OpenAiResponsesChatResponseMetadata.builder()
