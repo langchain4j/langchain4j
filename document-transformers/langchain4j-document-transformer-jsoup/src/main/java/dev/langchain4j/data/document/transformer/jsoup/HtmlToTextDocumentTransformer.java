@@ -104,8 +104,17 @@ public class HtmlToTextDocumentTransformer implements DocumentTransformer {
     // taken from https://github.com/jhy/jsoup/blob/master/src/main/java/org/jsoup/examples/HtmlToPlainText.java
     private static class TextExtractingVisitor implements NodeVisitor {
 
+        // Block elements without their own formatting rule below. Their text has to start on its own line,
+        // otherwise the text of adjacent elements such as <div>one</div><div>two</div> runs together as "onetwo".
+        private static final String[] BLOCK_ELEMENTS = {
+            "address", "article", "aside", "blockquote", "details", "div", "dl", "fieldset", "figcaption", "figure",
+            "footer", "form", "header", "hr", "main", "nav", "pre", "section", "summary", "table"
+        };
+
         private final StringBuilder textBuilder = new StringBuilder();
         private final boolean includeLinks;
+        private int lineStart; // where the text of the current line starts, after any line prefix such as " * "
+        private boolean lineBreakPending; // a block element ended or started; break the line before more text
 
         private TextExtractingVisitor(boolean includeLinks) {
             this.includeLinks = includeLinks;
@@ -114,23 +123,82 @@ public class HtmlToTextDocumentTransformer implements DocumentTransformer {
         @Override
         public void head(Node node, int depth) { // hit when the node is first seen
             String name = node.nodeName();
-            if (node instanceof TextNode) textBuilder.append(((TextNode) node).text());
-            else if (name.equals("li")) textBuilder.append("\n * ");
-            else if (name.equals("dt")) textBuilder.append("  ");
-            else if (in(name, "p", "h1", "h2", "h3", "h4", "h5", "h6", "tr")) textBuilder.append("\n");
+            if (node instanceof TextNode) appendText(((TextNode) node).text());
+            else if (name.equals("li")) startLine("\n * ");
+            else if (name.equals("dt")) startLineAfterPendingBreak("  ");
+            else if (in(name, "p", "h1", "h2", "h3", "h4", "h5", "h6", "tr")) startLine("\n");
+            else if (in(name, "td", "th")) separateCell();
+            else if (in(name, BLOCK_ELEMENTS)) requestLineBreak();
         }
 
         @Override
         public void tail(Node node, int depth) { // hit when all the node's children (if any) have been visited
             String name = node.nodeName();
-            if (in(name, "br", "dd", "dt", "p", "h1", "h2", "h3", "h4", "h5", "h6")) textBuilder.append("\n");
+            if (in(name, "br", "dd", "dt", "p", "h1", "h2", "h3", "h4", "h5", "h6")) startLine("\n");
+            else if (in(name, BLOCK_ELEMENTS)) requestLineBreak();
             else if (includeLinks && name.equals("a")) {
                 String link = node.absUrl("href");
                 if (link.isEmpty() && node.baseUri().isEmpty()) {
                     log.warn("No 'URL' metadata found for document. Link will be empty");
                 }
-                textBuilder.append(format(" <%s>", link));
+                appendText(format(" <%s>", link));
             }
+        }
+
+        private void appendText(String text) {
+            breakLineIfPending();
+            if (currentLineIsBlank()) {
+                text = text.stripLeading(); // whitespace between block elements must not indent the next line
+            }
+            textBuilder.append(text);
+        }
+
+        private void breakLineIfPending() {
+            if (lineBreakPending) {
+                trimTrailingSpaces();
+                startLine("\n");
+            }
+        }
+
+        private void startLineAfterPendingBreak(String prefix) {
+            breakLineIfPending();
+            startLine(prefix);
+        }
+
+        private void startLine(String prefix) {
+            lineBreakPending = false;
+            textBuilder.append(prefix);
+            lineStart = textBuilder.length();
+        }
+
+        private void requestLineBreak() {
+            if (!currentLineIsBlank()) {
+                lineBreakPending = true;
+            }
+        }
+
+        private void separateCell() {
+            breakLineIfPending();
+            if (!currentLineIsBlank() && !Character.isWhitespace(textBuilder.charAt(textBuilder.length() - 1))) {
+                textBuilder.append(" ");
+            }
+        }
+
+        private boolean currentLineIsBlank() {
+            for (int i = textBuilder.length() - 1; i >= lineStart; i--) {
+                if (!Character.isWhitespace(textBuilder.charAt(i))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private void trimTrailingSpaces() {
+            int length = textBuilder.length();
+            while (length > lineStart && textBuilder.charAt(length - 1) == ' ') {
+                length--;
+            }
+            textBuilder.setLength(length);
         }
 
         @Override
