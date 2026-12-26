@@ -7,7 +7,8 @@ import java.util.List;
 /**
  * Default implementation of {@link AiServiceInvocationSummaryEvent}.
  */
-public class DefaultAiServiceInvocationSummaryEvent extends AbstractAiServiceEvent implements AiServiceInvocationSummaryEvent {
+public class DefaultAiServiceInvocationSummaryEvent extends AbstractAiServiceEvent
+        implements AiServiceInvocationSummaryEvent {
 
     private final List<AiServiceEvent> events;
 

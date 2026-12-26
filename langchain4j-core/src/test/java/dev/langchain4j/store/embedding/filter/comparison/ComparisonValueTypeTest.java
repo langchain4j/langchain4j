@@ -7,11 +7,11 @@ import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException
 import dev.langchain4j.data.document.Metadata;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.sql.Time;
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.sql.Time;
-import java.sql.Timestamp;
 import java.time.LocalTime;
 import java.time.MonthDay;
 import java.time.OffsetDateTime;
@@ -78,12 +78,7 @@ class ComparisonValueTypeTest {
     static Stream<Object> unsupportedValues() {
         return Stream.concat(
                 unsupportedComparableValues(),
-                Stream.of(
-                        List.of("a"),
-                        Map.of("a", "b"),
-                        new int[] {1},
-                        new AtomicInteger(1),
-                        new Object()));
+                Stream.of(List.of("a"), Map.of("a", "b"), new int[] {1}, new AtomicInteger(1), new Object()));
     }
 
     static Stream<Comparable<?>> unsupportedComparableValues() {
@@ -239,22 +234,25 @@ class ComparisonValueTypeTest {
         Metadata metadata = Metadata.from(Map.of("price", 1.5d, "count", 7));
 
         assertThat(new IsEqualTo("price", new BigDecimal("1.5")).test(metadata)).isTrue();
-        assertThat(new IsLessThan("price", new BigDecimal("1.4")).test(metadata)).isFalse();
-        assertThat(new IsGreaterThan("count", new BigInteger("6")).test(metadata)).isTrue();
+        assertThat(new IsLessThan("price", new BigDecimal("1.4")).test(metadata))
+                .isFalse();
+        assertThat(new IsGreaterThan("count", new BigInteger("6")).test(metadata))
+                .isTrue();
         assertThat(new IsEqualTo("count", (byte) 7).test(metadata)).isTrue();
         assertThat(new IsLessThanOrEqualTo("count", (short) 6).test(metadata)).isFalse();
-        assertThat(new IsIn("count", List.of((short) 7, new BigDecimal("8"))).test(metadata)).isTrue();
+        assertThat(new IsIn("count", List.of((short) 7, new BigDecimal("8"))).test(metadata))
+                .isTrue();
         assertThat(new IsNotIn("count", List.of((byte) 7)).test(metadata)).isFalse();
     }
 
     private static String expectedMessage(Object value) {
-        return "Unsupported type of comparisonValue with key 'key': " + value.getClass().getName() + ". "
-                + SUPPORTED_TYPES_HINT;
+        return "Unsupported type of comparisonValue with key 'key': "
+                + value.getClass().getName() + ". " + SUPPORTED_TYPES_HINT;
     }
 
     private static String expectedCollectionMessage(Object value) {
-        return "Unsupported type of a value in comparisonValues with key 'key': " + value.getClass().getName() + ". "
-                + SUPPORTED_TYPES_HINT;
+        return "Unsupported type of a value in comparisonValues with key 'key': "
+                + value.getClass().getName() + ". " + SUPPORTED_TYPES_HINT;
     }
 
     private static final String SUPPORTED_TYPES_HINT =

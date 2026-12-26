@@ -41,6 +41,7 @@ public class DecisionModelErrorContext {
                 .modelProvider(modelProvider)
                 .attributes(attributes));
     }
+
     private DecisionModelErrorContext(Builder builder) {
         this.error = ensureNotNull(builder.error, "error");
         this.decisionRequest = ensureNotNull(builder.decisionRequest, "decisionRequest");

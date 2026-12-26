@@ -95,8 +95,9 @@ class InputGuardrailExecutorTests {
             }
         };
 
-        var executor =
-                InputGuardrailExecutor.builder().guardrails(blockingAsyncGuardrail).build();
+        var executor = InputGuardrailExecutor.builder()
+                .guardrails(blockingAsyncGuardrail)
+                .build();
 
         var future = executor.executeAsync(from(UserMessage.from("test")));
 

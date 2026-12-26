@@ -16,7 +16,8 @@ class InternalFlowUtilsTest {
         try (SubmissionPublisher<String> publisher = new SubmissionPublisher<>()) {
 
             assertThat(failPublisherOnThrow(() -> publisher)).isSameAs(publisher);
-            assertThat(failPublisherOnThrow(this, "operation()", () -> publisher)).isSameAs(publisher);
+            assertThat(failPublisherOnThrow(this, "operation()", () -> publisher))
+                    .isSameAs(publisher);
         }
     }
 

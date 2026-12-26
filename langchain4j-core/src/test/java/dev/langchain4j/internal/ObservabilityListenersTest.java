@@ -12,27 +12,21 @@ import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.model.chat.TestStreamingChatResponseHandler;
 import dev.langchain4j.model.chat.listener.ChatModelListener;
 import dev.langchain4j.model.chat.listener.ChatModelRequestContext;
-import dev.langchain4j.test.mock.MockChatModel;
-import dev.langchain4j.test.mock.MockStreamingChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatModelStreamingEvent;
 import dev.langchain4j.model.decision.listener.DecisionModelListener;
 import dev.langchain4j.model.decision.listener.DecisionModelRequestContext;
-import dev.langchain4j.test.mock.MockDecisionModel;
 import dev.langchain4j.model.decision.request.DecisionRequest;
 import dev.langchain4j.model.decision.request.YesNoQuestion;
 import dev.langchain4j.model.embedding.EmbeddingModelListenerUtils;
 import dev.langchain4j.model.embedding.listener.EmbeddingModelListener;
 import dev.langchain4j.model.embedding.listener.EmbeddingModelRequestContext;
-import dev.langchain4j.test.mock.MockEmbeddingModel;
 import dev.langchain4j.model.embedding.request.EmbeddingRequest;
 import dev.langchain4j.model.moderation.listener.ModerationModelListener;
 import dev.langchain4j.model.moderation.listener.ModerationModelRequestContext;
-import dev.langchain4j.test.mock.MockModerationModel;
 import dev.langchain4j.model.output.Response;
 import dev.langchain4j.model.scoring.listener.ScoringModelListener;
 import dev.langchain4j.model.scoring.listener.ScoringModelRequestContext;
-import dev.langchain4j.test.mock.MockScoringModel;
 import dev.langchain4j.model.scoring.request.ScoringRequest;
 import dev.langchain4j.observability.api.AiServiceListenerRegistrar;
 import dev.langchain4j.observability.api.DefaultAiServiceListenerRegistrar;
@@ -40,6 +34,12 @@ import dev.langchain4j.observability.api.event.AiServiceEvent;
 import dev.langchain4j.observability.api.event.AiServiceStartedEvent;
 import dev.langchain4j.observability.api.listener.AiServiceListener;
 import dev.langchain4j.spi.observability.ObservabilityListenersProvider;
+import dev.langchain4j.test.mock.MockChatModel;
+import dev.langchain4j.test.mock.MockDecisionModel;
+import dev.langchain4j.test.mock.MockEmbeddingModel;
+import dev.langchain4j.test.mock.MockModerationModel;
+import dev.langchain4j.test.mock.MockScoringModel;
+import dev.langchain4j.test.mock.MockStreamingChatModel;
 import java.io.IOException;
 import java.net.URL;
 import java.net.URLClassLoader;
@@ -178,7 +178,8 @@ class ObservabilityListenersTest {
 
         assertThat(ownRequests).hasSize(1);
         assertThat(RECEIVED).singleElement().isInstanceOf(ChatModelRequestContext.class);
-        assertThat(((ChatModelRequestContext) RECEIVED.get(0)).attributes()).isSameAs(ownRequests.get(0).attributes());
+        assertThat(((ChatModelRequestContext) RECEIVED.get(0)).attributes())
+                .isSameAs(ownRequests.get(0).attributes());
     }
 
     @Test
@@ -240,7 +241,8 @@ class ObservabilityListenersTest {
         MockEmbeddingModel model = MockEmbeddingModel.thatEmbeds(1f, 2f, 3f);
 
         withProviders(
-                () -> assertThat(model.embedAsync(EmbeddingRequest.builder().input("hello").build()))
+                () -> assertThat(model.embedAsync(
+                                EmbeddingRequest.builder().input("hello").build()))
                         .succeedsWithin(5, SECONDS),
                 recording());
 
@@ -402,7 +404,8 @@ class ObservabilityListenersTest {
 
     @Test
     void should_use_a_provider_found_by_a_framework_and_in_its_own_class_loader_once() {
-        List<ObservabilityListenersProvider> own = ObservabilityListeners.load(getClass().getClassLoader());
+        List<ObservabilityListenersProvider> own =
+                ObservabilityListeners.load(getClass().getClassLoader());
         TestObservabilityListenersProviders.active = List.of(new TestObservabilityListenersProviders.Recording());
         try {
             ObservabilityListeners.useFrameworkProviders(own);
@@ -500,6 +503,7 @@ class ObservabilityListenersTest {
     private URLClassLoader classLoaderWith(String... providerClassNames) throws IOException {
         Files.createDirectories(servicesFile().getParent());
         Files.writeString(servicesFile(), String.join("\n", providerClassNames));
-        return new URLClassLoader(new URL[] {directory.toUri().toURL()}, getClass().getClassLoader());
+        return new URLClassLoader(
+                new URL[] {directory.toUri().toURL()}, getClass().getClassLoader());
     }
 }

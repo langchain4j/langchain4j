@@ -695,7 +695,8 @@ class UtilsTest {
         Method interfaceMethod = MyInterface.class.getDeclaredMethod("myMethod");
 
         assertThat(getAnnotatedMethod(implementationMethod, MyAnnotation.class)).contains(interfaceMethod);
-        assertThat(getAnnotatedMethod(implementationMethod, AnotherAnnotation.class)).isEmpty();
+        assertThat(getAnnotatedMethod(implementationMethod, AnotherAnnotation.class))
+                .isEmpty();
     }
 
     @Test

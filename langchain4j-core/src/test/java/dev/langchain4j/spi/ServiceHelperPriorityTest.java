@@ -57,7 +57,8 @@ class ServiceHelperPriorityTest {
     @Test
     void equal_priorities_keep_the_order_they_arrived_in() {
         Greeter first = new FrameworkGreeter();
-        assertThat(ServiceHelper.sortByPriority(List.of(first, new FrameworkGreeter())).get(0))
+        assertThat(ServiceHelper.sortByPriority(List.of(first, new FrameworkGreeter()))
+                        .get(0))
                 .isSameAs(first);
     }
 

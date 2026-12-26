@@ -4,8 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatNoException;
 
-import dev.langchain4j.agent.tool.ToolSource;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.agent.tool.ToolSource;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
@@ -415,7 +415,9 @@ class DefaultAiServiceListenerRegistrarTests {
         registrar.fireEvent(RESPONSE_RECEIVED_EVENT);
 
         assertThat(listener)
-                .extracting(TestAiServiceInvocationSummaryListener::count, TestAiServiceInvocationSummaryListener::lastEvent)
+                .extracting(
+                        TestAiServiceInvocationSummaryListener::count,
+                        TestAiServiceInvocationSummaryListener::lastEvent)
                 .containsExactly(0, null);
     }
 
@@ -590,8 +592,8 @@ class DefaultAiServiceListenerRegistrarTests {
         assertThat(summaries)
                 .hasSize(invocationCount)
                 .allSatisfy(summary -> assertThat(summary.events())
-                        .allSatisfy(event ->
-                                assertThat(event.invocationContext()).isEqualTo(summary.invocationContext()))
+                        .allSatisfy(
+                                event -> assertThat(event.invocationContext()).isEqualTo(summary.invocationContext()))
                         .<Class<?>>map(AiServiceEvent::eventClass)
                         .containsExactly(
                                 AiServiceStartedEvent.class,
@@ -884,7 +886,8 @@ class DefaultAiServiceListenerRegistrarTests {
     private static class TestToolExecutedListener extends AbstractTestEventListener<ToolExecutedEvent>
             implements ToolExecutedEventListener {}
 
-    private static class TestAiServiceInvocationSummaryListener extends AbstractTestEventListener<AiServiceInvocationSummaryEvent>
+    private static class TestAiServiceInvocationSummaryListener
+            extends AbstractTestEventListener<AiServiceInvocationSummaryEvent>
             implements AiServiceInvocationSummaryListener {}
 
     private static class IG implements InputGuardrail {}

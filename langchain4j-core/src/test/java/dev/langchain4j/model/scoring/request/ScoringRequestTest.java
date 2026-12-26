@@ -1,11 +1,10 @@
 package dev.langchain4j.model.scoring.request;
 
-import org.junit.jupiter.api.Test;
-
-import java.util.List;
-
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.util.List;
+import org.junit.jupiter.api.Test;
 
 class ScoringRequestTest {
 
@@ -39,7 +38,8 @@ class ScoringRequestTest {
     void requires_documents_and_query() {
         assertThatThrownBy(() -> ScoringRequest.builder().query("q").build())
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> ScoringRequest.builder().documents(List.of("a")).build())
+        assertThatThrownBy(
+                        () -> ScoringRequest.builder().documents(List.of("a")).build())
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
@@ -61,11 +61,14 @@ class ScoringRequestTest {
 
     @Test
     void parameters_overrideWith_empty_and_defaults() {
-        ScoringRequestParameters base = ScoringRequestParameters.builder().modelName("base").build();
-        ScoringRequestParameters override = ScoringRequestParameters.builder().modelName("override").build();
+        ScoringRequestParameters base =
+                ScoringRequestParameters.builder().modelName("base").build();
+        ScoringRequestParameters override =
+                ScoringRequestParameters.builder().modelName("override").build();
 
         assertThat(base.overrideWith(override).modelName()).isEqualTo("override");
-        assertThat(base.overrideWith(ScoringRequestParameters.EMPTY).modelName()).isEqualTo("base");
+        assertThat(base.overrideWith(ScoringRequestParameters.EMPTY).modelName())
+                .isEqualTo("base");
         assertThat(base.overrideWith(null)).isSameAs(base);
 
         assertThat(ScoringRequestParameters.EMPTY.modelName()).isNull();
@@ -73,9 +76,12 @@ class ScoringRequestTest {
 
     @Test
     void parameters_equals_hashCode_and_toString() {
-        ScoringRequestParameters a = ScoringRequestParameters.builder().modelName("m").build();
-        ScoringRequestParameters b = ScoringRequestParameters.builder().modelName("m").build();
-        ScoringRequestParameters different = ScoringRequestParameters.builder().modelName("other").build();
+        ScoringRequestParameters a =
+                ScoringRequestParameters.builder().modelName("m").build();
+        ScoringRequestParameters b =
+                ScoringRequestParameters.builder().modelName("m").build();
+        ScoringRequestParameters different =
+                ScoringRequestParameters.builder().modelName("other").build();
 
         assertThat(a).isEqualTo(a).isEqualTo(b).hasSameHashCodeAs(b).isNotEqualTo(different);
         assertThat(a.equals(null)).isFalse();

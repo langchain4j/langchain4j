@@ -7,9 +7,9 @@ import dev.langchain4j.Experimental;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSource;
 import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.exception.ToolArgumentsException;
 import dev.langchain4j.invocation.InvocationContext;
 import java.util.Map;
-import dev.langchain4j.exception.ToolArgumentsException;
 import org.jspecify.annotations.Nullable;
 
 /**

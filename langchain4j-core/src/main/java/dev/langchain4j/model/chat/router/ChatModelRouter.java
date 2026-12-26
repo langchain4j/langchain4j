@@ -56,10 +56,11 @@ public interface ChatModelRouter {
      * @return a future of the result, see {@link #route(ChatModelRoutingRequest)}.
      */
     default CompletableFuture<ChatModelRoutingResult> routeAsync(ChatModelRoutingRequest request) {
-        return AsyncNotSupported.failedFuture("routeAsync() is not implemented by " + getClass().getName()
-                + ". If route() does not block, implement routeAsync() by returning"
-                + " CompletableFuture.completedFuture(route(request)), or CompletableFuture.failedFuture(e) if"
-                + " route(request) throws");
+        return AsyncNotSupported.failedFuture(
+                "routeAsync() is not implemented by " + getClass().getName()
+                        + ". If route() does not block, implement routeAsync() by returning"
+                        + " CompletableFuture.completedFuture(route(request)), or CompletableFuture.failedFuture(e) if"
+                        + " route(request) throws");
     }
 
     /**

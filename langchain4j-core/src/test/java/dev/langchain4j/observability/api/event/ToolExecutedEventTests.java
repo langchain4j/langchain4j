@@ -95,8 +95,7 @@ class ToolExecutedEventTests {
                 .isInstanceOf(UnsupportedOperationException.class)
                 .hasMessageContaining("does not report whether the tool execution failed")
                 .hasMessageContaining(TOOL_EXECUTION_REQUEST.name());
-        assertThatThrownBy(() -> event.toBuilder().build().isError())
-                .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> event.toBuilder().build().isError()).isInstanceOf(UnsupportedOperationException.class);
     }
 
     @Test
@@ -157,8 +156,7 @@ class ToolExecutedEventTests {
         assertThatThrownBy(event::isError)
                 .isInstanceOf(UnsupportedOperationException.class)
                 .hasMessageContaining("does not report whether the tool execution failed");
-        assertThatThrownBy(() -> event.toBuilder().build().isError())
-                .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> event.toBuilder().build().isError()).isInstanceOf(UnsupportedOperationException.class);
     }
 
     @Test

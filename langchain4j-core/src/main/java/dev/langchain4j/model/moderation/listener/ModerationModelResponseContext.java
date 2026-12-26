@@ -1,15 +1,14 @@
 package dev.langchain4j.model.moderation.listener;
 
+import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
+
 import dev.langchain4j.Experimental;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.model.ModelProvider;
 import dev.langchain4j.model.moderation.ModerationRequest;
 import dev.langchain4j.model.moderation.ModerationResponse;
-
 import java.util.Map;
 import java.util.UUID;
-
-import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 /**
  * The moderation model response context.
@@ -40,6 +39,7 @@ public class ModerationModelResponseContext {
                 .modelProvider(modelProvider)
                 .attributes(attributes));
     }
+
     private ModerationModelResponseContext(Builder builder) {
         this.moderationResponse = ensureNotNull(builder.moderationResponse, "moderationResponse");
         this.moderationRequest = ensureNotNull(builder.moderationRequest, "moderationRequest");

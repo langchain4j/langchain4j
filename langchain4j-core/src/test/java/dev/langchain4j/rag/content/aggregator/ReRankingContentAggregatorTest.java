@@ -1,6 +1,5 @@
 package dev.langchain4j.rag.content.aggregator;
 
-import dev.langchain4j.exception.AsyncNotSupportedException;
 import static java.util.Arrays.asList;
 import static java.util.Collections.emptyList;
 import static java.util.Collections.emptyMap;
@@ -16,6 +15,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import dev.langchain4j.data.segment.TextSegment;
+import dev.langchain4j.exception.AsyncNotSupportedException;
 import dev.langchain4j.model.output.Response;
 import dev.langchain4j.model.scoring.ScoringModel;
 import dev.langchain4j.model.scoring.request.ScoringRequest;
@@ -388,7 +388,8 @@ class ReRankingContentAggregatorTest {
 
         ScoringModel scoringModel = mock(ScoringModel.class);
         when(scoringModel.scoreAsync(any(ScoringRequest.class)))
-                .thenReturn(completedFuture(ScoringResponse.builder().scores(asList(0.5, 0.7)).build()));
+                .thenReturn(completedFuture(
+                        ScoringResponse.builder().scores(asList(0.5, 0.7)).build()));
         ContentAggregator aggregator = new ReRankingContentAggregator(scoringModel);
 
         // when

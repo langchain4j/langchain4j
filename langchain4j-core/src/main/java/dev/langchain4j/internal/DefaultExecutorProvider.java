@@ -78,6 +78,33 @@ public class DefaultExecutorProvider {
     }
 
     /**
+     * Captures the context of the calling thread and returns an {@link Executor} that wraps every submitted task
+     * with the captured context. If no {@link ExecutorProvider} is registered or it does not capture context, the
+     * returned executor delegates directly to the default executor without wrapping.
+     * <p>
+     * This is the preferred way to offload work outside an AI Service invocation while preserving tracing, MDC,
+     * and security context.
+     *
+     * @return an executor that runs tasks with the caller's context on the default executor
+     */
+    public static Executor contextAwareExecutor() {
+        return contextAwareExecutor(getDefaultExecutor());
+    }
+
+    /**
+     * Captures the context of the calling thread and returns an {@link Executor} that wraps every submitted task
+     * with the captured context, delegating to the given executor. If no {@link ExecutorProvider} is registered or
+     * it does not capture context, the given executor is returned as-is.
+     *
+     * @param delegate the executor to delegate to
+     * @return an executor that runs tasks with the caller's context on the given executor
+     */
+    public static Executor contextAwareExecutor(Executor delegate) {
+        CapturedContext captured = captureContext();
+        return captured != null ? task -> delegate.execute(captured.wrap(task)) : delegate;
+    }
+
+    /**
      * Captures the context of the calling thread with the registered {@link ExecutorProvider}, see
      * {@link ExecutorProvider#captureContext()}.
      *
@@ -90,7 +117,9 @@ public class DefaultExecutorProvider {
             return null;
         }
         CapturedContext capturedContext = ensureNotNull(
-                provider.captureContext(), "%s.captureContext()", provider.getClass().getName());
+                provider.captureContext(),
+                "%s.captureContext()",
+                provider.getClass().getName());
         return capturedContext == CapturedContext.NONE ? null : capturedContext;
     }
 

@@ -1,5 +1,14 @@
 package dev.langchain4j.model.chat.common;
 
+import static java.util.concurrent.TimeUnit.SECONDS;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.junit.jupiter.api.TestInstance.Lifecycle.PER_CLASS;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
+
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.model.ModelProvider;
@@ -9,15 +18,6 @@ import dev.langchain4j.model.chat.listener.ChatModelListener;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.model.chat.response.*;
-import org.junit.jupiter.api.Assumptions;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.TestInstance;
-import org.junit.jupiter.api.condition.DisabledIf;
-import org.junit.jupiter.api.condition.EnabledIf;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.MethodSource;
-import org.mockito.ArgumentCaptor;
-
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Queue;
@@ -28,15 +28,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
-
-import static java.util.concurrent.TimeUnit.SECONDS;
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatCode;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.assertj.core.api.Assertions.catchThrowable;
-import static org.junit.jupiter.api.TestInstance.Lifecycle.PER_CLASS;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.*;
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.api.condition.DisabledIf;
+import org.junit.jupiter.api.condition.EnabledIf;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.mockito.ArgumentCaptor;
 
 /**
  * Contains all the common tests that every {@link StreamingChatModel} must successfully pass.
@@ -53,9 +52,8 @@ public abstract class AbstractStreamingChatModelIT extends AbstractBaseChatModel
     protected List<StreamingChatModel> models() {
         List<StreamingChatModel> baseModels = baseModels();
         if (baseModels.isEmpty()) {
-            throw new IllegalStateException(
-                    "Either override models() (legacy single-mode) "
-                            + "or baseModels() + streamingModes() (multi-mode)");
+            throw new IllegalStateException("Either override models() (legacy single-mode) "
+                    + "or baseModels() + streamingModes() (multi-mode)");
         }
         return applyModes(baseModels);
     }
@@ -127,7 +125,6 @@ public abstract class AbstractStreamingChatModelIT extends AbstractBaseChatModel
         Assumptions.assumeTrue(
                 !(model instanceof StreamingModeAwareModel w) || w.mode() == StreamingMode.HANDLER,
                 "StreamingHandle cancellation is handler-mode only");
-
 
         // given
         int partialResponsesBeforeCancellation = 5;
@@ -258,8 +255,7 @@ public abstract class AbstractStreamingChatModelIT extends AbstractBaseChatModel
         StreamingChatResponseHandler handler = new StreamingChatResponseHandler() {
 
             @Override
-            public void onPartialResponse(String partialResponse) {
-            }
+            public void onPartialResponse(String partialResponse) {}
 
             @Override
             public void onCompleteResponse(ChatResponse completeResponse) {
@@ -312,8 +308,7 @@ public abstract class AbstractStreamingChatModelIT extends AbstractBaseChatModel
         StreamingChatResponseHandler handler = new StreamingChatResponseHandler() {
 
             @Override
-            public void onPartialResponse(String partialResponse) {
-            }
+            public void onPartialResponse(String partialResponse) {}
 
             @Override
             public void onCompleteResponse(ChatResponse completeResponse) {
@@ -378,7 +373,8 @@ public abstract class AbstractStreamingChatModelIT extends AbstractBaseChatModel
         if (model instanceof StreamingModeAwareModel wrapped && wrapped.mode() == StreamingMode.PUBLISHER) {
 
             AtomicReference<Publisher<ChatModelStreamingEvent>> publisherReference = new AtomicReference<>();
-            assertThatCode(() -> publisherReference.set(model.chat(chatRequest))).doesNotThrowAnyException();
+            assertThatCode(() -> publisherReference.set(model.chat(chatRequest)))
+                    .doesNotThrowAnyException();
 
             AtomicReference<Throwable> error = new AtomicReference<>();
             AtomicBoolean onNextCalled = new AtomicBoolean();
@@ -443,15 +439,15 @@ public abstract class AbstractStreamingChatModelIT extends AbstractBaseChatModel
 
     @Override
     protected ChatResponseAndStreamingMetadata chat(StreamingChatModel chatModel, ChatRequest chatRequest) {
-        return chat(chatModel, chatRequest, ignored -> {
-        }, 120, true);
+        return chat(chatModel, chatRequest, ignored -> {}, 120, true);
     }
 
-    public static ChatResponseAndStreamingMetadata chat(StreamingChatModel chatModel,
-                                                        ChatRequest chatRequest,
-                                                        Consumer<StreamingHandle> streamingHandleConsumer,
-                                                        int timeoutSeconds,
-                                                        boolean failOnTimeout) {
+    public static ChatResponseAndStreamingMetadata chat(
+            StreamingChatModel chatModel,
+            ChatRequest chatRequest,
+            Consumer<StreamingHandle> streamingHandleConsumer,
+            int timeoutSeconds,
+            boolean failOnTimeout) {
         if (chatModel instanceof StreamingModeAwareModel wrapped && wrapped.mode() == StreamingMode.PUBLISHER) {
             return chatViaPublisher(wrapped.delegate(), chatRequest, timeoutSeconds, failOnTimeout);
         }
@@ -459,11 +455,12 @@ public abstract class AbstractStreamingChatModelIT extends AbstractBaseChatModel
         return chatViaHandler(target, chatRequest, streamingHandleConsumer, timeoutSeconds, failOnTimeout);
     }
 
-    public static ChatResponseAndStreamingMetadata chatViaHandler(StreamingChatModel chatModel,
-                                                                  ChatRequest chatRequest,
-                                                                  Consumer<StreamingHandle> streamingHandleConsumer,
-                                                                  int timeoutSeconds,
-                                                                  boolean failOnTimeout) {
+    public static ChatResponseAndStreamingMetadata chatViaHandler(
+            StreamingChatModel chatModel,
+            ChatRequest chatRequest,
+            Consumer<StreamingHandle> streamingHandleConsumer,
+            int timeoutSeconds,
+            boolean failOnTimeout) {
 
         CompletableFuture<ChatResponse> futureChatResponse = new CompletableFuture<>();
         StringBuffer concatenatedPartialResponsesBuilder = new StringBuffer();
@@ -576,10 +573,8 @@ public abstract class AbstractStreamingChatModelIT extends AbstractBaseChatModel
         return new ChatResponseAndStreamingMetadata(chatResponse, metadata);
     }
 
-    public static ChatResponseAndStreamingMetadata chatViaPublisher(StreamingChatModel chatModel,
-                                                                    ChatRequest chatRequest,
-                                                                    int timeoutSeconds,
-                                                                    boolean failOnTimeout) {
+    public static ChatResponseAndStreamingMetadata chatViaPublisher(
+            StreamingChatModel chatModel, ChatRequest chatRequest, int timeoutSeconds, boolean failOnTimeout) {
 
         CompletableFuture<ChatResponse> futureChatResponse = new CompletableFuture<>();
         StringBuffer concatenatedPartialResponsesBuilder = new StringBuffer();
@@ -679,14 +674,19 @@ public abstract class AbstractStreamingChatModelIT extends AbstractBaseChatModel
      *     <li>for every tool call, all of its {@link PartialToolCall}s precede its {@link CompleteToolCall}.</li>
      * </ul>
      */
-    private static void verifyPublisherEvents(List<ChatModelStreamingEvent> events, Set<Thread> deliveryThreads, Thread callerThread) {
+    private static void verifyPublisherEvents(
+            List<ChatModelStreamingEvent> events, Set<Thread> deliveryThreads, Thread callerThread) {
         assertThat(deliveryThreads)
                 .as("publisher must deliver events asynchronously, not on the subscribing thread")
                 .isNotEmpty()
                 .doesNotContain(callerThread);
 
-        long completeResponses = events.stream().filter(event -> event instanceof CompleteResponse).count();
-        assertThat(completeResponses).as("exactly one terminal CompleteResponse event").isEqualTo(1);
+        long completeResponses = events.stream()
+                .filter(event -> event instanceof CompleteResponse)
+                .count();
+        assertThat(completeResponses)
+                .as("exactly one terminal CompleteResponse event")
+                .isEqualTo(1);
         assertThat(events.get(events.size() - 1))
                 .as("CompleteResponse must be the last event")
                 .isInstanceOf(CompleteResponse.class);
@@ -695,7 +695,9 @@ public abstract class AbstractStreamingChatModelIT extends AbstractBaseChatModel
             if (events.get(i) instanceof CompleteToolCall complete) {
                 for (int j = i + 1; j < events.size(); j++) {
                     assertThat(events.get(j) instanceof PartialToolCall partial && partial.index() == complete.index())
-                            .as("PartialToolCall for tool index %s arrived after its CompleteToolCall", complete.index())
+                            .as(
+                                    "PartialToolCall for tool index %s arrived after its CompleteToolCall",
+                                    complete.index())
                             .isFalse();
                 }
             }

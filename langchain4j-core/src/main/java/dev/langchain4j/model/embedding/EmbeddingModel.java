@@ -1,8 +1,5 @@
 package dev.langchain4j.model.embedding;
 
-import dev.langchain4j.internal.ObservabilityListeners;
-import dev.langchain4j.exception.AsyncNotSupportedException;
-import dev.langchain4j.internal.AsyncNotSupported;
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
@@ -14,8 +11,11 @@ import dev.langchain4j.Experimental;
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.message.ContentType;
 import dev.langchain4j.data.segment.TextSegment;
+import dev.langchain4j.exception.AsyncNotSupportedException;
 import dev.langchain4j.exception.UnsupportedFeatureException;
+import dev.langchain4j.internal.AsyncNotSupported;
 import dev.langchain4j.internal.CurrentInvocation;
+import dev.langchain4j.internal.ObservabilityListeners;
 import dev.langchain4j.internal.ValidationUtils;
 import dev.langchain4j.model.ModelProvider;
 import dev.langchain4j.model.embedding.listener.EmbeddingModelErrorContext;
@@ -179,8 +179,8 @@ public interface EmbeddingModel {
                                 listeners);
                     }
                 } else {
-                    Response<List<Embedding>> legacyResponse =
-                            Response.from(response.embeddings(), response.metadata().tokenUsage());
+                    Response<List<Embedding>> legacyResponse = Response.from(
+                            response.embeddings(), response.metadata().tokenUsage());
                     EmbeddingModelListenerUtils.onResponse(
                             EmbeddingModelResponseContext.builder()
                                     .embeddingRequest(finalRequest)
@@ -194,7 +194,8 @@ public interface EmbeddingModel {
                             listeners);
                 }
             });
-            // cancelling the caller-facing future cancels the in-flight call (whenComplete does not propagate cancellation)
+            // cancelling the caller-facing future cancels the in-flight call (whenComplete does not propagate
+            // cancellation)
             propagateCancellation(result, inFlight);
             return result;
         });
@@ -202,19 +203,19 @@ public interface EmbeddingModel {
 
     private EmbeddingRequest validatedRequest(EmbeddingRequest request) {
 
-        EmbeddingRequestParameters finalParameters =
-                defaultRequestParameters().overrideWith(request.parameters());
+        EmbeddingRequestParameters finalParameters = defaultRequestParameters().overrideWith(request.parameters());
 
         Set<EmbeddingParameter<?>> unsupported = new LinkedHashSet<>(finalParameters.presentParameters());
         unsupported.removeAll(supportedParameters());
         if (!unsupported.isEmpty()) {
             String names = unsupported.stream().map(EmbeddingParameter::name).collect(Collectors.joining(", "));
-            throw new UnsupportedFeatureException("EmbeddingModel '" + getClass().getName()
-                    + "' does not support the following per-call parameter(s): " + names
-                    + ". Only the following are supported: "
-                    + supportedParameters().stream()
-                            .map(EmbeddingParameter::name)
-                            .collect(Collectors.joining(", ")));
+            throw new UnsupportedFeatureException(
+                    "EmbeddingModel '" + getClass().getName()
+                            + "' does not support the following per-call parameter(s): " + names
+                            + ". Only the following are supported: "
+                            + supportedParameters().stream()
+                                    .map(EmbeddingParameter::name)
+                                    .collect(Collectors.joining(", ")));
         }
 
         Set<ContentType> unsupportedContentTypes = new LinkedHashSet<>();
@@ -223,9 +224,10 @@ public interface EmbeddingModel {
         }
         unsupportedContentTypes.removeAll(supportedContentTypes());
         if (!unsupportedContentTypes.isEmpty()) {
-            throw new UnsupportedFeatureException("EmbeddingModel '" + getClass().getName()
-                    + "' does not support the following content type(s): " + unsupportedContentTypes
-                    + ". Only the following are supported: " + supportedContentTypes());
+            throw new UnsupportedFeatureException(
+                    "EmbeddingModel '" + getClass().getName()
+                            + "' does not support the following content type(s): " + unsupportedContentTypes
+                            + ". Only the following are supported: " + supportedContentTypes());
         }
 
         return EmbeddingRequest.builder()
@@ -277,8 +279,9 @@ public interface EmbeddingModel {
      */
     @Experimental
     default EmbeddingResponse doEmbed(EmbeddingRequest request) {
-        Response<List<Embedding>> legacy = embedAll(
-                request.inputs().stream().map(input -> TextSegment.from(input.text())).toList());
+        Response<List<Embedding>> legacy = embedAll(request.inputs().stream()
+                .map(input -> TextSegment.from(input.text()))
+                .toList());
         return EmbeddingResponse.builder()
                 .embeddings(legacy.content())
                 .metadata(EmbeddingResponseMetadata.builder()
@@ -371,9 +374,8 @@ public interface EmbeddingModel {
      * @return the embedding.
      */
     default Response<Embedding> embed(TextSegment textSegment) {
-        EmbeddingResponse response = embed(EmbeddingRequest.builder()
-                .textSegment(textSegment)
-                .build());
+        EmbeddingResponse response =
+                embed(EmbeddingRequest.builder().textSegment(textSegment).build());
         ValidationUtils.ensureEq(
                 response.embeddings().size(),
                 1,

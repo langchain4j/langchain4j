@@ -1,5 +1,14 @@
 package dev.langchain4j.model.chat;
 
+import static dev.langchain4j.model.LambdaStreamingResponseHandler.onPartialResponse;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verifyNoInteractions;
+
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.UserMessage;
@@ -28,16 +37,6 @@ import java.util.concurrent.Flow.Subscription;
 import java.util.concurrent.atomic.AtomicReference;
 import org.assertj.core.api.WithAssertions;
 import org.junit.jupiter.api.Test;
-
-import static dev.langchain4j.model.LambdaStreamingResponseHandler.onPartialResponse;
-
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.doReturn;
-import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.spy;
-import static org.mockito.Mockito.verifyNoInteractions;
 
 class StreamingChatModelTest implements WithAssertions {
 
@@ -179,7 +178,8 @@ class StreamingChatModelTest implements WithAssertions {
         List<Object> withNullRequest = signals(model.chat((ChatRequest) null));
         List<Object> withNullUserMessage = signals(model.chat((String) null));
 
-        for (List<Object> signals : List.of(withoutMessages, withNoMessageArray, withNullRequest, withNullUserMessage)) {
+        for (List<Object> signals :
+                List.of(withoutMessages, withNoMessageArray, withNullRequest, withNullUserMessage)) {
             assertThat(signals).hasSize(2);
             assertThat(signals.get(0)).isEqualTo("onSubscribe");
             assertThat(signals.get(1)).isInstanceOf(IllegalArgumentException.class);
@@ -193,12 +193,13 @@ class StreamingChatModelTest implements WithAssertions {
     void publisher_should_signal_a_failure_to_prepare_the_request_to_the_subscriber() {
 
         ChatModelListener listener = mock(ChatModelListener.class);
-        MockStreamingChatModel model = spy(MockStreamingChatModel.thatResponds("Hi").withListeners(listener));
+        MockStreamingChatModel model =
+                spy(MockStreamingChatModel.thatResponds("Hi").withListeners(listener));
         IllegalStateException failure = new IllegalStateException("cannot merge default parameters");
         doThrow(failure).when(model).defaultRequestParameters();
 
-        List<Object> signals = signals(
-                model.chat(ChatRequest.builder().messages(UserMessage.from("Hello")).build()));
+        List<Object> signals = signals(model.chat(
+                ChatRequest.builder().messages(UserMessage.from("Hello")).build()));
 
         assertThat(signals).containsExactly("onSubscribe", failure);
         verifyNoInteractions(listener);
@@ -214,7 +215,8 @@ class StreamingChatModelTest implements WithAssertions {
         ErrorCollectingHandler withNullRequest = new ErrorCollectingHandler();
         ErrorCollectingHandler withNullUserMessage = new ErrorCollectingHandler();
 
-        assertThatCode(() -> model.chat(List.<ChatMessage>of(), withoutMessages)).doesNotThrowAnyException();
+        assertThatCode(() -> model.chat(List.<ChatMessage>of(), withoutMessages))
+                .doesNotThrowAnyException();
         assertThatCode(() -> model.chat((ChatRequest) null, withNullRequest)).doesNotThrowAnyException();
         assertThatCode(() -> model.chat((String) null, withNullUserMessage)).doesNotThrowAnyException();
 
@@ -247,8 +249,8 @@ class StreamingChatModelTest implements WithAssertions {
 
         List<String> listenerCalls = new ArrayList<>();
         Error failure = new NoClassDefFoundError("com/example/Missing");
-        MockStreamingChatModel model = spy(
-                MockStreamingChatModel.thatResponds("Hi").withListeners(recordingListener(listenerCalls)));
+        MockStreamingChatModel model =
+                spy(MockStreamingChatModel.thatResponds("Hi").withListeners(recordingListener(listenerCalls)));
         doThrow(failure).when(model).doChat(any(ChatRequest.class), any(StreamingChatResponseHandler.class));
         ErrorCollectingHandler handler = new ErrorCollectingHandler();
 
@@ -263,11 +265,13 @@ class StreamingChatModelTest implements WithAssertions {
 
         List<String> listenerCalls = new ArrayList<>();
         RuntimeException failure = new IllegalStateException("bad request");
-        MockStreamingChatModel model = spy(
-                MockStreamingChatModel.thatResponds("Hi").withListeners(recordingListener(listenerCalls)));
+        MockStreamingChatModel model =
+                spy(MockStreamingChatModel.thatResponds("Hi").withListeners(recordingListener(listenerCalls)));
         doAnswer(invocation -> {
                     // a model that reports the failure on the calling thread, before chat(...) returns
-                    invocation.getArgument(1, StreamingChatResponseHandler.class).onError(failure);
+                    invocation
+                            .getArgument(1, StreamingChatResponseHandler.class)
+                            .onError(failure);
                     return null;
                 })
                 .when(model)
@@ -290,8 +294,10 @@ class StreamingChatModelTest implements WithAssertions {
         ThrowingOnErrorHandler withNullRequest = new ThrowingOnErrorHandler(onErrorFailure);
         ThrowingOnErrorHandler withNullUserMessage = new ThrowingOnErrorHandler(onErrorFailure);
 
-        assertThatThrownBy(() -> model.chat(List.<ChatMessage>of(), withoutMessages)).isSameAs(onErrorFailure);
-        assertThatThrownBy(() -> model.chat((ChatRequest) null, withNullRequest)).isSameAs(onErrorFailure);
+        assertThatThrownBy(() -> model.chat(List.<ChatMessage>of(), withoutMessages))
+                .isSameAs(onErrorFailure);
+        assertThatThrownBy(() -> model.chat((ChatRequest) null, withNullRequest))
+                .isSameAs(onErrorFailure);
         assertThatThrownBy(() -> model.chat((String) null, withNullUserMessage)).isSameAs(onErrorFailure);
 
         assertThat(withoutMessages.errors).singleElement().isInstanceOf(IllegalArgumentException.class);
@@ -332,8 +338,8 @@ class StreamingChatModelTest implements WithAssertions {
 
         List<String> listenerCalls = new ArrayList<>();
         RuntimeException failure = new IllegalStateException("invalid header value");
-        MockStreamingChatModel model = spy(
-                MockStreamingChatModel.thatResponds("Hi").withListeners(recordingListener(listenerCalls)));
+        MockStreamingChatModel model =
+                spy(MockStreamingChatModel.thatResponds("Hi").withListeners(recordingListener(listenerCalls)));
         AtomicReference<Throwable> reachedTheModel = new AtomicReference<>();
         doAnswer(invocation -> {
                     // like a provider: it reports the failure on the calling thread and catches what onError throws
@@ -363,8 +369,9 @@ class StreamingChatModelTest implements WithAssertions {
         RuntimeException failure = new IllegalStateException("bad request");
         MockStreamingChatModel model = spy(MockStreamingChatModel.thatResponds("Hi"));
         doAnswer(invocation -> {
-                    InternalStreamingChatResponseHandlerUtils.withLoggingExceptions(
-                            () -> invocation.getArgument(1, StreamingChatResponseHandler.class).onError(failure));
+                    InternalStreamingChatResponseHandlerUtils.withLoggingExceptions(() -> invocation
+                            .getArgument(1, StreamingChatResponseHandler.class)
+                            .onError(failure));
                     throw new IllegalStateException("cleanup failed");
                 })
                 .when(model)
@@ -392,7 +399,8 @@ class StreamingChatModelTest implements WithAssertions {
         UnsupportedFeatureException unsupported = new UnsupportedFeatureException("'topK' parameter is not supported");
         StreamingChatModel model = throwingFromDoChat(unsupported);
 
-        assertThatThrownBy(() -> model.chat("Hello", onPartialResponse(token -> {}))).isSameAs(unsupported);
+        assertThatThrownBy(() -> model.chat("Hello", onPartialResponse(token -> {})))
+                .isSameAs(unsupported);
     }
 
     @Test
@@ -400,8 +408,8 @@ class StreamingChatModelTest implements WithAssertions {
 
         List<String> listenerCalls = new ArrayList<>();
         RuntimeException failure = new IllegalStateException("connection reset");
-        MockStreamingChatModel model = spy(
-                MockStreamingChatModel.thatResponds("Hi").withListeners(recordingListener(listenerCalls)));
+        MockStreamingChatModel model =
+                spy(MockStreamingChatModel.thatResponds("Hi").withListeners(recordingListener(listenerCalls)));
         AtomicReference<Throwable> reachedTheModel = new AtomicReference<>();
         doAnswer(invocation -> {
                     // like a provider, report the failure on its own thread, here before chat(...) returns
@@ -483,11 +491,14 @@ class StreamingChatModelTest implements WithAssertions {
     void handler_chat_should_not_report_an_error_when_the_model_throws_after_completing() {
 
         List<String> listenerCalls = new ArrayList<>();
-        ChatResponse response = ChatResponse.builder().aiMessage(AiMessage.from("Hi")).build();
-        MockStreamingChatModel model = spy(
-                MockStreamingChatModel.thatResponds("Hi").withListeners(recordingListener(listenerCalls)));
+        ChatResponse response =
+                ChatResponse.builder().aiMessage(AiMessage.from("Hi")).build();
+        MockStreamingChatModel model =
+                spy(MockStreamingChatModel.thatResponds("Hi").withListeners(recordingListener(listenerCalls)));
         doAnswer(invocation -> {
-                    invocation.getArgument(1, StreamingChatResponseHandler.class).onCompleteResponse(response);
+                    invocation
+                            .getArgument(1, StreamingChatResponseHandler.class)
+                            .onCompleteResponse(response);
                     throw new IllegalStateException("cleanup failed");
                 })
                 .when(model)
@@ -505,12 +516,15 @@ class StreamingChatModelTest implements WithAssertions {
     void handler_chat_should_report_a_failing_on_complete_response_when_it_throws_out_of_the_model() {
 
         List<String> listenerCalls = new ArrayList<>();
-        ChatResponse response = ChatResponse.builder().aiMessage(AiMessage.from("Hi")).build();
-        MockStreamingChatModel model = spy(
-                MockStreamingChatModel.thatResponds("Hi").withListeners(recordingListener(listenerCalls)));
+        ChatResponse response =
+                ChatResponse.builder().aiMessage(AiMessage.from("Hi")).build();
+        MockStreamingChatModel model =
+                spy(MockStreamingChatModel.thatResponds("Hi").withListeners(recordingListener(listenerCalls)));
         doAnswer(invocation -> {
                     // a model that calls the handler on the calling thread, without catching what it throws
-                    invocation.getArgument(1, StreamingChatResponseHandler.class).onCompleteResponse(response);
+                    invocation
+                            .getArgument(1, StreamingChatResponseHandler.class)
+                            .onCompleteResponse(response);
                     return null;
                 })
                 .when(model)
@@ -528,9 +542,10 @@ class StreamingChatModelTest implements WithAssertions {
     void handler_chat_should_report_a_failing_on_complete_response_when_the_model_catches_it() {
 
         List<String> listenerCalls = new ArrayList<>();
-        ChatResponse response = ChatResponse.builder().aiMessage(AiMessage.from("Hi")).build();
-        MockStreamingChatModel model = spy(
-                MockStreamingChatModel.thatResponds("Hi").withListeners(recordingListener(listenerCalls)));
+        ChatResponse response =
+                ChatResponse.builder().aiMessage(AiMessage.from("Hi")).build();
+        MockStreamingChatModel model =
+                spy(MockStreamingChatModel.thatResponds("Hi").withListeners(recordingListener(listenerCalls)));
         doAnswer(invocation -> {
                     // a model that streams on the calling thread and reports what the handler throws to its onError
                     StreamingChatResponseHandler handler = invocation.getArgument(1);
@@ -552,9 +567,10 @@ class StreamingChatModelTest implements WithAssertions {
     void handler_chat_should_report_every_failing_on_partial_response_that_the_model_catches() {
 
         List<String> listenerCalls = new ArrayList<>();
-        ChatResponse response = ChatResponse.builder().aiMessage(AiMessage.from("Hi")).build();
-        MockStreamingChatModel model = spy(
-                MockStreamingChatModel.thatResponds("Hi").withListeners(recordingListener(listenerCalls)));
+        ChatResponse response =
+                ChatResponse.builder().aiMessage(AiMessage.from("Hi")).build();
+        MockStreamingChatModel model =
+                spy(MockStreamingChatModel.thatResponds("Hi").withListeners(recordingListener(listenerCalls)));
         doAnswer(invocation -> {
                     // like a provider: each exception thrown by the handler is reported to its onError
                     StreamingChatResponseHandler handler = invocation.getArgument(1);
@@ -586,10 +602,11 @@ class StreamingChatModelTest implements WithAssertions {
     void handler_chat_should_deliver_an_error_that_the_model_reports_after_the_complete_response() {
 
         List<String> listenerCalls = new ArrayList<>();
-        ChatResponse response = ChatResponse.builder().aiMessage(AiMessage.from("Hi")).build();
+        ChatResponse response =
+                ChatResponse.builder().aiMessage(AiMessage.from("Hi")).build();
         RuntimeException failure = new IllegalStateException("connection reset");
-        MockStreamingChatModel model = spy(
-                MockStreamingChatModel.thatResponds("Hi").withListeners(recordingListener(listenerCalls)));
+        MockStreamingChatModel model =
+                spy(MockStreamingChatModel.thatResponds("Hi").withListeners(recordingListener(listenerCalls)));
         doAnswer(invocation -> {
                     StreamingChatResponseHandler handler = invocation.getArgument(1);
                     handler.onCompleteResponse(response);
@@ -611,8 +628,8 @@ class StreamingChatModelTest implements WithAssertions {
     void handler_chat_should_report_once_a_failing_on_partial_response_that_throws_out_of_the_model() {
 
         List<String> listenerCalls = new ArrayList<>();
-        MockStreamingChatModel model = spy(
-                MockStreamingChatModel.thatResponds("Hi").withListeners(recordingListener(listenerCalls)));
+        MockStreamingChatModel model =
+                spy(MockStreamingChatModel.thatResponds("Hi").withListeners(recordingListener(listenerCalls)));
         doAnswer(invocation -> {
                     // a model that does not catch what the handler throws: the exception leaves doChat(...)
                     StreamingChatResponseHandler handler = invocation.getArgument(1);
@@ -651,8 +668,8 @@ class StreamingChatModelTest implements WithAssertions {
         List<String> listenerCalls = new ArrayList<>();
         RuntimeException first = new IllegalStateException("first");
         RuntimeException second = new IllegalStateException("second");
-        MockStreamingChatModel model = spy(
-                MockStreamingChatModel.thatResponds("Hi").withListeners(recordingListener(listenerCalls)));
+        MockStreamingChatModel model =
+                spy(MockStreamingChatModel.thatResponds("Hi").withListeners(recordingListener(listenerCalls)));
         doAnswer(invocation -> {
                     StreamingChatResponseHandler handler = invocation.getArgument(1);
                     handler.onError(first);
@@ -674,10 +691,12 @@ class StreamingChatModelTest implements WithAssertions {
 
         List<String> listenerCalls = new ArrayList<>();
         RuntimeException reported = new IllegalStateException("bad request");
-        MockStreamingChatModel model = spy(
-                MockStreamingChatModel.thatResponds("Hi").withListeners(recordingListener(listenerCalls)));
+        MockStreamingChatModel model =
+                spy(MockStreamingChatModel.thatResponds("Hi").withListeners(recordingListener(listenerCalls)));
         doAnswer(invocation -> {
-                    invocation.getArgument(1, StreamingChatResponseHandler.class).onError(reported);
+                    invocation
+                            .getArgument(1, StreamingChatResponseHandler.class)
+                            .onError(reported);
                     throw new IllegalStateException("cleanup failed");
                 })
                 .when(model)
@@ -696,7 +715,8 @@ class StreamingChatModelTest implements WithAssertions {
         List<String> listenerCalls = new ArrayList<>();
         MockStreamingChatModel model =
                 spy(MockStreamingChatModel.thatResponds("Hi").withListeners(recordingListener(listenerCalls)));
-        ChatRequest request = ChatRequest.builder().messages(UserMessage.from("Hello")).build();
+        ChatRequest request =
+                ChatRequest.builder().messages(UserMessage.from("Hello")).build();
 
         assertThatThrownBy(() -> model.chat("Hello", null))
                 .isExactlyInstanceOf(IllegalArgumentException.class)
@@ -719,12 +739,12 @@ class StreamingChatModelTest implements WithAssertions {
     void publisher_should_signal_a_null_publisher_of_the_model_to_the_subscriber() {
 
         List<String> listenerCalls = new ArrayList<>();
-        MockStreamingChatModel model = spy(
-                MockStreamingChatModel.thatResponds("Hi").withListeners(recordingListener(listenerCalls)));
+        MockStreamingChatModel model =
+                spy(MockStreamingChatModel.thatResponds("Hi").withListeners(recordingListener(listenerCalls)));
         doReturn(null).when(model).doChat(any(ChatRequest.class));
 
-        List<Object> signals = signals(
-                model.chat(ChatRequest.builder().messages(UserMessage.from("Hello")).build()));
+        List<Object> signals = signals(model.chat(
+                ChatRequest.builder().messages(UserMessage.from("Hello")).build()));
 
         assertThat(signals).hasSize(2);
         assertThat(signals.get(0)).isEqualTo("onSubscribe");
@@ -833,7 +853,8 @@ class StreamingChatModelTest implements WithAssertions {
 
     private static StreamingChatModel throwingFromDoChat(RuntimeException failure, ChatModelListener... listeners) {
         // like a provider that throws when it cannot send the request, instead of passing the failure to the handler
-        MockStreamingChatModel model = spy(MockStreamingChatModel.thatResponds("Hi").withListeners(listeners));
+        MockStreamingChatModel model =
+                spy(MockStreamingChatModel.thatResponds("Hi").withListeners(listeners));
         doThrow(failure).when(model).doChat(any(ChatRequest.class), any(StreamingChatResponseHandler.class));
         return model;
     }

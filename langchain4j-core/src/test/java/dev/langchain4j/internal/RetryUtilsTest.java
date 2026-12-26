@@ -1,5 +1,6 @@
 package dev.langchain4j.internal;
 
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
@@ -7,7 +8,6 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
-import static java.util.concurrent.TimeUnit.SECONDS;
 
 import dev.langchain4j.exception.AsyncNotSupportedException;
 import dev.langchain4j.exception.AuthenticationException;
@@ -328,10 +328,13 @@ class RetryUtilsTest {
     void does_not_retry_an_unsupported_feature() {
         AtomicInteger attempts = new AtomicInteger();
 
-        assertThatThrownBy(() -> fastPolicy().withRetry(() -> {
-                    attempts.incrementAndGet();
-                    throw new UnsupportedFeatureException("'topK' is not supported");
-                }, 5))
+        assertThatThrownBy(() -> fastPolicy()
+                        .withRetry(
+                                () -> {
+                                    attempts.incrementAndGet();
+                                    throw new UnsupportedFeatureException("'topK' is not supported");
+                                },
+                                5))
                 .isExactlyInstanceOf(UnsupportedFeatureException.class);
 
         // a provider does not begin to support a feature on a retry

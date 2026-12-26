@@ -66,8 +66,8 @@ final class RouteSelector<M> {
         }
         ensureNotBlank(defaultRoute, "defaultRoute");
         if (!models.containsKey(defaultRoute)) {
-            throw new IllegalArgumentException("The default route '%s' is not one of the routes %s"
-                    .formatted(defaultRoute, models.keySet()));
+            throw new IllegalArgumentException(
+                    "The default route '%s' is not one of the routes %s".formatted(defaultRoute, models.keySet()));
         }
         this.models = Collections.unmodifiableMap(models);
         this.routes = List.copyOf(chatModelRoutes);
@@ -94,8 +94,8 @@ final class RouteSelector<M> {
             }
             List<ChatModelRoute> candidates = candidates(chatRequest);
             ChatModelRoutingRequest routingRequest = routingRequest(chatRequest, candidates, options);
-            CompletableFuture<ChatModelRoutingResult> routed = failOnThrow(
-                    router, "routeAsync(ChatModelRoutingRequest)", () -> router.routeAsync(routingRequest));
+            CompletableFuture<ChatModelRoutingResult> routed =
+                    failOnThrow(router, "routeAsync(ChatModelRoutingRequest)", () -> router.routeAsync(routingRequest));
             CompletableFuture<String> result = routed.thenApply(routingResult -> validate(routingResult, candidates));
             propagateCancellation(result, routed);
             return result;
@@ -118,8 +118,7 @@ final class RouteSelector<M> {
      * Adds the selected route to the listener attributes, so that listeners of the selected model can report it.
      */
     static ChatRequestOptions withRoute(ChatRequestOptions options, String routeName, UUID invocationId) {
-        Map<Object, Object> attributes =
-                new LinkedHashMap<>(options == null ? Map.of() : options.listenerAttributes());
+        Map<Object, Object> attributes = new LinkedHashMap<>(options == null ? Map.of() : options.listenerAttributes());
         attributes.put(ROUTE_ATTRIBUTE, routeName);
         return ChatRequestOptions.builder()
                 .listenerAttributes(attributes)
@@ -200,7 +199,11 @@ final class RouteSelector<M> {
         if (!isCandidate(routeName, candidates)) {
             throw new IllegalStateException(
                     "Route '%s' does not support the capabilities the request needs. Routes that support them: %s"
-                            .formatted(routeName, candidates.stream().map(ChatModelRoute::name).toList()));
+                            .formatted(
+                                    routeName,
+                                    candidates.stream()
+                                            .map(ChatModelRoute::name)
+                                            .toList()));
         }
         return routeName;
     }
@@ -215,7 +218,8 @@ final class RouteSelector<M> {
         }
         for (int i = messages.size() - 1; i >= 0; i--) {
             if (messages.get(i) instanceof AiMessage aiMessage) {
-                return aiMessage.attributes().get(ROUTE_ATTRIBUTE) instanceof String routeName && models.containsKey(routeName)
+                return aiMessage.attributes().get(ROUTE_ATTRIBUTE) instanceof String routeName
+                                && models.containsKey(routeName)
                         ? routeName
                         : null;
             }

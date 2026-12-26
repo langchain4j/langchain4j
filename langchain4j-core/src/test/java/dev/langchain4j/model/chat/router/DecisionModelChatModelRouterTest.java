@@ -2,36 +2,36 @@ package dev.langchain4j.model.chat.router;
 
 import static dev.langchain4j.model.chat.router.RouterTestModels.withoutAsyncSupport;
 import static org.assertj.core.api.Assertions.assertThat;
-import dev.langchain4j.model.decision.request.MessagesInput;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import dev.langchain4j.model.decision.response.RefusalAnswer;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ImageContent;
-import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.data.message.SystemMessage;
+import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.exception.AsyncNotSupportedException;
+import dev.langchain4j.exception.AuthenticationException;
+import dev.langchain4j.exception.ModelNotFoundException;
+import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.model.chat.request.ChatRequest;
-import dev.langchain4j.test.mock.MockDecisionModel;
 import dev.langchain4j.model.decision.request.ChoiceQuestion;
+import dev.langchain4j.model.decision.request.MessagesInput;
 import dev.langchain4j.model.decision.response.ChoiceAnswer;
+import dev.langchain4j.model.decision.response.RefusalAnswer;
+import dev.langchain4j.test.mock.MockDecisionModel;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
-import dev.langchain4j.exception.AuthenticationException;
-import dev.langchain4j.exception.ModelNotFoundException;
-import dev.langchain4j.exception.UnsupportedFeatureException;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
-import java.util.stream.Stream;
 
 class DecisionModelChatModelRouterTest {
 
@@ -46,7 +46,10 @@ class DecisionModelChatModelRouterTest {
         probabilities.put(option, probability);
         decisionModel = MockDecisionModel.thatAnswers(Map.of(
                 "route",
-                ChoiceAnswer.builder().value(option).probabilities(probabilities).build()));
+                ChoiceAnswer.builder()
+                        .value(option)
+                        .probabilities(probabilities)
+                        .build()));
         return decisionModel;
     }
 
@@ -99,8 +102,8 @@ class DecisionModelChatModelRouterTest {
     @Test
     void should_use_default_route_when_decision_model_refuses_to_choose() {
 
-        ChatModelRouter router = new DecisionModelChatModelRouter(
-                MockDecisionModel.thatAnswers(Map.of("route", RefusalAnswer.of())));
+        ChatModelRouter router =
+                new DecisionModelChatModelRouter(MockDecisionModel.thatAnswers(Map.of("route", RefusalAnswer.of())));
 
         assertThat(router.route(request(UserMessage.from("Hi!")))).isEqualTo(ChatModelRoutingResult.defaultRoute());
         assertThat(router.routeAsync(request(UserMessage.from("Hi!"))).join())
@@ -110,10 +113,12 @@ class DecisionModelChatModelRouterTest {
     @Test
     void should_not_select_a_route_when_decision_model_fails() {
 
-        ChatModelRouter router = new DecisionModelChatModelRouter(MockDecisionModel.thatFails(new RuntimeException("Something went wrong, but this is an expected exception")));
+        ChatModelRouter router = new DecisionModelChatModelRouter(MockDecisionModel.thatFails(
+                new RuntimeException("Something went wrong, but this is an expected exception")));
 
         assertThat(router.route(request(UserMessage.from("Hi!")))).isEqualTo(ChatModelRoutingResult.defaultRoute());
-        assertThat(router.routeAsync(request(UserMessage.from("Hi!"))).join()).isEqualTo(ChatModelRoutingResult.defaultRoute());
+        assertThat(router.routeAsync(request(UserMessage.from("Hi!"))).join())
+                .isEqualTo(ChatModelRoutingResult.defaultRoute());
     }
 
     @Test
@@ -152,8 +157,8 @@ class DecisionModelChatModelRouterTest {
 
         ChatModelRouter router = DecisionModelChatModelRouter.builder()
                 .decisionModel(choosing("complex", 0.9))
-                .messageFilter(message -> !(message instanceof SystemMessage)
-                        && !(message instanceof ToolExecutionResultMessage))
+                .messageFilter(message ->
+                        !(message instanceof SystemMessage) && !(message instanceof ToolExecutionResultMessage))
                 .build();
 
         ToolExecutionRequest toolCall = ToolExecutionRequest.builder()
@@ -168,7 +173,8 @@ class DecisionModelChatModelRouterTest {
                 ToolExecutionResultMessage.from(toolCall, "sunny")));
 
         assertThat(decisionModel.request().input())
-                .isEqualTo(MessagesInput.from(List.of(UserMessage.from("What is the weather?"), AiMessage.from(toolCall))));
+                .isEqualTo(MessagesInput.from(
+                        List.of(UserMessage.from("What is the weather?"), AiMessage.from(toolCall))));
     }
 
     @Test
@@ -240,7 +246,8 @@ class DecisionModelChatModelRouterTest {
 
         ChatModelRouter router = new DecisionModelChatModelRouter(choosing("simple", 0.9));
 
-        assertThat(router.routeAsync(request(UserMessage.from("Hi!"))).join()).isEqualTo(ChatModelRoutingResult.route("simple"));
+        assertThat(router.routeAsync(request(UserMessage.from("Hi!"))).join())
+                .isEqualTo(ChatModelRoutingResult.route("simple"));
     }
 
     @Test
@@ -248,7 +255,8 @@ class DecisionModelChatModelRouterTest {
 
         ChatModelRouter router = new DecisionModelChatModelRouter(choosing("simple", 0.9));
         ChatModelRoutingRequest request = ChatModelRoutingRequest.builder()
-                .chatRequest(ChatRequest.builder().messages(UserMessage.from("Hi!")).build())
+                .chatRequest(
+                        ChatRequest.builder().messages(UserMessage.from("Hi!")).build())
                 .routes(List.of(ROUTES.get(1)))
                 .build();
 
@@ -263,13 +271,13 @@ class DecisionModelChatModelRouterTest {
         ChatModelRouter router = new DecisionModelChatModelRouter(choosing("simple", 0.9));
 
         router.route(ChatModelRoutingRequest.builder()
-                .chatRequest(ChatRequest.builder().messages(UserMessage.from("Hi!")).build())
+                .chatRequest(
+                        ChatRequest.builder().messages(UserMessage.from("Hi!")).build())
                 .routes(List.of(new ChatModelRoute("simple", List.of()), ROUTES.get(1)))
                 .build());
 
         assertThat(((ChoiceQuestion) decisionModel.request().questions().get("route")).options())
-                .containsExactly(
-                        Map.entry("simple", "simple"), Map.entry("complex", "Multi-step reasoning and code"));
+                .containsExactly(Map.entry("simple", "simple"), Map.entry("complex", "Multi-step reasoning and code"));
     }
 
     @Test
@@ -283,7 +291,11 @@ class DecisionModelChatModelRouterTest {
         probabilities.put("complex#1", 0.3);
         probabilities.put("complex#2", 0.3);
         decisionModel = MockDecisionModel.thatAnswers(Map.of(
-                "route", ChoiceAnswer.builder().value("simple").probabilities(probabilities).build()));
+                "route",
+                ChoiceAnswer.builder()
+                        .value("simple")
+                        .probabilities(probabilities)
+                        .build()));
         ChatModelRouter router = DecisionModelChatModelRouter.builder()
                 .decisionModel(decisionModel)
                 .minProbability(0.55)
@@ -320,8 +332,8 @@ class DecisionModelChatModelRouterTest {
     void should_fail_when_decision_model_fails_with_fail_strategy() {
 
         ChatModelRouter router = DecisionModelChatModelRouter.builder()
-                .decisionModel(
-                        MockDecisionModel.thatFails(new RuntimeException("down")).thenRepeats())
+                .decisionModel(MockDecisionModel.thatFails(new RuntimeException("down"))
+                        .thenRepeats())
                 .fallbackStrategy(DecisionModelChatModelRouter.FallbackStrategy.FAIL)
                 .build();
 
@@ -481,7 +493,8 @@ class DecisionModelChatModelRouterTest {
     @MethodSource("configurationErrors")
     void should_fail_on_a_configuration_error_whatever_the_fallback_strategy(RuntimeException failure) {
 
-        ChatModelRouter router = new DecisionModelChatModelRouter(MockDecisionModel.thatFails(failure).thenRepeats());
+        ChatModelRouter router = new DecisionModelChatModelRouter(
+                MockDecisionModel.thatFails(failure).thenRepeats());
 
         assertThatThrownBy(() -> router.route(request(UserMessage.from("Hi!")))).isSameAs(failure);
         assertThat(router.routeAsync(request(UserMessage.from("Hi!"))))

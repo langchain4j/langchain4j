@@ -19,7 +19,7 @@ public class AsyncResponse<T> implements DelayedResponse<T> {
                     thread = Thread.currentThread();
                     return responseSupplier.get();
                 },
-                DefaultExecutorProvider.getDefaultExecutor());
+                DefaultExecutorProvider.contextAwareExecutor());
     }
 
     /**

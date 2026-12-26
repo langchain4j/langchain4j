@@ -1,14 +1,13 @@
 package dev.langchain4j.store.memory.chat;
 
-import dev.langchain4j.exception.AsyncNotSupportedException;
 import dev.langchain4j.data.message.ChatMessage;
-import org.assertj.core.api.WithAssertions;
-import org.junit.jupiter.api.Test;
-
+import dev.langchain4j.exception.AsyncNotSupportedException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import org.assertj.core.api.WithAssertions;
+import org.junit.jupiter.api.Test;
 
 class ChatMemoryStoreTest implements WithAssertions {
 

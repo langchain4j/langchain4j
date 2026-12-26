@@ -110,8 +110,7 @@ public final class DecisionResponse {
         }
         if (!type.isInstance(answer)) {
             throw new IllegalArgumentException("The answer to the question '%s' is a %s, not a %s"
-                    .formatted(
-                            name, answer.getClass().getSimpleName(), type.getSimpleName()));
+                    .formatted(name, answer.getClass().getSimpleName(), type.getSimpleName()));
         }
         return type.cast(answer);
     }

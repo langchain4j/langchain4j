@@ -1,10 +1,5 @@
 package dev.langchain4j.model.chat;
 
-import dev.langchain4j.internal.CurrentInvocation;
-import dev.langchain4j.internal.ObservabilityListeners;
-import dev.langchain4j.Experimental;
-import dev.langchain4j.exception.AsyncNotSupportedException;
-import dev.langchain4j.internal.AsyncNotSupported;
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
@@ -15,8 +10,13 @@ import static dev.langchain4j.model.chat.ChatModelListenerUtils.onError;
 import static dev.langchain4j.model.chat.ChatModelListenerUtils.onRequest;
 import static dev.langchain4j.model.chat.ChatModelListenerUtils.onResponse;
 
+import dev.langchain4j.Experimental;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.exception.AsyncNotSupportedException;
+import dev.langchain4j.internal.AsyncNotSupported;
+import dev.langchain4j.internal.CurrentInvocation;
+import dev.langchain4j.internal.ObservabilityListeners;
 import dev.langchain4j.model.ModelProvider;
 import dev.langchain4j.model.chat.listener.ChatModelListener;
 import dev.langchain4j.model.chat.request.ChatRequest;
@@ -230,9 +230,14 @@ public interface ChatModel {
      */
     @Experimental
     default CompletableFuture<String> chatAsync(String userMessage) {
-        CompletableFuture<ChatResponse> response = failOnThrow(this, "chatAsync(ChatRequest)", () -> chatAsync(
-                ChatRequest.builder().messages(UserMessage.from(userMessage)).build()));
-        CompletableFuture<String> text = response.thenApply(chatResponse -> chatResponse.aiMessage().text());
+        CompletableFuture<ChatResponse> response = failOnThrow(
+                this,
+                "chatAsync(ChatRequest)",
+                () -> chatAsync(ChatRequest.builder()
+                        .messages(UserMessage.from(userMessage))
+                        .build()));
+        CompletableFuture<String> text =
+                response.thenApply(chatResponse -> chatResponse.aiMessage().text());
         propagateCancellation(text, response);
         return text;
     }
@@ -245,8 +250,10 @@ public interface ChatModel {
      */
     @Experimental
     default CompletableFuture<ChatResponse> chatAsync(ChatMessage... messages) {
-        return failOnThrow(this, "chatAsync(ChatRequest)", () -> chatAsync(
-                ChatRequest.builder().messages(messages).build()));
+        return failOnThrow(
+                this,
+                "chatAsync(ChatRequest)",
+                () -> chatAsync(ChatRequest.builder().messages(messages).build()));
     }
 
     /**
@@ -257,8 +264,10 @@ public interface ChatModel {
      */
     @Experimental
     default CompletableFuture<ChatResponse> chatAsync(List<ChatMessage> messages) {
-        return failOnThrow(this, "chatAsync(ChatRequest)", () -> chatAsync(
-                ChatRequest.builder().messages(messages).build()));
+        return failOnThrow(
+                this,
+                "chatAsync(ChatRequest)",
+                () -> chatAsync(ChatRequest.builder().messages(messages).build()));
     }
 
     default Set<Capability> supportedCapabilities() {

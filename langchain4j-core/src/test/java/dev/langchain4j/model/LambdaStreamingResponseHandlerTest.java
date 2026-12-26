@@ -167,7 +167,8 @@ class LambdaStreamingResponseHandlerTest implements WithAssertions {
         doThrow(unsupported).when(model).doChat(any(ChatRequest.class), any(StreamingChatResponseHandler.class));
 
         // when-then
-        assertThatThrownBy(() -> onPartialResponseBlocking(model, "Hi", token -> {})).isSameAs(unsupported);
+        assertThatThrownBy(() -> onPartialResponseBlocking(model, "Hi", token -> {}))
+                .isSameAs(unsupported);
     }
 
     @Test

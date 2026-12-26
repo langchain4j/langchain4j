@@ -1,6 +1,5 @@
 package dev.langchain4j.model.decision;
 
-import dev.langchain4j.internal.ObservabilityListeners;
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
@@ -13,6 +12,7 @@ import static dev.langchain4j.model.decision.DecisionModelListenerUtils.onRespon
 import dev.langchain4j.Experimental;
 import dev.langchain4j.internal.AsyncNotSupported;
 import dev.langchain4j.internal.CurrentInvocation;
+import dev.langchain4j.internal.ObservabilityListeners;
 import dev.langchain4j.model.ModelProvider;
 import dev.langchain4j.model.decision.listener.DecisionModelListener;
 import dev.langchain4j.model.decision.request.DecisionRequest;

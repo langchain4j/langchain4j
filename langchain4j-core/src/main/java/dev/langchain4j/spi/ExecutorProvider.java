@@ -68,13 +68,23 @@ public interface ExecutorProvider {
      * Captures the context of the calling thread (tracing span, SLF4J MDC, security context, …), so that it can be
      * restored in tasks that are submitted later, possibly from another thread.
      * <p>
-     * LangChain4j calls this method once per AI Service invocation, in every mode, on the thread that calls the AI
-     * Service method (for methods returning a {@code Flow.Publisher}, {@code Mono} or {@code Flux}: when the method
-     * is called, not when the result is subscribed). It applies the returned {@link CapturedContext} to the tasks that the
-     * invocation offloads to an executor (tools, blocking RAG stages, moderation), whichever thread submits them.
+     * LangChain4j calls this method at each offload point, on the thread that initiates the work:
+     * <ul>
+     *   <li><b>AI Service invocations</b> — once per invocation, on the calling thread (for reactive types: when the
+     *       method is called, not when subscribed); applied to offloaded tools, RAG stages and moderation.</li>
+     *   <li><b>Retry backoff</b> — captured before the first attempt; applied to retry-scheduled tasks.</li>
+     *   <li><b>Async agent execution</b> — captured on the caller; applied to parallel agent tasks and async
+     *       responses in {@code langchain4j-agentic}.</li>
+     *   <li><b>Streaming model integrations</b> — captured before submitting the streaming task; applied to
+     *       the thread that processes events (Google GenAI, OpenAI Official).</li>
+     *   <li><b>Document parsing</b> — captured on the caller of {@code parseAsync}; applied to the parsing and
+     *       response-mapping tasks (Docling).</li>
+     *   <li><b>Moderation</b> — captured on the caller; applied to parallel moderation tasks (Watsonx).</li>
+     *   <li><b>Shell command execution</b> — captured on the caller; applied to the command runner task.</li>
+     * </ul>
      * Work that runs without being offloaded (guardrails, chat memory, listeners, streaming callbacks) is not
-     * wrapped, and neither is work offloaded outside an AI Service invocation (retry backoff, threads that a model
-     * integration starts on its own, parallel and asynchronous agents of {@code langchain4j-agentic}).
+     * wrapped. Long-lived infrastructure threads (MCP stdio/Docker transport reader threads) intentionally run
+     * outside any caller context.
      * <p>
      * This applies to AI Services created with {@code AiServices}. A framework that builds its own AI Service
      * implementation decides itself how it propagates context.

@@ -7,52 +7,52 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.spy;
 
-import dev.langchain4j.exception.ContentFilteredException;
-import dev.langchain4j.model.decision.request.DecisionRequest;
-import dev.langchain4j.model.decision.request.FieldsInput;
-import dev.langchain4j.model.decision.response.DecisionAnswer;
-import dev.langchain4j.model.decision.response.RefusalAnswer;
 import dev.langchain4j.data.segment.TextSegment;
+import dev.langchain4j.exception.ContentFilteredException;
 import dev.langchain4j.exception.InvalidDecisionResponseException;
+import dev.langchain4j.internal.CurrentInvocation;
+import dev.langchain4j.model.ModelProvider;
 import dev.langchain4j.model.decision.DecisionModel;
 import dev.langchain4j.model.decision.listener.DecisionModelListener;
 import dev.langchain4j.model.decision.listener.DecisionModelRequestContext;
-import dev.langchain4j.internal.CurrentInvocation;
-import dev.langchain4j.test.mock.MockDecisionModel;
-import dev.langchain4j.model.decision.response.DecisionResponse;
-import dev.langchain4j.model.decision.response.YesNoAnswer;
+import dev.langchain4j.model.decision.request.DecisionRequest;
+import dev.langchain4j.model.decision.request.FieldsInput;
 import dev.langchain4j.model.decision.request.YesNoQuestion;
+import dev.langchain4j.model.decision.response.DecisionAnswer;
+import dev.langchain4j.model.decision.response.DecisionResponse;
+import dev.langchain4j.model.decision.response.RefusalAnswer;
+import dev.langchain4j.model.decision.response.YesNoAnswer;
 import dev.langchain4j.model.input.PromptTemplate;
 import dev.langchain4j.model.output.Response;
 import dev.langchain4j.model.output.TokenUsage;
-import dev.langchain4j.model.ModelProvider;
 import dev.langchain4j.model.scoring.listener.ScoringModelListener;
 import dev.langchain4j.model.scoring.listener.ScoringModelResponseContext;
 import dev.langchain4j.model.scoring.request.DefaultScoringRequestParameters;
 import dev.langchain4j.model.scoring.request.ScoringRequest;
 import dev.langchain4j.model.scoring.response.ScoringResponse;
+import dev.langchain4j.test.mock.MockDecisionModel;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
-import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.concurrent.ExecutionException;
 import org.junit.jupiter.api.Test;
 
 class DecisionScoringModelTest {
 
     // answers "yes" with a probability derived from the document text: "relevant" -> 0.9, otherwise 0.1
     final MockDecisionModel decisionModel = MockDecisionModel.thatAnswersYesNoQuestions(question -> question.text()
-                    .replace("Does the document help answer the query?", "")
-                    .contains("relevant")
-            ? 0.9
-            : 0.1)
+                            .replace("Does the document help answer the query?", "")
+                            .contains("relevant")
+                    ? 0.9
+                    : 0.1)
             .thenRepeats();
 
     @Test
@@ -119,7 +119,9 @@ class DecisionScoringModelTest {
         ScoringRequest request = ScoringRequest.builder()
                 .documents(List.of("a relevant document"))
                 .query("the query")
-                .parameters(DefaultScoringRequestParameters.builder().modelName("per-call-model").build())
+                .parameters(DefaultScoringRequestParameters.builder()
+                        .modelName("per-call-model")
+                        .build())
                 .build();
 
         assertThat(scoringModel.score(request).modelName()).isEqualTo("per-call-model");
@@ -167,7 +169,9 @@ class DecisionScoringModelTest {
         ScoringResponse response = scoringModel.score(ScoringRequest.builder()
                 .documents(List.of("a relevant document"))
                 .query("the query")
-                .parameters(DefaultScoringRequestParameters.builder().modelName("per-call-model").build())
+                .parameters(DefaultScoringRequestParameters.builder()
+                        .modelName("per-call-model")
+                        .build())
                 .build());
 
         assertThat(response.scores()).containsExactly(0.9);
@@ -192,10 +196,7 @@ class DecisionScoringModelTest {
 
         Response<List<Double>> response = new DecisionScoringModel(decisionModel)
                 .scoreAll(
-                        List.of(
-                                TextSegment.from("relevant"),
-                                TextSegment.from("blocked"),
-                                TextSegment.from("other")),
+                        List.of(TextSegment.from("relevant"), TextSegment.from("blocked"), TextSegment.from("other")),
                         "query");
 
         assertThat(response.content()).containsExactly(0.9, 0.0, 0.1);
@@ -434,10 +435,7 @@ class DecisionScoringModelTest {
                 .build();
 
         Response<List<Double>> response = scoringModel.scoreAll(
-                List.of(
-                        TextSegment.from("relevant 1"),
-                        TextSegment.from("other"),
-                        TextSegment.from("relevant 2")),
+                List.of(TextSegment.from("relevant 1"), TextSegment.from("other"), TextSegment.from("relevant 2")),
                 "query");
 
         assertThat(response.content()).containsExactly(0.9, 0.1, 0.9);
@@ -525,8 +523,7 @@ class DecisionScoringModelTest {
     @Test
     void should_fail_async_scoring_when_response_has_no_answer() {
 
-        DecisionModel withoutAnswers =
-                MockDecisionModel.thatAnswers(Map.of("unknown", YesNoAnswer.from(0.9)));
+        DecisionModel withoutAnswers = MockDecisionModel.thatAnswers(Map.of("unknown", YesNoAnswer.from(0.9)));
 
         assertThat(new DecisionScoringModel(withoutAnswers)
                         .scoreAsync(ScoringRequest.builder()
@@ -564,9 +561,8 @@ class DecisionScoringModelTest {
     @Test
     void should_propagate_decision_model_errors() {
 
-        ScoringModel scoringModel =
-                new DecisionScoringModel(
-                        MockDecisionModel.thatFails(new RuntimeException("down")).thenRepeats());
+        ScoringModel scoringModel = new DecisionScoringModel(
+                MockDecisionModel.thatFails(new RuntimeException("down")).thenRepeats());
 
         assertThatThrownBy(() -> scoringModel.scoreAll(List.of(TextSegment.from("text")), "query"))
                 .hasMessage("down");
@@ -584,7 +580,8 @@ class DecisionScoringModelTest {
     void should_cancel_decision_model_call_when_async_scoring_is_cancelled() {
 
         CompletableFuture<DecisionResponse> inFlight = new CompletableFuture<>();
-        MockDecisionModel pending = spy(MockDecisionModel.thatAnswersYesNoQuestions(question -> 0.5)); // its answer never arrives
+        MockDecisionModel pending =
+                spy(MockDecisionModel.thatAnswersYesNoQuestions(question -> 0.5)); // its answer never arrives
         doReturn(inFlight).when(pending).doDecideAsync(any());
 
         new DecisionScoringModel(pending)
@@ -699,7 +696,8 @@ class DecisionScoringModelTest {
     @SuppressWarnings("unchecked")
     private static MockDecisionModel reporting(
             MockDecisionModel model, TokenUsage tokenUsage, String modelName, ModelProvider provider) {
-        MockDecisionModel reporting = spy(model); // a decision model that reports token usage, a model name and a provider
+        MockDecisionModel reporting =
+                spy(model); // a decision model that reports token usage, a model name and a provider
         doAnswer(invocation -> withMetadata((DecisionResponse) invocation.callRealMethod(), tokenUsage, modelName))
                 .when(reporting)
                 .doDecide(any());

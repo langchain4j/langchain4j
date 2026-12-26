@@ -57,9 +57,7 @@ public class ProviderJsonSpec {
     public boolean equals(Object o) {
         if (this == o) return true;
         if (!(o instanceof ProviderJsonSpec that)) return false;
-        return prettyPrint == that.prettyPrint
-                && propertyNaming == that.propertyNaming
-                && inclusion == that.inclusion;
+        return prettyPrint == that.prettyPrint && propertyNaming == that.propertyNaming && inclusion == that.inclusion;
     }
 
     @Override
