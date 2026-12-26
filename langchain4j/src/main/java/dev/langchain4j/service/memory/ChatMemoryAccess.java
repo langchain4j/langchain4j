@@ -16,6 +16,19 @@ public interface ChatMemoryAccess {
     ChatMemory getChatMemory(Object memoryId);
 
     /**
+     * Returns the chat memory for the given id, creating it through the configured provider if necessary.
+     * This allows a conversation to be initialized before the first AI Service invocation.
+     * If a single chat memory is configured, it is shared by all ids.
+     *
+     * @param memoryId The id of the chat memory.
+     * @return The chat memory used by the AI Service.
+     * @throws UnsupportedOperationException if this implementation does not support creating chat memories.
+     */
+    default ChatMemory getOrCreateChatMemory(Object memoryId) {
+        throw new UnsupportedOperationException("Creating chat memories is not supported");
+    }
+
+    /**
      * Evicts the {@link ChatMemory} with the given id.
      *
      * @param memoryId The id of the chat memory to be evicted.

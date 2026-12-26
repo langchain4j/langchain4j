@@ -24,12 +24,12 @@ import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.chat.ChatModel;
-import dev.langchain4j.test.mock.MockChatModel;
 import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.V;
 import dev.langchain4j.service.memory.ChatMemoryAccess;
 import dev.langchain4j.service.memory.ChatMemoryService;
 import dev.langchain4j.store.memory.chat.InMemoryChatMemoryStore;
+import dev.langchain4j.test.mock.MockChatModel;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -85,9 +85,11 @@ class AgenticScopeEvictionTest {
     /** Replies with the last user message it receives. */
     static ChatModel echoModel() {
         return MockChatModel.thatResponds(chatRequest -> {
-            ChatMessage last = chatRequest.messages().get(chatRequest.messages().size() - 1);
-            return AiMessage.from(last instanceof UserMessage userMessage ? userMessage.singleText() : "");
-        }).thenRepeats();
+                    ChatMessage last =
+                            chatRequest.messages().get(chatRequest.messages().size() - 1);
+                    return AiMessage.from(last instanceof UserMessage userMessage ? userMessage.singleText() : "");
+                })
+                .thenRepeats();
     }
 
     public interface Greeter {
@@ -158,7 +160,8 @@ class AgenticScopeEvictionTest {
                 @Override
                 public void beforeAgenticScopeDestroyed(AgenticScope agenticScope) {
                     Object memoryId = agenticScope.memoryId();
-                    MESSAGES_AT_DESTROY.put(memoryId, GREETER_STORE.getMessages(memoryId).size());
+                    MESSAGES_AT_DESTROY.put(
+                            memoryId, GREETER_STORE.getMessages(memoryId).size());
                 }
             };
         }
@@ -166,11 +169,12 @@ class AgenticScopeEvictionTest {
 
     /** The AI agent with the given name among the subagents of the given agentic system. */
     static ChatMemoryAccess aiAgent(Object agenticSystem, String name) {
-        return ((AgentInstance) agenticSystem).subagents().stream()
-                .filter(agent -> agent.name().equals(name))
-                .map(agent -> (ChatMemoryAccess) ((AgentExecutor) agent).agent())
-                .findFirst()
-                .orElseThrow();
+        return ((AgentInstance) agenticSystem)
+                .subagents().stream()
+                        .filter(agent -> agent.name().equals(name))
+                        .map(agent -> (ChatMemoryAccess) ((AgentExecutor) agent).agent())
+                        .findFirst()
+                        .orElseThrow();
     }
 
     @BeforeEach
@@ -188,6 +192,18 @@ class AgenticScopeEvictionTest {
     @AfterEach
     void resetPersister() {
         AgenticScopePersister.setStore(null);
+    }
+
+    @Test
+    void should_create_an_agents_chat_memory_before_invoking_it() {
+        Assistant assistant = AgenticServices.createAgenticSystem(Assistant.class, echoModel());
+        ChatMemoryAccess greeter = aiAgent(assistant, "greet");
+
+        ChatMemory memory = greeter.getOrCreateChatMemory("mario");
+
+        assertThat(memory).isNotNull();
+        assertThat(greeter.getChatMemory("mario")).isSameAs(memory);
+        assertThat(greeter.getChatMemory("dmytro")).isNull();
     }
 
     @Test
@@ -330,8 +346,7 @@ class AgenticScopeEvictionTest {
 
     @Test
     void evicting_an_agentic_scope_with_an_agent_having_a_single_chat_memory_evicts_the_scope() {
-        SingleMemoryAssistant assistant =
-                AgenticServices.createAgenticSystem(SingleMemoryAssistant.class, echoModel());
+        SingleMemoryAssistant assistant = AgenticServices.createAgenticSystem(SingleMemoryAssistant.class, echoModel());
         assistant.assist("mario", "Mario");
 
         assertThat(assistant.evictAgenticScope("mario")).isTrue();
@@ -352,8 +367,7 @@ class AgenticScopeEvictionTest {
 
     @Test
     void deleting_an_agentic_scope_leaves_the_single_chat_memory_of_an_agent_alone() {
-        SingleMemoryAssistant assistant =
-                AgenticServices.createAgenticSystem(SingleMemoryAssistant.class, echoModel());
+        SingleMemoryAssistant assistant = AgenticServices.createAgenticSystem(SingleMemoryAssistant.class, echoModel());
         assistant.assist("mario", "Mario");
 
         assertThat(assistant.deleteAgenticScope("mario")).isTrue();

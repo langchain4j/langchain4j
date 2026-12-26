@@ -15,10 +15,10 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.chat.ChatModel;
-import dev.langchain4j.test.mock.MockChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.service.memory.ChatMemoryAccess;
+import dev.langchain4j.test.mock.MockChatModel;
 import org.junit.jupiter.api.Test;
 
 class AiServicesTest {
@@ -100,9 +100,63 @@ class AiServicesTest {
         verify(chatModel, times(1)).chat(any(ChatRequest.class));
     }
 
+    @Test
+    void should_seed_chat_memory_before_the_first_invocation() {
+        MockChatModel model = MockChatModel.thatResponds("Hi");
+        AssistantWithMemoryAccess assistant = AiServices.builder(AssistantWithMemoryAccess.class)
+                .chatModel(model)
+                .chatMemoryProvider(id -> MessageWindowChatMemory.withMaxMessages(10))
+                .build();
+
+        assertThat(assistant.getChatMemory("new")).isNull();
+        ChatMemory memory = assistant.getOrCreateChatMemory("new");
+        memory.add(userMessage("My name is Alice"));
+        assertThat(assistant.getOrCreateChatMemory("new")).isSameAs(memory);
+        assertThat(assistant.getChatMemory("other")).isNull();
+        assertThat(model.requests()).isEmpty();
+
+        assistant.chat("new", "Hello");
+
+        assertThat(model.requests())
+                .singleElement()
+                .satisfies(request -> assertThat(request.messages())
+                        .containsExactly(userMessage("My name is Alice"), userMessage("Hello")));
+        assertThat(assistant.getChatMemory("new")).isSameAs(memory);
+        assertThat(assistant.evictChatMemory("new")).isTrue();
+        assertThat(assistant.getOrCreateChatMemory("new")).isNotSameAs(memory);
+    }
+
+    @Test
+    void should_propagate_provider_failures_without_creating_a_memory_or_calling_the_model() {
+        MockChatModel model = MockChatModel.thatResponds("Hi");
+        IllegalStateException failure = new IllegalStateException("Cannot load conversation");
+        AssistantWithMemoryAccess assistant = AiServices.builder(AssistantWithMemoryAccess.class)
+                .chatModel(model)
+                .chatMemoryProvider(id -> {
+                    throw failure;
+                })
+                .build();
+
+        assertThatThrownBy(() -> assistant.getOrCreateChatMemory("new")).isSameAs(failure);
+        assertThat(assistant.getChatMemory("new")).isNull();
+        assertThat(model.requests()).isEmpty();
+    }
+
     interface AssistantWithSingleMemoryAccess extends ChatMemoryAccess {
 
         String chat(String message);
+    }
+
+    @Test
+    void should_return_the_shared_chat_memory_for_any_id() {
+        ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
+        AssistantWithSingleMemoryAccess assistant = AiServices.builder(AssistantWithSingleMemoryAccess.class)
+                .chatModel(MockChatModel.thatResponds("Hi"))
+                .chatMemory(memory)
+                .build();
+
+        assertThat(assistant.getOrCreateChatMemory("any")).isSameAs(memory);
+        assertThat(assistant.getChatMemory("any")).isNull();
     }
 
     @Test
@@ -210,11 +264,12 @@ class AiServicesTest {
         chef.answer("How long should I grill chicken?");
 
         // then
-        verify(chatModel).chat(ChatRequest.builder()
-                .messages(
-                        systemMessage("You are a professional chef. Keep your answer to one sentence."),
-                        userMessage("How long should I grill chicken?"))
-                .build());
+        verify(chatModel)
+                .chat(ChatRequest.builder()
+                        .messages(
+                                systemMessage("You are a professional chef. Keep your answer to one sentence."),
+                                userMessage("How long should I grill chicken?"))
+                        .build());
     }
 
     @Test
@@ -232,11 +287,12 @@ class AiServicesTest {
         chef.answer("How long should I grill chicken?");
 
         // then
-        verify(chatModel).chat(ChatRequest.builder()
-                .messages(
-                        systemMessage("You are a professional chef. Method: answer."),
-                        userMessage("How long should I grill chicken?"))
-                .build());
+        verify(chatModel)
+                .chat(ChatRequest.builder()
+                        .messages(
+                                systemMessage("You are a professional chef. Method: answer."),
+                                userMessage("How long should I grill chicken?"))
+                        .build());
     }
 
     @Test
@@ -254,11 +310,10 @@ class AiServicesTest {
         assistant.chat("What is 2 + 2?");
 
         // then
-        verify(chatModel).chat(ChatRequest.builder()
-                .messages(
-                        systemMessage("You are a helpful assistant."),
-                        userMessage("What is 2 + 2?"))
-                .build());
+        verify(chatModel)
+                .chat(ChatRequest.builder()
+                        .messages(systemMessage("You are a helpful assistant."), userMessage("What is 2 + 2?"))
+                        .build());
     }
 
     @Test
@@ -277,11 +332,12 @@ class AiServicesTest {
         assistant.chat("What is 2 + 2?");
 
         // then
-        verify(chatModel).chat(ChatRequest.builder()
-                .messages(
-                        systemMessage("You are a helpful assistant. Always be concise."),
-                        userMessage("What is 2 + 2?"))
-                .build());
+        verify(chatModel)
+                .chat(ChatRequest.builder()
+                        .messages(
+                                systemMessage("You are a helpful assistant. Always be concise."),
+                                userMessage("What is 2 + 2?"))
+                        .build());
     }
 
     interface ChatResponseAssistant {
@@ -304,14 +360,16 @@ class AiServicesTest {
 
         // then
         assertThat(chatResponse.aiMessage().text()).isEqualTo("Hi");
-        verify(chatModel).chat(ChatRequest.builder().messages(userMessage("Hello")).build());
+        verify(chatModel)
+                .chat(ChatRequest.builder().messages(userMessage("Hello")).build());
     }
 
     @Test
     void should_not_send_json_schema_when_return_type_is_ChatResponse() {
 
         // given
-        ChatModel chatModel = spy(MockChatModel.thatResponds("Hi").withSupportedCapabilities(RESPONSE_FORMAT_JSON_SCHEMA));
+        ChatModel chatModel =
+                spy(MockChatModel.thatResponds("Hi").withSupportedCapabilities(RESPONSE_FORMAT_JSON_SCHEMA));
 
         ChatResponseAssistant assistant = AiServices.builder(ChatResponseAssistant.class)
                 .chatModel(chatModel)
@@ -322,6 +380,7 @@ class AiServicesTest {
 
         // then
         assertThat(chatResponse.aiMessage().text()).isEqualTo("Hi");
-        verify(chatModel).chat(ChatRequest.builder().messages(userMessage("Hello")).build());
+        verify(chatModel)
+                .chat(ChatRequest.builder().messages(userMessage("Hello")).build());
     }
 }
