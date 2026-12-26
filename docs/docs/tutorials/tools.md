@@ -1876,16 +1876,23 @@ In this case by default LangChain4j will throw an exception reporting the proble
 but it is possible to configure a different behavior providing the AI service
 with a strategy to be used in this situation.
 
-This strategy is an implementation of a `Function<ToolExecutionRequest, ToolExecutionResultMessage>` defining which `ToolExecutionResultMessage` should be produced as the result for a `ToolExecutionRequest` containing the request to invoke a tool that is not available. For instance, it could be possible to configure the AI service with a strategy that returns to the LLM a response that hopefully will push it to retry a different tool invocation, knowing that the formerly required tool doesn't exist, as in the following example:
+This strategy is a `HallucinatedToolNameHandler` (or any `Function<ToolExecutionRequest, ToolExecutionResultMessage>`) defining which `ToolExecutionResultMessage` should be produced as the result for a `ToolExecutionRequest` containing the request to invoke a tool that is not available. For instance, it could be possible to configure the AI service with a strategy that returns to the LLM a response that hopefully will push it to retry a different tool invocation, knowing that the formerly required tool doesn't exist, as in the following example:
 
 ```java
 AssistantHallucinatedTool assistant = AiServices.builder(AssistantHallucinatedTool.class)
         .chatModel(chatModel)
         .tools(new HelloWorld())
-        .hallucinatedToolNameStrategy(toolExecutionRequest -> ToolExecutionResultMessage.from(
-                toolExecutionRequest, "Error: there is no tool called " + toolExecutionRequest.name()))
+        .hallucinatedToolNameStrategy(toolExecutionRequest -> ToolExecutionResultMessage.builder()
+                .id(toolExecutionRequest.id())
+                .toolName(toolExecutionRequest.name())
+                .text("Error: there is no tool called " + toolExecutionRequest.name())
+                .isError(true)
+                .build())
         .build();
 ```
+
+Setting `isError(true)` marks the result as an error. Otherwise, a `ReturnBehavior.IMMEDIATE_IF_LAST` tool
+called last in the same round ends the AI Service call before the LLM sees the error.
 
 #### Handling Tool Arguments Errors
 
