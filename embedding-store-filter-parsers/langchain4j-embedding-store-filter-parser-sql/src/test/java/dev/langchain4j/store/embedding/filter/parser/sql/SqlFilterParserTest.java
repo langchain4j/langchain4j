@@ -1551,9 +1551,12 @@ class SqlFilterParserTest {
     void should_calculate_arithmetic_expression_with_operator_precedence_and_left_associativity() {
 
         assertThat(parser.parse("id = 1 + 2 * 3")).isEqualTo(metadataKey("id").isEqualTo(7L));
-        assertThat(parser.parse("id = 2 * 3 + 4 * 5")).isEqualTo(metadataKey("id").isEqualTo(26L));
-        assertThat(parser.parse("id = 100 / 10 / 2")).isEqualTo(metadataKey("id").isEqualTo(5L));
-        assertThat(parser.parse("weight = 1.5 + 0.5 - 1.0")).isEqualTo(metadataKey("weight").isEqualTo(1.0d));
+        assertThat(parser.parse("id = 2 * 3 + 4 * 5"))
+                .isEqualTo(metadataKey("id").isEqualTo(26L));
+        assertThat(parser.parse("id = 100 / 10 / 2"))
+                .isEqualTo(metadataKey("id").isEqualTo(5L));
+        assertThat(parser.parse("weight = 1.5 + 0.5 - 1.0"))
+                .isEqualTo(metadataKey("weight").isEqualTo(1.0d));
     }
 
     @Test
@@ -1612,7 +1615,9 @@ class SqlFilterParserTest {
 
         assertThat(parser.parse(key + " = 1")).isEqualTo(metadataKey(key).isEqualTo(1L));
         assertThat(parser.parse(key + " NOT BETWEEN 1 AND 2"))
-                .isEqualTo(not(metadataKey(key).isGreaterThanOrEqualTo(1L).and(metadataKey(key).isLessThanOrEqualTo(2L))));
+                .isEqualTo(not(metadataKey(key)
+                        .isGreaterThanOrEqualTo(1L)
+                        .and(metadataKey(key).isLessThanOrEqualTo(2L))));
     }
 
     @Test
@@ -1781,5 +1786,132 @@ class SqlFilterParserTest {
                 .isEqualTo(metadataKey("publish_date").isEqualTo(currentDayOfMonth()));
         assertThat(parser.parse("SELECT * FROM movies WHERE DAYOFWEEK(publish_date) = DAYOFWEEK(CURDATE())"))
                 .isEqualTo(metadataKey("publish_date").isEqualTo(currentDayOfWeek()));
+    }
+
+    @Test
+    void should_support_EXTRACT_with_NOW_and_current_date_time_expressions() {
+        // Wednesday 2024-07-17 14:35:42 UTC: year=2024, month=7, week=29, day=17, dow=3, doy=199, hour=14, minute=35
+        FilterParser fixedParser = new SqlFilterParser(Clock.fixed(Instant.parse("2024-07-17T14:35:42Z"), UTC));
+
+        // exact reproducers from #2253
+        assertThat(fixedParser.parse("minute = EXTRACT(MINUTE FROM NOW())"))
+                .isEqualTo(metadataKey("minute").isEqualTo(35L));
+        assertThat(fixedParser.parse("SELECT name, genre, year FROM movies WHERE year = EXTRACT(year FROM NOW()) - 1;"))
+                .isEqualTo(metadataKey("year").isEqualTo(2023L));
+        assertThat(fixedParser.parse("SELECT * FROM movies WHERE year = EXTRACT(YEAR FROM NOW()) - 1"))
+                .isEqualTo(metadataKey("year").isEqualTo(2023L));
+
+        // all EXTRACT fields with NOW()
+        assertThat(fixedParser.parse("year = EXTRACT(YEAR FROM NOW())"))
+                .isEqualTo(metadataKey("year").isEqualTo(2024L));
+        assertThat(fixedParser.parse("month = EXTRACT(MONTH FROM NOW())"))
+                .isEqualTo(metadataKey("month").isEqualTo(7L));
+        assertThat(fixedParser.parse("week = EXTRACT(WEEK FROM NOW())"))
+                .isEqualTo(metadataKey("week").isEqualTo(29L));
+        assertThat(fixedParser.parse("day = EXTRACT(DAY FROM NOW())"))
+                .isEqualTo(metadataKey("day").isEqualTo(17L));
+        assertThat(fixedParser.parse("dow = EXTRACT(DOW FROM NOW())"))
+                .isEqualTo(metadataKey("dow").isEqualTo(3L));
+        assertThat(fixedParser.parse("dow = EXTRACT(ISODOW FROM NOW())"))
+                .isEqualTo(metadataKey("dow").isEqualTo(3L));
+        assertThat(fixedParser.parse("doy = EXTRACT(DOY FROM NOW())"))
+                .isEqualTo(metadataKey("doy").isEqualTo(199L));
+        assertThat(fixedParser.parse("hour = EXTRACT(HOUR FROM NOW())"))
+                .isEqualTo(metadataKey("hour").isEqualTo(14L));
+
+        // case-insensitivity, IN lists, BETWEEN, and alternate current date/time expressions
+        assertThat(fixedParser.parse("year = extract(year from now())"))
+                .isEqualTo(metadataKey("year").isEqualTo(2024L));
+        assertThat(fixedParser.parse("year IN (EXTRACT(YEAR FROM NOW()), EXTRACT(YEAR FROM NOW()) - 1)"))
+                .isEqualTo(metadataKey("year").isIn(2024L, 2023L));
+        assertThat(fixedParser.parse("year BETWEEN EXTRACT(YEAR FROM NOW()) - 5 AND EXTRACT(YEAR FROM NOW())"))
+                .isEqualTo(metadataKey("year")
+                        .isGreaterThanOrEqualTo(2019L)
+                        .and(metadataKey("year").isLessThanOrEqualTo(2024L)));
+        assertThat(fixedParser.parse("year = EXTRACT(YEAR FROM CURDATE())"))
+                .isEqualTo(metadataKey("year").isEqualTo(2024L));
+        assertThat(fixedParser.parse("hour = EXTRACT(HOUR FROM CURTIME())"))
+                .isEqualTo(metadataKey("hour").isEqualTo(14L));
+        assertThat(fixedParser.parse("year = EXTRACT(YEAR FROM CURRENT_DATE())"))
+                .isEqualTo(metadataKey("year").isEqualTo(2024L));
+        assertThat(fixedParser.parse("hour = EXTRACT(HOUR FROM CURRENT_TIME())"))
+                .isEqualTo(metadataKey("hour").isEqualTo(14L));
+        assertThat(fixedParser.parse("minute = EXTRACT(MINUTE FROM CURRENT_TIMESTAMP())"))
+                .isEqualTo(metadataKey("minute").isEqualTo(35L));
+        assertThat(fixedParser.parse("minute = EXTRACT(MINUTE FROM CURRENT_TIMESTAMP( ))"))
+                .isEqualTo(metadataKey("minute").isEqualTo(35L));
+        assertThat(fixedParser.parse("hour = EXTRACT(HOUR FROM LOCALTIME)"))
+                .isEqualTo(metadataKey("hour").isEqualTo(14L));
+        assertThat(fixedParser.parse("hour = EXTRACT(HOUR FROM LOCALTIME())"))
+                .isEqualTo(metadataKey("hour").isEqualTo(14L));
+        assertThat(fixedParser.parse("hour = EXTRACT(HOUR FROM LOCALTIMESTAMP)"))
+                .isEqualTo(metadataKey("hour").isEqualTo(14L));
+        assertThat(fixedParser.parse("minute = EXTRACT(MINUTE FROM LOCALTIMESTAMP())"))
+                .isEqualTo(metadataKey("minute").isEqualTo(35L));
+    }
+
+    @Test
+    void should_support_date_functions_with_NOW_and_current_date_time_expressions() {
+        FilterParser fixedParser = new SqlFilterParser(Clock.fixed(Instant.parse("2024-07-17T14:35:42Z"), UTC));
+
+        assertThat(fixedParser.parse("year = YEAR(NOW())"))
+                .isEqualTo(metadataKey("year").isEqualTo(2024L));
+        assertThat(fixedParser.parse("year = year(now())"))
+                .isEqualTo(metadataKey("year").isEqualTo(2024L));
+        assertThat(fixedParser.parse("month = MONTH(NOW())"))
+                .isEqualTo(metadataKey("month").isEqualTo(7L));
+        assertThat(fixedParser.parse("week = WEEKOFYEAR(NOW())"))
+                .isEqualTo(metadataKey("week").isEqualTo(29L));
+        assertThat(fixedParser.parse("doy = DAYOFYEAR(NOW())"))
+                .isEqualTo(metadataKey("doy").isEqualTo(199L));
+        assertThat(fixedParser.parse("day = DAYOFMONTH(NOW())"))
+                .isEqualTo(metadataKey("day").isEqualTo(17L));
+        assertThat(fixedParser.parse("dow = DAYOFWEEK(NOW())"))
+                .isEqualTo(metadataKey("dow").isEqualTo(3L));
+
+        assertThat(fixedParser.parse("day = DAYOFMONTH(CURRENT_DATE)"))
+                .isEqualTo(metadataKey("day").isEqualTo(17L));
+        assertThat(fixedParser.parse("day = DAYOFMONTH(CURRENT_DATE())"))
+                .isEqualTo(metadataKey("day").isEqualTo(17L));
+        assertThat(fixedParser.parse("year = YEAR(CURRENT_TIMESTAMP)"))
+                .isEqualTo(metadataKey("year").isEqualTo(2024L));
+        assertThat(fixedParser.parse("year = YEAR(CURRENT_TIMESTAMP())"))
+                .isEqualTo(metadataKey("year").isEqualTo(2024L));
+        assertThat(fixedParser.parse("month = MONTH(LOCALTIMESTAMP)"))
+                .isEqualTo(metadataKey("month").isEqualTo(7L));
+        assertThat(fixedParser.parse("month = MONTH(LOCALTIMESTAMP())"))
+                .isEqualTo(metadataKey("month").isEqualTo(7L));
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "year = EXTRACT(YEAR FROM NOW('UTC'))",
+                "year = EXTRACT(YEAR FROM CURDATE('UTC'))",
+                "hour = EXTRACT(HOUR FROM CURTIME(3))",
+                "hour = EXTRACT(HOUR FROM CURRENT_TIMESTAMP(6))",
+                "hour = EXTRACT(HOUR FROM LOCALTIMESTAMP(6))",
+                "year = EXTRACT(YEAR FROM NOW(*))",
+                "year = EXTRACT(CENTURY FROM NOW())",
+                "year = EXTRACT(EPOCH FROM NOW())",
+                "year = EXTRACT(YEAR FROM some_column)",
+                "hour = EXTRACT(HOUR FROM movies.localtimestamp)",
+                "hour = EXTRACT(HOUR FROM \"localtimestamp\")",
+                "year = EXTRACT(YEAR FROM '2024-07-17')",
+                "year = YEAR(NOW('UTC'))",
+                "year = YEAR(CURDATE('UTC'))",
+                "year = YEAR()",
+                "month = MONTH()",
+                "week = WEEKOFYEAR()",
+                "doy = DAYOFYEAR()",
+                "day = DAYOFMONTH()",
+                "dow = DAYOFWEEK()",
+                "year = YEAR(NOW(), 1)",
+                "year = YEAR(some_column)"
+            })
+    void should_reject_unsupported_or_malformed_date_time_expressions(String sql) {
+        assertThatThrownBy(() -> parser.parse(sql))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessageStartingWith("Unsupported expression of type ");
     }
 }
