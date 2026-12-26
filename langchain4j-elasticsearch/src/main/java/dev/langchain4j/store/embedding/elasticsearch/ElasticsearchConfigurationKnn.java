@@ -1,9 +1,13 @@
 package dev.langchain4j.store.embedding.elasticsearch;
 
+import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
+
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.elasticsearch._types.ElasticsearchException;
 import co.elastic.clients.elasticsearch._types.KnnQuery;
+import co.elastic.clients.elasticsearch._types.KnnSearch;
 import co.elastic.clients.elasticsearch.core.SearchResponse;
+import co.elastic.clients.elasticsearch.core.search.Hit;
 import co.elastic.clients.elasticsearch.core.search.SourceConfig;
 import dev.langchain4j.store.embedding.EmbeddingSearchRequest;
 import java.io.IOException;
@@ -20,13 +24,28 @@ public class ElasticsearchConfigurationKnn implements ElasticsearchConfiguration
     private static final Logger log = LoggerFactory.getLogger(ElasticsearchConfigurationKnn.class);
     private final Integer numCandidates;
     private final boolean includeVectorResponse;
+    private final String nestedPath;
 
     public static class Builder {
         private Integer numCandidates;
         private boolean includeVectorResponse = false;
+        private String nestedPath;
 
         public ElasticsearchConfigurationKnn build() {
-            return new ElasticsearchConfigurationKnn(numCandidates, includeVectorResponse);
+            return new ElasticsearchConfigurationKnn(numCandidates, includeVectorResponse, nestedPath);
+        }
+
+        /**
+         * Searches an existing nested field containing vector, text and optional metadata fields.
+         * Returns the best matching nested object per parent, with the parent's ID.
+         * Metadata filters apply to the parent. Index creation and writes remain flat.
+         *
+         * @param nestedPath the nested object path, for example {@code paragraph}
+         * @return this builder
+         */
+        public Builder nestedPath(String nestedPath) {
+            this.nestedPath = ensureNotBlank(nestedPath, "nestedPath");
+            return this;
         }
 
         /**
@@ -63,15 +82,33 @@ public class ElasticsearchConfigurationKnn implements ElasticsearchConfiguration
         return includeVectorResponse;
     }
 
-    private ElasticsearchConfigurationKnn(final Integer numCandidates, final boolean includeVectorResponse) {
+    private ElasticsearchConfigurationKnn(Integer numCandidates, boolean includeVectorResponse, String nestedPath) {
         this.numCandidates = numCandidates;
         this.includeVectorResponse = includeVectorResponse;
+        this.nestedPath = nestedPath;
+    }
+
+    Document matchedDocument(Hit<Document> hit) {
+        if (nestedPath == null) {
+            return hit.source();
+        }
+        var inner = hit.innerHits().get(nestedPath);
+        if (inner == null
+                || inner.hits().hits().isEmpty()
+                || inner.hits().hits().get(0).source() == null) {
+            throw new ElasticsearchRequestFailedException(
+                    "Missing nested source for " + nestedPath + " in " + hit.id());
+        }
+        return inner.hits().hits().get(0).source().to(Document.class);
     }
 
     @Override
     public SearchResponse<Document> vectorSearch(
             ElasticsearchClient client, String indexName, EmbeddingSearchRequest embeddingSearchRequest)
             throws ElasticsearchException, IOException {
+        if (nestedPath != null) {
+            return nestedSearch(client, indexName, embeddingSearchRequest);
+        }
         KnnQuery.Builder krb = new KnnQuery.Builder()
                 .field(VECTOR_FIELD)
                 .queryVector(embeddingSearchRequest.queryEmbedding().vectorAsList());
@@ -99,6 +136,37 @@ public class ElasticsearchConfigurationKnn implements ElasticsearchConfiguration
                         .size(embeddingSearchRequest.maxResults())
                         .query(q -> q.knn(knn))
                         .minScore(embeddingSearchRequest.minScore()),
+                Document.class);
+    }
+
+    private SearchResponse<Document> nestedSearch(
+            ElasticsearchClient client, String indexName, EmbeddingSearchRequest request) throws IOException {
+        KnnSearch.Builder knn = new KnnSearch.Builder()
+                .field(nestedPath + "." + VECTOR_FIELD)
+                .queryVector(request.queryEmbedding().vectorAsList())
+                .k(request.maxResults())
+                .innerHits(h -> {
+                    h.name(nestedPath).size(1);
+                    if (includeVectorResponse) {
+                        h.source(s -> s.filter(f -> f.excludeVectors(false)));
+                    }
+                    return h;
+                });
+        if (numCandidates != null) {
+            knn.numCandidates(numCandidates);
+        }
+        if (request.filter() != null) {
+            knn.filter(ElasticsearchMetadataFilterMapper.map(request.filter()));
+        }
+        return client.search(
+                s -> s.index(indexName)
+                        // Elasticsearch rehydrates vectors for inner hits only when the root fetch also includes them.
+                        .source(source -> includeVectorResponse
+                                ? source.filter(f -> f.excludeVectors(false).excludes("*"))
+                                : source.fetch(false))
+                        .knn(knn.build())
+                        .size(request.maxResults())
+                        .minScore(request.minScore()),
                 Document.class);
     }
 }

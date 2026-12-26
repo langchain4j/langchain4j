@@ -207,6 +207,12 @@ It comes with the following options:
 
 * `numCandidates`: the number of candidate neighbors to consider during the search. Default is `null`, meaning using
   the default Elasticsearch value.
+* `nestedPath`: for an existing index with a `nested` array such as `paragraph`, set
+  `ElasticsearchConfigurationKnn.builder().nestedPath("paragraph").build()`.
+  Each nested object should contain `vector`, `text` and optionally `metadata`. Keep `_source` enabled.
+  A search returns the best matching paragraph per parent document, using the parent ID and score.
+  The result limit counts parents. Filters apply to parent metadata, while returned metadata belongs to the paragraph.
+  This setting affects searches only. Index creation and writes still use the flat mapping.
 * `includeVectorResponse`: whether to include vector fields in the search response. Default is `false`.
 
 > **Note:**

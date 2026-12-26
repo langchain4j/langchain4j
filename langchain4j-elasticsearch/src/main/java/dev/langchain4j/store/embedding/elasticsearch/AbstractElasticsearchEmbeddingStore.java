@@ -434,7 +434,10 @@ public abstract class AbstractElasticsearchEmbeddingStore implements EmbeddingSt
 
     private List<EmbeddingMatch<TextSegment>> toMatches(SearchResponse<Document> response) {
         return response.hits().hits().stream()
-                .map(hit -> Optional.ofNullable(hit.source())
+                .map(hit -> Optional.ofNullable(
+                                configuration instanceof ElasticsearchConfigurationKnn knn
+                                        ? knn.matchedDocument(hit)
+                                        : hit.source())
                         .map(document -> new EmbeddingMatch<>(
                                 hit.score(),
                                 hit.id(),
@@ -442,7 +445,11 @@ public abstract class AbstractElasticsearchEmbeddingStore implements EmbeddingSt
                                         .orElse(new float[] {})),
                                 document.getText() == null
                                         ? null
-                                        : TextSegment.from(document.getText(), new Metadata(document.getMetadata()))))
+                                        : TextSegment.from(
+                                                document.getText(),
+                                                document.getMetadata() == null
+                                                        ? new Metadata()
+                                                        : new Metadata(document.getMetadata()))))
                         .orElse(null))
                 .collect(toList());
     }
