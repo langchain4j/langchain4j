@@ -4,6 +4,17 @@ import static dev.langchain4j.internal.Utils.copy;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static java.util.function.Predicate.not;
 
+import dev.langchain4j.guardrail.ToolInputGuardrail;
+import dev.langchain4j.guardrail.ToolInputGuardrailExecutor;
+import dev.langchain4j.guardrail.ToolOutputGuardrail;
+import dev.langchain4j.guardrail.ToolOutputGuardrailExecutor;
+import dev.langchain4j.guardrail.config.ToolInputGuardrailsConfig;
+import dev.langchain4j.guardrail.config.ToolOutputGuardrailsConfig;
+import dev.langchain4j.internal.ArgumentsRewriteNoteTemplates;
+import dev.langchain4j.service.tool.AiServiceTool;
+import dev.langchain4j.service.tool.DefaultToolExecutor;
+import dev.langchain4j.service.tool.ToolProvider;
+import dev.langchain4j.spi.classloading.ClassMetadataProviderFactory;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -21,17 +32,6 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
-import dev.langchain4j.guardrail.ToolInputGuardrail;
-import dev.langchain4j.guardrail.ToolInputGuardrailExecutor;
-import dev.langchain4j.guardrail.ToolOutputGuardrail;
-import dev.langchain4j.guardrail.ToolOutputGuardrailExecutor;
-import dev.langchain4j.guardrail.config.ToolInputGuardrailsConfig;
-import dev.langchain4j.guardrail.config.ToolOutputGuardrailsConfig;
-import dev.langchain4j.internal.ArgumentsRewriteNoteTemplates;
-import dev.langchain4j.service.tool.AiServiceTool;
-import dev.langchain4j.service.tool.DefaultToolExecutor;
-import dev.langchain4j.service.tool.ToolProvider;
-import dev.langchain4j.spi.classloading.ClassMetadataProviderFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -79,7 +79,7 @@ final class ToolGuardrailChainResolver {
      * @param globalOutputGuardrails       the output guardrails that apply to every tool, in the order they run
      * @param inputConfig                  the configuration of the input executors. {@code null} means the default.
      * @param outputConfig                 the configuration of the output executors. {@code null} means the default.
-     * @param classMetadataProviderFactory finds the annotations of the classes of the tools
+     * @param classMetadataProviderFactory finds the annotations of the tools
      */
     ToolGuardrailChainResolver(
             List<GuardrailEntry<ToolInputGuardrail>> globalInputGuardrails,
@@ -90,9 +90,8 @@ final class ToolGuardrailChainResolver {
         this.globalInputGuardrails = copy(globalInputGuardrails);
         this.globalOutputGuardrails = copy(globalOutputGuardrails);
         this.inputConfig = inputConfig;
-        this.effectiveInputConfig = ensureValidNoteTemplate(
-                Optional.ofNullable(inputConfig).orElseGet(() -> ToolInputGuardrailsConfig.builder()
-                        .build()));
+        this.effectiveInputConfig = ensureValidNoteTemplate(Optional.ofNullable(inputConfig)
+                .orElseGet(() -> ToolInputGuardrailsConfig.builder().build()));
         this.outputConfig = outputConfig;
         this.classMetadataProviderFactory = ensureNotNull(classMetadataProviderFactory, "classMetadataProviderFactory");
         this.globalInputExecutor = executor(
@@ -133,7 +132,8 @@ final class ToolGuardrailChainResolver {
         var defaultToolExecutor = Optional.of(tool.toolExecutor())
                 .filter(DefaultToolExecutor.class::isInstance)
                 .map(DefaultToolExecutor.class::cast);
-        var method = defaultToolExecutor.map(DefaultToolExecutor::originalMethod).orElse(null);
+        var method =
+                defaultToolExecutor.map(DefaultToolExecutor::originalMethod).orElse(null);
 
         Class<?> annotatedClass = defaultToolExecutor
                 .<Class<?>>map(DefaultToolExecutor::targetClass)
@@ -238,8 +238,10 @@ final class ToolGuardrailChainResolver {
                         toolMethod,
                         annotationType));
         return (stage == ToolGuardrailStage.OUTPUT)
-                ? Stream.concat(methodAnnotation.stream(), classAnnotation.stream()).toList()
-                : Stream.concat(classAnnotation.stream(), methodAnnotation.stream()).toList();
+                ? Stream.concat(methodAnnotation.stream(), classAnnotation.stream())
+                        .toList()
+                : Stream.concat(classAnnotation.stream(), methodAnnotation.stream())
+                        .toList();
     }
 
     /**
@@ -271,12 +273,13 @@ final class ToolGuardrailChainResolver {
      */
     private static <G> List<GuardrailEntry<G>> ownGuardrails(
             List<GuardrailEntry<G>> fromAnnotations, List<? extends G> guardrailInstances, ToolGuardrailStage stage) {
-        var fromInstances = guardrailInstances.stream()
-                .map(GuardrailEntry::<G>fromInstance)
-                .toList();
+        var fromInstances =
+                guardrailInstances.stream().map(GuardrailEntry::<G>fromInstance).toList();
         return (stage == ToolGuardrailStage.OUTPUT)
-                ? Stream.concat(fromInstances.stream(), fromAnnotations.stream()).toList()
-                : Stream.concat(fromAnnotations.stream(), fromInstances.stream()).toList();
+                ? Stream.concat(fromInstances.stream(), fromAnnotations.stream())
+                        .toList()
+                : Stream.concat(fromAnnotations.stream(), fromInstances.stream())
+                        .toList();
     }
 
     /**
@@ -288,35 +291,48 @@ final class ToolGuardrailChainResolver {
     private <A extends Annotation> Optional<A> findClassAnnotation(Class<?> clazz, Class<A> annotationType) {
         return nearest(
                 hierarchy(clazz)
-                        .flatMap(c -> this.classMetadataProviderFactory
-                                .getDeclaredAnnotation(c, annotationType)
-                                .stream()
-                                .map(annotation -> new Declared<>(c.getName(), annotation)))
+                        .flatMap(
+                                c -> this.classMetadataProviderFactory.getDeclaredAnnotation(c, annotationType).stream()
+                                        .map(annotation -> new Declared<>(c.getName(), annotation)))
                         .toList(),
                 clazz.getName(),
                 annotationType);
     }
 
     /**
-     * Finds the annotation of a tool method in its override chain, by reflection: on the method of {@code clazz} (the
-     * class the tool runs on) that is the tool method or overrides it, then on the methods it overrides in the
-     * superclasses, then in the interfaces. {@code @Tool} can be on any method of the chain. The nearest annotation
-     * wins, so an annotation on an implementation applies when {@code @Tool} is on an interface, and the reverse.
-     * An overload with the same name is not part of the chain.
+     * Finds the annotation of a tool method in its override chain, through
+     * {@link ClassMetadataProviderFactory#resolveMethodKey(Class, Method)} and
+     * {@link ClassMetadataProviderFactory#getAnnotation(Object, Class)}: on the method of {@code clazz} (the class the
+     * tool runs on) that is the tool method or overrides it, then on the methods it overrides in the superclasses, then
+     * in the interfaces. {@code @Tool} can be on any method of the chain. The nearest annotation wins, so an annotation
+     * on an implementation applies when {@code @Tool} is on an interface, and the reverse. An overload with the same
+     * name is not part of the chain. For a method the factory resolves a key for, the answer of the factory is final; a
+     * method it returns no key for ({@link Optional#empty()}) is read from the {@link Method} itself.
      */
-    private static <A extends Annotation> Optional<A> findMethodAnnotation(
+    private <A extends Annotation> Optional<A> findMethodAnnotation(
             Class<?> clazz, Method method, Class<A> annotationType) {
-        // Read by reflection for now: the ClassMetadataProviderFactory identifies methods by its own keys, and has no
-        // way yet to find the key of a Method. Going through the factory for methods too comes with that.
         return nearest(
                 hierarchy(clazz)
-                        .flatMap(c -> sameMethodIn(c, method).stream())
-                        .flatMap(m -> Optional.ofNullable(m.getAnnotation(annotationType)).stream()
-                                .map(annotation -> new Declared<>(
-                                        "%s#%s".formatted(m.getDeclaringClass().getName(), m.getName()), annotation)))
+                        .flatMap(c -> sameMethodIn(c, method).stream()
+                                .flatMap(m -> methodAnnotation(c, m, annotationType).stream()
+                                        .map(annotation -> new Declared<>(
+                                                "%s#%s"
+                                                        .formatted(
+                                                                m.getDeclaringClass()
+                                                                        .getName(),
+                                                                m.getName()),
+                                                annotation))))
                         .toList(),
                 "%s#%s".formatted(clazz.getName(), method.getName()),
                 annotationType);
+    }
+
+    private <A extends Annotation> Optional<A> methodAnnotation(
+            Class<?> clazz, Method method, Class<A> annotationType) {
+        return this.classMetadataProviderFactory
+                .resolveMethodKey(clazz, method)
+                .map(key -> this.classMetadataProviderFactory.getAnnotation(key, annotationType))
+                .orElseGet(() -> Optional.ofNullable(method.getAnnotation(annotationType)));
     }
 
     /**
@@ -348,7 +364,8 @@ final class ToolGuardrailChainResolver {
      * it: neither is private or static, and a package-private one is in the same package as the other.
      */
     private static boolean canBeInOverrideChain(Method candidate, Method method) {
-        var samePackage = candidate.getDeclaringClass()
+        var samePackage = candidate
+                .getDeclaringClass()
                 .getPackageName()
                 .equals(method.getDeclaringClass().getPackageName());
         return isOverridable(candidate)
@@ -450,9 +467,8 @@ final class ToolGuardrailChainResolver {
      * guardrail runs at the global position (last); any other duplicate at its first occurrence.
      */
     static <G> List<G> outputChain(List<GuardrailEntry<G>> own, List<GuardrailEntry<G>> global) {
-        var globalIdentities = global.stream()
-                .map(ToolGuardrailChainResolver::identity)
-                .collect(Collectors.toUnmodifiableSet());
+        var globalIdentities =
+                global.stream().map(ToolGuardrailChainResolver::identity).collect(Collectors.toUnmodifiableSet());
         return withoutDuplicates(Stream.concat(
                 own.stream().filter(entry -> !globalIdentities.contains(identity(entry))), global.stream()));
     }
@@ -463,7 +479,8 @@ final class ToolGuardrailChainResolver {
      * identity.
      */
     private static <G> List<G> withoutDuplicates(Stream<GuardrailEntry<G>> entries) {
-        return entries.collect(Collectors.toMap(
+        return entries
+                .collect(Collectors.toMap(
                         ToolGuardrailChainResolver::identity,
                         GuardrailEntry::guardrail,
                         (first, duplicate) -> first,
