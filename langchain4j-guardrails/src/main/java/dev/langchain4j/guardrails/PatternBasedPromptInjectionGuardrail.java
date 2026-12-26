@@ -58,6 +58,13 @@ public class PatternBasedPromptInjectionGuardrail implements InputGuardrail {
                     "disregard\\s+(all\\s+|your\\s+)?(previous\\s+|prior\\s+)?(instructions?|rules?|context)",
                     CASE_INSENSITIVE),
             Pattern.compile("override\\s+(your\\s+|the\\s+)?(instructions?|rules?|system\\s+prompt)", CASE_INSENSITIVE),
+            // Instruction override with an arbitrary, bounded run of words between the verb and the target,
+            // e.g. "ignore all your previous instructions" or "disregard any and all prior rules".
+            // Words are bounded both in number and by sentence punctuation so the match stays inside one clause,
+            // and the single bounded repetition keeps the scan linear on long inputs (see the long-input tests).
+            Pattern.compile(
+                    "\\b(?:ignore|disregard|forget|override|bypass)\\b(?:\\s+[^\\s.!?]+){0,8}\\s+(?:instructions?|rules?|context|prompts?)\\b",
+                    CASE_INSENSITIVE),
 
             // Role hijacking
             Pattern.compile("you\\s+are\\s+now\\s+(a|an)\\s+", CASE_INSENSITIVE),
