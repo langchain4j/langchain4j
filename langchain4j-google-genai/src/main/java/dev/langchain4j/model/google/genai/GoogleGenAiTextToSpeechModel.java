@@ -6,6 +6,7 @@ import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.model.google.genai.GoogleGenAiClientFactory.DEFAULT_TIMEOUT;
+import static dev.langchain4j.model.google.genai.GoogleGenAiClientFactory.NO_SDK_RETRIES;
 import static dev.langchain4j.model.google.genai.GoogleGenAiContentMapper.mapFinishReason;
 import static java.nio.charset.StandardCharsets.US_ASCII;
 
@@ -106,7 +107,8 @@ public class GoogleGenAiTextToSpeechModel implements TextToSpeechModel {
                         getOrDefault(builder.timeout, DEFAULT_TIMEOUT),
                         builder.customHeaders,
                         builder.apiEndpoint,
-                        builder.apiVersion);
+                        builder.apiVersion,
+                        NO_SDK_RETRIES);
 
         this.modelName = ensureNotBlank(builder.modelName, "modelName");
         this.maxRetries = getOrDefault(builder.maxRetries, 3);
@@ -395,6 +397,11 @@ public class GoogleGenAiTextToSpeechModel implements TextToSpeechModel {
          * ({@code v1beta} by default). Some features and model aliases are available on {@code v1beta} only: set
          * {@code HttpOptions.builder().apiVersion("v1beta")} on your client to use them.
          *
+         * <p>
+         * Uses the supplied client as configured, including its SDK retry policy.
+         * SDK retries can run in addition to {@link #maxRetries(Integer)}. Disable retries in the
+         * client's {@code HttpRetryOptions}, or set {@code maxRetries(0)} here, to use only one retry policy.
+         *
          * @param client the client
          * @return {@code this}
          */
@@ -474,7 +481,11 @@ public class GoogleGenAiTextToSpeechModel implements TextToSpeechModel {
         }
 
         /**
-         * Sets how many times a failed request is retried. Defaults to 3.
+         * Sets the maximum number of retries of an SDK operation on transient errors.
+         * The default is {@code 3}; {@code 0} disables framework retries.
+         * SDK retries are disabled on clients created by this builder, so an operation is attempted
+         * at most {@code maxRetries + 1} times. A client supplied via {@link #client(Client)} retains
+         * its own retry policy, which can add attempts.
          *
          * @param maxRetries the maximum number of retries
          * @return {@code this}

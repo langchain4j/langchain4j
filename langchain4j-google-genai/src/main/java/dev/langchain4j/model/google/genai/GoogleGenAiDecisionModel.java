@@ -7,6 +7,7 @@ import static dev.langchain4j.internal.RetryUtils.withRetryMappingExceptions;
 import static dev.langchain4j.internal.RetryUtils.withRetryMappingExceptionsAsync;
 import static dev.langchain4j.internal.Utils.copy;
 import static dev.langchain4j.internal.Utils.getOrDefault;
+import static dev.langchain4j.model.google.genai.GoogleGenAiClientFactory.NO_SDK_RETRIES;
 import static dev.langchain4j.model.google.genai.GoogleGenAiDecisionMapper.toBlockedResponse;
 import static dev.langchain4j.model.google.genai.GoogleGenAiDecisionMapper.toCreateDecisionRequest;
 
@@ -76,9 +77,6 @@ public class GoogleGenAiDecisionModel implements DecisionModel {
 
     private static final Logger log = LoggerFactory.getLogger(GoogleGenAiDecisionModel.class);
     private static final String GEMINI_API_DECISIONS_VERSION = "v1beta";
-    // with attempts(1) alone, the SDK still sleeps up to 2 s after a 408, 429 or 5xx response
-    private static final HttpRetryOptions NO_SDK_RETRIES =
-            HttpRetryOptions.builder().attempts(1).httpStatusCodes(List.of()).build();
 
     private final Client client;
     private final @Nullable String apiVersion;
