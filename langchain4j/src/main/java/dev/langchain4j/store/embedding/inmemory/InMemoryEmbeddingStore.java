@@ -3,6 +3,7 @@ package dev.langchain4j.store.embedding.inmemory;
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.Utils.isNullOrEmpty;
 import static dev.langchain4j.internal.Utils.randomUUID;
+import static dev.langchain4j.internal.ValidationUtils.ensureGreaterThanZero;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.spi.ServiceHelper.loadFactory;
@@ -23,7 +24,6 @@ import dev.langchain4j.store.embedding.EmbeddingMatch;
 import dev.langchain4j.store.embedding.EmbeddingSearchRequest;
 import dev.langchain4j.store.embedding.EmbeddingSearchResult;
 import dev.langchain4j.store.embedding.EmbeddingStore;
-import java.util.concurrent.CompletableFuture;
 import dev.langchain4j.store.embedding.RelevanceScore;
 import dev.langchain4j.store.embedding.filter.Filter;
 import java.io.BufferedInputStream;
@@ -43,6 +43,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.PriorityQueue;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
@@ -151,6 +152,21 @@ public class InMemoryEmbeddingStore<Embedded> implements EmbeddingStore<Embedded
     @Override
     public void removeAll() {
         entries.clear();
+    }
+
+    /**
+     * Returns matching text segments in insertion order, skipping entries without a text segment.
+     */
+    @Override
+    public List<Embedded> findByMetadata(Filter filter, int maxResults) {
+        ensureNotNull(filter, "filter");
+        ensureGreaterThanZero(maxResults, "maxResults");
+
+        return entries.stream()
+                .map(entry -> entry.embedded)
+                .filter(embedded -> matchesFilter(embedded, filter))
+                .limit(maxResults)
+                .toList();
     }
 
     /**

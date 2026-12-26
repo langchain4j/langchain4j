@@ -3,12 +3,16 @@ package dev.langchain4j.store.embedding.inmemory;
 import static dev.langchain4j.store.embedding.filter.MetadataFilterBuilder.metadataKey;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNoException;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.langchain4j.data.document.Metadata;
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.store.embedding.EmbeddingMatch;
 import dev.langchain4j.store.embedding.EmbeddingSearchRequest;
+import dev.langchain4j.store.embedding.EmbeddingStore;
+import dev.langchain4j.store.embedding.filter.Filter;
+import dev.langchain4j.store.embedding.listener.EmbeddingStoreListener;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -16,6 +20,39 @@ class InMemoryEmbeddingStoreFilterRegressionTest {
 
     private static Embedding dummyEmbedding() {
         return Embedding.from(new float[] {0.1f, 0.2f, 0.3f});
+    }
+
+    @Test
+    void should_find_segments_by_metadata_without_a_query_embedding() {
+        EmbeddingStore<Object> store = new InMemoryEmbeddingStore<>();
+        TextSegment first = TextSegment.from("first", Metadata.from("file_id", "a"));
+        TextSegment second = TextSegment.from("second", Metadata.from("file_id", "a"));
+        store.add(dummyEmbedding(), first);
+        store.add(dummyEmbedding(), TextSegment.from("other", Metadata.from("file_id", "b")));
+        store.add(dummyEmbedding());
+        store.add(dummyEmbedding(), "not a segment");
+        store.add(dummyEmbedding(), second);
+
+        Filter filter = metadataKey("file_id").isEqualTo("a");
+        assertThat(store.findByMetadata(filter, 10)).containsExactly(first, second);
+        assertThat(store.findByMetadata(filter, 1)).containsExactly(first);
+        assertThat(store.findByMetadata(metadataKey("file_id").isEqualTo("missing"), 10))
+                .isEmpty();
+        assertThat(store.addListener(new EmbeddingStoreListener() {}).findByMetadata(filter, 10))
+                .containsExactly(first, second);
+    }
+
+    @Test
+    void should_require_a_filter_and_positive_limit_and_keep_vector_search_validation() {
+        InMemoryEmbeddingStore<TextSegment> store = new InMemoryEmbeddingStore<>();
+        Filter filter = metadataKey("file_id").isEqualTo("a");
+
+        assertThatThrownBy(() -> store.findByMetadata(null, 1)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> store.findByMetadata(filter, 0)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> store.findByMetadata(filter, -1)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> EmbeddingSearchRequest.builder().filter(filter).build())
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("queryEmbedding");
     }
 
     @Test

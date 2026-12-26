@@ -697,6 +697,19 @@ For example, `ContainsString` is currently supported only by Milvus, PgVector an
 
 More details about `Filter` can be found [here](https://github.com/langchain4j/langchain4j/pull/610).
 
+#### Looking up segments without a query embedding
+
+To retrieve segments by file ID without computing a similarity score, use `findByMetadata`:
+
+```java
+List<TextSegment> segments = embeddingStore.findByMetadata(metadataKey("file_id").isEqualTo(fileId), 100);
+```
+
+This experimental operation requires a filter and a positive result limit.
+`InMemoryEmbeddingStore` returns matching text segments in insertion order, up to the limit.
+Stores that do not implement this operation throw `UnsupportedFeatureException`.
+For similarity search, `EmbeddingSearchRequest` still requires a query embedding.
+
 #### Parsing a Filter from SQL
 `SqlFilterParser` turns an SQL `WHERE` clause into a `Filter`.
 It is in the `langchain4j-embedding-store-filter-parser-sql` module:
