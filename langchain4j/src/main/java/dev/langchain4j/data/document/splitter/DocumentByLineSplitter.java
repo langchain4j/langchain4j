@@ -4,6 +4,8 @@ import dev.langchain4j.data.document.Document;
 import dev.langchain4j.data.document.DocumentSplitter;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.model.TokenCountEstimator;
+import java.util.Iterator;
+import java.util.regex.Pattern;
 
 /**
  * Splits the provided {@link Document} into lines and attempts to fit as many lines as possible
@@ -28,33 +30,39 @@ import dev.langchain4j.model.TokenCountEstimator;
  */
 public class DocumentByLineSplitter extends HierarchicalDocumentSplitter {
 
-    public DocumentByLineSplitter(int maxSegmentSizeInChars,
-                                  int maxOverlapSizeInChars) {
+    private static final Pattern DELIMITER = Pattern.compile("\\s*\\R\\s*");
+
+    public DocumentByLineSplitter(int maxSegmentSizeInChars, int maxOverlapSizeInChars) {
         super(maxSegmentSizeInChars, maxOverlapSizeInChars, null, null);
     }
 
-    public DocumentByLineSplitter(int maxSegmentSizeInChars,
-                                  int maxOverlapSizeInChars,
-                                  DocumentSplitter subSplitter) {
+    public DocumentByLineSplitter(int maxSegmentSizeInChars, int maxOverlapSizeInChars, DocumentSplitter subSplitter) {
         super(maxSegmentSizeInChars, maxOverlapSizeInChars, null, subSplitter);
     }
 
-    public DocumentByLineSplitter(int maxSegmentSizeInTokens,
-                                  int maxOverlapSizeInTokens,
-                                  TokenCountEstimator tokenCountEstimator) {
+    public DocumentByLineSplitter(
+            int maxSegmentSizeInTokens, int maxOverlapSizeInTokens, TokenCountEstimator tokenCountEstimator) {
         super(maxSegmentSizeInTokens, maxOverlapSizeInTokens, tokenCountEstimator, null);
     }
 
-    public DocumentByLineSplitter(int maxSegmentSizeInTokens,
-                                  int maxOverlapSizeInTokens,
-                                  TokenCountEstimator tokenCountEstimator,
-                                  DocumentSplitter subSplitter) {
+    public DocumentByLineSplitter(
+            int maxSegmentSizeInTokens,
+            int maxOverlapSizeInTokens,
+            TokenCountEstimator tokenCountEstimator,
+            DocumentSplitter subSplitter) {
         super(maxSegmentSizeInTokens, maxOverlapSizeInTokens, tokenCountEstimator, subSplitter);
     }
 
     @Override
+    Iterator<String> splitParts(String text) {
+        return getClass() == DocumentByLineSplitter.class
+                ? DELIMITER.splitAsStream(text).iterator()
+                : super.splitParts(text);
+    }
+
+    @Override
     public String[] split(String text) {
-        return text.split("\\s*\\R\\s*"); // additional whitespaces are ignored
+        return DELIMITER.split(text); // additional whitespaces are ignored
     }
 
     @Override
