@@ -160,6 +160,21 @@ class DefaultToolExecutorTest implements WithAssertions {
     record Person(String name, int age) {}
 
     @Test
+    void coerce_argument_to_char() {
+        assertThat(coerceArgument("a", "arg", char.class, null)).isEqualTo('a');
+        assertThat(coerceArgument("\u00e9", "arg", Character.class, null)).isEqualTo('\u00e9');
+        assertThat(coerceArgument(" ", "arg", char.class, null)).isEqualTo(' ');
+
+        assertThatExceptionOfType(IllegalArgumentException.class)
+                .isThrownBy(() -> coerceArgument("ab", "arg", char.class, null))
+                .withMessage("Argument \"arg\" is not convertable to char, expected a single character: <ab>");
+        assertThatExceptionOfType(IllegalArgumentException.class)
+                .isThrownBy(() -> coerceArgument("", "arg", Character.class, null))
+                .withMessage(
+                        "Argument \"arg\" is not convertable to java.lang.Character, expected a single character: <>");
+    }
+
+    @Test
     void coerce_argument() {
 
         Map<String, Object> personMap = new HashMap<>();

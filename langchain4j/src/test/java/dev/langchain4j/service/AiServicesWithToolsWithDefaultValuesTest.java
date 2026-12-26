@@ -16,8 +16,8 @@ import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.model.chat.ChatModel;
-import dev.langchain4j.test.mock.MockChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.test.mock.MockChatModel;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -201,6 +201,45 @@ class AiServicesWithToolsWithDefaultValuesTest {
         assistant.chat("call the tool");
 
         verify(tool).process("");
+        verifyNoMoreInteractions(tool);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{}", "{\"arg0\":null}"})
+    void should_substitute_default_for_char_when_LLM_omits_it(String missingArguments) {
+        class Tools {
+            @Tool
+            void process(@P(defaultValue = ",") char separator) {}
+        }
+        Tools tool = spy(new Tools());
+
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .chatModel(mockReturningToolCallWithArgs("process", missingArguments))
+                .tools(tool)
+                .build();
+
+        assistant.chat("call the tool");
+
+        verify(tool).process(',');
+        verifyNoMoreInteractions(tool);
+    }
+
+    @Test
+    void should_pass_a_char_argument_sent_as_a_JSON_string() {
+        class Tools {
+            @Tool
+            void process(char separator, Character quote) {}
+        }
+        Tools tool = spy(new Tools());
+
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .chatModel(mockReturningToolCallWithArgs("process", "{\"arg0\":\";\",\"arg1\":\"'\"}"))
+                .tools(tool)
+                .build();
+
+        assistant.chat("call the tool");
+
+        verify(tool).process(';', '\'');
         verifyNoMoreInteractions(tool);
     }
 
