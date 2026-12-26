@@ -756,12 +756,33 @@ System.out.println(answer); // The square root of 475695037565 is 689706.486532.
 When the `ask` method is called, 2 interactions with the LLM occur, as described in the earlier section.
 In between those interactions, the `squareRoot` method is called automatically.
 
+An AI Service can use both local tools and tools that ask a user for input.
+For example, a method annotated with `@Tool(executionMode = ToolExecutionMode.USER)` describes a
+questionnaire. Its signature defines the tool schema. The application collects the answer:
+
+```java
+ToolExecutor userTools = (request, memoryId) ->
+        forms.ask(memoryId, request.id(), request.name(), request.arguments());
+Assistant assistant = AiServices.builder(Assistant.class)
+        .chatModel(model)
+        .toolsWithUserExecutor(userTools, new OrderTools())
+        .build();
+```
+
+Here `forms` is an application component. It must correlate replies to the right conversation and tool call.
+The executor applies only to the objects passed in that registration. Using `tools(...)` alone for
+a `USER` method fails during registration. For asynchronous AI Services, implement
+`ToolExecutor.executeAsync` and complete its future when the user replies.
+Tool approval still runs before execution. The application supplies any UI or transport.
+
 The `@Tool` annotation has these fields:
 - `name`: the tool's name. If this is not provided, the method's name will serve as the tool's name.
 - `description`: the tool's description.
 - `value`: alias of `description`, convenient for the shorthand form `@Tool("...")`.
   Use one or the other, but not both: setting both causes an `IllegalArgumentException` at AI Service creation time.
 - `returnBehavior`: see [this](/tutorials/tools#returning-immediately-the-result-of-a-tool-execution-request) for more details
+- `executionMode`: `SYSTEM` invokes the annotated method by default.
+  `USER` delegates the call to an application-supplied executor registered with `toolsWithUserExecutor`.
 - `requiresApproval`: when `true`, each call of the tool must be approved, for example by the user, before it runs;
 see [Tool Approval](/tutorials/tool-approval). It is enforced by AI Services built with `AiServices`; the Quarkus
 extension does not support it yet and runs such tools without approval.
