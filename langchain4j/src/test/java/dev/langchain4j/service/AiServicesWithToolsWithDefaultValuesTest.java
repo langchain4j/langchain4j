@@ -206,6 +206,45 @@ class AiServicesWithToolsWithDefaultValuesTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"{}", "{\"arg0\":null}"})
+    void should_substitute_default_for_char_when_LLM_omits_it(String missingArguments) {
+        class Tools {
+            @Tool
+            void process(@P(defaultValue = ",") char separator) {}
+        }
+        Tools tool = spy(new Tools());
+
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .chatModel(mockReturningToolCallWithArgs("process", missingArguments))
+                .tools(tool)
+                .build();
+
+        assistant.chat("call the tool");
+
+        verify(tool).process(',');
+        verifyNoMoreInteractions(tool);
+    }
+
+    @Test
+    void should_pass_a_char_argument_sent_as_a_JSON_string() {
+        class Tools {
+            @Tool
+            void process(char separator, Character quote) {}
+        }
+        Tools tool = spy(new Tools());
+
+        Assistant assistant = AiServices.builder(Assistant.class)
+                .chatModel(mockReturningToolCallWithArgs("process", "{\"arg0\":\";\",\"arg1\":\"'\"}"))
+                .tools(tool)
+                .build();
+
+        assistant.chat("call the tool");
+
+        verify(tool).process(';', '\'');
+        verifyNoMoreInteractions(tool);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{}", "{\"arg0\":null}"})
     void should_substitute_default_for_UUID_when_LLM_omits_it(String missingArguments) {
         class Tools {
             @Tool

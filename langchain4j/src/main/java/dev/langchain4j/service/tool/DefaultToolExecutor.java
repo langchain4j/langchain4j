@@ -444,7 +444,11 @@ public class DefaultToolExecutor implements ToolExecutor {
 
     static Object parseDefaultValue(
             String defaultValue, String parameterName, Class<?> parameterClass, Type parameterType) {
-        if (parameterClass == String.class || parameterClass.isEnum() || parameterClass == UUID.class) {
+        if (parameterClass == String.class
+                || parameterClass.isEnum()
+                || parameterClass == UUID.class
+                || parameterClass == char.class
+                || parameterClass == Character.class) {
             return coerceArgument(defaultValue, parameterName, parameterClass, parameterType);
         }
         Object jsonParsed;
@@ -468,6 +472,17 @@ public class DefaultToolExecutor implements ToolExecutor {
     static Object coerceArgument(Object argument, String parameterName, Class<?> parameterClass, Type parameterType) {
         if (parameterClass == String.class) {
             return argument.toString();
+        }
+
+        if (parameterClass == Character.class || parameterClass == char.class) {
+            // the JSON schema of a char parameter is a string, so the LLM sends a string, which is not valid JSON
+            String text = argument.toString();
+            if (text.length() == 1) {
+                return text.charAt(0);
+            }
+            throw new IllegalArgumentException(String.format(
+                    "Argument \"%s\" is not convertable to %s, expected a single character: <%s>",
+                    parameterName, parameterClass.getName(), argument));
         }
 
         if (parameterClass.isEnum()) {
