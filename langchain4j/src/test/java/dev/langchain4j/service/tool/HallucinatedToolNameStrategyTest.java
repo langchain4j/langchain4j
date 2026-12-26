@@ -1,5 +1,12 @@
 package dev.langchain4j.service.tool;
 
+import static dev.langchain4j.service.tool.HallucinatedToolNameStrategy.THROW_EXCEPTION;
+import static java.util.concurrent.TimeUnit.SECONDS;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
+
 import dev.langchain4j.agent.tool.P;
 import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
@@ -9,25 +16,17 @@ import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.chat.ChatModel;
-import dev.langchain4j.test.mock.MockChatModel;
-import dev.langchain4j.test.mock.MockStreamingChatModel;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.Result;
 import dev.langchain4j.service.TokenStream;
-import org.assertj.core.util.Lists;
-import org.junit.jupiter.api.Test;
-
+import dev.langchain4j.test.mock.MockChatModel;
+import dev.langchain4j.test.mock.MockStreamingChatModel;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
-
-import static dev.langchain4j.service.tool.HallucinatedToolNameStrategy.THROW_EXCEPTION;
-import static java.util.concurrent.TimeUnit.SECONDS;
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.spy;
-import static org.mockito.Mockito.verify;
+import org.assertj.core.util.Lists;
+import org.junit.jupiter.api.Test;
 
 public class HallucinatedToolNameStrategyTest {
 
@@ -47,7 +46,8 @@ public class HallucinatedToolNameStrategyTest {
     void should_fail_on_hallucinated_tool_execution() {
 
         ChatModel chatModel = MockChatModel.thatResponds(ignore -> AiMessage.from(
-                ToolExecutionRequest.builder().id("id").name("unknown").build())).thenRepeats();
+                        ToolExecutionRequest.builder().id("id").name("unknown").build()))
+                .thenRepeats();
 
         ChatMemory chatMemory = MessageWindowChatMemory.withMaxMessages(10);
 
@@ -69,26 +69,29 @@ public class HallucinatedToolNameStrategyTest {
     void should_retry_on_hallucinated_tool_execution() {
 
         ChatModel chatModel = MockChatModel.thatResponds(chatRequest -> {
-            List<ToolExecutionResultMessage> toolResults = chatRequest.messages().stream()
-                    .filter(ToolExecutionResultMessage.class::isInstance)
-                    .map(ToolExecutionResultMessage.class::cast)
-                    .toList();
-            if (toolResults.isEmpty()) {
-                return AiMessage.from(
-                        ToolExecutionRequest.builder().id("id").name("unknown").build());
-            }
-            ToolExecutionResultMessage lastToolResult = toolResults.get(toolResults.size() - 1);
-            String text = lastToolResult.text();
-            if (text.contains("Error")) {
-                // The LLM is supposed to understand the error and retry with the correct tool name
-                return AiMessage.from(ToolExecutionRequest.builder()
-                        .id("id")
-                        .name("hello")
-                        .arguments("{\"arg0\": \"Mario\"}")
-                        .build());
-            }
-            return AiMessage.from(text);
-        }).thenRepeats();
+                    List<ToolExecutionResultMessage> toolResults = chatRequest.messages().stream()
+                            .filter(ToolExecutionResultMessage.class::isInstance)
+                            .map(ToolExecutionResultMessage.class::cast)
+                            .toList();
+                    if (toolResults.isEmpty()) {
+                        return AiMessage.from(ToolExecutionRequest.builder()
+                                .id("id")
+                                .name("unknown")
+                                .build());
+                    }
+                    ToolExecutionResultMessage lastToolResult = toolResults.get(toolResults.size() - 1);
+                    String text = lastToolResult.text();
+                    if (text.contains("Error")) {
+                        // The LLM is supposed to understand the error and retry with the correct tool name
+                        return AiMessage.from(ToolExecutionRequest.builder()
+                                .id("id")
+                                .name("hello")
+                                .arguments("{\"arg0\": \"Mario\"}")
+                                .build());
+                    }
+                    return AiMessage.from(text);
+                })
+                .thenRepeats();
 
         ChatMemory chatMemory = MessageWindowChatMemory.withMaxMessages(10);
 
@@ -184,7 +187,8 @@ public class HallucinatedToolNameStrategyTest {
         // given
         Function<ToolExecutionRequest, ToolExecutionResultMessage> hallucinatedToolNameStrategy =
                 (toolExecutionRequest) -> ToolExecutionResultMessage.from(
-                        toolExecutionRequest, toolExecutionRequest.name()
+                        toolExecutionRequest,
+                        toolExecutionRequest.name()
                                 + "' is not a tool. Please check the tool specifications again and use available tools.");
 
         ToolExecutionRequest toolExecutionRequest1 = ToolExecutionRequest.builder()
@@ -220,8 +224,7 @@ public class HallucinatedToolNameStrategyTest {
         CompletableFuture<ChatResponse> futureResponse = new CompletableFuture<>();
         assistant
                 .chat(userMessage)
-                .onPartialResponse(ignored -> {
-                })
+                .onPartialResponse(ignored -> {})
                 .onCompleteResponse(futureResponse::complete)
                 .onError(futureResponse::completeExceptionally)
                 .start();
@@ -230,6 +233,51 @@ public class HallucinatedToolNameStrategyTest {
 
         verify(calculator).squareRoot(4.859067984738941E17d);
         assertThat(response.aiMessage().text()).contains("6.97");
+
+        validateChatMemory(chatMemory);
+    }
+
+    @Test
+    void should_accept_dedicated_hallucinated_tool_name_handler_type() {
+        assertThat(HallucinatedToolNameStrategy.THROW_EXCEPTION).isInstanceOf(HallucinatedToolNameHandler.class);
+
+        HallucinatedToolNameHandler handler = toolExecutionRequest -> ToolExecutionResultMessage.from(
+                toolExecutionRequest, "Error: there is no tool called " + toolExecutionRequest.name());
+
+        ChatModel chatModel = MockChatModel.thatResponds(chatRequest -> {
+                    List<ToolExecutionResultMessage> toolResults = chatRequest.messages().stream()
+                            .filter(ToolExecutionResultMessage.class::isInstance)
+                            .map(ToolExecutionResultMessage.class::cast)
+                            .toList();
+                    if (toolResults.isEmpty()) {
+                        return AiMessage.from(ToolExecutionRequest.builder()
+                                .id("id")
+                                .name("unknown")
+                                .build());
+                    }
+                    ToolExecutionResultMessage lastToolResult = toolResults.get(toolResults.size() - 1);
+                    if (lastToolResult.text().contains("Error")) {
+                        return AiMessage.from(ToolExecutionRequest.builder()
+                                .id("id")
+                                .name("hello")
+                                .arguments("{\"arg0\": \"Mario\"}")
+                                .build());
+                    }
+                    return AiMessage.from(lastToolResult.text());
+                })
+                .thenRepeats();
+
+        ChatMemory chatMemory = MessageWindowChatMemory.withMaxMessages(10);
+
+        AssistantHallucinatedTool assistant = AiServices.builder(AssistantHallucinatedTool.class)
+                .chatModel(chatModel)
+                .chatMemory(chatMemory)
+                .tools(new HelloWorld())
+                .hallucinatedToolNameStrategy(handler)
+                .build();
+
+        Result<AiMessage> result = assistant.chat("hi");
+        assertThat(result.content().text()).isEqualTo("Hello Mario!");
 
         validateChatMemory(chatMemory);
     }
