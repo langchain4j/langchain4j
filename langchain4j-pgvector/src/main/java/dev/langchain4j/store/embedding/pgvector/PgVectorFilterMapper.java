@@ -146,7 +146,7 @@ abstract class PgVectorFilterMapper {
     }
 
     private String mapNot(Not not, List<String> parameters) {
-        return format("not(%s)", map(not.expression(), parameters));
+        return format("not(coalesce(%s, false))", map(not.expression(), parameters));
     }
 
     private String mapOr(Or or, List<String> parameters) {
