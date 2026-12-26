@@ -12,9 +12,10 @@ import java.util.stream.Stream;
 
 /**
  * A {@link ClassMetadataProviderFactory} whose method keys are strings, as a framework that does not work with
- * {@link Method}s would have. A key belongs to the class that was scanned, not to the class that declares the method,
- * so the inherited methods of two AI services have different keys. {@link #resolveMethodKey(Class, Method)} tells the
- * guardrail service how the {@link Method} an AI service passes when it is invoked maps to those keys.
+ * {@link Method}s would have. A key belongs to the class that was scanned (or, for a tool method, the class that
+ * declares it), so the inherited methods of two AI services have different keys.
+ * {@link #resolveMethodKey(Class, Method)} tells the guardrail services how a {@link Method} maps to those keys, also
+ * for tool classes, which are not scanned beforehand with {@link #getNonStaticMethodsOnClass(Class)}.
  */
 public class StringKeyedClassMetadataProviderFactory implements ClassMetadataProviderFactory<String> {
     private final Map<String, Method> methodsByKey = new ConcurrentHashMap<>();
@@ -27,6 +28,11 @@ public class StringKeyedClassMetadataProviderFactory implements ClassMetadataPro
     @Override
     public <T extends Annotation> Optional<T> getAnnotation(Class<?> clazz, Class<T> annotationClass) {
         return Optional.ofNullable(clazz.getAnnotation(annotationClass));
+    }
+
+    @Override
+    public <T extends Annotation> Optional<T> getDeclaredAnnotation(Class<?> clazz, Class<T> annotationClass) {
+        return Optional.ofNullable(clazz.getDeclaredAnnotation(annotationClass));
     }
 
     @Override
@@ -43,7 +49,9 @@ public class StringKeyedClassMetadataProviderFactory implements ClassMetadataPro
 
     @Override
     public Optional<String> resolveMethodKey(Class<?> clazz, Method method) {
-        return Optional.of(keyOf(clazz, method));
+        var key = keyOf(clazz, method);
+        methodsByKey.putIfAbsent(key, method);
+        return Optional.of(key);
     }
 
     private static String keyOf(Class<?> clazz, Method method) {
