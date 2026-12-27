@@ -24,8 +24,13 @@ public class DefaultServerSentEventParser implements ServerSentEventParser {
             String event = null;
             StringBuilder data = new StringBuilder();
 
+            boolean firstLine = true;
             String line;
             while (!parsingHandle.isCancelled() && (line = reader.readLine()) != null) {
+                if (firstLine) {
+                    line = stripLeadingBom(line);
+                    firstLine = false;
+                }
                 if (line.isEmpty()) {
                     if (!data.isEmpty() && !parsingHandle.isCancelled()) {
                         ServerSentEvent sse = new ServerSentEvent(event, data.toString());
@@ -62,6 +67,11 @@ public class DefaultServerSentEventParser implements ServerSentEventParser {
         return new DefaultIncremental();
     }
 
+    // SSE uses UTF-8 decode, which removes one BOM at the start of the stream only.
+    private static String stripLeadingBom(String line) {
+        return line.startsWith("\uFEFF") ? line.substring(1) : line;
+    }
+
     /**
      * Extracts the value of a {@code data:} line. Per the WHATWG HTML Living Standard (Server-sent events), if the
      * field value starts with a single U+0020 SPACE, only that one space is removed; any further leading whitespace
@@ -80,6 +90,7 @@ public class DefaultServerSentEventParser implements ServerSentEventParser {
     private static final class DefaultIncremental implements Incremental {
 
         private final ByteArrayOutputStream pending = new ByteArrayOutputStream();
+        private boolean firstLine = true;
         private String currentEvent;
         private final StringBuilder currentData = new StringBuilder();
 
@@ -128,6 +139,10 @@ public class DefaultServerSentEventParser implements ServerSentEventParser {
         }
 
         private void processLine(String line, List<ServerSentEvent> events) {
+            if (firstLine) {
+                line = stripLeadingBom(line);
+                firstLine = false;
+            }
             if (line.isEmpty()) {
                 if (!currentData.isEmpty()) {
                     events.add(new ServerSentEvent(currentEvent, currentData.toString()));
