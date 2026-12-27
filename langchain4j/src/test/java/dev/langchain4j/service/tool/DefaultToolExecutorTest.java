@@ -26,6 +26,9 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalDouble;
+import java.util.OptionalInt;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -878,6 +881,76 @@ class DefaultToolExecutorTest implements WithAssertions {
         assertThat(args[0]).isEqualTo("Klaus");
         assertThat(args[1]).isInstanceOf(Optional.class);
         assertThat((Optional<?>) args[1]).isEmpty();
+    }
+
+    @SuppressWarnings("unused")
+    public void primitiveOptionalTool(OptionalInt limit, OptionalLong offset, OptionalDouble threshold) {}
+
+    @Test
+    void should_prepare_arguments_with_primitive_optional_parameters_provided() throws Exception {
+        Method method = getClass()
+                .getMethod("primitiveOptionalTool", OptionalInt.class, OptionalLong.class, OptionalDouble.class);
+        Map<String, Object> arguments = new HashMap<>();
+        arguments.put("arg0", 10.0);
+        arguments.put("arg1", 12345678901.0);
+        arguments.put("arg2", 0.75);
+
+        Object[] args = DefaultToolExecutor.prepareArguments(
+                method, "tool", arguments, InvocationContext.builder().build());
+
+        assertThat(args).containsExactly(OptionalInt.of(10), OptionalLong.of(12345678901L), OptionalDouble.of(0.75));
+    }
+
+    @Test
+    void should_prepare_arguments_with_primitive_optional_parameters_not_provided() throws Exception {
+        Method method = getClass()
+                .getMethod("primitiveOptionalTool", OptionalInt.class, OptionalLong.class, OptionalDouble.class);
+        Map<String, Object> arguments = new HashMap<>();
+        arguments.put("arg1", null);
+
+        Object[] args = DefaultToolExecutor.prepareArguments(
+                method, "tool", arguments, InvocationContext.builder().build());
+
+        assertThat(args).containsExactly(OptionalInt.empty(), OptionalLong.empty(), OptionalDouble.empty());
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+            delimiter = '|',
+            value = {
+                "{\"arg0\":5,\"arg1\":7,\"arg2\":0.5} | OptionalInt[5] OptionalLong[7] OptionalDouble[0.5]",
+                "{\"arg1\":null}                       | OptionalInt.empty OptionalLong.empty OptionalDouble.empty"
+            })
+    void should_execute_tool_with_primitive_optional_parameters(String arguments, String expectedResult)
+            throws NoSuchMethodException {
+        class Tools {
+
+            @Tool
+            String tool(OptionalInt limit, OptionalLong offset, OptionalDouble threshold) {
+                return limit + " " + offset + " " + threshold;
+            }
+        }
+        Method method =
+                Tools.class.getDeclaredMethod("tool", OptionalInt.class, OptionalLong.class, OptionalDouble.class);
+        ToolExecutionRequest request =
+                ToolExecutionRequest.builder().name("tool").arguments(arguments).build();
+
+        String result = new DefaultToolExecutor(new Tools(), method).execute(request, "default");
+
+        assertThat(result).isEqualTo(expectedResult);
+    }
+
+    @Test
+    void should_fail_when_primitive_optional_argument_has_wrong_type() throws Exception {
+        Method method = getClass()
+                .getMethod("primitiveOptionalTool", OptionalInt.class, OptionalLong.class, OptionalDouble.class);
+        Map<String, Object> arguments = new HashMap<>();
+        arguments.put("arg0", 1.5);
+
+        assertThatThrownBy(() -> DefaultToolExecutor.prepareArguments(
+                        method, "tool", arguments, InvocationContext.builder().build()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("arg0");
     }
 
     @SuppressWarnings("unused")

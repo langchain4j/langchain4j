@@ -17,6 +17,9 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalDouble;
+import java.util.OptionalInt;
+import java.util.OptionalLong;
 import java.util.Set;
 import org.assertj.core.api.WithAssertions;
 import org.junit.jupiter.api.Test;
@@ -402,6 +405,34 @@ class ToolSpecificationsTest implements WithAssertions {
         JsonObjectSchema schema = ts.parameters();
         assertThat(schema.required()).containsExactly("arg0"); // only 'foo' is required
         assertThat(schema.properties().keySet()).containsExactly("arg0", "arg1");
+    }
+
+    @Test
+    void primitive_optional_parameters_are_not_required_and_described_by_their_value_type()
+            throws NoSuchMethodException {
+        class Tools {
+            @Tool
+            public void tool(
+                    @P("foo") String foo,
+                    @P("limit") OptionalInt limit,
+                    @P("offset") OptionalLong offset,
+                    @P("threshold") OptionalDouble threshold) {}
+        }
+        Method method = Tools.class.getMethod(
+                "tool", String.class, OptionalInt.class, OptionalLong.class, OptionalDouble.class);
+        ToolSpecification ts = ToolSpecifications.toolSpecificationFrom(method);
+
+        JsonObjectSchema schema = ts.parameters();
+        assertThat(schema.required()).containsExactly("arg0");
+        assertThat(schema.properties())
+                .containsEntry(
+                        "arg1", JsonIntegerSchema.builder().description("limit").build())
+                .containsEntry(
+                        "arg2",
+                        JsonIntegerSchema.builder().description("offset").build())
+                .containsEntry(
+                        "arg3",
+                        JsonNumberSchema.builder().description("threshold").build());
     }
 
     @Test

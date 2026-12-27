@@ -27,6 +27,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalDouble;
+import java.util.OptionalInt;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
@@ -50,6 +53,9 @@ public class ToolSpecifications {
             return new AtomicBoolean();
         }
     };
+
+    private static final Map<Class<?>, Class<?>> PRIMITIVE_OPTIONAL_VALUE_CLASSES =
+            Map.of(OptionalInt.class, int.class, OptionalLong.class, long.class, OptionalDouble.class, double.class);
 
     private static final Type MAP_TYPE = new ParameterizedType() {
 
@@ -196,7 +202,7 @@ public class ToolSpecifications {
                 continue;
             }
 
-            boolean isOptional = Optional.class.equals(parameter.getType());
+            boolean isOptional = isOptional(parameter.getType());
             P pAnnotation = parameter.getAnnotation(P.class);
             boolean hasDefaultValue = pAnnotation != null && !P.NO_DEFAULT.equals(pAnnotation.defaultValue());
             boolean isRequired = !isOptional
@@ -301,6 +307,16 @@ public class ToolSpecifications {
             }
         }
 
+        Class<?> optionalValueClass = PRIMITIVE_OPTIONAL_VALUE_CLASSES.get(clazz);
+        if (optionalValueClass != null) {
+            clazz = optionalValueClass;
+            type = optionalValueClass;
+        }
+
         return JsonSchemaElementUtils.jsonSchemaElementFrom(clazz, type, description, true, visited);
+    }
+
+    private static boolean isOptional(Class<?> clazz) {
+        return clazz == Optional.class || PRIMITIVE_OPTIONAL_VALUE_CLASSES.containsKey(clazz);
     }
 }

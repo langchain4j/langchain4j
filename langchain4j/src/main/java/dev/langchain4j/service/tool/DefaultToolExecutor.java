@@ -40,6 +40,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalDouble;
+import java.util.OptionalInt;
+import java.util.OptionalLong;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -391,6 +394,19 @@ public class DefaultToolExecutor implements ToolExecutor {
 
             if (parameterClass == Optional.class) {
                 arguments[i] = createOptional(argument, parameterName, parameterType);
+            } else if (parameterClass == OptionalInt.class) {
+                arguments[i] = argument == null
+                        ? OptionalInt.empty()
+                        : OptionalInt.of((int) coerceArgument(argument, parameterName, int.class, int.class));
+            } else if (parameterClass == OptionalLong.class) {
+                arguments[i] = argument == null
+                        ? OptionalLong.empty()
+                        : OptionalLong.of((long) coerceArgument(argument, parameterName, long.class, long.class));
+            } else if (parameterClass == OptionalDouble.class) {
+                arguments[i] = argument == null
+                        ? OptionalDouble.empty()
+                        : OptionalDouble.of(
+                                (double) coerceArgument(argument, parameterName, double.class, double.class));
             } else if (argument != null) {
                 arguments[i] = coerceArgument(argument, parameterName, parameterClass, parameterType);
             } else {
