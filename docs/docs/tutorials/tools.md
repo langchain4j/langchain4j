@@ -2188,6 +2188,17 @@ the ones that succeeded and declare a compensating action, with the reason `RESP
 The tools of the earlier tool-calling rounds are kept.
 If one of these tools failed, the rollback works as for any other tool error.
 
+#### Responses That Failed Schema Enforcement
+
+Some providers stop a response when they cannot keep it to the requested JSON schema (a JSON response format or a
+strict tool), for example Anthropic's `schema_enforcement_failed` stop reason.
+Such a response has the finish reason `SCHEMA_ENFORCEMENT_FAILED`. Its text can be empty or cut short,
+and its tool calls can be incomplete.
+The AI Service discards it, whether or not it requests tool calls: it fails with a `SchemaEnforcementFailedException`
+(a subclass of `ResponseTruncatedException`), runs none of its tool calls, and does not add it to the chat memory.
+You can send the request again; if it keeps failing, simplify the schema.
+Tools that already started while the response was streaming are handled as described above.
+
 ### Compensating Tool Actions
 
 When an AI Service uses multiple tools to accomplish a task, a failure in one tool

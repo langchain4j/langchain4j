@@ -17,6 +17,7 @@ import dev.langchain4j.model.chat.response.PartialResponse;
 import dev.langchain4j.model.chat.response.PartialResponseContext;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import dev.langchain4j.model.chat.response.StreamingHandle;
+import dev.langchain4j.model.output.FinishReason;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetAddress;
@@ -120,6 +121,31 @@ class AnthropicStreamingChatModelTerminationTest {
         assertThat(handler.errors).isEmpty();
         assertThat(handler.completeResponses).hasSize(1);
         assertThat(handler.completeResponses.get(0).aiMessage().text()).isEqualTo("Hi");
+    }
+
+    @Test
+    void should_report_schema_enforcement_failed_stop_reason_as_its_own_finish_reason() {
+
+        // given
+        String messageDelta = event(
+                "message_delta",
+                "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"schema_enforcement_failed\"},"
+                        + "\"usage\":{\"output_tokens\":2}}");
+        respondWith(MESSAGE_START
+                + CONTENT_BLOCK_START
+                + CONTENT_BLOCK_DELTA
+                + CONTENT_BLOCK_STOP
+                + messageDelta
+                + MESSAGE_STOP);
+        RecordingHandler handler = new RecordingHandler();
+
+        // when
+        model().chat(request(), handler);
+
+        // then
+        awaitExactlyOneTerminalSignal(handler);
+        assertThat(handler.errors).isEmpty();
+        assertThat(handler.completeResponses.get(0).finishReason()).isEqualTo(FinishReason.SCHEMA_ENFORCEMENT_FAILED);
     }
 
     @Test

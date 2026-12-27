@@ -60,6 +60,7 @@ import dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import dev.langchain4j.model.chat.request.json.JsonReferenceSchema;
 import dev.langchain4j.model.chat.request.json.JsonSchemaElement;
+import dev.langchain4j.model.output.FinishReason;
 import java.net.URI;
 import java.util.AbstractMap;
 import java.util.ArrayList;
@@ -72,6 +73,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -1400,15 +1402,18 @@ class AnthropicMapperTest {
         // given
         List<AnthropicContent> contents = List.of(
                 thinkingBlock("", "sig-1"),
-                AnthropicContent.builder().type("redacted_thinking").data("redacted-1").build(),
+                AnthropicContent.builder()
+                        .type("redacted_thinking")
+                        .data("redacted-1")
+                        .build(),
                 toolUseBlock("tool-1", "getWeather"),
                 thinkingBlock("", "sig-2"),
                 toolUseBlock("tool-2", "getTime"));
         AiMessage aiMessage = toAiMessage(contents, true);
 
         // when
-        AiMessage restored = (AiMessage)
-                ChatMessageDeserializer.messageFromJson(ChatMessageSerializer.messageToJson(aiMessage));
+        AiMessage restored =
+                (AiMessage) ChatMessageDeserializer.messageFromJson(ChatMessageSerializer.messageToJson(aiMessage));
         List<AnthropicMessage> anthropicMessages = toAnthropicMessages(singletonList(restored), true);
 
         // then
@@ -1609,8 +1614,8 @@ class AnthropicMapperTest {
         assertThat(aiMessage.text()).isEqualTo("Ljubljana has about 298,000 inhabitants.");
 
         // when stored in chat memory and sent back
-        AiMessage restored = (AiMessage)
-                ChatMessageDeserializer.messageFromJson(ChatMessageSerializer.messageToJson(aiMessage));
+        AiMessage restored =
+                (AiMessage) ChatMessageDeserializer.messageFromJson(ChatMessageSerializer.messageToJson(aiMessage));
         List<AnthropicMessage> anthropicMessages = toAnthropicMessages(singletonList(restored), true);
 
         // then the turn is sent back exactly as the API returned it
@@ -1658,11 +1663,8 @@ class AnthropicMapperTest {
         AiMessage aiMessage = AiMessage.builder()
                 .text("Hello")
                 .thinking("Thinking")
-                .attributes(Map.<String, Object>of(
-                        CONTENT_BLOCKS_KEY,
-                        "something else",
-                        THINKING_SIGNATURE_KEY,
-                        "sig-1"))
+                .attributes(
+                        Map.<String, Object>of(CONTENT_BLOCKS_KEY, "something else", THINKING_SIGNATURE_KEY, "sig-1"))
                 .build();
 
         // when
@@ -1805,7 +1807,8 @@ class AnthropicMapperTest {
         input.put("city", "Ljubljana");
 
         List<Map<String, Object>> contentBlocks = aiMessage.attribute(CONTENT_BLOCKS_KEY, List.class);
-        Map<String, Object> storedInput = (Map<String, Object>) contentBlocks.get(1).get("input");
+        Map<String, Object> storedInput =
+                (Map<String, Object>) contentBlocks.get(1).get("input");
         assertThat(storedInput).isEqualTo(Map.of("units", List.of("celsius")));
         assertThatThrownBy(() -> storedInput.put("city", "Zagreb")).isInstanceOf(UnsupportedOperationException.class);
         assertThatThrownBy(() -> ((List<String>) storedInput.get("units")).add("kelvin"))
@@ -2060,5 +2063,18 @@ class AnthropicMapperTest {
 
     private static <K, V> Map.Entry<K, V> entry(K key, V value) {
         return new AbstractMap.SimpleEntry<>(key, value);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "end_turn, STOP",
+        "stop_sequence, STOP",
+        "max_tokens, LENGTH",
+        "tool_use, TOOL_EXECUTION",
+        "schema_enforcement_failed, SCHEMA_ENFORCEMENT_FAILED",
+        "pause_turn, OTHER"
+    })
+    void should_map_stop_reason_to_finish_reason(String stopReason, FinishReason expected) {
+        assertThat(AnthropicMapper.toFinishReason(stopReason)).isEqualTo(expected);
     }
 }

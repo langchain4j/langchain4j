@@ -14,6 +14,9 @@ import dev.langchain4j.model.output.FinishReason;
  * <p>
  * To avoid it, give the chat model a higher output token limit (for example {@code maxOutputTokens}) and try again.
  * The cut-off response is available from {@link #chatResponse()}.
+ * <p>
+ * The subclass {@link SchemaEnforcementFailedException} is thrown for a response the provider could not keep to the
+ * requested JSON schema.
  *
  * @since 1.26.0
  */
