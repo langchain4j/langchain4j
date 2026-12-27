@@ -88,25 +88,27 @@ public class DefaultServerSentEventParser implements ServerSentEventParser {
             int len = bytes.remaining();
             byte[] arr = new byte[len];
             bytes.get(arr);
-            pending.write(arr, 0, len);
 
-            byte[] all = pending.toByteArray();
+            // Scan only new bytes. A large line may span many chunks before the first LF.
             List<ServerSentEvent> events = new ArrayList<>();
             int start = 0;
-            for (int i = 0; i < all.length; i++) {
-                if (all[i] == '\n') {
-                    int end = i;
-                    if (end > start && all[end - 1] == '\r') {
-                        end--;
+            for (int i = 0; i < len; i++) {
+                if (arr[i] == '\n') {
+                    String line;
+                    if (pending.size() == 0) {
+                        line = new String(arr, start, i - start, UTF_8);
+                    } else {
+                        pending.write(arr, start, i - start);
+                        line = pending.toString(UTF_8);
+                        pending.reset();
                     }
-                    String line = new String(all, start, end - start, UTF_8);
-                    processLine(line, events);
+                    // The CR may have arrived in the previous chunk.
+                    processLine(line.endsWith("\r") ? line.substring(0, line.length() - 1) : line, events);
                     start = i + 1;
                 }
             }
-            pending.reset();
-            if (start < all.length) {
-                pending.write(all, start, all.length - start);
+            if (start < len) {
+                pending.write(arr, start, len - start);
             }
             return events;
         }

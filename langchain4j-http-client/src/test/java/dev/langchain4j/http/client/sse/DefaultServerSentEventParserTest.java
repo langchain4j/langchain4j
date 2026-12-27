@@ -399,6 +399,22 @@ class DefaultServerSentEventParserTest {
     }
 
     @Test
+    void incremental_handles_fragmented_long_lines_and_reuses_the_buffer() {
+        var incremental = parser.incremental();
+        String payload = "café".repeat(8192);
+        byte[] line = ("data: " + payload + "\r").getBytes(UTF_8);
+        for (int start = 0; start < line.length; start += 127) {
+            ByteBuffer chunk = ByteBuffer.wrap(line, start, Math.min(127, line.length - start))
+                    .asReadOnlyBuffer();
+            assertThat(incremental.feed(chunk)).isEmpty();
+            assertThat(chunk.hasRemaining()).isFalse();
+        }
+        assertThat(incremental.feed(buf("\n\ndata: next\n\ndata: tail")))
+                .containsExactly(new ServerSentEvent(null, payload), new ServerSentEvent(null, "next"));
+        assertThat(incremental.flush()).containsExactly(new ServerSentEvent(null, "tail"));
+    }
+
+    @Test
     void incremental_handles_crlf_line_endings() {
         ServerSentEventParser.Incremental incremental = parser.incremental();
         assertThat(incremental.feed(buf("event: e\r\ndata: a\r\n\r\n")))
