@@ -134,7 +134,8 @@ if (key == null || key.isBlank()) {
 ChatModel model = OpenAiChatModel.builder()
         .baseUrl("https://api.greenpt.ai/v1")
         .apiKey(key)
-        .modelName("glm-5.3-flash")
+        // With API credits, you can also use "glm-5.4".
+        .modelName("deepseek-v4.1-flash-1214")
         .build();
 ```
 
