@@ -95,6 +95,7 @@ public class AnthropicResponseMapper {
             case "max_tokens" -> FinishReason.LENGTH;
             case "stop_sequence" -> FinishReason.STOP;
             case "tool_use" -> FinishReason.TOOL_EXECUTION;
+            case "schema_enforcement_failed" -> FinishReason.SCHEMA_ENFORCEMENT_FAILED;
             default -> FinishReason.OTHER;
         };
     }
