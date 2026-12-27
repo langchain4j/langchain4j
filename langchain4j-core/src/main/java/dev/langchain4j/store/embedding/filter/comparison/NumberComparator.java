@@ -2,7 +2,6 @@ package dev.langchain4j.store.embedding.filter.comparison;
 
 import dev.langchain4j.Internal;
 import java.math.BigDecimal;
-import java.util.Collection;
 
 /**
  * Compares numeric metadata values.
@@ -37,10 +36,6 @@ class NumberComparator {
 
     static boolean isLessThanOrEqualTo(Object actualNumber, Object comparisonNumber) {
         return neitherIsNaN(actualNumber, comparisonNumber) && compare(actualNumber, comparisonNumber) <= 0;
-    }
-
-    static boolean isIn(Object actualNumber, Collection<?> comparisonNumbers) {
-        return comparisonNumbers.stream().anyMatch(comparisonNumber -> isEqualTo(actualNumber, comparisonNumber));
     }
 
     private static int compare(Object actualNumber, Object comparisonNumber) {
