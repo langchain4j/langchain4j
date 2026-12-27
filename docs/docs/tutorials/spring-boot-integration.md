@@ -5,7 +5,7 @@ description: "Use LangChain4j with Spring Boot 3 and 4: Spring Boot starters for
 
 # Spring Boot Integration
 
-LangChain4j provides [Spring Boot starters](https://github.com/langchain4j/langchain4j-spring) for:
+LangChain4j provides [Spring Boot starters](https://github.com/langchain4j/langchain4j-spring#starters) for:
 - popular integrations
 - declarative [AI Services](/tutorials/ai-services)
 
@@ -18,7 +18,7 @@ Spring Boot starters help with creating and configuring
 [embedding stores](/category/embedding-stores),
 and other core LangChain4j components through properties.
 
-To use one of the [Spring Boot starters](https://github.com/langchain4j/langchain4j-spring),
+To use one of the [Spring Boot starters](https://github.com/langchain4j/langchain4j-spring#starters),
 import the corresponding dependency.
 
 The naming convention for the Spring Boot starter dependency is:
