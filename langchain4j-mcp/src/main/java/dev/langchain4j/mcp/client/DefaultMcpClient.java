@@ -1,32 +1,39 @@
 package dev.langchain4j.mcp.client;
 
+import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
+import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
+import static dev.langchain4j.internal.ValidationUtils.ensureGreaterThanZero;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.JsonNodeFactory;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import dev.langchain4j.Experimental;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.agent.tool.ToolSource;
 import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.exception.HttpException;
+import dev.langchain4j.exception.JsonException;
 import dev.langchain4j.exception.ToolArgumentsException;
 import dev.langchain4j.exception.ToolExecutionException;
+import dev.langchain4j.internal.DefaultExecutorProvider;
 import dev.langchain4j.invocation.InvocationContext;
+import dev.langchain4j.mcp.McpToolProvider;
 import dev.langchain4j.mcp.client.logging.DefaultMcpLogMessageHandler;
 import dev.langchain4j.mcp.client.logging.McpLogMessageHandler;
 import dev.langchain4j.mcp.client.progress.McpProgressHandler;
+import dev.langchain4j.mcp.client.transport.McpHeaderEncoding;
+import dev.langchain4j.mcp.client.transport.McpJson;
 import dev.langchain4j.mcp.client.transport.McpOperationHandler;
 import dev.langchain4j.mcp.client.transport.McpTransport;
+import dev.langchain4j.mcp.protocol.McpCallToolParams;
 import dev.langchain4j.mcp.protocol.McpCallToolRequest;
 import dev.langchain4j.mcp.protocol.McpCancellationNotification;
 import dev.langchain4j.mcp.protocol.McpClientMessage;
 import dev.langchain4j.mcp.protocol.McpClientNotification;
 import dev.langchain4j.mcp.protocol.McpClientParams;
 import dev.langchain4j.mcp.protocol.McpClientRequest;
+import dev.langchain4j.mcp.protocol.McpErrorResponse;
+import dev.langchain4j.mcp.protocol.McpGetPromptParams;
 import dev.langchain4j.mcp.protocol.McpGetPromptRequest;
 import dev.langchain4j.mcp.protocol.McpImplementation;
 import dev.langchain4j.mcp.protocol.McpInitializeParams;
@@ -36,25 +43,44 @@ import dev.langchain4j.mcp.protocol.McpListPromptsRequest;
 import dev.langchain4j.mcp.protocol.McpListResourceTemplatesRequest;
 import dev.langchain4j.mcp.protocol.McpListResourcesRequest;
 import dev.langchain4j.mcp.protocol.McpListToolsRequest;
+import dev.langchain4j.mcp.protocol.McpListToolsResult;
 import dev.langchain4j.mcp.protocol.McpPingRequest;
+import dev.langchain4j.mcp.protocol.McpReadResourceParams;
 import dev.langchain4j.mcp.protocol.McpReadResourceRequest;
 import dev.langchain4j.mcp.protocol.McpRootsListChangedNotification;
+import dev.langchain4j.mcp.protocol.McpServerDiscoverParams;
+import dev.langchain4j.mcp.protocol.McpServerDiscoverRequest;
+import dev.langchain4j.mcp.protocol.McpServerDiscoverResponse;
 import dev.langchain4j.mcp.protocol.McpSubscribeResourceRequest;
+import dev.langchain4j.mcp.protocol.McpSubscriptionsListenParams;
+import dev.langchain4j.mcp.protocol.McpSubscriptionsListenRequest;
 import dev.langchain4j.mcp.protocol.McpUnsubscribeResourceRequest;
+import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.ToolExecutionResult;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
+import dev.langchain4j.spi.CapturedContext;
+import dev.langchain4j.spi.ExecutorProvider;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
@@ -70,24 +96,40 @@ import org.slf4j.LoggerFactory;
 public class DefaultMcpClient implements McpClient {
 
     private static final Logger log = LoggerFactory.getLogger(DefaultMcpClient.class);
+    private static final int DEFAULT_MULTI_ROUND_TRIP_MAX_RETRIES = 3;
+    private static final int DEFAULT_MAX_LIST_PAGES = 1_000;
+    private static final int DEFAULT_MAX_LIST_SIZE = 50_000_000;
+    private static final int JSON_RPC_METHOD_NOT_FOUND = -32601;
 
-    static final ObjectMapper OBJECT_MAPPER =
-            new ObjectMapper().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
+    /**
+     * The first MCP protocol version that conveys version, identity and capabilities as
+     * per-request metadata instead of an {@code initialize} handshake.
+     */
+    static final String PROTOCOL_VERSION_MODERN = "2026-07-28";
+
+    static final String PROTOCOL_VERSION_LEGACY = "2025-11-25";
+    static final String PROTOCOL_VERSION_LEGACY_OLD = "2024-11-05";
 
     private final AtomicLong idGenerator = new AtomicLong(0);
     private final McpTransport transport;
     private final String key;
+    private final boolean hasExplicitKey;
+    private final boolean trustToolHints;
     private final String clientName;
     private final String clientVersion;
     private final String protocolVersion;
+    private volatile boolean modernProtocol;
+    private volatile String modernProtocolVersion;
     private final Duration initializationTimeout;
+    private final Duration protocolDetectionTimeout;
     private final Duration toolExecutionTimeout;
     private final Duration resourcesTimeout;
     private final Duration promptsTimeout;
     private final Duration pingTimeout;
-    private final JsonNode RESULT_TIMEOUT;
+    private static final String MCP_SERVER_INFO_META_KEY = "io.modelcontextprotocol/serverInfo";
+
     private final String toolExecutionTimeoutErrorMessage;
-    private final Map<Long, CompletableFuture<JsonNode>> pendingOperations = new ConcurrentHashMap<>();
+    private final Map<Long, CompletableFuture<String>> pendingOperations = new ConcurrentHashMap<>();
     private final McpOperationHandler messageHandler;
     private final McpLogMessageHandler logHandler;
     private final McpProgressHandler progressHandler;
@@ -116,17 +158,43 @@ public class DefaultMcpClient implements McpClient {
     private final Boolean cachePromptList;
     private final List<McpClientListener> listeners;
     private final McpMetaSupplier metaSupplier;
-    private final McpToolResultExtractor toolResultExtractor;
+    private final McpToolResultConverter toolResultConverter;
+
     private volatile @Nullable McpInitializeResult initializeResult;
+    private final int multiRoundTripMaxRetries;
+    private final int maxToolSchemaSize;
+    private final int maxListPages;
+    private final int maxListSize;
+    private final boolean subscribeToToolListChanges;
+    private final boolean subscribeToPromptListChanges;
+    private final boolean subscribeToResourceListChanges;
+    private final Map<Long, CompletableFuture<String>> activeSubscriptions = new ConcurrentHashMap<>();
+    private final Map<Long, CompletableFuture<Map<String, Object>>> pendingSubscriptionAcks = new ConcurrentHashMap<>();
+    private volatile CompletableFuture<String> listChangeSubscriptionFuture;
+    private final AtomicLong listChangeSubscribeGeneration = new AtomicLong();
+    private final AtomicInteger listChangeRetryAttempt = new AtomicInteger();
+    private final Executor listChangeResubscribeExecutor;
+    private volatile CapturedContext listChangeSubscribeContext = CapturedContext.NONE;
 
     public DefaultMcpClient(Builder builder) {
+        transport = ensureNotNull(builder.transport, "transport");
+        maxToolSchemaSize = ensureGreaterThanZero(
+                getOrDefault(builder.maxToolSchemaSize, ToolSpecificationHelper.DEFAULT_MAX_TOOL_SCHEMA_SIZE),
+                "maxToolSchemaSize");
+        maxListPages = ensureGreaterThanZero(getOrDefault(builder.maxListPages, DEFAULT_MAX_LIST_PAGES), "maxListPages");
+        maxListSize = ensureGreaterThanZero(getOrDefault(builder.maxListSize, DEFAULT_MAX_LIST_SIZE), "maxListSize");
         try {
-            transport = ensureNotNull(builder.transport, "transport");
             key = getOrDefault(builder.key, () -> UUID.randomUUID().toString());
+            hasExplicitKey = builder.key != null;
+            trustToolHints = getOrDefault(builder.trustToolHints, false);
             clientName = getOrDefault(builder.clientName, "langchain4j");
             clientVersion = getOrDefault(builder.clientVersion, "1.0");
-            protocolVersion = getOrDefault(builder.protocolVersion, "2025-11-25");
+            protocolVersion = builder.protocolVersion;
             initializationTimeout = getOrDefault(builder.initializationTimeout, Duration.ofSeconds(30));
+            // Defaults to the initialization timeout: a stdio server is usually a subprocess that
+            // has to boot before it can answer anything, and cutting the detection request short
+            // would misdetect it as a legacy server.
+            protocolDetectionTimeout = getOrDefault(builder.protocolDetectionTimeout, initializationTimeout);
             toolExecutionTimeout = getOrDefault(builder.toolExecutionTimeout, Duration.ofSeconds(60));
             resourcesTimeout = getOrDefault(builder.resourcesTimeout, Duration.ofSeconds(60));
             promptsTimeout = getOrDefault(builder.promptsTimeout, Duration.ofSeconds(60));
@@ -134,6 +202,8 @@ public class DefaultMcpClient implements McpClient {
             progressHandler = builder.progressHandler;
             pingTimeout = getOrDefault(builder.pingTimeout, Duration.ofSeconds(10));
             reconnectInterval = getOrDefault(builder.reconnectInterval, Duration.ofSeconds(5));
+            listChangeResubscribeExecutor =
+                    getOrDefault(builder.listChangeResubscribeExecutor, DefaultExecutorProvider::getDefaultExecutor);
             autoHealthCheck = getOrDefault(builder.autoHealthCheck, Boolean.TRUE);
             autoHealthCheckInterval = getOrDefault(builder.autoHealthCheckInterval, Duration.ofSeconds(30));
             listeners = List.copyOf(builder.listeners);
@@ -152,55 +222,67 @@ public class DefaultMcpClient implements McpClient {
             cacheResourceList = getOrDefault(builder.cacheResourceList, Boolean.TRUE);
             cachePromptList = getOrDefault(builder.cachePromptList, Boolean.TRUE);
             onResourceUpdated = builder.onResourceUpdated;
-            toolResultExtractor = getOrDefault(builder.toolResultExtractor, new DefaultMcpToolResultExtractor());
-            RESULT_TIMEOUT = JsonNodeFactory.instance.objectNode();
-            messageHandler = new McpOperationHandler(
-                    pendingOperations,
-                    mcpRoots::get,
-                    transport,
-                    message -> {
+            toolResultConverter = getOrDefault(builder.toolResultConverter, DefaultMcpToolResultConverter::new);
+            multiRoundTripMaxRetries =
+                    getOrDefault(builder.multiRoundTripMaxRetries, DEFAULT_MULTI_ROUND_TRIP_MAX_RETRIES);
+            subscribeToToolListChanges = getOrDefault(builder.subscribeToToolListChanges, Boolean.TRUE);
+            subscribeToPromptListChanges = getOrDefault(builder.subscribeToPromptListChanges, Boolean.TRUE);
+            subscribeToResourceListChanges = getOrDefault(builder.subscribeToResourceListChanges, Boolean.TRUE);
+            messageHandler = McpOperationHandler.builder()
+                    .pendingOperations(pendingOperations)
+                    .roots(mcpRoots::get)
+                    .transport(transport)
+                    .onLogMessage(message -> {
                         logHandler.handleLogMessage(message);
                         notifyListeners(l -> l.onNotificationMessage(message));
-                    },
-                    () -> {
+                    })
+                    .onToolListUpdate(() -> {
                         toolListRefs.set(null);
+                        onListChangeSubscriptionLive();
                         notifyListeners(l -> l.onNotificationToolsListChanged());
-                    },
-                    () -> {
+                    })
+                    .onResourceListUpdate(() -> {
                         resourceRefs.set(null);
                         resourceTemplateRefs.set(null);
+                        onListChangeSubscriptionLive();
                         notifyListeners(l -> l.onNotificationResourcesListChanged());
-                    },
-                    () -> {
+                    })
+                    .onPromptListUpdate(() -> {
                         promptRefs.set(null);
+                        onListChangeSubscriptionLive();
                         notifyListeners(l -> l.onNotificationPromptsListChanged());
-                    },
-                    uri -> {
+                    })
+                    .onResourceUpdate(uri -> {
                         if (onResourceUpdated != null) {
                             onResourceUpdated.accept(this, uri);
                         }
                         notifyListeners(l -> l.onNotificationResourceUpdated(uri));
-                    },
-                    notification -> {
+                    })
+                    .progressHandler(notification -> {
                         if (progressHandler != null) {
                             progressHandler.onProgress(notification);
                         }
                         notifyListeners(l -> l.onNotificationProgress(notification));
-                    },
-                    () -> notifyListeners(l -> l.onServerPing()),
-                    () -> notifyListeners(l -> l.onServerRootsList()),
-                    (requestId, reason) -> notifyListeners(l -> l.onNotificationCancelled(requestId, reason)));
-            ((ObjectNode) RESULT_TIMEOUT)
-                    .putObject("result")
-                    .putArray("content")
-                    .addObject()
-                    .put("type", "text")
-                    .put("text", toolExecutionTimeoutErrorMessage);
+                    })
+                    .onServerPing(() -> notifyListeners(l -> l.onServerPing()))
+                    .onServerRootsList(() -> notifyListeners(l -> l.onServerRootsList()))
+                    .onServerCancelled(
+                            (requestId, reason) -> notifyListeners(l -> l.onNotificationCancelled(requestId, reason)))
+                    .onSubscriptionAcknowledged((subscriptionId, message) -> {
+                        CompletableFuture<Map<String, Object>> ackFuture =
+                                pendingSubscriptionAcks.remove(subscriptionId);
+                        if (ackFuture != null) {
+                            ackFuture.complete(message);
+                        }
+                    })
+                    .onServerMessage(serverMessage -> notifyListeners(l -> l.onServerMessage(serverMessage)))
+                    .build();
             transport.onFailure(() -> {
                 if (!closed) {
                     try {
                         TimeUnit.MILLISECONDS.sleep(reconnectInterval.toMillis());
                     } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
                         throw new RuntimeException(e);
                     }
                     log.info("Trying to reconnect...");
@@ -210,28 +292,153 @@ public class DefaultMcpClient implements McpClient {
             initialize();
             startAutoHealthCheck();
         } catch (RuntimeException e) {
-            // Mark the client as closed if initialization fails,
-            // so that the transport callback won't try to
-            // reinitialize it (indefinitely).
-            closed = true;
+            // The caller gets no client, but keeps owning the transport: it is stopped, not closed, so that what
+            // start() acquired, like a subprocess or a connection, is released while the transport can be started
+            // again by another attempt. Marking the client closed stops the transport callback from reconnecting.
+            releaseResources();
+            try {
+                transport.stop();
+            } catch (Exception ex) {
+                log.warn("Cannot stop MCP transport", ex);
+            }
+            if (e.getCause() instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
             throw e;
         }
     }
 
     private void initialize() {
         transport.start(messageHandler);
+        String resolvedVersion = protocolVersion;
+
+        try {
+            if (resolvedVersion == null || resolvedVersion.isEmpty()) {
+                autoDetect(PROTOCOL_VERSION_MODERN, PROTOCOL_VERSION_LEGACY);
+            } else if (isModernVersion(resolvedVersion)) {
+                initializeModern(resolvedVersion, false);
+            } else if (PROTOCOL_VERSION_LEGACY.equals(resolvedVersion)
+                    || PROTOCOL_VERSION_LEGACY_OLD.equals(resolvedVersion)) {
+                initializeLegacy(resolvedVersion);
+            } else {
+                autoDetect(resolvedVersion, resolvedVersion);
+            }
+        } catch (RuntimeException e) {
+            // protocol detection switches the transport mode and version before it knows the outcome, so a
+            // failed reconnection must not leave the transport in a mode or version the client does not use
+            try {
+                transport.setModernProtocol(modernProtocol);
+                if (modernProtocol) {
+                    transport.setProtocolVersion(modernProtocolVersion);
+                }
+            } catch (RuntimeException restoreFailure) {
+                e.addSuppressed(restoreFailure);
+            }
+            throw e;
+        }
+    }
+
+    private void autoDetect(String modernVersion, String legacyFallbackVersion) {
+        try {
+            initializeModern(modernVersion, true);
+        } catch (McpException e) {
+            if (isModernErrorCode(e.errorCode())) {
+                if (e.errorCode() == -32022) {
+                    retryWithSupportedVersion(e);
+                    return;
+                }
+                throw e;
+            }
+            log.debug("Server does not support modern protocol, falling back to legacy initialize");
+            initializeLegacy(legacyFallbackVersion);
+        } catch (Exception e) {
+            if (e.getCause() instanceof InterruptedException) {
+                throw e;
+            }
+            if (e.getCause() instanceof TimeoutException) {
+                // Unlike an error answer, silence does not prove the server is a legacy one, so say
+                // so: a server that was merely slow is about to be used with the wrong protocol.
+                log.warn(
+                        "The server did not answer the {} protocol detection request within {}, so it is treated as a {} server. If it does support {}, raise protocolDetectionTimeout or set protocolVersion explicitly.",
+                        modernVersion,
+                        protocolDetectionTimeout,
+                        legacyFallbackVersion,
+                        modernVersion);
+            } else {
+                log.debug("Modern initialization (server/discover) failed, falling back to legacy initialize");
+            }
+            try {
+                initializeLegacy(legacyFallbackVersion);
+            } catch (RuntimeException legacyFailure) {
+                throw new RuntimeException(
+                        ("%s. The server answered neither the %s protocol detection request nor the %s initialization"
+                                        + " that followed it. If the server does not tolerate being sent a method it"
+                                        + " does not know, skip detection by setting the protocol version explicitly,"
+                                        + " for example .protocolVersion(\"%s\").")
+                                .formatted(
+                                        legacyFailure.getMessage(),
+                                        modernVersion,
+                                        legacyFallbackVersion,
+                                        legacyFallbackVersion),
+                        legacyFailure);
+            }
+        }
+    }
+
+    private static boolean isModernErrorCode(int code) {
+        return code == -32022 || code == -32021 || code == -32020;
+    }
+
+    private boolean shouldSendCancellationNotification() {
+        return transport.requiresCancellationNotification() || !modernProtocol;
+    }
+
+    private void retryWithSupportedVersion(McpException e) {
+        Map<String, Object> data = e.errorDataAsMap();
+        if (data != null && data.get("supported") instanceof List) {
+            List<?> supported = (List<?>) data.get("supported");
+            // Prefer modern versions, fall back to legacy
+            String bestModern = null;
+            String bestLegacy = null;
+            for (Object v : supported) {
+                String version = String.valueOf(v);
+                if (isModernVersion(version)) {
+                    if (bestModern == null || version.compareTo(bestModern) > 0) {
+                        bestModern = version;
+                    }
+                } else {
+                    if (bestLegacy == null || version.compareTo(bestLegacy) > 0) {
+                        bestLegacy = version;
+                    }
+                }
+            }
+            if (bestModern != null) {
+                initializeModern(bestModern, false);
+                return;
+            }
+            if (bestLegacy != null) {
+                initializeLegacy(bestLegacy);
+                return;
+            }
+        }
+        throw new RuntimeException("Server does not support any compatible protocol version", e);
+    }
+
+    private void initializeLegacy(String version) {
+        transport.setModernProtocol(false);
         long operationId = idGenerator.getAndIncrement();
         McpInitializeRequest request = new McpInitializeRequest(operationId);
-        McpInitializeParams params = createInitializeParams();
+        McpInitializeParams params = createInitializeParams(version);
         request.setParams(params);
         McpCallContext context = new McpCallContext(null, request);
         notifyListeners(l -> l.beforeInitialize(context));
         applyMeta(request, context);
         try {
-            JsonNode capabilities =
-                    transport.initialize(request).get(initializationTimeout.toMillis(), TimeUnit.MILLISECONDS);
-            log.debug("MCP server capabilities: {}", capabilities.get("result"));
+            String capabilities =
+                    initializeViaTransport(request).get(initializationTimeout.toMillis(), TimeUnit.MILLISECONDS);
+            log.debug("MCP server capabilities: {}", capabilities);
             initializeResult = toInitializeResult(capabilities);
+            modernProtocol = false;
             notifyListeners(l -> l.afterInitialize(context));
         } catch (Exception e) {
             notifyListeners(l -> l.onInitializeError(context, e));
@@ -241,9 +448,9 @@ public class DefaultMcpClient implements McpClient {
         }
     }
 
-    private McpInitializeParams createInitializeParams() {
+    private McpInitializeParams createInitializeParams(String version) {
         McpInitializeParams params = new McpInitializeParams();
-        params.setProtocolVersion(protocolVersion);
+        params.setProtocolVersion(version);
 
         McpImplementation clientInfo = new McpImplementation();
         clientInfo.setName(clientName);
@@ -259,39 +466,468 @@ public class DefaultMcpClient implements McpClient {
         return params;
     }
 
-    private static McpInitializeResult toInitializeResult(JsonNode response) {
-        JsonNode result = response.path("result");
-        JsonNode serverInfo = result.path("serverInfo");
-        JsonNode tools = result.path("capabilities").path("tools");
+    private static McpInitializeResult toInitializeResult(String response) {
+        return McpJson.deserialize(response, McpInitializeResult.class);
+    }
 
-        McpImplementation implementation = null;
-        if (!serverInfo.isMissingNode() && !serverInfo.isNull()) {
-            implementation = OBJECT_MAPPER.convertValue(serverInfo, McpImplementation.class);
+    /**
+     * The discover result carries the same shape as an initialize result, except that the server
+     * info sits under a reserved '_meta' key and no protocol version is reported.
+     */
+    private static McpInitializeResult toInitializeResultFromDiscover(
+            String response, McpServerDiscoverResponse.Result discoveredResult) {
+        McpInitializeResult discovered = McpJson.deserialize(response, McpInitializeResult.class);
+        McpInitializeResult.Result result = discovered.getResult();
+        if (result == null) {
+            return discovered;
         }
 
-        McpInitializeResult.Capabilities capabilities = new McpInitializeResult.Capabilities(
-                new McpInitializeResult.Capabilities.Tools(toNullableBoolean(tools.get("listChanged"))));
+        Map<String, Object> meta = discoveredResult == null ? null : discoveredResult.getMeta();
+        Object serverInfoValue = meta == null ? null : meta.get(MCP_SERVER_INFO_META_KEY);
+        McpImplementation serverInfo =
+                serverInfoValue == null ? null : McpJson.convert(serverInfoValue, McpImplementation.class);
 
         return new McpInitializeResult(
-                toNullableLong(response.get("id")),
-                new McpInitializeResult.Result(
-                        result.path("protocolVersion").asText(null),
-                        capabilities,
-                        implementation,
-                        result.path("instructions").asText(null)));
+                discovered.getId(),
+                new McpInitializeResult.Result(null, result.getCapabilities(), serverInfo, result.getInstructions()));
     }
 
-    private static @Nullable Long toNullableLong(JsonNode node) {
-        return node == null || node.isNull() || !node.canConvertToLong() ? null : node.asLong();
+    private void initializeModern(String versionToAdvertise, boolean isProbe) {
+        // Set modern mode on HTTP transport BEFORE sending server/discover,
+        // so the required HTTP headers (MCP-Protocol-Version, Mcp-Method) are included
+        transport.setModernProtocol(true);
+        transport.setProtocolVersion(versionToAdvertise);
+        long operationId = idGenerator.getAndIncrement();
+        McpServerDiscoverRequest request = new McpServerDiscoverRequest(operationId);
+        McpServerDiscoverParams params = new McpServerDiscoverParams();
+        applyModernMeta(params, versionToAdvertise);
+        request.setParams(params);
+        McpCallContext context = new McpCallContext(null, request);
+        if (!isProbe) {
+            notifyListeners(l -> l.beforeServerDiscover(context));
+        }
+        applyMeta(request, context);
+        CompletableFuture<String> resultFuture = null;
+        try {
+            resultFuture = executeViaTransport(context);
+            Duration timeout = isProbe ? protocolDetectionTimeout : initializationTimeout;
+            String response = resultFuture.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+            McpErrorResponse.Error error =
+                    McpJson.deserialize(response, McpErrorResponse.class).getError();
+            if (error != null) {
+                throw McpException.withErrorData(
+                        error.getCode(),
+                        error.getMessage(),
+                        error.getData() == null ? null : McpJson.serialize(error.getData()));
+            }
+            log.debug("MCP server discover result: {}", response);
+            McpServerDiscoverResponse.Result discovered = McpJson.deserialize(response, McpServerDiscoverResponse.class)
+                    .getResult();
+            initializeResult = toInitializeResultFromDiscover(response, discovered);
+            modernProtocolVersion = versionToAdvertise;
+            modernProtocol = true;
+            McpDiscoverResult discoverResult = toDiscoverResult(discovered);
+            notifyListeners(l -> l.afterServerDiscover(context, discoverResult));
+            // Auto-start list-change subscriptions if enabled
+            if (subscribeToToolListChanges || subscribeToPromptListChanges || subscribeToResourceListChanges) {
+                startListChangeSubscriptions();
+            }
+        } catch (McpException e) {
+            if (!isProbe) {
+                notifyListeners(l -> l.onServerDiscoverError(context, e));
+            }
+            throw e;
+        } catch (Exception e) {
+            if (!isProbe) {
+                notifyListeners(l -> l.onServerDiscoverError(context, e));
+            }
+            if (resultFuture != null) {
+                resultFuture.cancel(true);
+            }
+            throw new RuntimeException(e);
+        } finally {
+            pendingOperations.remove(operationId);
+        }
     }
 
-    private static @Nullable Boolean toNullableBoolean(JsonNode node) {
-        return node == null || node.isNull() ? null : node.asBoolean();
+    private static McpDiscoverResult toDiscoverResult(McpServerDiscoverResponse.Result result) {
+        if (result == null) {
+            return new McpDiscoverResult(List.of(), Map.of(), null, null, null);
+        }
+
+        McpServerInfo serverInfo = null;
+        Object serverInfoValue =
+                result.getMeta() == null ? null : result.getMeta().get(MCP_SERVER_INFO_META_KEY);
+        if (serverInfoValue != null) {
+            McpImplementation implementation = McpJson.convert(serverInfoValue, McpImplementation.class);
+            serverInfo =
+                    new McpServerInfo(implementation.getName(), implementation.getVersion(), implementation.getTitle());
+        }
+
+        return new McpDiscoverResult(
+                result.getSupportedVersions() == null ? List.of() : result.getSupportedVersions(),
+                result.getCapabilities() == null ? Map.of() : result.getCapabilities(),
+                serverInfo,
+                result.getInstructions(),
+                result.getResultType());
+    }
+
+    private void applyModernMeta(McpClientParams params, String versionToAdvertise) {
+        Map<String, Object> meta = params.getMeta();
+        if (meta == null) {
+            meta = new LinkedHashMap<>();
+        } else {
+            meta = new LinkedHashMap<>(meta);
+        }
+        meta.put("io.modelcontextprotocol/protocolVersion", versionToAdvertise);
+        Map<String, Object> clientInfoMap = new LinkedHashMap<>();
+        clientInfoMap.put("name", clientName);
+        clientInfoMap.put("version", clientVersion);
+        meta.put("io.modelcontextprotocol/clientInfo", clientInfoMap);
+        meta.put("io.modelcontextprotocol/clientCapabilities", Map.of());
+        params.setMeta(meta);
+    }
+
+    private static boolean isModernVersion(String version) {
+        return version != null && version.compareTo(PROTOCOL_VERSION_MODERN) >= 0;
+    }
+
+    public boolean isModernProtocol() {
+        return modernProtocol;
+    }
+
+    /**
+     * Starts {@code subscriptions/listen} for tool, prompt and resource list changes.
+     *
+     * <p>Called from {@link #initialize()} with {@code retry == false}, including after a
+     * transport failure or session restart: any previous listen is cancelled with
+     * {@code cancel(true)} and a new one is started. A retry ({@code retry == true}) of an
+     * already-open listen on this same transport and notification set is dropped as a
+     * duplicate. That early return is not a general-purpose guard: it must not swallow
+     * {@code initialize()} or a later transport restart.
+     *
+     * <p>A failed listen is retried with backoff, except for non-retryable errors such
+     * as HTTP 401/403 or JSON-RPC {@code Method not found} ({@code -32601}). Delayed
+     * retries run on the executor configured with
+     * {@link Builder#listChangeResubscribeExecutor(Executor)} with the
+     * {@link CapturedContext} taken when {@code initialize()} started the listen, so a
+     * host {@link ExecutorProvider} and a headers or meta supplier that read the
+     * caller's identity or tracing span see that context again. Request-scoped tokens
+     * may still have expired by then; a client-level token or a supplier that refreshes
+     * credentials does not have that problem.
+     */
+    private void startListChangeSubscriptions() {
+        startListChangeSubscriptions(false);
+    }
+
+    private void startListChangeSubscriptions(boolean retry) {
+        if (closed) {
+            return;
+        }
+        if (!retry) {
+            rememberListChangeSubscribeContext();
+        }
+        CompletableFuture<String> existing = listChangeSubscriptionFuture;
+        // Same transport, same notification set, listen still open: drop a duplicate retry.
+        // initialize() passes retry == false and supersedes with cancel(true) instead.
+        if (retry && existing != null && !existing.isDone()) {
+            return;
+        }
+        listChangeSubscribeGeneration.incrementAndGet();
+        if (existing != null) {
+            existing.cancel(true);
+        }
+        McpSubscriptionsListenParams.Notifications notifications = new McpSubscriptionsListenParams.Notifications();
+        if (subscribeToToolListChanges) {
+            notifications.setToolsListChanged(true);
+        }
+        if (subscribeToPromptListChanges) {
+            notifications.setPromptsListChanged(true);
+        }
+        if (subscribeToResourceListChanges) {
+            notifications.setResourcesListChanged(true);
+        }
+        long operationId = idGenerator.getAndIncrement();
+        McpSubscriptionsListenRequest request = new McpSubscriptionsListenRequest(operationId);
+        McpSubscriptionsListenParams params = new McpSubscriptionsListenParams();
+        params.setNotifications(notifications);
+        request.setParams(params);
+        McpCallContext context = new McpCallContext(null, request);
+        applyMeta(request, context);
+        CompletableFuture<String> future = executeViaTransport(context);
+        listChangeSubscriptionFuture = future;
+        long generation = listChangeSubscribeGeneration.get();
+        future.whenComplete((result, error) -> {
+            pendingOperations.remove(operationId);
+            if (closed || generation != listChangeSubscribeGeneration.get()) {
+                return;
+            }
+            Throwable unwrapped = error == null ? null : unwrapCompletionException(error);
+            if (unwrapped instanceof CancellationException) {
+                return;
+            }
+            boolean rejected = result != null && result.contains("\"error\"");
+            boolean streamEnded = error == null && (result == null || result.isBlank());
+            if (error == null && !rejected && !streamEnded) {
+                return;
+            }
+            if (isNonRetryableListChangeFailure(unwrapped, rejected ? result : null)) {
+                logNonRetryableListChangeFailure(unwrapped, rejected ? errorMessageOf(result) : null);
+                return;
+            }
+            logListChangeSubscriptionFailure(error, rejected ? errorMessageOf(result) : null, streamEnded);
+            scheduleListChangeResubscribe(generation);
+        });
+    }
+
+    /**
+     * Keeps the context of the thread that starts a listen, typically
+     * {@link #initialize()}. A later {@code initialize()} after a transport
+     * restart often runs on a transport thread with no request context, so a
+     * missing capture must not wipe a previously stored one.
+     */
+    private void rememberListChangeSubscribeContext() {
+        CapturedContext captured = DefaultExecutorProvider.captureContext();
+        if (captured != null) {
+            listChangeSubscribeContext = captured;
+        }
+    }
+
+    /**
+     * A live list-change notification is the success signal for {@code subscriptions/listen}:
+     * the listen future stays pending for the life of the stream, so a pending future after
+     * {@code sendRequest} is not a successful handshake. Reset backoff only here.
+     */
+    private void onListChangeSubscriptionLive() {
+        if (listChangeRetryAttempt.getAndSet(0) > 0) {
+            log.info("Re-subscribed to list-change notifications");
+        }
+    }
+
+    private void logListChangeSubscriptionFailure(Throwable error, String rejectedMessage, boolean streamEnded) {
+        boolean firstFailure = listChangeRetryAttempt.get() == 0;
+        if (error != null) {
+            if (firstFailure) {
+                log.warn("List-change subscription failed", error);
+            } else {
+                log.debug("List-change subscription failed; will retry", error);
+            }
+        } else if (rejectedMessage != null) {
+            if (firstFailure) {
+                log.warn("List-change subscription rejected by server: {}", rejectedMessage);
+            } else {
+                log.debug("List-change subscription rejected by server: {}; will retry", rejectedMessage);
+            }
+        } else if (streamEnded) {
+            if (firstFailure) {
+                log.warn("List-change subscription ended; will re-subscribe");
+            } else {
+                log.debug("List-change subscription ended; will retry");
+            }
+        }
+    }
+
+    private void scheduleListChangeResubscribe(long generation) {
+        if (closed || generation != listChangeSubscribeGeneration.get()) {
+            return;
+        }
+        int attempt = listChangeRetryAttempt.incrementAndGet();
+        long baseMs = Math.max(reconnectInterval.toMillis(), 1L);
+        long capped = Math.min(
+                baseMs * (1L << Math.min(attempt - 1, 6)),
+                Duration.ofSeconds(30).toMillis());
+        long jitter = ThreadLocalRandom.current().nextLong(capped + 1);
+        long delay = capped / 2 + jitter / 2;
+        log.debug("Re-subscribing to list-change notifications in {} ms (attempt {})", delay, attempt);
+        CapturedContext context = getOrDefault(listChangeSubscribeContext, CapturedContext.NONE);
+        Executor delayedExecutor =
+                CompletableFuture.delayedExecutor(delay, TimeUnit.MILLISECONDS, listChangeResubscribeExecutor);
+        delayedExecutor.execute(context.wrap(() -> {
+            if (closed || generation != listChangeSubscribeGeneration.get()) {
+                return;
+            }
+            try {
+                startListChangeSubscriptions(true);
+            } catch (RuntimeException e) {
+                if (isNonRetryableListChangeFailure(e, null)) {
+                    log.warn(
+                            "Failed to re-subscribe to list-change notifications with a non-retryable error; will not retry",
+                            e);
+                    return;
+                }
+                log.warn("Failed to re-subscribe to list-change notifications", e);
+                scheduleListChangeResubscribe(generation);
+            }
+        }));
+    }
+
+    private static boolean isNonRetryableListChangeFailure(Throwable error, String rejectedResponse) {
+        int httpStatus = httpStatusOf(error);
+        if (httpStatus == 401 || httpStatus == 403) {
+            return true;
+        }
+        Integer jsonRpcCode = jsonRpcErrorCodeOf(error, rejectedResponse);
+        return jsonRpcCode != null && jsonRpcCode == JSON_RPC_METHOD_NOT_FOUND;
+    }
+
+    private static int httpStatusOf(Throwable error) {
+        for (Throwable t = error; t != null; t = t.getCause()) {
+            if (t instanceof HttpException http) {
+                return http.statusCode();
+            }
+        }
+        return -1;
+    }
+
+    private static Integer jsonRpcErrorCodeOf(Throwable error, String rejectedResponse) {
+        for (Throwable t = error; t != null; t = t.getCause()) {
+            if (t instanceof McpException mcp) {
+                return mcp.errorCode();
+            }
+        }
+        return errorCodeOf(rejectedResponse);
+    }
+
+    private static void logNonRetryableListChangeFailure(Throwable error, String rejectedMessage) {
+        if (error != null) {
+            log.warn("List-change subscription failed with a non-retryable error; will not re-subscribe", error);
+        } else {
+            log.warn(
+                    "List-change subscription rejected with a non-retryable error; will not re-subscribe: {}",
+                    rejectedMessage);
+        }
+    }
+
+    private static McpServerDiscoverResponse.Result multiRoundTripResult(String response) {
+        return McpJson.deserialize(response, McpServerDiscoverResponse.class).getResult();
+    }
+
+    private static String resultTypeOf(McpServerDiscoverResponse.Result result) {
+        if (result == null || result.getResultType() == null) {
+            return "complete";
+        }
+        return result.getResultType();
+    }
+
+    private static String getResultType(String response) {
+        return resultTypeOf(multiRoundTripResult(response));
+    }
+
+    /**
+     * Mirrors JsonNode.isEmpty(), for which only a non-empty array or object is non-empty: an
+     * absent value, an empty array, an empty object and any scalar all count as empty.
+     */
+    private static boolean isNotEmpty(Object value) {
+        if (value instanceof List) {
+            return !((List<?>) value).isEmpty();
+        }
+        if (value instanceof Map) {
+            return !((Map<?, ?>) value).isEmpty();
+        }
+        return false;
+    }
+
+    private String handleMultiRoundTrip(
+            String initialResult,
+            long timeoutMillis,
+            McpCallContext originalContext,
+            BiFunction<Long, Object, McpClientRequest> retryRequestFactory,
+            String operationName)
+            throws ExecutionException, InterruptedException, TimeoutException {
+        if (!modernProtocol) {
+            return initialResult;
+        }
+        String result = initialResult;
+        int retryCount = 0;
+        McpServerDiscoverResponse.Result parsed = multiRoundTripResult(result);
+        while ("input_required".equals(resultTypeOf(parsed))) {
+            if (retryCount >= multiRoundTripMaxRetries) {
+                throw new RuntimeException("Multi round-trip retry limit exceeded for " + operationName);
+            }
+            if (isNotEmpty(parsed.getInputRequests())) {
+                throw new RuntimeException("Server sent inputRequests that the client cannot handle");
+            }
+            Object requestState = parsed.getRequestState();
+            if (requestState == null) {
+                throw new RuntimeException("Server sent input_required without requestState or inputRequests");
+            }
+            long retryOperationId = idGenerator.getAndIncrement();
+            McpClientRequest retryOperation = retryRequestFactory.apply(retryOperationId, requestState);
+            McpCallContext retryContext = new McpCallContext(
+                    originalContext.invocationContext(), retryOperation, originalContext.mcpParamHeaders());
+            applyMeta(retryOperation, retryContext);
+            CompletableFuture<String> resultFuture = executeViaTransport(retryContext);
+            try {
+                result = resultFuture.get(timeoutMillis, TimeUnit.MILLISECONDS);
+            } catch (TimeoutException timeout) {
+                throw new McpOperationTimeoutException(retryOperationId, resultFuture, timeout);
+            }
+            pendingOperations.remove(retryOperationId);
+            parsed = multiRoundTripResult(result);
+            retryCount++;
+        }
+        String resultType = resultTypeOf(parsed);
+        if (!"complete".equals(resultType)) {
+            throw new RuntimeException("Unexpected resultType for " + operationName + ": " + resultType);
+        }
+        return result;
+    }
+
+    private void cancelTimedOutOperation(
+            TimeoutException timeout,
+            long operationId,
+            CompletableFuture<?> resultFuture,
+            @Nullable InvocationContext invocationContext) {
+        long timedOutOperationId = operationId;
+        CompletableFuture<?> timedOutResultFuture = resultFuture;
+        if (timeout instanceof McpOperationTimeoutException operationTimeout) {
+            timedOutOperationId = operationTimeout.operationId;
+            timedOutResultFuture = operationTimeout.resultFuture;
+        }
+        if (timedOutResultFuture != null) {
+            timedOutResultFuture.cancel(true);
+        }
+        pendingOperations.remove(timedOutOperationId);
+        sendCancellationNotification(timedOutOperationId, "Timeout", invocationContext);
+    }
+
+    private void sendCancellationNotification(
+            long operationId, String reason, @Nullable InvocationContext invocationContext) {
+        if (shouldSendCancellationNotification()) {
+            McpCancellationNotification cancellation = new McpCancellationNotification(operationId, reason);
+            McpCallContext cancellationContext = new McpCallContext(invocationContext, cancellation);
+            applyMeta(cancellation, cancellationContext);
+            transport.sendMessage(cancellation);
+        }
+    }
+
+    private static class McpOperationTimeoutException extends TimeoutException {
+
+        private final long operationId;
+        private final CompletableFuture<?> resultFuture;
+
+        private McpOperationTimeoutException(
+                long operationId, CompletableFuture<?> resultFuture, TimeoutException cause) {
+            super(cause.getMessage());
+            this.operationId = operationId;
+            this.resultFuture = resultFuture;
+            initCause(cause);
+        }
     }
 
     @Override
     public String key() {
         return key;
+    }
+
+    @Override
+    public boolean hasExplicitKey() {
+        return hasExplicitKey;
+    }
+
+    @Override
+    public boolean trustsToolHints() {
+        return trustToolHints;
     }
 
     @Override
@@ -336,61 +972,185 @@ public class DefaultMcpClient implements McpClient {
     @Override
     public ToolExecutionResult executeTool(ToolExecutionRequest executionRequest, InvocationContext invocationContext) {
         assertNotClosed();
-        ObjectNode arguments = null;
-        try {
-            String args = executionRequest.arguments();
-            if (isNullOrBlank(args)) {
-                args = "{}";
-            }
-            arguments = OBJECT_MAPPER.readValue(args, ObjectNode.class);
-        } catch (JsonProcessingException e) {
-            throw new ToolArgumentsException(e);
-        }
+        Map<String, Object> arguments = parseToolArguments(executionRequest);
         long operationId = idGenerator.getAndIncrement();
         String progressToken = progressHandler != null ? String.valueOf(operationId) : null;
         McpCallToolRequest operation =
                 new McpCallToolRequest(operationId, executionRequest.name(), arguments, progressToken);
         long timeoutMillis = toolExecutionTimeout.toMillis() == 0 ? Integer.MAX_VALUE : toolExecutionTimeout.toMillis();
-        CompletableFuture<JsonNode> resultFuture = null;
-        JsonNode result = null;
-        McpCallContext context = new McpCallContext(invocationContext, operation);
+        CompletableFuture<String> resultFuture = null;
+        String result = null;
+        Map<String, String> paramHeaders =
+                modernProtocol ? buildMcpParamHeaders(executionRequest.name(), arguments) : null;
+        McpCallContext context = new McpCallContext(invocationContext, operation, paramHeaders);
         try {
             notifyListeners(l -> l.beforeExecuteTool(context));
             applyMeta(operation, context);
-            resultFuture = transport.executeOperationWithResponse(context);
+            resultFuture = executeViaTransport(context);
             result = resultFuture.get(timeoutMillis, TimeUnit.MILLISECONDS);
+
+            final Map<String, Object> finalArguments = arguments;
+            result = handleMultiRoundTrip(
+                    result,
+                    timeoutMillis,
+                    context,
+                    (retryId, requestState) -> {
+                        McpCallToolRequest retryOp =
+                                new McpCallToolRequest(retryId, executionRequest.name(), finalArguments, progressToken);
+                        ((McpCallToolParams) retryOp.getParams()).setRequestState(requestState);
+                        return retryOp;
+                    },
+                    "tools/call");
         } catch (TimeoutException timeout) {
-            notifyListeners(l -> l.onExecuteToolError(context, timeout));
-            McpCancellationNotification cancellation = new McpCancellationNotification(operationId, "Timeout");
-            applyMeta(cancellation, null);
-            transport.executeOperationWithoutResponse(cancellation);
-            return ToolExecutionHelper.extractResult(RESULT_TIMEOUT, false, toolResultExtractor);
+            return handleToolTimeout(context, operationId, resultFuture, timeout);
         } catch (ExecutionException e) {
             notifyListeners(l -> l.onExecuteToolError(context, e));
             throw new ToolExecutionException(e.getCause());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException(e);
+            RuntimeException re = new RuntimeException(e);
+            notifyListeners(l -> l.onExecuteToolError(context, re));
+            throw re;
+        } catch (RuntimeException e) {
+            // e.g. the multi round-trip errors
+            notifyListeners(l -> l.onExecuteToolError(context, e));
+            throw e;
         } finally {
             pendingOperations.remove(operationId);
         }
-        final JsonNode finalResult = result;
+        return extractResultAndNotifyListeners(context, result);
+    }
+
+    /**
+     * {@inheritDoc}
+     * <p>
+     * Non-blocking: the MCP transport is asynchronous, so this composes the transport's response
+     * future — no thread is held while the tool executes on the server. Timeout (including the cancellation
+     * notification sent to the server), error mapping and listener notifications mirror
+     * {@link #executeTool(ToolExecutionRequest, InvocationContext)}.
+     */
+    @Override
+    public CompletableFuture<ToolExecutionResult> executeToolAsync(
+            ToolExecutionRequest executionRequest, InvocationContext invocationContext) {
+        return failOnThrow(() -> doExecuteToolAsync(executionRequest, invocationContext));
+    }
+
+    private CompletableFuture<ToolExecutionResult> doExecuteToolAsync(
+            ToolExecutionRequest executionRequest, InvocationContext invocationContext) {
+        assertNotClosed();
+        Map<String, Object> arguments = parseToolArguments(executionRequest);
+        long operationId = idGenerator.getAndIncrement();
+        String progressToken = progressHandler != null ? String.valueOf(operationId) : null;
+        McpCallToolRequest operation =
+                new McpCallToolRequest(operationId, executionRequest.name(), arguments, progressToken);
+        long timeoutMillis = toolExecutionTimeout.toMillis() == 0 ? Integer.MAX_VALUE : toolExecutionTimeout.toMillis();
+        Map<String, String> paramHeaders =
+                modernProtocol ? buildMcpParamHeaders(executionRequest.name(), arguments) : null;
+        McpCallContext context = new McpCallContext(invocationContext, operation, paramHeaders);
+
+        CompletableFuture<String> resultFuture;
         try {
-            ToolExecutionResult toolResult = ToolExecutionHelper.extractResult(finalResult, false, toolResultExtractor);
-            notifyListeners(l -> l.afterExecuteTool(
-                    context, toolResult, (Map<String, Object>) ToolExecutionHelper.toObject(finalResult)));
+            notifyListeners(l -> l.beforeExecuteTool(context));
+            applyMeta(operation, context);
+            resultFuture = executeViaTransport(context);
+        } catch (Exception e) {
+            pendingOperations.remove(operationId);
+            notifyListeners(l -> l.onExecuteToolError(context, e));
+            return CompletableFuture.failedFuture(e);
+        }
+
+        // Caller cancellation can race with a response handler that has already started.
+        AtomicBoolean completionHandled = new AtomicBoolean();
+        CompletableFuture<ToolExecutionResult> handledFuture = resultFuture
+                .orTimeout(timeoutMillis, TimeUnit.MILLISECONDS)
+                .handle((result, error) -> {
+                    pendingOperations.remove(operationId);
+                    if (!completionHandled.compareAndSet(false, true)) {
+                        throw new CancellationException();
+                    }
+                    if (error != null) {
+                        Throwable cause = unwrapCompletionException(error);
+                        if (cause instanceof CancellationException) {
+                            notifyListeners(l -> l.onExecuteToolError(context, cause));
+                            throw (CancellationException) cause;
+                        }
+                        if (cause instanceof TimeoutException timeout) {
+                            return handleToolTimeout(context, operationId, resultFuture, timeout);
+                        }
+                        notifyListeners(l -> l.onExecuteToolError(context, cause));
+                        throw new ToolExecutionException(cause);
+                    }
+                    return extractResultAndNotifyListeners(context, result);
+                });
+
+        handledFuture.whenComplete((result, error) -> {
+            if (handledFuture.isCancelled()) {
+                boolean notifyCancellation = completionHandled.compareAndSet(false, true);
+                try {
+                    if (resultFuture.cancel(true)) {
+                        pendingOperations.remove(operationId);
+                        sendCancellationNotification(operationId, "Cancelled", context.invocationContext());
+                    }
+                } finally {
+                    if (notifyCancellation) {
+                        Throwable cause = unwrapCompletionException(error);
+                        notifyListeners(l -> l.onExecuteToolError(context, cause));
+                    }
+                }
+            }
+        });
+        return handledFuture;
+    }
+
+    private static Map<String, Object> parseToolArguments(ToolExecutionRequest executionRequest) {
+        try {
+            String args = executionRequest.arguments();
+            if (isNullOrBlank(args)) {
+                args = "{}";
+            }
+            return McpJson.toMap(args);
+        } catch (JsonException e) {
+            // Reported by a codec that uses the typed exceptions; its type is the information, so
+            // it is handed over as-is.
+            throw new ToolArgumentsException(e);
+        } catch (IllegalArgumentException e) {
+            // The Jackson 2 path, where the cause is the JSON library's own exception - which is
+            // what ToolArgumentsErrorHandler has always been given for a Java tool too.
+            throw new ToolArgumentsException(e.getCause() != null ? e.getCause() : e);
+        }
+    }
+
+    private ToolExecutionResult handleToolTimeout(
+            McpCallContext context, long operationId, CompletableFuture<?> resultFuture, TimeoutException timeout) {
+        // cancel before notifying the listeners, so that they see the cancellation as part of the operation
+        try {
+            cancelTimedOutOperation(timeout, operationId, resultFuture, context.invocationContext());
+        } finally {
+            notifyListeners(l -> l.onExecuteToolError(context, timeout));
+        }
+        // built on demand, not once at construction: a custom converter must not be invoked
+        // for a tool call that never happened
+        return toolResultConverter.convert(
+                List.of(Map.of("type", "text", "text", toolExecutionTimeoutErrorMessage)), true);
+    }
+
+    private ToolExecutionResult extractResultAndNotifyListeners(McpCallContext context, String finalResult) {
+        try {
+            ToolExecutionResult toolResult = ToolExecutionHelper.extractResult(finalResult, false, toolResultConverter);
+            notifyListeners(finalResult, (l, response) -> l.afterExecuteTool(context, toolResult, response));
             return toolResult;
         } catch (ToolExecutionException e) {
             if (e.errorCode() != null) {
                 // protocol error
                 notifyListeners(l -> l.onExecuteToolError(context, e));
-            } else {
+            } else if (!listeners.isEmpty()) {
                 // application-level error (called "Tool Execution Error" in MCP spec)
-                // -> we notify the listener with afterExecuteTool
-                notifyListeners(l -> l.afterExecuteTool(
-                        context,
-                        ToolExecutionHelper.extractResult(finalResult, true, toolResultExtractor),
-                        (Map<String, Object>) ToolExecutionHelper.toObject(finalResult)));
+                // -> we notify the listener with afterExecuteTool. Checked here rather than left
+                // to notifyListeners because extracting the result runs the tool result converter,
+                // which is the caller's code and must not run for a notification nobody receives.
+                ToolExecutionResult errorResult =
+                        ToolExecutionHelper.extractResult(finalResult, true, toolResultConverter);
+                notifyListeners(finalResult, (l, response) -> l.afterExecuteTool(context, errorResult, response));
             }
             throw e;
         }
@@ -424,25 +1184,48 @@ public class DefaultMcpClient implements McpClient {
         McpReadResourceRequest operation = new McpReadResourceRequest(operationId, uri);
         McpCallContext context = new McpCallContext(invocationContext, operation);
         long timeoutMillis = resourcesTimeout.toMillis() == 0 ? Integer.MAX_VALUE : resourcesTimeout.toMillis();
-        JsonNode result = null;
-        CompletableFuture<JsonNode> resultFuture = null;
+        String result = null;
+        CompletableFuture<String> resultFuture = null;
         notifyListeners(l -> l.beforeResourceGet(context));
         applyMeta(operation, context);
         try {
-            resultFuture = transport.executeOperationWithResponse(context);
+            resultFuture = executeViaTransport(context);
             result = resultFuture.get(timeoutMillis, TimeUnit.MILLISECONDS);
+
+            result = handleMultiRoundTrip(
+                    result,
+                    timeoutMillis,
+                    context,
+                    (retryId, requestState) -> {
+                        McpReadResourceRequest retryOp = new McpReadResourceRequest(retryId, uri);
+                        ((McpReadResourceParams) retryOp.getParams()).setRequestState(requestState);
+                        return retryOp;
+                    },
+                    "resources/read");
             McpReadResourceResult resourceResult = ResourcesHelper.parseResourceContents(result);
-            final JsonNode finalResult = result;
-            notifyListeners(l -> l.afterResourceGet(
-                    context, resourceResult, (Map<String, Object>) ToolExecutionHelper.toObject(finalResult)));
+            final String finalResult = result;
+            notifyListeners(finalResult, (l, response) -> l.afterResourceGet(context, resourceResult, response));
             return resourceResult;
-        } catch (ExecutionException | TimeoutException e) {
+        } catch (TimeoutException timeout) {
+            try {
+                cancelTimedOutOperation(timeout, operationId, resultFuture, context.invocationContext());
+            } finally {
+                notifyListeners(l -> l.onResourceGetError(context, timeout));
+            }
+            throw new RuntimeException(timeout);
+        } catch (ExecutionException e) {
             notifyListeners(l -> l.onResourceGetError(context, e));
             throw new RuntimeException(e);
         } catch (InterruptedException e) {
-            Thread.interrupted();
-            throw new RuntimeException(e);
+            Thread.currentThread().interrupt();
+            RuntimeException re = new RuntimeException(e);
+            notifyListeners(l -> l.onResourceGetError(context, re));
+            throw re;
         } catch (McpException e) {
+            notifyListeners(l -> l.onResourceGetError(context, e));
+            throw e;
+        } catch (RuntimeException e) {
+            // e.g. the multi round-trip errors
             notifyListeners(l -> l.onResourceGetError(context, e));
             throw e;
         } finally {
@@ -465,25 +1248,49 @@ public class DefaultMcpClient implements McpClient {
                 new McpGetPromptRequest(operationId, name, arguments == null ? Map.of() : arguments);
         McpCallContext context = new McpCallContext(null, operation);
         long timeoutMillis = promptsTimeout.toMillis() == 0 ? Integer.MAX_VALUE : promptsTimeout.toMillis();
-        JsonNode result = null;
-        CompletableFuture<JsonNode> resultFuture = null;
+        String result = null;
+        CompletableFuture<String> resultFuture = null;
         notifyListeners(l -> l.beforePromptGet(context));
         applyMeta(operation, context);
         try {
-            resultFuture = transport.executeOperationWithResponse(context);
+            resultFuture = executeViaTransport(context);
             result = resultFuture.get(timeoutMillis, TimeUnit.MILLISECONDS);
+
+            final Map<String, Object> finalArguments = arguments == null ? Map.of() : arguments;
+            result = handleMultiRoundTrip(
+                    result,
+                    timeoutMillis,
+                    context,
+                    (retryId, requestState) -> {
+                        McpGetPromptRequest retryOp = new McpGetPromptRequest(retryId, name, finalArguments);
+                        ((McpGetPromptParams) retryOp.getParams()).setRequestState(requestState);
+                        return retryOp;
+                    },
+                    "prompts/get");
             McpGetPromptResult promptResult = PromptsHelper.parsePromptContents(result);
-            final JsonNode finalResult = result;
-            notifyListeners(l -> l.afterPromptGet(
-                    context, promptResult, (Map<String, Object>) ToolExecutionHelper.toObject(finalResult)));
+            final String finalResult = result;
+            notifyListeners(finalResult, (l, response) -> l.afterPromptGet(context, promptResult, response));
             return promptResult;
-        } catch (ExecutionException | TimeoutException e) {
+        } catch (TimeoutException timeout) {
+            try {
+                cancelTimedOutOperation(timeout, operationId, resultFuture, context.invocationContext());
+            } finally {
+                notifyListeners(l -> l.onPromptGetError(context, timeout));
+            }
+            throw new RuntimeException(timeout);
+        } catch (ExecutionException e) {
             notifyListeners(l -> l.onPromptGetError(context, e));
             throw new RuntimeException(e);
         } catch (InterruptedException e) {
-            Thread.interrupted();
-            throw new RuntimeException(e);
+            Thread.currentThread().interrupt();
+            RuntimeException re = new RuntimeException(e);
+            notifyListeners(l -> l.onPromptGetError(context, re));
+            throw re;
         } catch (McpException e) {
+            notifyListeners(l -> l.onPromptGetError(context, e));
+            throw e;
+        } catch (RuntimeException e) {
+            // e.g. the multi round-trip errors
             notifyListeners(l -> l.onPromptGetError(context, e));
             throw e;
         } finally {
@@ -495,16 +1302,35 @@ public class DefaultMcpClient implements McpClient {
     public void checkHealth() {
         assertNotClosed();
         transport.checkHealth();
+        if (modernProtocol) {
+            checkHealthModern();
+        } else {
+            checkHealthLegacy();
+        }
+    }
+
+    private void checkHealthModern() {
         long operationId = idGenerator.getAndIncrement();
-        McpPingRequest ping = new McpPingRequest(operationId);
-        McpCallContext context = new McpCallContext(null, ping);
+        McpServerDiscoverRequest request = new McpServerDiscoverRequest(operationId);
+        McpServerDiscoverParams params = new McpServerDiscoverParams();
+        request.setParams(params);
+        McpCallContext context = new McpCallContext(null, request);
         notifyListeners(l -> l.beforePing(context));
-        applyMeta(ping, context);
+        applyMeta(request, context);
         try {
-            CompletableFuture<JsonNode> resultFuture = transport.executeOperationWithResponse(context);
-            resultFuture.get(pingTimeout.toMillis(), TimeUnit.MILLISECONDS);
+            CompletableFuture<String> resultFuture = executeViaTransport(context);
+            String response = resultFuture.get(pingTimeout.toMillis(), TimeUnit.MILLISECONDS);
+            McpErrorHelper.checkForErrors(response);
             notifyListeners(l -> l.afterPing(context));
-        } catch (ExecutionException | InterruptedException | TimeoutException e) {
+        } catch (McpException e) {
+            notifyListeners(l -> l.onPingError(context, e));
+            throw e;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            RuntimeException re = new RuntimeException(e);
+            notifyListeners(l -> l.onPingError(context, re));
+            throw re;
+        } catch (ExecutionException | TimeoutException e) {
             RuntimeException re = new RuntimeException(e);
             notifyListeners(l -> l.onPingError(context, re));
             throw re;
@@ -513,19 +1339,51 @@ public class DefaultMcpClient implements McpClient {
         }
     }
 
+    private void checkHealthLegacy() {
+        long operationId = idGenerator.getAndIncrement();
+        McpPingRequest ping = new McpPingRequest(operationId);
+        McpCallContext context = new McpCallContext(null, ping);
+        notifyListeners(l -> l.beforePing(context));
+        applyMeta(ping, context);
+        try {
+            CompletableFuture<String> resultFuture = executeViaTransport(context);
+            resultFuture.get(pingTimeout.toMillis(), TimeUnit.MILLISECONDS);
+            notifyListeners(l -> l.afterPing(context));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            RuntimeException re = new RuntimeException(e);
+            notifyListeners(l -> l.onPingError(context, re));
+            throw re;
+        } catch (ExecutionException | TimeoutException e) {
+            RuntimeException re = new RuntimeException(e);
+            notifyListeners(l -> l.onPingError(context, re));
+            throw re;
+        } finally {
+            pendingOperations.remove(operationId);
+        }
+    }
+
+    @SuppressWarnings("deprecation")
     @Override
     public void setRoots(final List<McpRoot> roots) {
+        if (modernProtocol) {
+            throw new UnsupportedOperationException("setRoots is not supported with MCP protocol 2026-07-28 or later");
+        }
         this.mcpRoots.set(roots);
         McpRootsListChangedNotification notification = new McpRootsListChangedNotification();
         McpCallContext context = new McpCallContext(null, notification);
         applyMeta(notification, context);
-        transport.executeOperationWithoutResponse(context);
+        transport.sendMessage(context);
         notifyListeners(l -> l.onRootsListChanged(context));
     }
 
     @Override
     public void subscribeToResource(String uri) {
         assertNotClosed();
+        if (modernProtocol) {
+            throw new UnsupportedOperationException(
+                    "subscribeToResource is not supported with MCP 2026-07-28. Use subscribeToResources(List) instead.");
+        }
         if (onResourceUpdated == null) {
             log.warn(
                     "Subscribing to MCP resource '{}' but no onResourceUpdated callback was registered. The client will"
@@ -538,17 +1396,32 @@ public class DefaultMcpClient implements McpClient {
         notifyListeners(l -> l.beforeResourceSubscribe(context));
         applyMeta(operation, context);
         long timeoutMillis = resourcesTimeout.toMillis() == 0 ? Integer.MAX_VALUE : resourcesTimeout.toMillis();
+        CompletableFuture<String> resultFuture = null;
         try {
-            CompletableFuture<JsonNode> resultFuture = transport.executeOperationWithResponse(context);
-            resultFuture.get(timeoutMillis, TimeUnit.MILLISECONDS);
+            resultFuture = executeViaTransport(context);
+            String result = resultFuture.get(timeoutMillis, TimeUnit.MILLISECONDS);
+            McpErrorHelper.checkForErrors(result);
             notifyListeners(l -> l.afterResourceSubscribe(context));
-        } catch (ExecutionException | TimeoutException e) {
+        } catch (TimeoutException timeout) {
+            if (resultFuture != null) {
+                resultFuture.cancel(true);
+            }
+            sendCancellationNotification(operationId, "Timeout", context.invocationContext());
+            RuntimeException re = new RuntimeException(timeout);
+            notifyListeners(l -> l.onResourceSubscribeError(context, re));
+            throw re;
+        } catch (ExecutionException e) {
             RuntimeException re = new RuntimeException(e);
             notifyListeners(l -> l.onResourceSubscribeError(context, re));
             throw re;
+        } catch (McpException e) {
+            notifyListeners(l -> l.onResourceSubscribeError(context, e));
+            throw e;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException(e);
+            RuntimeException re = new RuntimeException(e);
+            notifyListeners(l -> l.onResourceSubscribeError(context, re));
+            throw re;
         } finally {
             pendingOperations.remove(operationId);
         }
@@ -557,26 +1430,209 @@ public class DefaultMcpClient implements McpClient {
     @Override
     public void unsubscribeFromResource(String uri) {
         assertNotClosed();
+        if (modernProtocol) {
+            throw new UnsupportedOperationException(
+                    "unsubscribeFromResource is not supported with MCP 2026-07-28. Use unsubscribeFromResources(long) instead.");
+        }
         long operationId = idGenerator.getAndIncrement();
         McpUnsubscribeResourceRequest operation = new McpUnsubscribeResourceRequest(operationId, uri);
         McpCallContext context = new McpCallContext(null, operation);
         notifyListeners(l -> l.beforeResourceUnsubscribe(context));
         applyMeta(operation, context);
         long timeoutMillis = resourcesTimeout.toMillis() == 0 ? Integer.MAX_VALUE : resourcesTimeout.toMillis();
+        CompletableFuture<String> resultFuture = null;
         try {
-            CompletableFuture<JsonNode> resultFuture = transport.executeOperationWithResponse(context);
-            resultFuture.get(timeoutMillis, TimeUnit.MILLISECONDS);
+            resultFuture = executeViaTransport(context);
+            String result = resultFuture.get(timeoutMillis, TimeUnit.MILLISECONDS);
+            McpErrorHelper.checkForErrors(result);
             notifyListeners(l -> l.afterResourceUnsubscribe(context));
-        } catch (ExecutionException | TimeoutException e) {
+        } catch (TimeoutException timeout) {
+            if (resultFuture != null) {
+                resultFuture.cancel(true);
+            }
+            sendCancellationNotification(operationId, "Timeout", context.invocationContext());
+            RuntimeException re = new RuntimeException(timeout);
+            notifyListeners(l -> l.onResourceUnsubscribeError(context, re));
+            throw re;
+        } catch (ExecutionException e) {
             RuntimeException re = new RuntimeException(e);
             notifyListeners(l -> l.onResourceUnsubscribeError(context, re));
             throw re;
+        } catch (McpException e) {
+            notifyListeners(l -> l.onResourceUnsubscribeError(context, e));
+            throw e;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException(e);
+            RuntimeException re = new RuntimeException(e);
+            notifyListeners(l -> l.onResourceUnsubscribeError(context, re));
+            throw re;
         } finally {
             pendingOperations.remove(operationId);
         }
+    }
+
+    @Override
+    public long subscribeToResources(List<String> uris) {
+        assertNotClosed();
+        if (!modernProtocol) {
+            throw new UnsupportedOperationException("subscribeToResources requires MCP protocol 2026-07-28 or later");
+        }
+
+        McpSubscriptionsListenParams.Notifications notifications = new McpSubscriptionsListenParams.Notifications();
+        notifications.setResourceSubscriptions(uris);
+
+        long subscriptionId = idGenerator.getAndIncrement();
+        McpSubscriptionsListenRequest request = new McpSubscriptionsListenRequest(subscriptionId);
+        McpSubscriptionsListenParams params = new McpSubscriptionsListenParams();
+        params.setNotifications(notifications);
+        request.setParams(params);
+        McpCallContext context = new McpCallContext(null, request);
+        notifyListeners(l -> l.beforeResourcesSubscribe(context, uris));
+        applyMeta(request, context);
+
+        // The server acknowledges the subscription with a separate notification
+        // (notifications/subscriptions/acknowledged), correlated by subscription ID.
+        // Register a future for it before sending the request, so the ack can never
+        // race ahead of us starting to listen for it.
+        CompletableFuture<Map<String, Object>> ackFuture = new CompletableFuture<>();
+        pendingSubscriptionAcks.put(subscriptionId, ackFuture);
+
+        CompletableFuture<String> streamFuture;
+        try {
+            streamFuture = executeViaTransport(context);
+        } catch (RuntimeException e) {
+            pendingSubscriptionAcks.remove(subscriptionId);
+            notifyListeners(l -> l.onResourcesSubscribeError(context, e));
+            throw e;
+        }
+        activeSubscriptions.put(subscriptionId, streamFuture);
+        streamFuture.whenComplete((result, error) -> {
+            pendingOperations.remove(subscriptionId);
+            if (error != null) {
+                ackFuture.completeExceptionally(error);
+                if (!closed) {
+                    if (error instanceof CancellationException) {
+                        // Expected when the client itself gave up (timeout, unsubscribe, close)
+                        log.debug("Resource subscription {} was cancelled", subscriptionId);
+                    } else {
+                        log.warn("Resource subscription {} failed", subscriptionId, error);
+                    }
+                    activeSubscriptions.remove(subscriptionId);
+                }
+            } else if (result != null && result.contains("\"error\"")) {
+                try {
+                    McpErrorHelper.checkForErrors(result);
+                } catch (RuntimeException e) {
+                    // Usually an McpException, but a malformed error object yields something else,
+                    // and the caller must be unblocked either way
+                    ackFuture.completeExceptionally(e);
+                }
+                if (!closed) {
+                    log.warn("Resource subscription {} rejected by server: {}", subscriptionId, errorMessageOf(result));
+                    activeSubscriptions.remove(subscriptionId);
+                }
+            } else {
+                if (!ackFuture.isDone()) {
+                    // A successful, non-error result means the server ended the subscription gracefully
+                    // (see the spec's Graceful Closure). That normally happens long after the
+                    // acknowledgement; arriving before it means the server never acknowledged at all.
+                    ackFuture.completeExceptionally(
+                            new IllegalStateException("The MCP server ended resource subscription " + subscriptionId
+                                    + " without ever acknowledging it"));
+                }
+                if (!closed) {
+                    activeSubscriptions.remove(subscriptionId);
+                }
+            }
+        });
+
+        long timeoutMillis = resourcesTimeout.toMillis() == 0 ? Integer.MAX_VALUE : resourcesTimeout.toMillis();
+        try {
+            Map<String, Object> acknowledgement = ackFuture.get(timeoutMillis, TimeUnit.MILLISECONDS);
+            if (!honoursResourceSubscriptions(acknowledgement)) {
+                abandonSubscription(subscriptionId, streamFuture, "The server declined the resource subscriptions");
+                IllegalStateException e = new IllegalStateException("The MCP server acknowledged subscription "
+                        + subscriptionId + " but declined to honour the requested resource subscriptions: " + uris);
+                notifyListeners(l -> l.onResourcesSubscribeError(context, e));
+                throw e;
+            }
+            notifyListeners(l -> l.afterResourcesSubscribe(context, subscriptionId, uris));
+            return subscriptionId;
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            RuntimeException re = cause instanceof RuntimeException runtime ? runtime : new RuntimeException(cause);
+            notifyListeners(l -> l.onResourcesSubscribeError(context, re));
+            throw re;
+        } catch (CancellationException e) {
+            // The stream was cancelled before the acknowledgement arrived, e.g. by a concurrent
+            // unsubscribeFromResources() or a server-sent notifications/cancelled. CompletableFuture
+            // reports this one directly rather than wrapping it in an ExecutionException.
+            notifyListeners(l -> l.onResourcesSubscribeError(context, e));
+            throw e;
+        } catch (TimeoutException e) {
+            abandonSubscription(
+                    subscriptionId, streamFuture, "Timed out waiting for the server to acknowledge the subscription");
+            RuntimeException re = new RuntimeException(e);
+            notifyListeners(l -> l.onResourcesSubscribeError(context, re));
+            throw re;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            RuntimeException re = new RuntimeException(e);
+            notifyListeners(l -> l.onResourcesSubscribeError(context, re));
+            throw re;
+        } finally {
+            pendingSubscriptionAcks.remove(subscriptionId);
+        }
+    }
+
+    private static boolean honoursResourceSubscriptions(Map<String, Object> acknowledgement) {
+        Object params = acknowledgement.get("params");
+        Object notifications = params instanceof Map ? ((Map<?, ?>) params).get("notifications") : null;
+        Object honoured =
+                notifications instanceof Map ? ((Map<?, ?>) notifications).get("resourceSubscriptions") : null;
+        return honoured instanceof List<?> list && !list.isEmpty();
+    }
+
+    private void abandonSubscription(long subscriptionId, CompletableFuture<String> streamFuture, String reason) {
+        activeSubscriptions.remove(subscriptionId);
+        streamFuture.cancel(true);
+        if (transport.requiresCancellationNotification()) {
+            McpCancellationNotification cancellation = new McpCancellationNotification(subscriptionId, reason);
+            McpCallContext cancellationContext = new McpCallContext(null, cancellation);
+            applyMeta(cancellationContext.message(), cancellationContext);
+            transport.sendMessage(cancellationContext.message());
+        }
+    }
+
+    @Override
+    public void unsubscribeFromResources(long subscriptionId) {
+        assertNotClosed();
+        if (!modernProtocol) {
+            throw new UnsupportedOperationException(
+                    "unsubscribeFromResources requires MCP protocol 2026-07-28 or later");
+        }
+        McpCallContext context = null;
+        if (transport.requiresCancellationNotification()) {
+            McpCancellationNotification cancellation =
+                    new McpCancellationNotification(subscriptionId, "Client unsubscribed");
+            context = new McpCallContext(null, cancellation);
+        }
+        final McpCallContext finalContext = context;
+        notifyListeners(l -> l.beforeResourcesUnsubscribe(finalContext, subscriptionId));
+
+        CompletableFuture<String> streamFuture = activeSubscriptions.remove(subscriptionId);
+        if (streamFuture != null) {
+            // Cancel the future, which for HTTP transport propagates to
+            // Flow.Subscription.cancel() and closes the SSE stream
+            streamFuture.cancel(true);
+            // Send notifications/cancelled for transports that need it (e.g. stdio)
+            if (context != null) {
+                applyMeta(context.message(), context);
+                transport.sendMessage(context.message());
+            }
+        }
+
+        notifyListeners(l -> l.afterResourcesUnsubscribe(finalContext, subscriptionId));
     }
 
     @Override
@@ -623,15 +1679,22 @@ public class DefaultMcpClient implements McpClient {
                         T result = retriever.apply(invocationContext);
                         newUpdate.complete(result);
                         return result;
-                    } catch (RuntimeException e) {
-                        newUpdate.completeExceptionally(e);
-                        throw e;
+                    } catch (Throwable t) {
+                        newUpdate.completeExceptionally(t);
+                        throw t;
                     } finally {
                         updateInProgressReference.set(null);
                     }
                 } else {
                     // if an update is already in progress, wait for it to finish and return its result
-                    return updateInProgress.join();
+                    try {
+                        return updateInProgress.join();
+                    } catch (CompletionException e) {
+                        if (e.getCause() instanceof Error error) {
+                            throw error;
+                        }
+                        throw e;
+                    }
                 }
             }
         } else {
@@ -646,11 +1709,26 @@ public class DefaultMcpClient implements McpClient {
         notifyListeners(l -> l.beforeToolsList(listenerContext));
         try {
             List<ToolSpecification> list = fetchPaginatedList(
+                    "tools/list",
                     (id, cursor) -> new McpListToolsRequest(id, cursor),
                     toolExecutionTimeout,
                     invocationContext,
-                    result -> ToolSpecificationHelper.toolSpecificationListFromMcpResponse(
-                            (ArrayNode) result.get("result").get("tools")));
+                    result -> {
+                        McpListToolsResult.Result parsed = McpJson.deserialize(result, McpListToolsResult.class)
+                                .getResult();
+                        if (parsed == null) {
+                            log.warn("Result does not contain 'result' element: {}", result);
+                            throw new IllegalResponseException("Result does not contain 'result' element");
+                        }
+                        if (parsed.getTools() == null) {
+                            log.warn("Result does not contain 'tools' element: {}", result);
+                            throw new IllegalResponseException("Result does not contain 'tools' element");
+                        }
+                        return new McpPage<>(
+                                ToolSpecificationHelper.toolSpecificationListFromMcpResponse(
+                                        parsed.getTools(), maxToolSchemaSize),
+                                parsed.getNextCursor());
+                    });
             toolListRefs.set(list);
             notifyListeners(l -> l.afterToolsList(listenerContext, list));
             return list;
@@ -666,6 +1744,7 @@ public class DefaultMcpClient implements McpClient {
         notifyListeners(l -> l.beforeResourcesList(listenerContext));
         try {
             List<McpResource> list = fetchPaginatedList(
+                    "resources/list",
                     (id, cursor) -> new McpListResourcesRequest(id, cursor),
                     resourcesTimeout,
                     invocationContext,
@@ -685,6 +1764,7 @@ public class DefaultMcpClient implements McpClient {
         notifyListeners(l -> l.beforeResourceTemplatesList(listenerContext));
         try {
             List<McpResourceTemplate> list = fetchPaginatedList(
+                    "resources/templates/list",
                     (id, cursor) -> new McpListResourceTemplatesRequest(id, cursor),
                     resourcesTimeout,
                     invocationContext,
@@ -704,6 +1784,7 @@ public class DefaultMcpClient implements McpClient {
         notifyListeners(l -> l.beforePromptsList(listenerContext));
         try {
             List<McpPrompt> list = fetchPaginatedList(
+                    "prompts/list",
                     (id, cursor) -> new McpListPromptsRequest(id, cursor),
                     promptsTimeout,
                     invocationContext,
@@ -739,6 +1820,9 @@ public class DefaultMcpClient implements McpClient {
     private void triggerReconnection() {
         if (initializationLock.tryLock()) {
             try {
+                if (closed) {
+                    return;
+                }
                 initialize();
             } catch (Exception e) {
                 log.warn("mcp server reconnection failed", e);
@@ -749,49 +1833,107 @@ public class DefaultMcpClient implements McpClient {
     }
 
     private <T> List<T> fetchPaginatedList(
+            String listMethod,
             BiFunction<Long, String, McpClientRequest> requestFactory,
             Duration timeout,
             InvocationContext invocationContext,
-            Function<JsonNode, List<T>> resultParser) {
+            Function<String, McpPage<T>> pageParser) {
         long timeoutMillis = timeout.toMillis() == 0 ? Integer.MAX_VALUE : timeout.toMillis();
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
         List<T> allItems = new ArrayList<>();
+        Set<String> seenCursors = new HashSet<>();
+        int pages = 0;
+        long totalSize = 0;
         String cursor = null;
         do {
+            if (pages == maxListPages) {
+                throw new IllegalResponseException("The MCP server returned more than " + maxListPages
+                        + " pages for " + listMethod + ". If the server really has that many entries, raise the limit"
+                        + " with DefaultMcpClient.Builder.maxListPages(...)");
+            }
+            long remainingMillis = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+            if (remainingMillis <= 0) {
+                throw new RuntimeException(new TimeoutException(
+                        "The MCP server did not return all pages for " + listMethod + " within " + timeout));
+            }
+            pages++;
             McpClientRequest operation = requestFactory.apply(idGenerator.getAndIncrement(), cursor);
             McpCallContext context = new McpCallContext(invocationContext, operation);
             applyMeta(operation, context);
-            JsonNode result;
+            String result;
+            CompletableFuture<String> resultFuture = null;
             try {
-                CompletableFuture<JsonNode> resultFuture = transport.executeOperationWithResponse(context);
-                result = resultFuture.get(timeoutMillis, TimeUnit.MILLISECONDS);
-            } catch (ExecutionException | InterruptedException | TimeoutException e) {
+                resultFuture = executeViaTransport(context);
+                result = resultFuture.get(remainingMillis, TimeUnit.MILLISECONDS);
+            } catch (TimeoutException e) {
+                cancelTimedOutOperation(e, operation.getId(), resultFuture, invocationContext);
+                throw new RuntimeException(e);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new RuntimeException(e);
+            } catch (ExecutionException e) {
                 throw new RuntimeException(e);
             } finally {
                 pendingOperations.remove(operation.getId());
             }
-            allItems.addAll(resultParser.apply(result));
-            cursor = getNextCursor(result);
+            totalSize += result.length();
+            if (totalSize > maxListSize) {
+                throw new IllegalResponseException("The responses of the MCP server for " + listMethod
+                        + " are larger than " + maxListSize + " characters in total. If the server really has that"
+                        + " many entries, raise the limit with DefaultMcpClient.Builder.maxListSize(...)");
+            }
+            // An error response carries no "result", so it has to be raised before anything reads that field.
+            McpErrorHelper.checkForErrors(result);
+            if (modernProtocol) {
+                String resultType = getResultType(result);
+                // servers may only send an InputRequiredResult in response to prompts/get, resources/read and
+                // tools/call,
+                // not in response to a list operation
+                if ("input_required".equals(resultType)) {
+                    throw new RuntimeException(
+                            "Server returned input_required for a list operation, which the client cannot handle");
+                }
+                if (!"complete".equals(resultType)) {
+                    throw new RuntimeException("Unexpected resultType: " + resultType);
+                }
+            }
+            // The items and the cursor come from the same parse; reading the cursor separately
+            // meant parsing the whole list response a second time.
+            McpPage<T> page = pageParser.apply(result);
+            allItems.addAll(page.items());
+            cursor = page.nextCursor();
+            if (cursor != null && !seenCursors.add(cursor)) {
+                throw new IllegalResponseException("The MCP server returned the same cursor twice for " + listMethod
+                        + ", so the list would never end");
+            }
         } while (cursor != null);
         return allItems;
     }
 
-    private static String getNextCursor(JsonNode response) {
-        JsonNode resultNode = response.get("result");
-        if (resultNode != null && resultNode.has("nextCursor")) {
-            String nextCursor = resultNode.get("nextCursor").asText();
-            if (!nextCursor.isEmpty()) {
-                return nextCursor;
-            }
+    private static String errorMessageOf(String response) {
+        McpErrorResponse.Error error = errorOf(response);
+        return error == null ? "" : error.getMessage();
+    }
+
+    private static Integer errorCodeOf(String response) {
+        McpErrorResponse.Error error = errorOf(response);
+        return error == null ? null : error.getCode();
+    }
+
+    private static McpErrorResponse.Error errorOf(String response) {
+        if (response == null || response.isBlank()) {
+            return null;
         }
-        return null;
+        try {
+            return McpJson.deserialize(response, McpErrorResponse.class).getError();
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     @Override
     public void close() {
-        closed = true;
-        if (healthCheckScheduler != null) {
-            healthCheckScheduler.shutdownNow();
-        }
+        releaseResources();
         try {
             transport.close();
         } catch (Exception e) {
@@ -799,7 +1941,48 @@ public class DefaultMcpClient implements McpClient {
         }
     }
 
+    /** Releases what the client holds besides the transport, and marks it closed. */
+    private void releaseResources() {
+        closed = true;
+        listChangeSubscribeGeneration.incrementAndGet();
+        // Cancel list-change subscription
+        CompletableFuture<String> listChangeFuture = listChangeSubscriptionFuture;
+        if (listChangeFuture != null) {
+            listChangeFuture.cancel(true);
+        }
+        // Unblock any subscribeToResources() call still waiting for a server acknowledgement.
+        // This has to happen before the streams are cancelled below, otherwise the cancellation
+        // completes those futures first and the caller sees a bare CancellationException instead.
+        pendingSubscriptionAcks
+                .values()
+                .forEach(f -> f.completeExceptionally(new IllegalStateException("MCP client was closed")));
+        pendingSubscriptionAcks.clear();
+        // Cancel all active resource subscriptions
+        activeSubscriptions.values().forEach(f -> f.cancel(true));
+        activeSubscriptions.clear();
+        if (healthCheckScheduler != null) {
+            healthCheckScheduler.shutdownNow();
+        }
+    }
+
     private void applyMeta(McpClientMessage message, McpCallContext context) {
+        // For modern protocol, inject required _meta fields on every request and notification
+        if (modernProtocol) {
+            String versionToAdvertise = protocolVersion != null ? protocolVersion : PROTOCOL_VERSION_MODERN;
+            if (message instanceof McpClientRequest request) {
+                if (request.getParams() == null) {
+                    request.setParams(new McpClientParams());
+                }
+                applyModernMeta(request.getParams(), versionToAdvertise);
+            } else if (message instanceof McpClientNotification notification) {
+                if (notification.getParams() == null) {
+                    notification.setParams(new McpClientParams());
+                }
+                applyModernMeta(notification.getParams(), versionToAdvertise);
+            }
+        }
+
+        // Then merge user-supplied meta (existing logic)
         if (metaSupplier == null) {
             return;
         }
@@ -835,6 +2018,62 @@ public class DefaultMcpClient implements McpClient {
         return merged;
     }
 
+    @SuppressWarnings("unchecked")
+    private Map<String, String> buildMcpParamHeaders(String toolName, Map<String, Object> arguments) {
+        List<ToolSpecification> tools = toolListRefs.get();
+        if (tools == null) {
+            log.warn(
+                    "Executing tool '{}' before the tool list is known, so no Mcp-Param headers can be sent."
+                            + " Call listTools() first if the server declares x-mcp-header parameters.",
+                    toolName);
+            return null;
+        }
+        ToolSpecification spec = null;
+        for (ToolSpecification t : tools) {
+            if (t.name().equals(toolName)) {
+                spec = t;
+                break;
+            }
+        }
+        if (spec == null || spec.metadata() == null) {
+            return null;
+        }
+        Map<List<String>, String> headerMappings =
+                (Map<List<String>, String>) spec.metadata().get(McpToolMetadataKeys.MCP_PARAM_HEADERS);
+        if (headerMappings == null || headerMappings.isEmpty()) {
+            return null;
+        }
+        Map<String, String> result = new LinkedHashMap<>();
+        for (Map.Entry<List<String>, String> entry : headerMappings.entrySet()) {
+            Object value = resolvePropertyPath(arguments, entry.getKey());
+            String headerName = entry.getValue();
+            String stringValue;
+            if (value instanceof String text) {
+                stringValue = text;
+            } else if (value instanceof Integer || value instanceof Long) {
+                stringValue = String.valueOf(((Number) value).longValue());
+            } else if (value instanceof Boolean bool) {
+                stringValue = bool ? "true" : "false";
+            } else {
+                // nulls, floating-point and oversized numbers, objects and arrays are not sent as headers
+                continue;
+            }
+            result.put(headerName, McpHeaderEncoding.encode(stringValue));
+        }
+        return result.isEmpty() ? null : result;
+    }
+
+    private static @Nullable Object resolvePropertyPath(Map<String, Object> root, List<String> path) {
+        Object current = root;
+        for (String segment : path) {
+            if (!(current instanceof Map<?, ?> map)) {
+                return null;
+            }
+            current = map.get(segment);
+        }
+        return current;
+    }
+
     private void notifyListeners(Consumer<McpClientListener> action) {
         for (McpClientListener listener : listeners) {
             try {
@@ -843,6 +2082,19 @@ public class DefaultMcpClient implements McpClient {
                 log.warn("MCP client listener threw an exception", e);
             }
         }
+    }
+
+    /**
+     * Hands every listener the same parsed response. Parsing it inside the per-listener action
+     * would re-read the whole response once per listener, and reading it before the check would
+     * do that work for the common case of having none.
+     */
+    private void notifyListeners(String rawResponse, BiConsumer<McpClientListener, Map<String, Object>> action) {
+        if (listeners.isEmpty()) {
+            return;
+        }
+        Map<String, Object> response = McpJson.toMap(rawResponse);
+        notifyListeners(listener -> action.accept(listener, response));
     }
 
     private void assertNotClosed() {
@@ -860,16 +2112,19 @@ public class DefaultMcpClient implements McpClient {
         private String toolExecutionTimeoutErrorMessage;
         private McpTransport transport;
         private String key;
+        private Boolean trustToolHints;
         private String clientName;
         private String clientVersion;
         private String protocolVersion;
         private Duration initializationTimeout;
+        private Duration protocolDetectionTimeout;
         private Duration toolExecutionTimeout;
         private Duration resourcesTimeout;
         private Duration pingTimeout;
         private Duration promptsTimeout;
         private McpLogMessageHandler logHandler;
         private Duration reconnectInterval;
+        private Executor listChangeResubscribeExecutor;
         private Boolean autoHealthCheck;
         private Duration autoHealthCheckInterval;
         private List<McpRoot> roots;
@@ -880,13 +2135,25 @@ public class DefaultMcpClient implements McpClient {
         private McpProgressHandler progressHandler;
         private McpMetaSupplier metaSupplier;
         private BiConsumer<McpClient, String> onResourceUpdated;
-        private McpToolResultExtractor toolResultExtractor;
+        private McpToolResultConverter toolResultConverter;
+
+        private Integer multiRoundTripMaxRetries;
+        private Integer maxToolSchemaSize;
+        private Integer maxListPages;
+        private Integer maxListSize;
+        private Boolean subscribeToToolListChanges;
+        private Boolean subscribeToPromptListChanges;
+        private Boolean subscribeToResourceListChanges;
 
         /**
          * Sets the transport protocol to use for communicating with the
-         * MCP server. This is a mandatory parameter. A successfully
-         * constructed DefaultMcpClient takes over the resource ownership
-         * of this transport and will close it when it itself is closed.
+         * MCP server. This is a mandatory parameter. A successfully built
+         * DefaultMcpClient takes over the resource ownership of this
+         * transport and closes it when it is itself closed. When building
+         * the client fails, the transport is only stopped: the subprocess,
+         * container or connection started for the attempt is released, and
+         * the caller keeps owning the transport, which can be given to
+         * another attempt or closed.
          */
         public Builder transport(McpTransport transport) {
             this.transport = transport;
@@ -896,9 +2163,39 @@ public class DefaultMcpClient implements McpClient {
         /**
          * Sets a unique identifier for the client. If none is provided, a
          * UUID will be automatically generated.
+         * <p>
+         * {@link McpToolProvider} uses this key for the
+         * {@link ToolSource} of tools obtained from this client, but only
+         * when it was set here: a generated key changes at every start. So
+         * set an explicit key if tool guardrails need to identify the server
+         * via {@link ToolSource.Mcp#serverKeys()} or
+         * {@link ToolSource.Mcp#involves(String)}, or so that a tool approval
+         * that waits across a restart can tell this server from others.
          */
         public Builder key(String key) {
             this.key = key;
+            return this;
+        }
+
+        /**
+         * Sets whether the hints that the MCP server gives about its tools (the tool annotations of the MCP
+         * specification, such as {@code readOnlyHint}) can be trusted. The MCP specification says: "clients MUST
+         * consider tool annotations to be untrusted unless they come from trusted servers". Set it to {@code true}
+         * only for a server you control or trust.
+         * <p>
+         * {@link McpToolProvider} turns the hints into the {@link AiServiceTool#hints() hints} of the tools only for a
+         * client that trusts the hints of its server, so {@link ToolCallPolicy#requireApprovalForSideEffects()}
+         * relaxes approval only for the tools of such a client. The hints are in the
+         * {@link ToolSpecification#metadata() metadata} of each tool in both cases. The default is {@code false}.
+         *
+         * @param trustToolHints whether the hints of the MCP server can be trusted
+         * @return this builder
+         * @see McpClient#trustsToolHints()
+         * @since 1.25.0
+         */
+        @Experimental
+        public Builder trustToolHints(boolean trustToolHints) {
+            this.trustToolHints = trustToolHints;
             return this;
         }
 
@@ -923,10 +2220,17 @@ public class DefaultMcpClient implements McpClient {
         }
 
         /**
-         * Sets the protocol version that the client will advertise in the
-         * initialization message. The default value right now is
-         * "2024-11-05", but will change over time in later langchain4j
-         * versions.
+         * Sets the protocol version. If null or empty (the default), the client detects the
+         * server's protocol version, preferring 2026-07-28 over 2025-11-25. If explicitly set
+         * to "2026-07-28", modern protocol is forced. If set to "2025-11-25", legacy protocol
+         * is forced. Any other value triggers detection but uses the given string when
+         * advertising the version to the server.
+         * <p>
+         * Detection costs one extra round trip at startup: the client sends {@code server/discover}
+         * and falls back to the legacy {@code initialize} handshake if the server answers with an
+         * error or does not answer within {@link #protocolDetectionTimeout(Duration)}. Setting the
+         * version explicitly skips the detection round trip entirely, which is also the way out if
+         * a server reacts badly to being sent a method it does not know.
          */
         public Builder protocolVersion(String protocolVersion) {
             this.protocolVersion = protocolVersion;
@@ -943,8 +2247,29 @@ public class DefaultMcpClient implements McpClient {
         }
 
         /**
+         * Sets how long the client waits for the server to answer the {@code server/discover}
+         * request that detects which protocol version the server speaks. A server that does not
+         * answer within this time is assumed to speak the legacy protocol, and the client falls
+         * back to the {@code initialize} handshake.
+         * <p>
+         * This only applies while the protocol version is being detected, which is the case when
+         * no explicit {@link #protocolVersion(String)} is set. It defaults to
+         * {@link #initializationTimeout(Duration)}, because a server that is started as a
+         * subprocess needs time to boot before it can answer anything, and a detection request
+         * that gives up too early makes a modern server look like a legacy one.
+         * <p>
+         * Lower it if your servers answer quickly and you would rather not wait on one that
+         * ignores the request instead of rejecting it.
+         */
+        public Builder protocolDetectionTimeout(Duration protocolDetectionTimeout) {
+            this.protocolDetectionTimeout = protocolDetectionTimeout;
+            return this;
+        }
+
+        /**
          * Sets the timeout for tool execution.
          * This value applies to each tool execution individually.
+         * It also applies to listing the tools: there, it covers all pages of the list together.
          * The default value is 60 seconds.
          * A value of zero means no timeout.
          */
@@ -955,6 +2280,7 @@ public class DefaultMcpClient implements McpClient {
 
         /**
          * Sets the timeout for resource-related operations (listing resources as well as reading the contents of a resource).
+         * When listing resources or resource templates, it covers all pages of the list together.
          * The default value is 60 seconds.
          * A value of zero means no timeout.
          */
@@ -965,6 +2291,7 @@ public class DefaultMcpClient implements McpClient {
 
         /**
          * Sets the timeout for prompt-related operations (listing prompts as well as rendering the contents of a prompt).
+         * When listing prompts, it covers all pages of the list together.
          * The default value is 60 seconds.
          * A value of zero means no timeout.
          */
@@ -1007,6 +2334,28 @@ public class DefaultMcpClient implements McpClient {
          */
         public Builder reconnectInterval(Duration reconnectInterval) {
             this.reconnectInterval = reconnectInterval;
+            return this;
+        }
+
+        /**
+         * Executor used to run delayed {@code subscriptions/listen} re-subscribes.
+         * The client does not shut this executor down.
+         *
+         * <p>If unset, {@link DefaultExecutorProvider#getDefaultExecutor()} is used, so a
+         * host-registered {@link ExecutorProvider} is honored. The context of the thread
+         * that starts the listen (typically {@code initialize()}) is captured with
+         * {@link DefaultExecutorProvider#captureContext()} and restored when the
+         * re-subscribe runs, which is the same seam
+         * {@code StreamableHttpMcpTransport} uses for the subsidiary channel. A
+         * {@code McpHeadersSupplier} or {@code McpMetaSupplier} that reads the caller's
+         * security identity or tracing span therefore sees that context again.
+         *
+         * <p>This does not refresh a request-scoped token that has already expired by
+         * the time of the retry. A client-level token, or a supplier that can obtain a
+         * fresh credential, does not have that limitation.
+         */
+        public Builder listChangeResubscribeExecutor(Executor listChangeResubscribeExecutor) {
+            this.listChangeResubscribeExecutor = listChangeResubscribeExecutor;
             return this;
         }
 
@@ -1132,17 +2481,12 @@ public class DefaultMcpClient implements McpClient {
         }
 
         /**
-         * Sets the extractor used for MCP tool responses that return ordinary
-         * {@code CallToolResult.result.content[]} items.
-         * Responses with {@code structuredContent} are handled separately and
-         * are not affected by this setting.
-         * The default client only supports {@code structuredContent} and text
-         * content out of the box. More specialized extraction strategies, such as
-         * parsing text items and returning the first JSON object, can be implemented
-         * with a custom extractor.
+         * Sets the converter that turns the {@code content[]} items of an MCP tool response into a
+         * {@link ToolExecutionResult}. Responses with {@code structuredContent} are handled
+         * separately and are not affected by this setting.
          */
-        public Builder toolResultExtractor(McpToolResultExtractor toolResultExtractor) {
-            this.toolResultExtractor = ensureNotNull(toolResultExtractor, "toolResultExtractor");
+        public Builder toolResultConverter(McpToolResultConverter toolResultConverter) {
+            this.toolResultConverter = ensureNotNull(toolResultConverter, "toolResultConverter");
             return this;
         }
 
@@ -1158,8 +2502,127 @@ public class DefaultMcpClient implements McpClient {
             return this;
         }
 
+        /**
+         * Sets whether to automatically subscribe to tool list change notifications
+         * when using MCP protocol 2026-07-28 or later. Default is true.
+         */
+        public Builder subscribeToToolListChanges(boolean subscribe) {
+            this.subscribeToToolListChanges = subscribe;
+            return this;
+        }
+
+        /**
+         * Sets whether to automatically subscribe to prompt list change notifications
+         * when using MCP protocol 2026-07-28 or later. Default is true.
+         */
+        public Builder subscribeToPromptListChanges(boolean subscribe) {
+            this.subscribeToPromptListChanges = subscribe;
+            return this;
+        }
+
+        /**
+         * Sets whether to automatically subscribe to resource list change notifications
+         * when using MCP protocol 2026-07-28 or later. Default is true.
+         */
+        public Builder subscribeToResourceListChanges(boolean subscribe) {
+            this.subscribeToResourceListChanges = subscribe;
+            return this;
+        }
+
+        /**
+         * Sets the maximum number of multi round-trip retries for operations
+         * that return {@code input_required} (MCP protocol 2026-07-28 or later).
+         * The default is 3.
+         */
+        public Builder multiRoundTripMaxRetries(int multiRoundTripMaxRetries) {
+            this.multiRoundTripMaxRetries = multiRoundTripMaxRetries;
+            return this;
+        }
+
+        /**
+         * The maximum size, in characters, that the client adds to the tool input schemas of one tools/list
+         * response (one page of the tool list) when it inlines the {@code $ref} definitions inside {@code allOf}.
+         * Inlining copies the referenced definition each time it is used, so a small schema can expand into
+         * millions of schema nodes, use up memory and CPU, and make every request to the model very large.
+         * The size is an estimate of the JSON text of the copies: each schema node, its description, property
+         * names, required names and enum values.
+         * The tools of one response share this limit, in the order the server lists them.
+         * When the limit is reached, the tool that goes over it, and every later tool in the same response
+         * that inlines {@code $ref} definitions, is left out of the tool list with a warning in the log.
+         * Schemas without such {@code $ref} definitions are not counted.
+         * Defaults to 10,000,000.
+         * <p>
+         * Independently of this limit, a tool is also left out when its input schema nests more than 64
+         * {@code $ref} definitions inside {@code allOf}, or is nested more than 500 levels deep while
+         * definitions are inlined. Raising this limit does not help in these cases.
+         *
+         * @param maxToolSchemaSize the maximum size in characters, must be greater than zero;
+         *                          {@code null} means the default. {@link #build()} throws an
+         *                          {@link IllegalArgumentException} for zero or a negative value.
+         * @return this builder
+         * @since 1.25.0
+         */
+        public Builder maxToolSchemaSize(Integer maxToolSchemaSize) {
+            this.maxToolSchemaSize = maxToolSchemaSize;
+            return this;
+        }
+
+        /**
+         * The maximum number of pages that the client requests for one list operation: listing the tools,
+         * resources, resource templates or prompts of the server.
+         * A server returns a long list in pages, and the client requests the next page as long as the server
+         * returns a cursor for it. This limit protects your application from a server that never stops
+         * returning cursors.
+         * When the server returns more pages, the list operation fails with an {@link IllegalResponseException}.
+         * The list operation also fails when the server returns the same cursor twice, independently of this limit.
+         * Defaults to 1,000.
+         *
+         * @param maxListPages the maximum number of pages, must be greater than zero;
+         *                     {@code null} means the default. {@link #build()} throws an
+         *                     {@link IllegalArgumentException} for zero or a negative value.
+         * @return this builder
+         * @see #maxListSize(Integer)
+         * @since 1.26.0
+         */
+        public Builder maxListPages(Integer maxListPages) {
+            this.maxListPages = maxListPages;
+            return this;
+        }
+
+        /**
+         * The maximum total size, in characters, of the server responses for one list operation: listing the tools,
+         * resources, resource templates or prompts of the server.
+         * The size of all pages of the list operation is added up.
+         * This limit protects your application from a server that returns more data than fits in memory.
+         * When the responses are larger, the list operation fails with an {@link IllegalResponseException}.
+         * Defaults to 50,000,000.
+         *
+         * @param maxListSize the maximum total size in characters, must be greater than zero;
+         *                    {@code null} means the default. {@link #build()} throws an
+         *                    {@link IllegalArgumentException} for zero or a negative value.
+         * @return this builder
+         * @see #maxListPages(Integer)
+         * @since 1.26.0
+         */
+        public Builder maxListSize(Integer maxListSize) {
+            this.maxListSize = maxListSize;
+            return this;
+        }
+
         public DefaultMcpClient build() {
             return new DefaultMcpClient(this);
         }
+    }
+
+    private CompletableFuture<String> executeViaTransport(McpCallContext context) {
+        return transport.sendRequest(context);
+    }
+
+    private CompletableFuture<String> executeViaTransport(McpClientMessage message) {
+        return transport.sendRequest(message);
+    }
+
+    private CompletableFuture<String> initializeViaTransport(McpInitializeRequest request) {
+        return transport.sendInitializeRequest(request);
     }
 }

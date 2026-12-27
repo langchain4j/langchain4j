@@ -1,6 +1,7 @@
 package dev.langchain4j.store.embedding.azure.search;
 
 import static dev.langchain4j.internal.Utils.*;
+import static dev.langchain4j.internal.Utils.isNullOrEmpty;
 import static dev.langchain4j.internal.ValidationUtils.*;
 import static java.util.Collections.singletonList;
 import static java.util.stream.Collectors.toList;
@@ -23,6 +24,7 @@ import dev.langchain4j.store.embedding.*;
 import dev.langchain4j.store.embedding.filter.Filter;
 import java.util.*;
 import java.util.stream.Collectors;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -60,6 +62,10 @@ public abstract class AbstractAzureAiSearchEmbeddingStore implements EmbeddingSt
 
     protected AzureAiSearchFilterMapper filterMapper;
 
+    protected List<String> metadataFieldNames = List.of();
+
+    private boolean defaultIndex;
+
     protected void initialize(
             String endpoint,
             AzureKeyCredential keyCredential,
@@ -76,12 +82,13 @@ public abstract class AbstractAzureAiSearchEmbeddingStore implements EmbeddingSt
         } else {
             this.filterMapper = filterMapper;
         }
+        this.defaultIndex = index == null;
         if (index != null && isNotNullOrBlank(indexName)) {
             // if an index is provided, it has its own name already configured
             // if the indexName is provided, it will be used when creating the default index
             throw new IllegalArgumentException("index and indexName cannot be both defined");
         }
-        if (createOrUpdateIndex && index != null) {
+        if (index != null) {
             this.indexName = index.getName();
         } else {
             this.indexName = getOrDefault(indexName, DEFAULT_INDEX_NAME);
@@ -260,7 +267,9 @@ public abstract class AbstractAzureAiSearchEmbeddingStore implements EmbeddingSt
 
     @Override
     public void removeAll(Collection<String> ids) {
-        ensureNotEmpty(ids, "ids");
+        if (isNullOrEmpty(ids)) {
+            return;
+        }
         List<IndexAction> actions = new ArrayList<>();
         for (String id : ids) {
             ensureNotBlank(id, "id");
@@ -285,13 +294,18 @@ public abstract class AbstractAzureAiSearchEmbeddingStore implements EmbeddingSt
     @Override
     public void removeAll(Filter filter) {
         ensureNotNull(filter, "filter");
+        NumberFilterRecheck recheck = numberFilterRecheck(filter);
         SearchOptions searchOptions = new SearchOptions()
                 .setSearchText("*")
-                .setSelect(DEFAULT_FIELD_ID)
+                .setSelect(
+                        recheck == null
+                                ? new String[] {DEFAULT_FIELD_ID}
+                                : new String[] {DEFAULT_FIELD_ID, DEFAULT_FIELD_METADATA})
                 .setFilter(filterMapper.map(filter));
         SearchPagedIterable searchResults = searchClient.search(searchOptions);
         List<String> ids = searchResults.stream()
                 .map(SearchResult::getAdditionalProperties)
+                .filter(doc -> recheck == null || recheck.matches(metadataFrom(doc.get(DEFAULT_FIELD_METADATA))))
                 .map(doc -> (String) doc.get(DEFAULT_FIELD_ID))
                 .collect(Collectors.toList());
         removeAll(ids);
@@ -309,12 +323,60 @@ public abstract class AbstractAzureAiSearchEmbeddingStore implements EmbeddingSt
                 .setFilter(filterMapper.map(request.filter()))
                 .setVectorQueries(vectorizedQuery));
 
-        return new EmbeddingSearchResult<>(
-                getEmbeddingMatches(searchResults, request.minScore(), AzureAiSearchQueryType.VECTOR));
+        return new EmbeddingSearchResult<>(getEmbeddingMatches(
+                searchResults, request.minScore(), AzureAiSearchQueryType.VECTOR, request.filter()));
     }
 
+    /**
+     * Converts the results of a search into embedding matches, in the order Azure AI Search returned them.
+     * This method never checks the results against a filter.
+     *
+     * @deprecated Use {@link #getEmbeddingMatches(SearchPagedIterable, Double, AzureAiSearchQueryType, Filter)}.
+     * It is called by this class and by {@code AzureAiSearchContentRetriever} for every search, and it calls this
+     * method only when the results need no check against the filter. So an override of this method is not called
+     * for a search whose filter compares numbers.
+     */
+    @Deprecated(since = "1.25.0")
     protected List<EmbeddingMatch<TextSegment>> getEmbeddingMatches(
             SearchPagedIterable searchResults, Double minScore, AzureAiSearchQueryType azureAiSearchQueryType) {
+        return toEmbeddingMatches(searchResults, minScore, azureAiSearchQueryType, null);
+    }
+
+    /**
+     * Converts the results of a search into embedding matches, in the order Azure AI Search returned them.
+     * <p>
+     * With the default index and the default filter mapper, all metadata values are stored as text, so Azure AI
+     * Search compares numbers as text. When the filter compares numbers, each result is checked again against the
+     * filter with the number semantics of {@link Filter#test(Object)}, and a result that does not satisfy it is
+     * dropped. So fewer matches than requested can be returned.
+     * In all other cases, this method calls
+     * {@link #getEmbeddingMatches(SearchPagedIterable, Double, AzureAiSearchQueryType)}.
+     *
+     * @param searchResults          The results of the search.
+     * @param minScore               The minimum relevance score of a returned match.
+     * @param azureAiSearchQueryType The type of the query that was made.
+     * @param filter                 The filter the search was made with; {@code null} means the search had no
+     *                               filter.
+     * @return The embedding matches.
+     */
+    @SuppressWarnings("deprecation")
+    protected List<EmbeddingMatch<TextSegment>> getEmbeddingMatches(
+            SearchPagedIterable searchResults,
+            Double minScore,
+            AzureAiSearchQueryType azureAiSearchQueryType,
+            @Nullable Filter filter) {
+        NumberFilterRecheck recheck = numberFilterRecheck(filter);
+        if (recheck == null) {
+            return getEmbeddingMatches(searchResults, minScore, azureAiSearchQueryType);
+        }
+        return toEmbeddingMatches(searchResults, minScore, azureAiSearchQueryType, recheck);
+    }
+
+    private List<EmbeddingMatch<TextSegment>> toEmbeddingMatches(
+            SearchPagedIterable searchResults,
+            Double minScore,
+            AzureAiSearchQueryType azureAiSearchQueryType,
+            @Nullable NumberFilterRecheck recheck) {
         List<EmbeddingMatch<TextSegment>> result = new ArrayList<>();
         for (SearchResult searchResult : searchResults) {
             Double score = fromAzureScoreToRelevanceScore(searchResult, azureAiSearchQueryType);
@@ -322,6 +384,9 @@ public abstract class AbstractAzureAiSearchEmbeddingStore implements EmbeddingSt
                 continue;
             }
             Map<String, Object> searchDocument = searchResult.getAdditionalProperties();
+            if (recheck != null && !recheck.matches(metadataFrom(searchDocument.get(DEFAULT_FIELD_METADATA)))) {
+                continue;
+            }
             String embeddingId = (String) searchDocument.get(DEFAULT_FIELD_ID);
             List<Double> embeddingList = (List<Double>) searchDocument.get(DEFAULT_FIELD_CONTENT_VECTOR);
             Embedding embedding = null;
@@ -332,21 +397,7 @@ public abstract class AbstractAzureAiSearchEmbeddingStore implements EmbeddingSt
             String embeddedContent = (String) searchDocument.get(DEFAULT_FIELD_CONTENT);
             EmbeddingMatch<TextSegment> embeddingMatch;
             if (isNotNullOrBlank(embeddedContent)) {
-                LinkedHashMap metadata = (LinkedHashMap) searchDocument.get(DEFAULT_FIELD_METADATA);
-                Metadata langChainMetadata;
-                if (metadata == null) {
-                    langChainMetadata = Metadata.from(Collections.emptyMap());
-                } else {
-                    List attributes = (List) metadata.get(DEFAULT_FIELD_METADATA_ATTRS);
-                    Map<String, String> attributesMap = new HashMap<>();
-                    for (Object attribute : attributes) {
-                        LinkedHashMap innerAttribute = (LinkedHashMap) attribute;
-                        String key = (String) innerAttribute.get("key");
-                        String value = (String) innerAttribute.get("value");
-                        attributesMap.put(key, value);
-                    }
-                    langChainMetadata = Metadata.from(attributesMap);
-                }
+                Metadata langChainMetadata = metadataFrom(searchDocument, metadataFieldNames);
                 TextSegment embedded = TextSegment.textSegment(embeddedContent, langChainMetadata);
                 embeddingMatch = new EmbeddingMatch<>(score, embeddingId, embedding, embedded);
             } else {
@@ -357,20 +408,69 @@ public abstract class AbstractAzureAiSearchEmbeddingStore implements EmbeddingSt
         return result;
     }
 
+    private @Nullable NumberFilterRecheck numberFilterRecheck(@Nullable Filter filter) {
+        boolean defaultFilterLayout = defaultIndex && filterMapper.getClass() == DefaultAzureAiSearchFilterMapper.class;
+        return defaultFilterLayout ? NumberFilterRecheck.from(filter) : null;
+    }
+
+    static Metadata metadataFrom(Map<String, Object> searchDocument, Collection<String> metadataFieldNames) {
+        Map<String, Object> metadata = new HashMap<>(
+                metadataFrom(searchDocument.get(DEFAULT_FIELD_METADATA)).toMap());
+        for (String fieldName : metadataFieldNames) {
+            if (isNullOrBlank(fieldName)) {
+                continue;
+            }
+            Object value = searchDocument.get(fieldName);
+            if (isSupportedMetadataValue(value)) {
+                metadata.put(fieldName, value);
+            }
+        }
+        return Metadata.from(metadata);
+    }
+
+    static Metadata metadataFrom(Object rawMetadata) {
+        if (!(rawMetadata instanceof Map<?, ?> metadata)) {
+            return Metadata.from(Collections.emptyMap());
+        }
+        if (!(metadata.get(DEFAULT_FIELD_METADATA_ATTRS) instanceof List<?> attributes)) {
+            return Metadata.from(Collections.emptyMap());
+        }
+        Map<String, String> attributesMap = new HashMap<>();
+        for (Object attribute : attributes) {
+            if (attribute instanceof Map<?, ?> keyValue) {
+                Object key = keyValue.get("key");
+                Object value = keyValue.get("value");
+                if (key != null && value != null) {
+                    String keyString = key.toString();
+                    if (isNullOrBlank(keyString)) {
+                        continue;
+                    }
+                    attributesMap.put(keyString, value.toString());
+                }
+            }
+        }
+        return Metadata.from(attributesMap);
+    }
+
+    private static boolean isSupportedMetadataValue(Object value) {
+        return value instanceof String
+                || value instanceof Integer
+                || value instanceof Long
+                || value instanceof Float
+                || value instanceof Double
+                || value instanceof UUID;
+    }
+
     private void addInternal(String id, Embedding embedding, TextSegment embedded) {
         addAll(singletonList(id), singletonList(embedding), embedded == null ? null : singletonList(embedded));
     }
 
     @Override
     public void addAll(List<String> ids, List<Embedding> embeddings, List<TextSegment> embedded) {
-        if (isNullOrEmpty(ids) || isNullOrEmpty(embeddings)) {
-            log.info("Empty embeddings - no ops");
+        ensureConsistentSizes(ids, embeddings, embedded);
+        if (isNullOrEmpty(embeddings)) {
             return;
         }
-        ensureTrue(ids.size() == embeddings.size(), "ids size is not equal to embeddings size");
-        ensureTrue(
-                embedded == null || embeddings.size() == embedded.size(),
-                "embeddings size is not equal to embedded size");
 
         List<Document> documents = new ArrayList<>();
         for (int i = 0; i < ids.size(); ++i) {

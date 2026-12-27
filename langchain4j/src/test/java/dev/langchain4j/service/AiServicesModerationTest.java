@@ -9,13 +9,23 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.exception.InternalServerException;
+import dev.langchain4j.test.mock.MockChatModel;
 import dev.langchain4j.model.moderation.Moderation;
+import dev.langchain4j.model.moderation.ModerationModel;
+import dev.langchain4j.model.moderation.ModerationRequest;
+import dev.langchain4j.model.moderation.ModerationResponse;
 import dev.langchain4j.model.openai.internal.chat.AssistantMessage;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionChoice;
 import dev.langchain4j.model.openai.internal.chat.ChatCompletionResponse;
 import dev.langchain4j.model.openai.internal.chat.FunctionCall;
+import dev.langchain4j.test.mock.MockStreamingChatModel;
+import java.time.Duration;
 import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Flow;
 import org.junit.jupiter.api.Test;
 
 class AiServicesModerationTest {
@@ -90,6 +100,77 @@ class AiServicesModerationTest {
         // When/Then - same future can be checked multiple times
         assertDoesNotThrow(() -> AiServices.verifyModerationIfNeeded(moderationFuture));
         assertDoesNotThrow(() -> AiServices.verifyModerationIfNeeded(moderationFuture));
+    }
+
+    interface AsyncAssistant {
+
+        @Moderate
+        CompletableFuture<String> chat(String userMessage);
+    }
+
+    interface ReactiveAssistant {
+
+        @Moderate
+        Flow.Publisher<String> chat(String userMessage);
+    }
+
+    private static ModerationModel moderationModelReturning(Moderation moderation) {
+        return new ModerationModel() {
+
+            @Override
+            public ModerationResponse doModerate(ModerationRequest moderationRequest) {
+                return ModerationResponse.builder().moderation(moderation).build();
+            }
+        };
+    }
+
+    @Test
+    void should_reject_moderation_on_async_return_type() {
+        // moderation is not supported on the asynchronous (CompletableFuture) return type: the future fails at once
+        AsyncAssistant assistant = AiServices.builder(AsyncAssistant.class)
+                .chatModel(MockChatModel.thatResponds("Hello"))
+                .moderationModel(moderationModelReturning(Moderation.notFlagged()))
+                .build();
+
+        assertThat(assistant.chat("Hi"))
+                .failsWithin(Duration.ofSeconds(5))
+                .withThrowableOfType(ExecutionException.class)
+                .havingCause()
+                .isInstanceOf(IllegalConfigurationException.class)
+                .withMessageContaining("@Moderate");
+    }
+
+    @Test
+    void should_reject_moderation_on_reactive_return_type() {
+        // moderation is not supported on the reactive (Flow.Publisher) path: the publisher fails on subscription
+        ReactiveAssistant assistant = AiServices.builder(ReactiveAssistant.class)
+                .streamingChatModel(MockStreamingChatModel.thatResponds(AiMessage.from("Hello")))
+                .moderationModel(moderationModelReturning(Moderation.notFlagged()))
+                .build();
+        List<Throwable> errors = new CopyOnWriteArrayList<>();
+
+        assistant.chat("Hi").subscribe(new Flow.Subscriber<>() {
+
+            @Override
+            public void onSubscribe(Flow.Subscription subscription) {
+                subscription.request(Long.MAX_VALUE);
+            }
+
+            @Override
+            public void onNext(String item) {}
+
+            @Override
+            public void onError(Throwable throwable) {
+                errors.add(throwable);
+            }
+
+            @Override
+            public void onComplete() {}
+        });
+
+        assertThat(errors).singleElement().satisfies(error -> assertThat(error)
+                .isInstanceOf(IllegalConfigurationException.class)
+                .hasMessageContaining("@Moderate"));
     }
 
     @Test

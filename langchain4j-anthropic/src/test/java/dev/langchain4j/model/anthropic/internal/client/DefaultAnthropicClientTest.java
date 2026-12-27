@@ -1,10 +1,16 @@
 package dev.langchain4j.model.anthropic.internal.client;
 
 import static dev.langchain4j.model.anthropic.internal.api.AnthropicRole.USER;
+import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.CONTENT_BLOCKS_KEY;
+import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.REDACTED_THINKING_KEY;
+import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.THINKING_SIGNATURE_KEY;
+import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toAnthropicMessages;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.http.client.HttpMethod;
 import dev.langchain4j.http.client.HttpRequest;
 import dev.langchain4j.http.client.MockHttpClient;
@@ -37,6 +43,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class DefaultAnthropicClientTest {
     private static final String TEST_API_KEY = "test-api-key";
@@ -736,6 +744,335 @@ class DefaultAnthropicClientTest {
             assertThat(toolRequests).hasSize(2);
             assertThat(toolRequests.get(0).name()).isEqualTo("get_weather");
             assertThat(toolRequests.get(1).name()).isEqualTo("get_time");
+        }
+
+        @Test
+        void shouldKeepOrderOfThinkingBlocksAndJoinAdjacentTextBlocks() throws Exception {
+            // given: thinking, two adjacent text blocks, thinking, tool use
+            List<ServerSentEvent> events = List.of(
+                    createMessageStartEvent(),
+                    new ServerSentEvent(
+                            "content_block_start",
+                            "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}"),
+                    new ServerSentEvent(
+                            "content_block_delta",
+                            "{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Plan\"}}"),
+                    new ServerSentEvent(
+                            "content_block_delta",
+                            "{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"sig-1\"}}"),
+                    new ServerSentEvent("content_block_stop", "{\"type\":\"content_block_stop\",\"index\":0}"),
+                    new ServerSentEvent(
+                            "content_block_start",
+                            "{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}"),
+                    new ServerSentEvent(
+                            "content_block_delta",
+                            "{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"The grass is \"}}"),
+                    new ServerSentEvent("content_block_stop", "{\"type\":\"content_block_stop\",\"index\":1}"),
+                    new ServerSentEvent(
+                            "content_block_start",
+                            "{\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}"),
+                    new ServerSentEvent(
+                            "content_block_delta",
+                            "{\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"text_delta\",\"text\":\"green.\"}}"),
+                    new ServerSentEvent("content_block_stop", "{\"type\":\"content_block_stop\",\"index\":2}"),
+                    new ServerSentEvent(
+                            "content_block_start",
+                            "{\"type\":\"content_block_start\",\"index\":3,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}"),
+                    new ServerSentEvent(
+                            "content_block_delta",
+                            "{\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Call the tool\"}}"),
+                    new ServerSentEvent(
+                            "content_block_delta",
+                            "{\"type\":\"content_block_delta\",\"index\":3,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"sig-2\"}}"),
+                    new ServerSentEvent("content_block_stop", "{\"type\":\"content_block_stop\",\"index\":3}"),
+                    new ServerSentEvent(
+                            "content_block_start",
+                            "{\"type\":\"content_block_start\",\"index\":4,\"content_block\":{\"type\":\"tool_use\",\"id\":\"tool_1\",\"name\":\"get_weather\"}}"),
+                    new ServerSentEvent(
+                            "content_block_delta",
+                            "{\"type\":\"content_block_delta\",\"index\":4,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{}\"}}"),
+                    new ServerSentEvent("content_block_stop", "{\"type\":\"content_block_stop\",\"index\":4}"),
+                    createMessageDeltaWithToolUse(),
+                    createMessageStopEvent());
+
+            // when
+            ChatResponse returningThinking = stream(events, true);
+            ChatResponse notReturningThinking = stream(events, false);
+
+            // then
+            AiMessage aiMessage = returningThinking.aiMessage();
+            assertThat(aiMessage.text()).isEqualTo("The grass is green.");
+            assertThat(aiMessage.thinking()).isEqualTo("Plan\nCall the tool");
+            assertThat(aiMessage.attribute(THINKING_SIGNATURE_KEY, String.class))
+                    .isEqualTo("sig-1\nsig-2");
+            assertThat(aiMessage.attribute(CONTENT_BLOCKS_KEY, List.class))
+                    .containsExactly(
+                            Map.of("type", "thinking", "thinking", "Plan", "signature", "sig-1"),
+                            Map.of("type", "text", "text", "The grass is "),
+                            Map.of("type", "text", "text", "green."),
+                            Map.of("type", "thinking", "thinking", "Call the tool", "signature", "sig-2"),
+                            Map.of("type", "tool_use", "id", "tool_1", "name", "get_weather", "input", Map.of()));
+
+            AiMessage withoutThinking = notReturningThinking.aiMessage();
+            assertThat(withoutThinking.text()).isEqualTo("The grass is green.");
+            assertThat(withoutThinking.thinking()).isNull();
+            assertThat(withoutThinking.attributes()).doesNotContainKey(CONTENT_BLOCKS_KEY);
+        }
+
+        @Test
+        void shouldKeepBlockOrderWhenBlocksFinishInAnotherOrder() throws Exception {
+            // given: thinking, tool use 1 and tool use 2 overlap, and tool use 1 finishes last
+            List<ServerSentEvent> events = List.of(
+                    createMessageStartEvent(),
+                    blockStart(0, "{\"type\":\"thinking\",\"thinking\":\"\"}"),
+                    blockDelta(0, "{\"type\":\"thinking_delta\",\"thinking\":\"Plan\"}"),
+                    blockDelta(0, "{\"type\":\"signature_delta\",\"signature\":\"sig-1\"}"),
+                    blockStart(1, "{\"type\":\"tool_use\",\"id\":\"tool_1\",\"name\":\"get_weather\"}"),
+                    blockStart(2, "{\"type\":\"thinking\",\"thinking\":\"\"}"),
+                    blockDelta(2, "{\"type\":\"thinking_delta\",\"thinking\":\"Then\"}"),
+                    blockDelta(2, "{\"type\":\"signature_delta\",\"signature\":\"sig-2\"}"),
+                    blockStart(3, "{\"type\":\"tool_use\",\"id\":\"tool_2\",\"name\":\"get_time\"}"),
+                    blockDelta(1, "{\"type\":\"input_json_delta\",\"partial_json\":\"{}\"}"),
+                    blockDelta(3, "{\"type\":\"input_json_delta\",\"partial_json\":\"{}\"}"),
+                    blockStop(3),
+                    blockStop(2),
+                    blockStop(0),
+                    blockStop(1),
+                    createMessageDeltaWithToolUse(),
+                    createMessageStopEvent());
+
+            // when
+            AiMessage aiMessage = stream(events, true).aiMessage();
+
+            // then
+            assertThat(aiMessage.thinking()).isEqualTo("Plan\nThen");
+            assertThat(aiMessage.attribute(THINKING_SIGNATURE_KEY, String.class))
+                    .isEqualTo("sig-1\nsig-2");
+            assertThat(aiMessage.attribute(CONTENT_BLOCKS_KEY, List.class))
+                    .containsExactly(
+                            Map.of("type", "thinking", "thinking", "Plan", "signature", "sig-1"),
+                            Map.of("type", "tool_use", "id", "tool_1", "name", "get_weather", "input", Map.of()),
+                            Map.of("type", "thinking", "thinking", "Then", "signature", "sig-2"),
+                            Map.of("type", "tool_use", "id", "tool_2", "name", "get_time", "input", Map.of()));
+            assertThat(aiMessage.toolExecutionRequests())
+                    .extracting(ToolExecutionRequest::id)
+                    .containsExactly("tool_1", "tool_2");
+            assertThat(objectMapper.readTree(Json.toJson(
+                            toAnthropicMessages(List.of(aiMessage), true).get(0).content)))
+                    .isEqualTo(objectMapper.readTree(Json.toJson(aiMessage.attribute(CONTENT_BLOCKS_KEY, List.class))));
+        }
+
+        @ParameterizedTest
+        @ValueSource(booleans = {true, false})
+        void shouldCompleteResponseWhenToolArgumentsAreIncomplete(boolean returnThinking) throws Exception {
+            // given: the response was cut off by "max_tokens" in the middle of the tool arguments
+            List<ServerSentEvent> events = List.of(
+                    createMessageStartEvent(),
+                    blockStart(0, "{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"sig-1\"}"),
+                    blockStop(0),
+                    blockStart(1, "{\"type\":\"tool_use\",\"id\":\"tool_1\",\"name\":\"get_weather\",\"input\":{}}"),
+                    blockDelta(1, "{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"city\\\": \\\"Lju\"}"),
+                    blockStop(1),
+                    createMessageDeltaWithToolUse(),
+                    createMessageStopEvent());
+
+            // when
+            AiMessage aiMessage = stream(events, returnThinking).aiMessage();
+
+            // then
+            assertThat(aiMessage.toolExecutionRequests().get(0).arguments()).isEqualTo("{\"city\": \"Lju");
+            if (returnThinking) {
+                // no input is stored, so the stored block differs from the tool call and is not sent back
+                assertThat(aiMessage.attribute(CONTENT_BLOCKS_KEY, List.class))
+                        .containsExactly(
+                                Map.of("type", "thinking", "thinking", "", "signature", "sig-1"),
+                                Map.of("type", "tool_use", "id", "tool_1", "name", "get_weather"));
+            }
+        }
+
+        @Test
+        void shouldTakeToolArgumentsFromBlockStartWhenNoDeltasFollow() throws Exception {
+            // given: the complete arguments come in "content_block_start", without "input_json_delta" events
+            List<ServerSentEvent> events = List.of(
+                    createMessageStartEvent(),
+                    blockStart(0, "{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"sig-1\"}"),
+                    blockStop(0),
+                    blockStart(1, "{\"type\":\"tool_use\",\"id\":\"tool_1\",\"name\":\"get_weather\","
+                            + "\"input\":{\"city\":\"Ljubljana\"}}"),
+                    blockStop(1),
+                    createMessageDeltaWithToolUse(),
+                    createMessageStopEvent());
+
+            // when
+            AiMessage aiMessage = stream(events, true).aiMessage();
+
+            // then
+            assertThat(objectMapper.readTree(aiMessage.toolExecutionRequests().get(0).arguments()))
+                    .isEqualTo(objectMapper.readTree("{\"city\":\"Ljubljana\"}"));
+            assertThat(objectMapper.readTree(Json.toJson(
+                            toAnthropicMessages(List.of(aiMessage), true).get(0).content)))
+                    .isEqualTo(objectMapper.readTree("""
+                            [
+                              {"type": "thinking", "thinking": "", "signature": "sig-1"},
+                              {"type": "tool_use", "id": "tool_1", "name": "get_weather", "input": {"city": "Ljubljana"}}
+                            ]
+                            """));
+        }
+
+        @Test
+        void shouldStoreStreamedCompactionSummary() throws Exception {
+            // given: a compaction block gets its summary in a single "compaction_delta" event
+            List<ServerSentEvent> events = List.of(
+                    createMessageStartEvent(),
+                    blockStart(0, "{\"type\":\"compaction\",\"content\":null}"),
+                    blockDelta(0, "{\"type\":\"compaction_delta\",\"content\":\"Summary of the conversation\"}"),
+                    blockStop(0),
+                    blockStart(1, "{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"sig-1\"}"),
+                    blockStop(1),
+                    blockStart(2, "{\"type\":\"text\",\"text\":\"Hello\"}"),
+                    blockStop(2),
+                    createMessageDeltaEvent(),
+                    createMessageStopEvent());
+
+            // when
+            AiMessage aiMessage = stream(events, true).aiMessage();
+
+            // then
+            assertThat(aiMessage.attribute(CONTENT_BLOCKS_KEY, List.class))
+                    .containsExactly(
+                            Map.of("type", "compaction", "content", "Summary of the conversation"),
+                            Map.of("type", "thinking", "thinking", "", "signature", "sig-1"),
+                            Map.of("type", "text", "text", "Hello"));
+        }
+
+        @Test
+        void shouldSeparateTextBlocksAroundRedactedThinking() throws Exception {
+            // given: text, redacted thinking, redacted thinking, text, adjacent text
+            List<ServerSentEvent> events = List.of(
+                    createMessageStartEvent(),
+                    blockStart(0, "{\"type\":\"text\",\"text\":\"A\"}"),
+                    blockStop(0),
+                    blockStart(1, "{\"type\":\"redacted_thinking\",\"data\":\"redacted-1\"}"),
+                    blockStop(1),
+                    blockStart(2, "{\"type\":\"redacted_thinking\",\"data\":\"redacted-2\"}"),
+                    blockStop(2),
+                    blockStart(3, "{\"type\":\"text\",\"text\":\"\"}"),
+                    blockDelta(3, "{\"type\":\"text_delta\",\"text\":\"B\"}"),
+                    blockStop(3),
+                    blockStart(4, "{\"type\":\"text\",\"text\":\"C\"}"),
+                    blockStop(4),
+                    createMessageDeltaEvent(),
+                    createMessageStopEvent());
+
+            // when
+            AiMessage returningThinking = stream(events, true).aiMessage();
+            AiMessage notReturningThinking = stream(events, false).aiMessage();
+
+            // then
+            assertThat(returningThinking.text()).isEqualTo("A\nBC");
+            assertThat(returningThinking.attribute(REDACTED_THINKING_KEY, List.class))
+                    .containsExactly("redacted-1", "redacted-2");
+            assertThat(returningThinking.attribute(CONTENT_BLOCKS_KEY, List.class))
+                    .containsExactly(
+                            Map.of("type", "text", "text", "A"),
+                            Map.of("type", "redacted_thinking", "data", "redacted-1"),
+                            Map.of("type", "redacted_thinking", "data", "redacted-2"),
+                            Map.of("type", "text", "text", "B"),
+                            Map.of("type", "text", "text", "C"));
+
+            assertThat(notReturningThinking.text()).isEqualTo("A\nBC");
+            assertThat(notReturningThinking.attributes()).isEmpty();
+        }
+
+        @Test
+        void shouldStoreStreamedBlocksLikeTheBlocksOfANonStreamingResponse() throws Exception {
+            // given: thinking, a web search with its result, and text with a citation
+            List<ServerSentEvent> events = List.of(
+                    createMessageStartEvent(),
+                    blockStart(0, "{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}"),
+                    blockDelta(0, "{\"type\":\"signature_delta\",\"signature\":\"sig-1\"}"),
+                    blockStop(0),
+                    blockStart(1, "{\"type\":\"server_tool_use\",\"id\":\"srvtoolu_1\",\"name\":\"web_search\","
+                            + "\"input\":{},\"caller\":{\"type\":\"direct\"}}"),
+                    blockDelta(1, "{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"query\\\": \"}"),
+                    blockDelta(1, "{\"type\":\"input_json_delta\",\"partial_json\":\"\\\"Ljubljana\\\"}\"}"),
+                    blockStop(1),
+                    blockStart(2, "{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"srvtoolu_1\","
+                            + "\"content\":[{\"type\":\"web_search_result\",\"url\":\"https://example.com\","
+                            + "\"encrypted_content\":\"enc-1\",\"page_age\":null}]}"),
+                    blockStop(2),
+                    blockStart(3, "{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}"),
+                    blockDelta(3, "{\"type\":\"signature_delta\",\"signature\":\"sig-2\"}"),
+                    blockStop(3),
+                    blockStart(4, "{\"type\":\"text\",\"text\":\"\",\"citations\":[]}"),
+                    blockDelta(4, "{\"type\":\"citations_delta\",\"citation\":{\"type\":\"web_search_result_location\","
+                            + "\"url\":\"https://example.com\",\"encrypted_index\":\"idx-1\",\"cited_text\":\"298,000\"}}"),
+                    blockDelta(4, "{\"type\":\"text_delta\",\"text\":\"About 298,000.\"}"),
+                    blockStop(4),
+                    createMessageDeltaEvent(),
+                    createMessageStopEvent());
+            String nonStreamingContent = """
+                    [
+                      {"type": "thinking", "thinking": "", "signature": "sig-1"},
+                      {"type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search",
+                       "input": {"query": "Ljubljana"}, "caller": {"type": "direct"}},
+                      {"type": "web_search_tool_result", "tool_use_id": "srvtoolu_1",
+                       "content": [{"type": "web_search_result", "url": "https://example.com",
+                                    "encrypted_content": "enc-1", "page_age": null}]},
+                      {"type": "thinking", "thinking": "", "signature": "sig-2"},
+                      {"type": "text", "text": "About 298,000.",
+                       "citations": [{"type": "web_search_result_location", "url": "https://example.com",
+                                      "encrypted_index": "idx-1", "cited_text": "298,000"}]}
+                    ]
+                    """;
+
+            // when
+            AiMessage aiMessage = stream(events, true).aiMessage();
+
+            // then
+            assertThat(objectMapper.readTree(Json.toJson(aiMessage.attribute(CONTENT_BLOCKS_KEY, List.class))))
+                    .isEqualTo(objectMapper.readTree(nonStreamingContent));
+            assertThat(aiMessage.text()).isEqualTo("About 298,000.");
+        }
+
+        private final ObjectMapper objectMapper = new ObjectMapper();
+
+        private static ServerSentEvent blockStart(int index, String contentBlock) {
+            return new ServerSentEvent(
+                    "content_block_start",
+                    "{\"type\":\"content_block_start\",\"index\":" + index + ",\"content_block\":" + contentBlock
+                            + "}");
+        }
+
+        private static ServerSentEvent blockDelta(int index, String delta) {
+            return new ServerSentEvent(
+                    "content_block_delta",
+                    "{\"type\":\"content_block_delta\",\"index\":" + index + ",\"delta\":" + delta + "}");
+        }
+
+        private static ServerSentEvent blockStop(int index) {
+            return new ServerSentEvent(
+                    "content_block_stop", "{\"type\":\"content_block_stop\",\"index\":" + index + "}");
+        }
+
+        private ChatResponse stream(List<ServerSentEvent> events, boolean returnThinking) throws Exception {
+            DefaultAnthropicClient subject = createClient(MockHttpClient.thatAlwaysResponds(events));
+            CompletableFuture<ChatResponse> futureResponse = new CompletableFuture<>();
+            subject.createMessage(
+                    createMessageRequest(),
+                    new AnthropicCreateMessageOptions(returnThinking),
+                    new StreamingChatResponseHandler() {
+                        @Override
+                        public void onCompleteResponse(ChatResponse completeResponse) {
+                            futureResponse.complete(completeResponse);
+                        }
+
+                        @Override
+                        public void onError(Throwable error) {
+                            futureResponse.completeExceptionally(error);
+                        }
+                    });
+            return futureResponse.get(5, TimeUnit.SECONDS);
         }
     }
 

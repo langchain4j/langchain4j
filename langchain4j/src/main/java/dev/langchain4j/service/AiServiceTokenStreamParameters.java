@@ -1,18 +1,23 @@
 package dev.langchain4j.service;
 
+import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
 import dev.langchain4j.Internal;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.guardrail.GuardrailRequestParams;
 import dev.langchain4j.invocation.InvocationContext;
+import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.model.chat.response.StreamingHandle;
 import dev.langchain4j.rag.content.Content;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutor;
+import dev.langchain4j.service.tool.ToolService;
 import dev.langchain4j.service.tool.ToolServiceContext;
 import dev.langchain4j.service.tool.search.ToolSearchStrategy;
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 import java.util.Map;
 import java.util.concurrent.Executor;
 
@@ -27,11 +32,14 @@ public class AiServiceTokenStreamParameters {
     private final ToolArgumentsErrorHandler toolArgumentsErrorHandler;
     private final ToolExecutionErrorHandler toolExecutionErrorHandler;
     private final Executor toolExecutor;
+    private final Executor completeResponseProcessingExecutor;
     private final List<Content> retrievedContents;
     private final AiServiceContext context;
     private final InvocationContext invocationContext;
     private final GuardrailRequestParams commonGuardrailParams;
     private final Object methodKey;
+    private final ToolApprovalResponse toolApprovalResponse;
+    private final @Nullable StreamingChatModel streamingChatModel;
 
     protected AiServiceTokenStreamParameters(Builder builder) {
         this.messages = builder.messages;
@@ -39,11 +47,24 @@ public class AiServiceTokenStreamParameters {
         this.toolArgumentsErrorHandler = builder.toolArgumentsErrorHandler;
         this.toolExecutionErrorHandler = builder.toolExecutionErrorHandler;
         this.toolExecutor = builder.toolExecutor;
+        this.completeResponseProcessingExecutor = builder.completeResponseProcessingExecutor;
         this.retrievedContents = builder.retrievedContents;
         this.context = builder.context;
         this.invocationContext = builder.invocationContext;
         this.commonGuardrailParams = builder.commonGuardrailParams;
         this.methodKey = builder.methodKey;
+        this.streamingChatModel = builder.streamingChatModel;
+        this.toolApprovalResponse = builder.toolApprovalResponse;
+    }
+
+    /**
+     * Returns the decisions to resume a suspended invocation with, or {@code null} for a stream that starts a new
+     * invocation.
+     *
+     * @since 1.25.0
+     */
+    public @Nullable ToolApprovalResponse toolApprovalResponse() {
+        return toolApprovalResponse;
     }
 
     /**
@@ -103,14 +124,20 @@ public class AiServiceTokenStreamParameters {
 
     /**
      * @since 1.4.0
+     * @deprecated It is not used: the tools of a {@link TokenStream} run with the handler of the tool service of the
+     *             AI Service, see {@link ToolService#argumentsErrorHandler(ToolArgumentsErrorHandler)}.
      */
+    @Deprecated(since = "1.26.0")
     public ToolArgumentsErrorHandler toolArgumentsErrorHandler() {
         return toolArgumentsErrorHandler;
     }
 
     /**
      * @since 1.4.0
+     * @deprecated It is not used: the tools of a {@link TokenStream} run with the handler of the tool service of the
+     *             AI Service, see {@link ToolService#executionErrorHandler(ToolExecutionErrorHandler)}.
      */
+    @Deprecated(since = "1.26.0")
     public ToolExecutionErrorHandler toolExecutionErrorHandler() {
         return toolExecutionErrorHandler;
     }
@@ -120,6 +147,14 @@ public class AiServiceTokenStreamParameters {
      */
     public Executor toolExecutor() {
         return toolExecutor;
+    }
+
+    /**
+     * @see Builder#completeResponseProcessingExecutor(Executor)
+     * @since 1.23.0
+     */
+    public Executor completeResponseProcessingExecutor() {
+        return completeResponseProcessingExecutor;
     }
 
     /**
@@ -164,6 +199,15 @@ public class AiServiceTokenStreamParameters {
     }
 
     /**
+     * @return the model, or {@code null} if not set: the streamingChatModel of the context is used
+     * @see Builder#streamingChatModel(StreamingChatModel)
+     * @since 1.25.0
+     */
+    public @Nullable StreamingChatModel streamingChatModel() {
+        return streamingChatModel;
+    }
+
+    /**
      * Creates a new builder for {@link AiServiceTokenStreamParameters}.
      *
      * @return a new builder
@@ -182,11 +226,14 @@ public class AiServiceTokenStreamParameters {
         private ToolArgumentsErrorHandler toolArgumentsErrorHandler;
         private ToolExecutionErrorHandler toolExecutionErrorHandler;
         private Executor toolExecutor;
+        private Executor completeResponseProcessingExecutor;
         private List<Content> retrievedContents;
         private AiServiceContext context;
         private InvocationContext invocationContext;
         private GuardrailRequestParams commonGuardrailParams;
         private Object methodKey;
+        private ToolApprovalResponse toolApprovalResponse;
+        private @Nullable StreamingChatModel streamingChatModel;
 
         protected Builder() {}
 
@@ -275,7 +322,11 @@ public class AiServiceTokenStreamParameters {
 
         /**
          * @since 1.4.0
+         * @deprecated It has no effect: the tools of a {@link TokenStream} run with the handler of the tool service
+         *             of the AI Service. Set it there, with
+         *             {@link ToolService#argumentsErrorHandler(ToolArgumentsErrorHandler)}.
          */
+        @Deprecated(since = "1.26.0")
         public Builder toolArgumentsErrorHandler(ToolArgumentsErrorHandler handler) {
             this.toolArgumentsErrorHandler = handler;
             return this;
@@ -283,7 +334,11 @@ public class AiServiceTokenStreamParameters {
 
         /**
          * @since 1.4.0
+         * @deprecated It has no effect: the tools of a {@link TokenStream} run with the handler of the tool service
+         *             of the AI Service. Set it there, with
+         *             {@link ToolService#executionErrorHandler(ToolExecutionErrorHandler)}.
          */
+        @Deprecated(since = "1.26.0")
         public Builder toolExecutionErrorHandler(ToolExecutionErrorHandler handler) {
             this.toolExecutionErrorHandler = handler;
             return this;
@@ -294,6 +349,43 @@ public class AiServiceTokenStreamParameters {
          */
         public Builder toolExecutor(Executor toolExecutor) {
             this.toolExecutor = toolExecutor;
+            return this;
+        }
+
+        /**
+         * Sets the executor that processes each complete response received from the {@code StreamingChatModel}:
+         * updating the chat memory, executing the requested tools (or, when {@link #toolExecutor(Executor)} is set,
+         * waiting for their results), sending the next request to the model, running the output guardrails,
+         * firing the AI Service listener events and invoking
+         * {@link TokenStream#onIntermediateResponse(java.util.function.Consumer)} and
+         * {@link TokenStream#onCompleteResponse(java.util.function.Consumer)}.
+         * When the invocation is cancelled with {@link StreamingHandle#cancel()} and
+         * compensation on tool errors is enabled, the tool calls are rolled back on this executor too;
+         * a rollback that this executor rejects does not run, and the rejection is logged at WARN level.
+         * Partial responses are still delivered on the thread of the {@code StreamingChatModel}.
+         * <p>
+         * If not set (or {@code null}), the response is processed on the thread that delivers it, which is usually
+         * a thread of the HTTP client used by the {@code StreamingChatModel}. The rollback after a cancellation then
+         * runs on the thread that calls {@link StreamingHandle#cancel()}, on the thread that finishes the last
+         * running tool call, or on the thread that processes the response.
+         * Use this executor when that thread must not be blocked (e.g., an event loop thread)
+         * and the processing can block (e.g., a tool, a chat memory store or an output guardrail doing I/O).
+         * The executor can also decide per task whether to run it on the calling thread.
+         * The context captured with {@link dev.langchain4j.spi.ExecutorProvider#captureContext()} when the AI Service
+         * was invoked is restored on the executor's thread.
+         * LangChain4j never shuts the executor down.
+         * <p>
+         * Anything thrown while processing the response, including an {@link Error}, is passed to
+         * {@link TokenStream#onError(java.util.function.Consumer)}. So is an exception thrown by the executor itself
+         * (e.g., {@link java.util.concurrent.RejectedExecutionException}), on the thread that delivered the response.
+         * <p>
+         * Ignored by {@link AiServiceStreamingEventPublisher}, which does not block the thread that delivers
+         * the response.
+         *
+         * @since 1.23.0
+         */
+        public Builder completeResponseProcessingExecutor(Executor completeResponseProcessingExecutor) {
+            this.completeResponseProcessingExecutor = completeResponseProcessingExecutor;
             return this;
         }
 
@@ -345,6 +437,37 @@ public class AiServiceTokenStreamParameters {
          */
         public Builder methodKey(Object methodKey) {
             this.methodKey = methodKey;
+            return this;
+        }
+
+        /**
+         * Sets the decisions to resume a suspended invocation with: the stream then runs the suspended tool calls as
+         * decided instead of starting with a model call.
+         *
+         * @param toolApprovalResponse the decisions; {@code null} for a stream that starts a new invocation
+         * @return this builder
+         * @since 1.25.0
+         */
+        public Builder toolApprovalResponse(@Nullable ToolApprovalResponse toolApprovalResponse) {
+            this.toolApprovalResponse = toolApprovalResponse;
+            return this;
+        }
+
+        /**
+         * Sets the {@link StreamingChatModel} of this invocation. {@link AiServiceTokenStream} and
+         * {@link AiServiceStreamingEventPublisher} send every request of the invocation to it: the first one, the ones
+         * that follow the execution of the tools, and the ones the output guardrails issue when they retry or reprompt.
+         * <p>
+         * If not set (or {@code null}), the {@code streamingChatModel} of the {@link #context(AiServiceContext)} is
+         * used, which is then mandatory.
+         * The model is selected when the stream is created, so supply it again when resuming a suspended invocation
+         * (see {@link #toolApprovalResponse(ToolApprovalResponse)}). The supplied {@link InvocationContext} should
+         * describe this model (its provider and default request parameters), which listeners read from there.
+         *
+         * @since 1.25.0
+         */
+        public Builder streamingChatModel(@Nullable StreamingChatModel streamingChatModel) {
+            this.streamingChatModel = streamingChatModel;
             return this;
         }
 

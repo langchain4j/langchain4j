@@ -6,6 +6,7 @@ import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.to
 import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toAnthropicSystemPrompt;
 
 import dev.langchain4j.Experimental;
+import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ChatMessageType;
 import dev.langchain4j.http.client.HttpClientBuilder;
@@ -21,6 +22,13 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
+ * Estimates the token count of messages with Anthropic's "count tokens" API.
+ * <p>
+ * An {@link AiMessage} with thinking is counted the way
+ * {@link AnthropicChatModel} and {@link AnthropicStreamingChatModel} send it with the default
+ * {@code sendThinking(true)}: with its stored thinking blocks and, for example, web search results.
+ * For a chat model with {@code sendThinking(false)}, the estimate is therefore higher than what is sent.
+ *
  * @since 1.4.0
  */
 @Experimental
@@ -83,7 +91,7 @@ public class AnthropicTokenCountEstimator implements TokenCountEstimator {
         }
 
         if (!otherMessages.isEmpty()) {
-            requestBuilder.messages(toAnthropicMessages(otherMessages));
+            requestBuilder.messages(toAnthropicMessages(otherMessages, true));
         } else if (addDummyUserMessageIfNoUserMessages) {
             requestBuilder.messages(List.of(
                     new AnthropicMessage(AnthropicRole.USER, List.of(new AnthropicTextContent(dummyUserMessageText)))));
@@ -219,7 +227,7 @@ public class AnthropicTokenCountEstimator implements TokenCountEstimator {
          * This field is required.
          * See {@link AnthropicChatModelName} for available model constants.
          *
-         * @param modelName the model ID, e.g. {@code "claude-opus-4-5"}
+         * @param modelName the model ID, e.g. {@code "claude-opus-4-8"}
          * @return {@code this}
          */
         public Builder modelName(String modelName) {

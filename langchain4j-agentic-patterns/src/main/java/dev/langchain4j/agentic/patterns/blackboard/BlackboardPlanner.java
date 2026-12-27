@@ -1,22 +1,26 @@
 package dev.langchain4j.agentic.patterns.blackboard;
 
+import static dev.langchain4j.agentic.internal.AgentUtil.hasSuspendedResponses;
+import static dev.langchain4j.internal.Utils.isNullOrBlank;
+import static java.util.stream.Collectors.toMap;
+
 import dev.langchain4j.agentic.planner.Action;
 import dev.langchain4j.agentic.planner.AgentArgument;
 import dev.langchain4j.agentic.planner.AgentInstance;
+import dev.langchain4j.agentic.planner.AgenticSystemConfigurationException;
 import dev.langchain4j.agentic.planner.AgenticSystemTopology;
 import dev.langchain4j.agentic.planner.InitPlanningContext;
-import dev.langchain4j.agentic.planner.PlanningContext;
 import dev.langchain4j.agentic.planner.Planner;
+import dev.langchain4j.agentic.planner.PlanningContext;
+import dev.langchain4j.agentic.scope.AgentInvocation;
 import dev.langchain4j.agentic.scope.AgenticScope;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
+import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Predicate;
-
-import static java.util.stream.Collectors.toMap;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * A blackboard planner that activates agents based on data availability in the shared scope.
@@ -26,6 +30,12 @@ import static java.util.stream.Collectors.toMap;
  * can contribute next. When multiple agents are ready, a {@link ConflictResolutionStrategy} determines
  * which one fires; if no strategy is provided, declaration order is used.
  * <p>
+ * The planner needs a goal to know when the work is over. The goal is either the
+ * {@link Predicate goal predicate} passed to the constructor, or, when none is given, the output key of
+ * the planner agent: the goal is then considered reached once that key is present in the scope. A
+ * blackboard without an output key has no goal and no reason to run, so configuring neither is rejected
+ * with an {@link AgenticSystemConfigurationException}.
+ * <p>
  * The planner terminates successfully when:
  * <ul>
  *   <li>The goal predicate is satisfied (by default, when the planner's outputKey is present in scope)</li>
@@ -33,6 +43,12 @@ import static java.util.stream.Collectors.toMap;
  * </ul>
  * If the maximum number of invocations is reached before the goal is satisfied, the planner throws an
  * {@link IllegalStateException}.
+ * <p>
+ * When the planner is invoked again on a scope it already ran on, for instance for the next request of a
+ * conversation, the values that its agents computed for the previous invocations are removed from the scope first,
+ * unless something else wrote them again since, like the input of the new invocation or an agent that ran before this
+ * planner: the goal would otherwise be reached before anything runs. An invocation resuming an interrupted one
+ * removes nothing.
  */
 public class BlackboardPlanner implements Planner {
 
@@ -44,8 +60,15 @@ public class BlackboardPlanner implements Planner {
     private final ConflictResolutionStrategy conflictResolutionStrategy;
     private final int maxInvocations;
 
+    private static final String INVOCATION_COUNTER_KEY = "invocationCounter";
+    private static final String AGENTS_TO_RUN_KEY = "agentsToRun";
+
+    private AgentInstance plannerAgent;
+
     private Map<String, AgentActivator> agentActivators;
     private int invocationCounter = 0;
+    // the agent selected for the current step, until it completes
+    private String selectedAgentId;
 
     public BlackboardPlanner() {
         this(null, DEFAULT_MAX_INVOCATIONS, ConflictResolutionStrategy.DECLARATION_ORDER);
@@ -63,11 +86,15 @@ public class BlackboardPlanner implements Planner {
         this(goalPredicate, maxInvocations, ConflictResolutionStrategy.DECLARATION_ORDER);
     }
 
-    public BlackboardPlanner(Predicate<AgenticScope> goalPredicate, ConflictResolutionStrategy conflictResolutionStrategy) {
+    public BlackboardPlanner(
+            Predicate<AgenticScope> goalPredicate, ConflictResolutionStrategy conflictResolutionStrategy) {
         this(goalPredicate, DEFAULT_MAX_INVOCATIONS, conflictResolutionStrategy);
     }
 
-    public BlackboardPlanner(Predicate<AgenticScope> goalPredicate, int maxInvocations, ConflictResolutionStrategy conflictResolutionStrategy) {
+    public BlackboardPlanner(
+            Predicate<AgenticScope> goalPredicate,
+            int maxInvocations,
+            ConflictResolutionStrategy conflictResolutionStrategy) {
         this.goalPredicate = goalPredicate;
         this.maxInvocations = maxInvocations;
         this.conflictResolutionStrategy = conflictResolutionStrategy;
@@ -75,8 +102,17 @@ public class BlackboardPlanner implements Planner {
 
     @Override
     public void init(InitPlanningContext initPlanningContext) {
+        this.plannerAgent = initPlanningContext.plannerAgent();
         if (goalPredicate == null) {
             String outputKey = initPlanningContext.plannerAgent().outputKey();
+            if (isNullOrBlank(outputKey)) {
+                throw new AgenticSystemConfigurationException("A BlackboardPlanner needs a goal to know when to"
+                        + " stop, but the agent '"
+                        + initPlanningContext.plannerAgent().name()
+                        + "' declares no output key. Either set an output key on the planner agent, so that the"
+                        + " goal is considered reached once that key is present in the scope, or pass an explicit"
+                        + " goal predicate to a BlackboardPlanner constructor that accepts one.");
+            }
             this.goalPredicate = scope -> scope.hasState(outputKey);
         }
         this.agentActivators = initPlanningContext.subagents().stream()
@@ -89,16 +125,27 @@ public class BlackboardPlanner implements Planner {
         if (goalPredicate.test(scope)) {
             return done();
         }
-        return selectAndCall(scope);
+        return selectAndCall(planningContext);
     }
 
     @Override
     public Action nextAction(PlanningContext planningContext) {
         AgenticScope scope = planningContext.agenticScope();
+        selectedAgentId = null;
 
-        AgentActivator lastExecutedAgent = agentActivators.get(planningContext.previousAgentInvocation().agentId());
-        if (lastExecutedAgent != null) {
+        AgentInvocation lastInvocation = planningContext.previousAgentInvocation();
+        AgentActivator lastExecutedAgent = agentActivators.get(lastInvocation.agentId());
+        // a skipped agent didn't change the state, so it doesn't activate other agents
+        if (lastExecutedAgent != null && !lastInvocation.skipped()) {
             agentActivators.values().forEach(a -> a.onStateChanged(lastExecutedAgent.agent.outputKey()));
+            if (scope instanceof DefaultAgenticScope agenticScope) {
+                agenticScope.recordComputedKeys(plannerAgent.agentId(), lastExecutedAgent.agent);
+            }
+        }
+
+        if (hasSuspendedResponses(scope)) {
+            // the goal can depend on the answer, so it is tested when the system is resumed
+            return suspend();
         }
 
         if (goalPredicate.test(scope)) {
@@ -106,18 +153,19 @@ public class BlackboardPlanner implements Planner {
             return done();
         }
 
-        if (invocationCounter >= maxInvocations) {
-            throw new IllegalStateException(
-                    "Maximum invocations (" + maxInvocations + ") reached without satisfying goal. " +
-                    "Increase maxInvocations or check goal predicate.");
-        }
-
-        return selectAndCall(scope);
+        return selectAndCall(planningContext);
     }
 
-    private Action selectAndCall(AgenticScope scope) {
+    private Action selectAndCall(PlanningContext planningContext) {
+        // also when the planner is resumed, for instance after a human answered
+        if (invocationCounter >= maxInvocations) {
+            throw new IllegalStateException("Maximum invocations (" + maxInvocations
+                    + ") reached without satisfying goal. " + "Increase maxInvocations or check goal predicate.");
+        }
+
+        AgenticScope scope = planningContext.agenticScope();
         List<AgentActivator> ready = agentActivators.values().stream()
-                .filter(a -> a.canActivate(scope))
+                .filter(a -> a.canActivate(planningContext))
                 .toList();
 
         if (ready.isEmpty()) {
@@ -131,6 +179,7 @@ public class BlackboardPlanner implements Planner {
             return done();
         }
         selected.markFired();
+        selectedAgentId = selected.agent.agentId();
         invocationCounter++;
 
         LOG.info("Activating agent '{}' (invocation #{})", selected.agent.name(), invocationCounter);
@@ -140,22 +189,44 @@ public class BlackboardPlanner implements Planner {
     private AgentActivator selectActivator(List<AgentActivator> ready, AgenticScope scope) {
         List<AgentInstance> candidates = ready.stream().map(a -> a.agent).toList();
         AgentInstance selected = conflictResolutionStrategy.resolve(scope, candidates);
-        return selected == null ? null : ready.stream()
-                .filter(a -> a.agent == selected)
-                .findFirst()
-                .orElseThrow(() -> new IllegalStateException("Agent not found in ready list"));
+        return selected == null
+                ? null
+                : ready.stream()
+                        .filter(a -> a.agent == selected)
+                        .findFirst()
+                        .orElseThrow(() -> new IllegalStateException("Agent not found in ready list"));
     }
 
+    /**
+     * The agents that have to run, which are the ones whose inputs changed since they fired and the one selected for
+     * the current step, which did not complete, and the invocations made by the agents that completed: the selected
+     * one is counted again when it is selected again.
+     */
     @Override
     public Map<String, Object> executionState() {
-        return Map.of("invocationCounter", invocationCounter);
+        if (agentActivators == null) {
+            return Map.of(INVOCATION_COUNTER_KEY, invocationCounter);
+        }
+        List<String> agentsToRun = agentActivators.entrySet().stream()
+                .filter(entry -> entry.getValue().shouldExecute || entry.getKey().equals(selectedAgentId))
+                .map(Map.Entry::getKey)
+                .toList();
+        return Map.of(
+                INVOCATION_COUNTER_KEY,
+                selectedAgentId == null ? invocationCounter : invocationCounter - 1,
+                AGENTS_TO_RUN_KEY,
+                agentsToRun);
     }
 
     @Override
     public void restoreExecutionState(Map<String, Object> state) {
-        Object savedCounter = state.get("invocationCounter");
+        Object savedCounter = state.get(INVOCATION_COUNTER_KEY);
         if (savedCounter instanceof Number n) {
             this.invocationCounter = n.intValue();
+        }
+        if (state.get(AGENTS_TO_RUN_KEY) instanceof List<?> agentsToRun) {
+            agentActivators.forEach(
+                    (agentId, activator) -> activator.shouldExecute = agentsToRun.contains(agentId));
         }
     }
 
@@ -172,11 +243,14 @@ public class BlackboardPlanner implements Planner {
 
         AgentActivator(AgentInstance agent) {
             this.agent = agent;
-            this.argumentNames = agent.arguments().stream().map(AgentArgument::name).toList();
+            this.argumentNames =
+                    agent.arguments().stream().map(AgentArgument::name).toList();
         }
 
-        private boolean canActivate(AgenticScope agenticScope) {
-            return shouldExecute && argumentNames.stream().allMatch(agenticScope::hasState);
+        private boolean canActivate(PlanningContext planningContext) {
+            return shouldExecute
+                    && argumentNames.stream().allMatch(planningContext.agenticScope()::hasState)
+                    && planningContext.isActive(agent);
         }
 
         private void markFired() {

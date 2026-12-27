@@ -1,5 +1,6 @@
 package dev.langchain4j.mcp.client.integration;
 
+import static dev.langchain4j.mcp.client.integration.McpServerHelper.STDIO_INITIALIZATION_TIMEOUT;
 import static dev.langchain4j.mcp.client.integration.McpServerHelper.getJBangCommand;
 import static dev.langchain4j.mcp.client.integration.McpServerHelper.getPathToScript;
 import static dev.langchain4j.mcp.client.integration.McpServerHelper.skipTestsIfJbangNotAvailable;
@@ -31,10 +32,13 @@ class McpClientClosingIT {
     void stdioClosesProcess() throws InterruptedException {
         StdioMcpTransport transport = new StdioMcpTransport.Builder()
                 .command(List.of(
-                        getJBangCommand(), "--quiet", "--fresh", "run", getPathToScript("tools_mcp_server.java")))
+                        getJBangCommand(), "--quiet", "run", getPathToScript("tools_mcp_server.java")))
                 .build();
-        DefaultMcpClient mcpClient =
-                new DefaultMcpClient.Builder().transport(transport).build();
+        DefaultMcpClient mcpClient = new DefaultMcpClient.Builder()
+                .transport(transport)
+                .initializationTimeout(STDIO_INITIALIZATION_TIMEOUT)
+                .protocolVersion("2025-11-25")
+                .build();
         Process process = transport.getProcess();
         mcpClient.listTools();
         mcpClient.close();
@@ -49,10 +53,14 @@ class McpClientClosingIT {
     void closedClientThrowsIllegalStateException() {
         StdioMcpTransport transport = new StdioMcpTransport.Builder()
                 .command(List.of(
-                        getJBangCommand(), "--quiet", "--fresh", "run", getPathToScript("tools_mcp_server.java")))
+                        getJBangCommand(), "--quiet", "run", getPathToScript("tools_mcp_server.java")))
                 .build();
         DefaultMcpClient mcpClient;
-        mcpClient = new DefaultMcpClient.Builder().transport(transport).build();
+        mcpClient = new DefaultMcpClient.Builder()
+                .transport(transport)
+                .initializationTimeout(STDIO_INITIALIZATION_TIMEOUT)
+                .protocolVersion("2025-11-25")
+                .build();
         mcpClient.close();
         assertThatThrownBy(mcpClient::listTools).isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(() -> mcpClient.executeTool(

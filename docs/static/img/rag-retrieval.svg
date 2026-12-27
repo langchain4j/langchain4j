@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 520" width="1240" height="520" role="img" aria-labelledby="title">
+<title id="title">RAG retrieval: the EmbeddingModel embeds the question, the EmbeddingStore finds the most similar TextSegments, which are added to the prompt together with the question and sent to the ChatModel</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#202124"/></marker></defs>
+<rect x="4" y="4" width="1232" height="512" rx="30" fill="#FFFFFF" stroke="#4285F4" stroke-width="4"/>
+<text x="620.0" y="44.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="28" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="central">Retrieval</text>
+<rect x="40.0" y="140.0" width="150.0" height="90.0" rx="14" fill="#F1F3F4" stroke="#9AA0A6" stroke-width="2"/>
+<text x="115.0" y="185.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#202124" text-anchor="middle" dominant-baseline="central">Question</text>
+<rect x="290.0" y="140.0" width="230.0" height="90.0" rx="14" fill="#4285F4"/>
+<text x="405.0" y="185.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">EmbeddingModel</text>
+<path d="M630.0,144.0 a120.0,16.0 0 0,0 240.0,0 v82.0 a120.0,16.0 0 0,1 -240.0,0 z" fill="#4285F4"/>
+<ellipse cx="750.0" cy="144.0" rx="120.0" ry="16.0" fill="#1A56C4"/>
+<text x="750.0" y="193.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">EmbeddingStore</text>
+<rect x="980.0" y="140.0" width="220.0" height="90.0" rx="14" fill="#FFFFFF" stroke="#4285F4" stroke-width="3"/>
+<text x="1090.0" y="170.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">Relevant</text>
+<text x="1090.0" y="200.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">TextSegments</text>
+<path d="M190.0,185.0 L290.0,185.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<path d="M520.0,185.0 L630.0,185.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<text x="575.0" y="86.9" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">query</text>
+<text x="575.0" y="113.1" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">embedding</text>
+<path d="M870.0,185.0 L980.0,185.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<text x="925.0" y="86.9" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">similarity</text>
+<text x="925.0" y="113.1" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">search</text>
+<rect x="720.0" y="350.0" width="480.0" height="90.0" rx="14" fill="#FFFFFF" stroke="#4285F4" stroke-width="3"/>
+<text x="960.0" y="380.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">Prompt: question</text>
+<text x="960.0" y="410.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#1A56C4" text-anchor="middle" dominant-baseline="central">+ relevant TextSegments</text>
+<rect x="380.0" y="350.0" width="220.0" height="90.0" rx="14" fill="#4285F4"/>
+<text x="490.0" y="395.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">ChatModel</text>
+<rect x="40.0" y="350.0" width="150.0" height="90.0" rx="14" fill="#F1F3F4" stroke="#9AA0A6" stroke-width="2"/>
+<text x="115.0" y="395.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#202124" text-anchor="middle" dominant-baseline="central">Answer</text>
+<path d="M1090.0,230.0 L1090.0,350.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<path d="M115.0,230.0 L115.0,290.0 L840.0,290.0 L840.0,350.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="281.7" y="273.9" width="104.4" height="32.2" rx="6" fill="#FFFFFF"/>
+<text x="333.9" y="290.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">question</text>
+<path d="M720.0,395.0 L600.0,395.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<path d="M380.0,395.0 L190.0,395.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<text x="620.0" y="482.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="normal" fill="#5F6368" text-anchor="middle" dominant-baseline="central">EmbeddingStoreContentRetriever does the search; AI Services add the result to the prompt.</text>
+</svg>

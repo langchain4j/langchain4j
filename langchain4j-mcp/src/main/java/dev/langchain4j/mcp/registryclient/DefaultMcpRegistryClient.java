@@ -1,20 +1,10 @@
 package dev.langchain4j.mcp.registryclient;
 
-import static com.fasterxml.jackson.annotation.JsonAutoDetect.Visibility.ANY;
-import static com.fasterxml.jackson.annotation.PropertyAccessor.FIELD;
-import static com.fasterxml.jackson.databind.SerializationFeature.INDENT_OUTPUT;
-import static java.time.format.DateTimeFormatter.ISO_DATE_TIME;
 import static java.time.format.DateTimeFormatter.ISO_LOCAL_DATE_TIME;
 
-import com.fasterxml.jackson.core.JsonParser;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.DeserializationContext;
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.JsonDeserializer;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.module.SimpleModule;
+import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.http.client.HttpClient;
+import dev.langchain4j.http.client.HttpClientBuilder;
 import dev.langchain4j.http.client.HttpClientBuilderLoader;
 import dev.langchain4j.http.client.HttpMethod;
 import dev.langchain4j.http.client.HttpRequest;
@@ -26,20 +16,16 @@ import dev.langchain4j.mcp.registryclient.model.McpRegistryHealth;
 import dev.langchain4j.mcp.registryclient.model.McpRegistryPong;
 import dev.langchain4j.mcp.registryclient.model.McpServerList;
 import dev.langchain4j.mcp.registryclient.model.McpServerListRequest;
-import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
-import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 
 public class DefaultMcpRegistryClient implements McpRegistryClient {
 
@@ -50,21 +36,6 @@ public class DefaultMcpRegistryClient implements McpRegistryClient {
             .parseLenient()
             .appendLiteral('Z') // we are using UTC time and the official registry requires the 'Z' to be present
             .toFormatter();
-
-    private static final SimpleModule JACKSON_MODULE = new SimpleModule("mcp-registry-client-module")
-            .addDeserializer(LocalDateTime.class, new JsonDeserializer<>() {
-                @Override
-                public LocalDateTime deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
-                    JsonNode node = p.getCodec().readTree(p);
-                    return LocalDateTime.parse(node.asText(), ISO_DATE_TIME);
-                }
-            });
-    static final ObjectMapper OBJECT_MAPPER = new ObjectMapper()
-            .setVisibility(FIELD, ANY)
-            .registerModule(JACKSON_MODULE)
-            // the servers might add new properties over time, let's not allow that to break the client
-            .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
-            .enable(INDENT_OUTPUT);
 
     private final String baseUrl;
     private final HttpClient httpClient;
@@ -77,13 +48,17 @@ public class DefaultMcpRegistryClient implements McpRegistryClient {
             String baseUrl,
             HttpClient httpClient,
             Supplier<Map<String, String>> headers,
+            boolean followRedirects,
             boolean logRequests,
             boolean logResponses) {
         this.baseUrl = Utils.getOrDefault(baseUrl, OFFICIAL_REGISTRY_URL);
         this.headers = Utils.getOrDefault(headers, () -> HashMap::new);
+        if (httpClient != null && followRedirects) {
+            throw new IllegalArgumentException(
+                    "followRedirects(true) cannot be combined with httpClient(...); configure it on the HTTP client instead");
+        }
         HttpClient httpClientToUse =
-                Utils.getOrDefault(httpClient, () -> HttpClientBuilderLoader.loadHttpClientBuilder()
-                        .build());
+                httpClient != null ? httpClient : createDiscoveredHttpClient(followRedirects);
         if (logRequests || logResponses) {
             this.httpClient = new LoggingHttpClient(httpClientToUse, logRequests, logResponses);
         } else {
@@ -94,21 +69,22 @@ public class DefaultMcpRegistryClient implements McpRegistryClient {
     @Override
     public McpServerList listServers(McpServerListRequest request) {
         Objects.requireNonNull(request, "request must not be null");
-        String params = processServerListRequestPathParams(request);
         HttpRequest httpRequest = HttpRequest.builder()
                 .method(HttpMethod.GET)
-                .url(baseUrl, !params.isEmpty() ? "/v0/servers?" + params : "/v0/servers")
+                .url(baseUrl, "/v0/servers")
+                .addQueryParams(serverListQueryParams(request))
                 .addHeaders(currentHeaders())
                 .build();
         return sendAndProcessResponse(httpRequest, McpServerList.class);
     }
 
     @Override
+    @SuppressWarnings("removal")
     public McpGetServerResponse getServerDetails(String serverName) {
         Objects.requireNonNull(serverName, "serverName cannot be null");
         HttpRequest httpRequest = HttpRequest.builder()
                 .method(HttpMethod.GET)
-                .url(baseUrl, "/v0/servers/" + URLEncoder.encode(serverName, StandardCharsets.UTF_8))
+                .url(baseUrl, "/v0/servers/" + encode(serverName))
                 .addHeaders(currentHeaders())
                 .build();
         return sendAndProcessResponse(httpRequest, McpGetServerResponse.class);
@@ -158,7 +134,7 @@ public class DefaultMcpRegistryClient implements McpRegistryClient {
     }
 
     private Map<String, String> currentHeaders() {
-        Map<String, String> map = headers.get();
+        Map<String, String> map = new HashMap<>(headers.get());
         map.put("Content-Type", "application/json");
         map.put("Accept", "application/json, application/problem+json");
         return map;
@@ -171,36 +147,55 @@ public class DefaultMcpRegistryClient implements McpRegistryClient {
         if (!ALLOWED_URL_CHARACTERS.matcher(parameter).matches()) {
             throw new IllegalArgumentException("Parameter contains unsafe characters");
         }
+        for (String part : parameter.split("/", -1)) {
+            if (part.isEmpty() || part.equals(".") || part.equals("..")) {
+                throw new IllegalArgumentException("Parameter must not contain empty, '.' or '..' path segments: "
+                        + parameter);
+            }
+        }
         return URLEncoder.encode(parameter, StandardCharsets.UTF_8);
     }
 
-    private String processServerListRequestPathParams(McpServerListRequest request) {
-        List<String> params = new ArrayList<>();
+    private Map<String, String> serverListQueryParams(McpServerListRequest request) {
+        Map<String, String> params = new LinkedHashMap<>();
         if (request.getCursor() != null) {
-            params.add("cursor=" + request.getCursor());
+            params.put("cursor", request.getCursor());
         }
         if (request.getLimit() != null) {
-            params.add("limit=" + request.getLimit());
+            params.put("limit", request.getLimit().toString());
         }
         if (request.getSearch() != null) {
-            params.add("search=" + request.getSearch());
+            params.put("search", request.getSearch());
         }
         if (request.getUpdatedSince() != null) {
-            params.add("updated_since=" + request.getUpdatedSince().format(DATE_TIME_FORMATTER));
+            params.put("updated_since", request.getUpdatedSince().format(DATE_TIME_FORMATTER));
         }
         if (request.getVersion() != null) {
-            params.add("version=" + request.getVersion());
+            params.put("version", request.getVersion());
         }
-        return params.stream().collect(Collectors.joining("&"));
+        return params;
     }
 
     private <T> T sendAndProcessResponse(HttpRequest httpRequest, Class<T> returnType) {
         SuccessfulHttpResponse response = httpClient.execute(httpRequest);
         try {
-            return OBJECT_MAPPER.readValue(response.body(), returnType);
-        } catch (JsonProcessingException e) {
+            return McpRegistryJson.fromJson(response.body(), returnType);
+        } catch (RuntimeException e) {
             throw new McpRegistryClientException(e);
         }
+    }
+
+    private static HttpClient createDiscoveredHttpClient(boolean followRedirects) {
+        HttpClientBuilder clientBuilder = HttpClientBuilderLoader.loadHttpClientBuilder();
+        try {
+            clientBuilder.followRedirects(followRedirects);
+        } catch (UnsupportedFeatureException e) {
+            throw new UnsupportedFeatureException(clientBuilder.getClass().getName()
+                    + " cannot configure HTTP redirects, so the registry client cannot make sure that redirects are "
+                    + (followRedirects ? "followed" : "not followed")
+                    + "; configure redirects on the HTTP client and pass it with httpClient(...) instead");
+        }
+        return clientBuilder.build();
     }
 
     public static Builder builder() {
@@ -211,6 +206,7 @@ public class DefaultMcpRegistryClient implements McpRegistryClient {
         private String baseUrl;
         private HttpClient httpClient;
         private Supplier<Map<String, String>> headers;
+        private boolean followRedirects = false;
         private boolean logRequests = false;
         private boolean logResponses = false;
 
@@ -224,13 +220,41 @@ public class DefaultMcpRegistryClient implements McpRegistryClient {
             return this;
         }
 
+        /**
+         * Sets custom headers. The map is copied for each request and is never modified by the client.
+         */
         public Builder headers(Map<String, String> headers) {
             this.headers = () -> headers;
             return this;
         }
 
+        /**
+         * Supplies custom headers once per request. The returned map is copied before protocol defaults are added,
+         * so it may be immutable. Changes returned by the supplier take effect on subsequent requests.
+         */
         public Builder headersSupplier(Supplier<Map<String, String>> headers) {
             this.headers = headers;
+            return this;
+        }
+
+        /**
+         * Sets whether the client follows HTTP redirects. Disabled by default: a redirect response ({@code 3xx})
+         * then fails the request.
+         * <p>
+         * When enabled, the client follows redirects, also to other hosts, and the request to the redirect target
+         * can carry the custom headers of this client (see {@link #headers(Map)}). Enable it only for registries
+         * you trust.
+         * <p>
+         * Cannot be combined with {@link #httpClient(HttpClient)}; configure redirects on the HTTP client instead.
+         * If the selected HTTP client cannot configure redirects (see {@link HttpClientBuilder#followRedirects(boolean)}),
+         * building the registry client fails with an {@link UnsupportedFeatureException}.
+         *
+         * @param followRedirects whether to follow HTTP redirects
+         * @return this builder
+         * @since 1.26.0
+         */
+        public Builder followRedirects(boolean followRedirects) {
+            this.followRedirects = followRedirects;
             return this;
         }
 
@@ -245,7 +269,7 @@ public class DefaultMcpRegistryClient implements McpRegistryClient {
         }
 
         public DefaultMcpRegistryClient build() {
-            return new DefaultMcpRegistryClient(baseUrl, httpClient, headers, logRequests, logResponses);
+            return new DefaultMcpRegistryClient(baseUrl, httpClient, headers, followRedirects, logRequests, logResponses);
         }
     }
 }

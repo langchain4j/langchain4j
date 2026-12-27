@@ -13,6 +13,7 @@ import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.model.mistralai.internal.api.MistralAiChatCompletionRequest;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 @Internal
 class InternalMistralAIHelper {
@@ -38,6 +39,8 @@ class InternalMistralAIHelper {
             ChatRequest chatRequest,
             Boolean safePrompt,
             Integer randomSeed,
+            String reasoningEffort,
+            Map<String, Object> customParameters,
             boolean stream,
             boolean sendThinking,
             boolean strictJsonSchema) {
@@ -54,6 +57,8 @@ class InternalMistralAIHelper {
                         .stop(chatRequest.stopSequences().toArray(new String[0]))
                         .frequencyPenalty(chatRequest.frequencyPenalty())
                         .presencePenalty(chatRequest.presencePenalty())
+                        .reasoningEffort(reasoningEffort)
+                        .customParameters(customParameters)
                         .stream(stream);
 
         if (!isNullOrEmpty(chatRequest.toolSpecifications())) {

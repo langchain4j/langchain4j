@@ -14,7 +14,7 @@ Add `langchain4j-kotlin` module to your project dependencies:
  <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-kotlin</artifactId>
-    <version>[LATEST_VERSION]</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -24,7 +24,8 @@ If you want to use data classes, make sure you have [Jackson module kotlin](http
  <dependency>
     <groupId>com.fasterxml.jackson.module</groupId>
     <artifactId>jackson-module-kotlin</artifactId>
-    <version>[LATEST_VERSION]</version>
+    <!-- the same version as jackson-databind in mvn dependency:tree -->
+    <version>2.23.0</version>
     <scope>runtime</scope>
 </dependency>
 ```
@@ -121,3 +122,25 @@ kotlin {
     }
 }
 ```
+
+## Upgrading from earlier versions
+
+:::warning
+**Breaking change for Kotlin users, since 1.20.0.** `ChatModel` declares a Java member
+`chatAsync(ChatRequest): CompletableFuture<ChatResponse>`. In Kotlin a same-signature member wins over an
+extension, so a bare single-argument call that previously resolved to the `suspend` extension (returning
+`ChatResponse`) now resolves to the member (returning `CompletableFuture<ChatResponse>`):
+
+```kotlin
+// Before - resolved to the suspend extension, returned ChatResponse:
+val response: ChatResponse = model.chatAsync(request)
+
+// After - the bare single-arg call resolves to the Java member (a CompletableFuture):
+val future: CompletableFuture<ChatResponse> = model.chatAsync(request)
+
+// Migration - await the future...
+val response: ChatResponse = model.chatAsync(request).await()
+// ...or supply a coroutineContext, which still selects the suspend extension:
+val response: ChatResponse = model.chatAsync(request, Dispatchers.IO)
+```
+:::

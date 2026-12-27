@@ -7,12 +7,14 @@ import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.chat.ChatModel;
-import dev.langchain4j.model.chat.mock.ChatModelMock;
+import dev.langchain4j.test.mock.MockChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.Result;
+import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.ToolProvider;
 import dev.langchain4j.service.tool.ToolProviderResult;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
 
@@ -21,10 +23,14 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Stream;
 
+import static dev.langchain4j.agent.tool.ToolHint.NON_DESTRUCTIVE;
+import static dev.langchain4j.agent.tool.ToolHint.READ_ONLY;
 import static dev.langchain4j.service.AiServicesIT.verifyNoMoreInteractionsFor;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.inOrder;
@@ -91,7 +97,7 @@ class SkillsTest {
         // given
         Tools spyTools = spy(new Tools());
 
-        ChatModelMock chatModelMock = ChatModelMock.thatAlwaysResponds(
+        MockChatModel chatModelMock = MockChatModel.thatResponds(
                 AiMessage.from(ToolExecutionRequest.builder()
                         .name("activate_skill")
                         .arguments("{\"skill_name\": \"using-process-tool\"}")
@@ -174,7 +180,7 @@ class SkillsTest {
         // given
         Tools spyTools = spy(new Tools());
 
-        ChatModelMock chatModelMock = ChatModelMock.thatAlwaysResponds(
+        MockChatModel chatModelMock = MockChatModel.thatResponds(
                 AiMessage.from(ToolExecutionRequest.builder()
                         .name("activate_skill")
                         .arguments("{\"skill_name\": \"using-process-tool\"}")
@@ -241,7 +247,7 @@ class SkillsTest {
         // given
         Tools spyTools = spy(new Tools());
 
-        ChatModelMock chatModelMock = ChatModelMock.thatAlwaysResponds(
+        MockChatModel chatModelMock = MockChatModel.thatResponds(
                 AiMessage.from(ToolExecutionRequest.builder()
                         .name("activate_skill")
                         .arguments("{\"skill_name\": \"using-poll-tool\"}")
@@ -294,6 +300,33 @@ class SkillsTest {
         verify(spyTools).process("Klaus", 177, "Heisler");
         verify(spyTools).reset();
         verifyNoMoreInteractions(spyTools);
+    }
+
+    @Test
+    void the_built_in_tools_are_read_only() {
+
+        // given
+        Skill skill = Skill.builder()
+                .name("with-resources")
+                .description("A skill with a resource")
+                .content("Read [this](references/a.md).")
+                .resources(List.of(SkillResource.builder()
+                        .relativePath("references/a.md")
+                        .content("A")
+                        .build()))
+                .build();
+
+        // when
+        List<AiServiceTool> tools =
+                Skills.from(skill).toolProvider().provideTools(null).aiServiceTools();
+
+        // then
+        assertThat(tools)
+                .extracting(AiServiceTool::name, AiServiceTool::hints)
+                .containsExactlyInAnyOrder(
+                        tuple("activate_skill", Set.of(READ_ONLY, NON_DESTRUCTIVE)),
+                        tuple("read_skill_resource", Set.of(READ_ONLY, NON_DESTRUCTIVE)));
+        assertThat(tools).noneMatch(ToolCallPolicy::hasSideEffectsToApprove);
     }
 
     @Test
@@ -370,7 +403,7 @@ class SkillsTest {
 
         Skills skills = Skills.from(skill);
 
-        ChatModelMock chatModelMock = ChatModelMock.thatAlwaysResponds(
+        MockChatModel chatModelMock = MockChatModel.thatResponds(
                 AiMessage.from(ToolExecutionRequest.builder()
                         .name("activate_skill")
                         .arguments("{\"skill_name\": \"inventory-management\"}")
@@ -427,7 +460,7 @@ class SkillsTest {
     private void verifyToolsHiddenBeforeActivationAndVisibleAfter(Skill skill) {
         Skills skills = Skills.from(skill);
 
-        ChatModelMock chatModelMock = ChatModelMock.thatAlwaysResponds(
+        MockChatModel chatModelMock = MockChatModel.thatResponds(
                 AiMessage.from(ToolExecutionRequest.builder()
                         .name("activate_skill")
                         .arguments("{\"skill_name\": \"inventory-management\"}")
@@ -521,7 +554,7 @@ class SkillsTest {
 
         Skills skills = Skills.from(weatherSkill, timeSkill);
 
-        ChatModelMock chatModelMock = ChatModelMock.thatAlwaysResponds(
+        MockChatModel chatModelMock = MockChatModel.thatResponds(
                 AiMessage.from(ToolExecutionRequest.builder()
                         .name("activate_skill")
                         .arguments("{\"skill_name\": \"weather\"}")
@@ -592,7 +625,7 @@ class SkillsTest {
 
         Tools spyTools = spy(new Tools());
 
-        ChatModelMock chatModelMock = ChatModelMock.thatAlwaysResponds(
+        MockChatModel chatModelMock = MockChatModel.thatResponds(
                 AiMessage.from(ToolExecutionRequest.builder()
                         .name("activate_skill")
                         .arguments("{\"skill_name\": \"inventory-management\"}")
@@ -688,7 +721,7 @@ class SkillsTest {
 
         Skills skills = Skills.from(inventorySkill, reportingSkill);
 
-        ChatModelMock chatModelMock = ChatModelMock.thatAlwaysResponds(
+        MockChatModel chatModelMock = MockChatModel.thatResponds(
                 AiMessage.from(
                         ToolExecutionRequest.builder()
                                 .name("activate_skill")
@@ -785,7 +818,7 @@ class SkillsTest {
 
         Skills skills = Skills.from(skill);
 
-        ChatModelMock chatModel = ChatModelMock.thatAlwaysResponds(
+        MockChatModel chatModel = MockChatModel.thatResponds(
                 AiMessage.from(ToolExecutionRequest.builder()
                         .name("activate_skill")
                         .arguments("{\"skill_name\": \"inventory\"}")
@@ -796,7 +829,7 @@ class SkillsTest {
                         .build()),
                 AiMessage.from("Done.")
         );
-        ChatModelMock spyChatModel = spy(chatModel);
+        MockChatModel spyChatModel = spy(chatModel);
 
         Assistant assistant = AiServices.builder(Assistant.class)
                 .chatModel(spyChatModel)
@@ -845,14 +878,14 @@ class SkillsTest {
                         .build()
         );
 
-        ChatModelMock chatModel = ChatModelMock.thatAlwaysResponds(
+        MockChatModel chatModel = MockChatModel.thatResponds(
                 AiMessage.from(ToolExecutionRequest.builder()
                         .name("activate_skill")
                         .arguments("{\"skill_name\": \"non-existent\"}")
                         .build()),
                 AiMessage.from("Sorry, that skill doesn't exist.")
         );
-        ChatModelMock spyChatModel = spy(chatModel);
+        MockChatModel spyChatModel = spy(chatModel);
 
         Assistant assistant = AiServices.builder(Assistant.class)
                 .chatModel(spyChatModel)

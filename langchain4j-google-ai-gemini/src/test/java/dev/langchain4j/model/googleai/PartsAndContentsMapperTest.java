@@ -18,8 +18,14 @@ import dev.langchain4j.data.message.VideoContent;
 import dev.langchain4j.data.pdf.PdfFile;
 import dev.langchain4j.data.video.Video;
 import dev.langchain4j.model.googleai.GeminiContent.GeminiPart.GeminiBlob;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Base64;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class PartsAndContentsMapperTest {
 
@@ -288,21 +294,28 @@ class PartsAndContentsMapperTest {
 
     @Test
     void fromMessageToGContent_recoversEmptyFunctionResponseNameByToolCallId() {
-        // Gemini rejects functionResponse with empty name (e.g. when only id was stored on the result).
         ToolExecutionRequest toolRequest = ToolExecutionRequest.builder()
                 .id("call-1")
                 .name("get_current_time")
                 .arguments("{\"timezone\":\"Asia/Shanghai\"}")
                 .build();
-        AiMessage aiMessage = AiMessage.from(toolRequest);
-        ToolExecutionResultMessage toolResult =
-                ToolExecutionResultMessage.from("call-1", "", "{\"timezone\":\"Asia/Shanghai\"}");
+        ToolExecutionRequest other = ToolExecutionRequest.builder()
+                .id("call-2")
+                .name("convert_time")
+                .arguments("{}")
+                .build();
+        AiMessage aiMessage = AiMessage.from(other, toolRequest);
+        ToolExecutionResultMessage toolResult = ToolExecutionResultMessage.builder()
+                .id("call-1")
+                .toolName("")
+                .contents(TextContent.from("now"), TextContent.from("later"))
+                .build();
 
         List<GeminiContent> result =
                 PartsAndContentsMapper.fromMessageToGContent(List.of(aiMessage, toolResult), null, false);
 
         assertThat(result).hasSize(2);
-        assertThat(result.get(0).parts().get(0).functionCall().name()).isEqualTo("get_current_time");
+        assertThat(result.get(0).parts().get(1).functionCall().name()).isEqualTo("get_current_time");
         assertThat(result.get(1).parts().get(0).functionResponse().name()).isEqualTo("get_current_time");
         assertThat(result.get(1).parts().get(0).functionResponse().id()).isEqualTo("call-1");
     }
@@ -330,6 +343,31 @@ class PartsAndContentsMapperTest {
         assertThat(result.get(2).parts().get(0).functionResponse().name()).isEqualTo("convert_time");
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"", "provided"})
+    void fromMessageToGContent_reservesCallsWithMatchingIdsBeforeUsingPosition(String name) {
+        ToolExecutionRequest first = ToolExecutionRequest.builder()
+                .id("a")
+                .name("first")
+                .arguments("{}")
+                .build();
+        ToolExecutionRequest second = ToolExecutionRequest.builder()
+                .id("b")
+                .name("second")
+                .arguments("{}")
+                .build();
+        AiMessage ai = AiMessage.from(first, second);
+        ToolExecutionResultMessage missingId = ToolExecutionResultMessage.from(null, "", "ok");
+
+        List<GeminiContent> earlier = PartsAndContentsMapper.fromMessageToGContent(
+                List.of(ai, ToolExecutionResultMessage.from("b", name, "ok"), missingId), null, false);
+        List<GeminiContent> later = PartsAndContentsMapper.fromMessageToGContent(
+                List.of(ai, missingId, ToolExecutionResultMessage.from("a", name, "ok")), null, false);
+
+        assertThat(earlier.get(2).parts().get(0).functionResponse().name()).isEmpty();
+        assertThat(later.get(1).parts().get(0).functionResponse().name()).isEmpty();
+    }
+
     @Test
     void fromMessageToGContent_keepsExplicitFunctionResponseNameWhenPresent() {
         ToolExecutionRequest toolRequest = ToolExecutionRequest.builder()
@@ -344,6 +382,35 @@ class PartsAndContentsMapperTest {
                 PartsAndContentsMapper.fromMessageToGContent(List.of(aiMessage, toolResult), null, false);
 
         assertThat(result.get(1).parts().get(0).functionResponse().name()).isEqualTo("explicit_name");
+    }
+
+    @Test
+    void fromMessageToGContent_doesNotUseToolNameFromAnEarlierTurn() {
+        ToolExecutionRequest request = ToolExecutionRequest.builder()
+                .name("get_current_time")
+                .arguments("{}")
+                .build();
+        ToolExecutionResultMessage result = ToolExecutionResultMessage.from(null, "", "now");
+
+        List<GeminiContent> contents = PartsAndContentsMapper.fromMessageToGContent(
+                List.of(AiMessage.from(request), UserMessage.from("next turn"), result), null, false);
+
+        assertThat(contents.get(2).parts().get(0).functionResponse().name()).isEmpty();
+    }
+
+    @Test
+    void fromMessageToGContent_doesNotUseToolNameFromADifferentCallId() {
+        ToolExecutionRequest request = ToolExecutionRequest.builder()
+                .id("call-1")
+                .name("get_current_time")
+                .arguments("{}")
+                .build();
+        ToolExecutionResultMessage result = ToolExecutionResultMessage.from("call-2", "", "now");
+
+        List<GeminiContent> contents =
+                PartsAndContentsMapper.fromMessageToGContent(List.of(AiMessage.from(request), result), null, false);
+
+        assertThat(contents.get(1).parts().get(0).functionResponse().name()).isEmpty();
     }
 
     @Test
@@ -436,6 +503,30 @@ class PartsAndContentsMapperTest {
     }
 
     @Test
+    void fromGPartsToAiMessage_rendersCodeExecutionResultParsedFromResponse() {
+        // Given
+        String json = """
+                {
+                  "candidates": [{
+                    "content": {
+                      "role": "model",
+                      "parts": [{"codeExecutionResult": {"outcome": "OUTCOME_OK", "output": "1"}}]
+                    }
+                  }]
+                }
+                """;
+        GeminiGenerateContentResponse response = Json.fromJson(json, GeminiGenerateContentResponse.class);
+        List<GeminiContent.GeminiPart> parts =
+                response.candidates().get(0).content().parts();
+
+        // When
+        AiMessage result = PartsAndContentsMapper.fromGPartsToAiMessage(parts, true, null);
+
+        // Then
+        assertThat(result.text()).isEqualTo("Output:\n```\n1```\n");
+    }
+
+    @Test
     void fromGPartsToAiMessage_ignoresNonImageInlineData() {
         // Given
         GeminiBlob audioBlob = new GeminiBlob("audio/mp3", "base64audiodata");
@@ -450,6 +541,69 @@ class PartsAndContentsMapperTest {
         assertThat(result).isNotNull();
         List<Image> generatedImages = result.images();
         assertThat(generatedImages).isEmpty(); // Should ignore non-image data
+    }
+
+    @Test
+    void fromContentToGPart_guessesMimeTypeOfFileUriFromItsNameOnly(@TempDir Path tempDir) throws Exception {
+        // Given: a file with PNG bytes but no file extension, and one with a .png name
+        byte[] png = Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ");
+        Path withoutExtension = Files.write(tempDir.resolve("picture"), png);
+        Path withExtension = Files.write(tempDir.resolve("picture.png"), png);
+
+        // When
+        List<GeminiContent.GeminiPart> parts = List.of(
+                PartsAndContentsMapper.fromContentToGPart(ImageContent.from(withoutExtension.toUri())),
+                PartsAndContentsMapper.fromContentToGPart(AudioContent.from(
+                        Audio.builder().url(withoutExtension.toUri()).build())),
+                PartsAndContentsMapper.fromContentToGPart(VideoContent.from(
+                        Video.builder().url(withoutExtension.toUri()).build())),
+                PartsAndContentsMapper.fromContentToGPart(PdfFileContent.from(
+                        PdfFile.builder().url(withoutExtension.toUri()).build())),
+                PartsAndContentsMapper.fromContentToGPart(ImageContent.from(withExtension.toUri())));
+
+        // Then
+        assertThat(parts)
+                .extracting(part -> part.fileData().fileUri())
+                .containsExactly(
+                        withoutExtension.toUri().toString(),
+                        withoutExtension.toUri().toString(),
+                        withoutExtension.toUri().toString(),
+                        withoutExtension.toUri().toString(),
+                        withExtension.toUri().toString());
+        assertThat(parts)
+                .extracting(part -> part.fileData().mimeType())
+                .containsExactly(null, null, null, null, "image/png");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"https://example.com/photos/cat.png", "http://example.com/photos/cat.png"})
+    void fromContentToGPart_passesImageUrlsOnToGemini(String url) {
+        // When
+        GeminiContent.GeminiPart part =
+                PartsAndContentsMapper.fromContentToGPart(ImageContent.from(url, ImageContent.DetailLevel.HIGH), true);
+
+        // Then
+        assertThat(part.inlineData()).isNull();
+        assertThat(part.fileData().fileUri()).isEqualTo(url);
+        assertThat(part.fileData().mimeType()).isEqualTo("image/png");
+        assertThat(part.mediaResolution().level()).isEqualTo(GeminiMediaResolutionLevel.MEDIA_RESOLUTION_HIGH);
+    }
+
+    @Test
+    void fromContentToGPart_passesImageUrlsOnToGeminiWithTheGivenMimeType() {
+        // Given
+        Image image = Image.builder()
+                .url("https://example.com/photos?id=42")
+                .mimeType("image/webp")
+                .build();
+
+        // When
+        GeminiContent.GeminiPart part = PartsAndContentsMapper.fromContentToGPart(ImageContent.from(image));
+
+        // Then
+        assertThat(part.inlineData()).isNull();
+        assertThat(part.fileData().fileUri()).isEqualTo("https://example.com/photos?id=42");
+        assertThat(part.fileData().mimeType()).isEqualTo("image/webp");
     }
 
     @Test

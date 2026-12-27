@@ -15,20 +15,24 @@ import java.io.InputStream;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
-import java.lang.reflect.Proxy;
 import java.net.HttpURLConnection;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collection;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -51,6 +55,9 @@ import org.slf4j.LoggerFactory;
 @Internal
 public class Utils {
     private static final Logger log = LoggerFactory.getLogger(Utils.class);
+
+    private static final int READ_BYTES_CONNECT_TIMEOUT_MILLIS = 10_000;
+    private static final int READ_BYTES_READ_TIMEOUT_MILLIS = 60_000;
 
     private Utils() {}
 
@@ -325,8 +332,15 @@ public class Utils {
     /**
      * Reads the content as bytes from the given URL as a GET request for HTTP/HTTPS resources,
      * and from files stored on the local filesystem.
+     * <p>
+     * An HTTP/HTTPS request fails if connecting takes longer than 10 seconds, or if the server sends no data for
+     * 60 seconds.
+     * <p>
+     * This method trusts its input: it reads any local file that the application can read, and downloads from any
+     * host, including internal ones. Use it only with URLs and paths that you control, never with URLs that come from
+     * end users or models.
      *
-     * @param url The URL to read from.
+     * @param url The URL or path to read from.
      * @return The content as bytes.
      * @throws RuntimeException if the request fails.
      */
@@ -335,6 +349,8 @@ public class Utils {
             if (url.startsWith("http://") || url.startsWith("https://")) {
                 // Handle URLs
                 HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
+                connection.setConnectTimeout(READ_BYTES_CONNECT_TIMEOUT_MILLIS);
+                connection.setReadTimeout(READ_BYTES_READ_TIMEOUT_MILLIS);
                 connection.setRequestMethod("GET");
                 // Add headers to appear as a legitimate browser request
                 connection.setRequestProperty(
@@ -367,11 +383,22 @@ public class Utils {
                 }
             } else {
                 // Handle files
-                return Files.readAllBytes(Path.of(new URI(url)));
+                return Files.readAllBytes(toPath(url));
             }
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
+    }
+
+    private static Path toPath(String url) {
+        try {
+            URI uri = new URI(url);
+            if (uri.isAbsolute()) {
+                return Path.of(uri);
+            }
+        } catch (URISyntaxException ignored) {
+        }
+        return Path.of(url);
     }
 
     private static InputStream decompress(InputStream inputStream, String contentEncoding) throws IOException {
@@ -398,7 +425,7 @@ public class Utils {
             return null;
         }
 
-        return unmodifiableSet(set);
+        return unmodifiableSet(new LinkedHashSet<>(set));
     }
 
     /**
@@ -414,7 +441,7 @@ public class Utils {
             return Set.of();
         }
 
-        return unmodifiableSet(set);
+        return unmodifiableSet(new LinkedHashSet<>(set));
     }
 
     /**
@@ -430,7 +457,7 @@ public class Utils {
             return null;
         }
 
-        return unmodifiableList(list);
+        return unmodifiableList(new ArrayList<>(list));
     }
 
     /**
@@ -446,7 +473,7 @@ public class Utils {
             return List.of();
         }
 
-        return unmodifiableList(list);
+        return unmodifiableList(new ArrayList<>(list));
     }
 
     /**
@@ -493,7 +520,7 @@ public class Utils {
             return null;
         }
 
-        return unmodifiableMap(map);
+        return unmodifiableMap(new LinkedHashMap<>(map));
     }
 
     /**
@@ -508,7 +535,7 @@ public class Utils {
             return Map.of();
         }
 
-        return unmodifiableMap(map);
+        return unmodifiableMap(new LinkedHashMap<>(map));
     }
 
     /**
@@ -542,8 +569,12 @@ public class Utils {
 
     /**
      * Returns the method eventually annotated with the given annotation.
-     * It could be the method itself or, if the method belongs to a proxy,
-     * a method from one of the interfaces implemented by the proxy.
+     * It could be the method itself or, if the method overrides or implements an annotated one,
+     * the annotated method with the same signature from one of the supertypes.
+     * <p>
+     * Searching the supertypes is required because Java does not inherit method annotations,
+     * so a method that is generated to override an annotated one (for example, by a JDK proxy
+     * or by a class-based proxy such as CGLIB or Byte Buddy) does not carry the annotation itself.
      *
      * @param method     The method to check for the annotation.
      * @param annotation The annotation to look for.
@@ -555,19 +586,34 @@ public class Utils {
             return Optional.of(method);
         }
 
-        if (Proxy.isProxyClass(method.getDeclaringClass())) {
-            for (Class<?> iface : method.getDeclaringClass().getInterfaces()) {
-                try {
-                    Method interfaceMethod = iface.getMethod(method.getName(), method.getParameterTypes());
-                    if (interfaceMethod.isAnnotationPresent(annotation)) {
-                        return Optional.of(interfaceMethod);
-                    }
-                } catch (NoSuchMethodException e) {
-                    // Ignore and continue searching in the next interface
+        Set<Class<?>> visited = new HashSet<>();
+        Deque<Class<?>> supertypes = new ArrayDeque<>();
+        addSupertypes(method.getDeclaringClass(), supertypes, visited);
+        while (!supertypes.isEmpty()) {
+            Class<?> supertype = supertypes.poll();
+            try {
+                Method supertypeMethod = supertype.getDeclaredMethod(method.getName(), method.getParameterTypes());
+                if (supertypeMethod.isAnnotationPresent(annotation)) {
+                    return Optional.of(supertypeMethod);
                 }
+            } catch (NoSuchMethodException e) {
+                // Ignore and continue searching in the next supertype
             }
+            addSupertypes(supertype, supertypes, visited);
         }
         return Optional.empty();
+    }
+
+    private static void addSupertypes(Class<?> clazz, Deque<Class<?>> supertypes, Set<Class<?>> visited) {
+        Class<?> superclass = clazz.getSuperclass();
+        if (superclass != null && superclass != Object.class && visited.add(superclass)) {
+            supertypes.add(superclass);
+        }
+        for (Class<?> iface : clazz.getInterfaces()) {
+            if (visited.add(iface)) {
+                supertypes.add(iface);
+            }
+        }
     }
 
     private record MethodSignature(String name, List<Class<?>> params) {}

@@ -2,12 +2,13 @@ package dev.langchain4j.service;
 
 import static org.assertj.core.api.AssertionsForClassTypes.assertThat;
 import static org.assertj.core.api.AssertionsForClassTypes.assertThatExceptionOfType;
+import static org.assertj.core.api.AssertionsForClassTypes.assertThatNoException;
 import static org.mockito.Mockito.mock;
 
 import dev.langchain4j.agent.tool.P;
 import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.model.chat.ChatModel;
-import dev.langchain4j.model.chat.mock.ChatModelMock;
+import dev.langchain4j.test.mock.MockChatModel;
 import dev.langchain4j.rag.RetrievalAugmentor;
 import dev.langchain4j.rag.content.retriever.ContentRetriever;
 import java.util.Arrays;
@@ -59,7 +60,7 @@ class AiServicesBuilderTest {
             }
         }
 
-        ChatModel chatModel = ChatModelMock.thatAlwaysResponds("Hello there!");
+        ChatModel chatModel = MockChatModel.thatResponds("Hello there!");
 
         assertThatExceptionOfType(IllegalConfigurationException.class)
                 .isThrownBy(() -> AiServices.builder(TestService.class)
@@ -90,12 +91,38 @@ class AiServicesBuilderTest {
 
     @Test
     void should_allow_building_with_only_chat_model() {
-        ChatModel chatModel = ChatModelMock.thatAlwaysResponds("response");
+        ChatModel chatModel = MockChatModel.thatResponds("response");
 
         TestService service =
                 AiServices.builder(TestService.class).chatModel(chatModel).build();
 
         assertThat(service).isNotNull();
+    }
+
+    @Test
+    void should_accept_tool_object_whose_tool_methods_are_overridden_without_annotation() {
+        class ToolClass {
+            @Tool("Say hello")
+            String sayHello(String name) {
+                return "Hello " + name + "!";
+            }
+        }
+
+        // simulates a tool object wrapped by a class-based proxy (Spring AOP/CGLIB, Byte Buddy, ...):
+        // the generated subclass overrides the tool method, but Java does not inherit method annotations
+        class ProxiedToolClass extends ToolClass {
+            @Override
+            String sayHello(String name) {
+                return super.sayHello(name);
+            }
+        }
+
+        ChatModel chatModel = MockChatModel.thatResponds("Hello there!");
+
+        assertThatNoException().isThrownBy(() -> AiServices.builder(TestService.class)
+                .chatModel(chatModel)
+                .tools(new ProxiedToolClass())
+                .build());
     }
 
     @Test
@@ -106,7 +133,7 @@ class AiServicesBuilderTest {
             }
         }
 
-        ChatModel chatModel = ChatModelMock.thatAlwaysResponds("Hello there!");
+        ChatModel chatModel = MockChatModel.thatResponds("Hello there!");
 
         assertThatExceptionOfType(IllegalConfigurationException.class)
                 .isThrownBy(() -> AiServices.builder(TestService.class)
@@ -130,7 +157,7 @@ class AiServicesBuilderTest {
         List<Object> innerTools = Arrays.asList(new ToolClass());
         List<Object> outerCollection = Arrays.asList(innerTools);
 
-        ChatModel chatModel = ChatModelMock.thatAlwaysResponds("Hello there!");
+        ChatModel chatModel = MockChatModel.thatResponds("Hello there!");
 
         assertThatExceptionOfType(IllegalConfigurationException.class)
                 .isThrownBy(() -> AiServices.builder(TestService.class)
@@ -152,7 +179,7 @@ class AiServicesBuilderTest {
         // The varargs version: tools(listOfTools) where listOfTools is itself a list
         List<Object> listOfTools = Arrays.asList(new ToolClass());
 
-        ChatModel chatModel = ChatModelMock.thatAlwaysResponds("Hello there!");
+        ChatModel chatModel = MockChatModel.thatResponds("Hello there!");
 
         assertThatExceptionOfType(IllegalConfigurationException.class)
                 .isThrownBy(() -> AiServices.builder(TestService.class)
@@ -169,7 +196,7 @@ class AiServicesBuilderTest {
             void readFile(String filePath, @P(required = false) int startLine) {}
         }
 
-        ChatModel chatModel = ChatModelMock.thatAlwaysResponds("Hello there!");
+        ChatModel chatModel = MockChatModel.thatResponds("Hello there!");
 
         assertThatExceptionOfType(IllegalConfigurationException.class)
                 .isThrownBy(() -> AiServices.builder(TestService.class)
@@ -187,7 +214,7 @@ class AiServicesBuilderTest {
             void readFile(String filePath, @P(required = false, defaultValue = "0") int startLine) {}
         }
 
-        ChatModel chatModel = ChatModelMock.thatAlwaysResponds("Hello there!");
+        ChatModel chatModel = MockChatModel.thatResponds("Hello there!");
 
         TestService service = AiServices.builder(TestService.class)
                 .chatModel(chatModel)
@@ -204,7 +231,7 @@ class AiServicesBuilderTest {
             void tool(@P(defaultValue = "not-an-int") int x) {}
         }
 
-        ChatModel chatModel = ChatModelMock.thatAlwaysResponds("Hello there!");
+        ChatModel chatModel = MockChatModel.thatResponds("Hello there!");
 
         assertThatExceptionOfType(IllegalConfigurationException.class)
                 .isThrownBy(() -> AiServices.builder(TestService.class)
@@ -221,7 +248,7 @@ class AiServicesBuilderTest {
             void tool(@P(defaultValue = "10") java.util.Optional<Integer> x) {}
         }
 
-        ChatModel chatModel = ChatModelMock.thatAlwaysResponds("Hello there!");
+        ChatModel chatModel = MockChatModel.thatResponds("Hello there!");
 
         assertThatExceptionOfType(IllegalConfigurationException.class)
                 .isThrownBy(() -> AiServices.builder(TestService.class)
@@ -239,7 +266,7 @@ class AiServicesBuilderTest {
             void tool(@P(defaultValue = "999999999999999") int x) {}
         }
 
-        ChatModel chatModel = ChatModelMock.thatAlwaysResponds("Hello there!");
+        ChatModel chatModel = MockChatModel.thatResponds("Hello there!");
 
         assertThatExceptionOfType(IllegalConfigurationException.class)
                 .isThrownBy(() -> AiServices.builder(TestService.class)
@@ -256,7 +283,7 @@ class AiServicesBuilderTest {
             void tool(@P(defaultValue = "yes") boolean x) {}
         }
 
-        ChatModel chatModel = ChatModelMock.thatAlwaysResponds("Hello there!");
+        ChatModel chatModel = MockChatModel.thatResponds("Hello there!");
 
         assertThatExceptionOfType(IllegalConfigurationException.class)
                 .isThrownBy(() -> AiServices.builder(TestService.class)
@@ -278,7 +305,7 @@ class AiServicesBuilderTest {
             void tool(@P(defaultValue = "ZZZ") Currency c) {}
         }
 
-        ChatModel chatModel = ChatModelMock.thatAlwaysResponds("Hello there!");
+        ChatModel chatModel = MockChatModel.thatResponds("Hello there!");
 
         assertThatExceptionOfType(IllegalConfigurationException.class)
                 .isThrownBy(() -> AiServices.builder(TestService.class)
@@ -295,7 +322,7 @@ class AiServicesBuilderTest {
             void tool(@P(defaultValue = "not-a-uuid") java.util.UUID id) {}
         }
 
-        ChatModel chatModel = ChatModelMock.thatAlwaysResponds("Hello there!");
+        ChatModel chatModel = MockChatModel.thatResponds("Hello there!");
 
         assertThatExceptionOfType(IllegalConfigurationException.class)
                 .isThrownBy(() -> AiServices.builder(TestService.class)

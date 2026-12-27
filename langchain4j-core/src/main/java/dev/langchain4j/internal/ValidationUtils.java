@@ -6,8 +6,10 @@ import static dev.langchain4j.internal.Utils.isNullOrEmpty;
 
 import dev.langchain4j.Internal;
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Utility class for validating method arguments.
@@ -27,6 +29,40 @@ public class ValidationUtils {
     public static void ensureEq(Object lhs, Object rhs, String format, Object... args) {
         if (!Objects.equals(lhs, rhs)) {
             throw illegalArgument(format, args);
+        }
+    }
+
+    /**
+     * Ensures that the IDs, embeddings and embedded contents passed to
+     * {@link dev.langchain4j.store.embedding.EmbeddingStore#addAll(java.util.List, java.util.List, java.util.List)}
+     * describe the same number of entries.
+     *
+     * <p>The three lists are positional: the i-th ID, the i-th embedding and the i-th embedded content belong
+     * together. An embedding store cannot store entries whose lists disagree in size, so this method rejects such
+     * input before any of it reaches the store.
+     *
+     * <p>A {@code null} list of IDs or embeddings counts as an empty list, so that passing embeddings without IDs
+     * (or the other way around) is reported as a mismatch rather than silently ignored. A {@code null} list of
+     * embedded contents means that no contents were provided at all and is always accepted; an empty one is not,
+     * unless there are no embeddings either.
+     *
+     * @param ids        The IDs, or {@code null}.
+     * @param embeddings The embeddings, or {@code null}.
+     * @param embedded   The embedded contents, or {@code null} if they were not provided.
+     * @throws IllegalArgumentException if the sizes do not match.
+     */
+    public static void ensureConsistentSizes(List<?> ids, List<?> embeddings, List<?> embedded) {
+        int idsSize = ids == null ? 0 : ids.size();
+        int embeddingsSize = embeddings == null ? 0 : embeddings.size();
+        ensureEq(
+                idsSize, embeddingsSize, "ids size (%s) is not equal to embeddings size (%s)", idsSize, embeddingsSize);
+        if (embedded != null) {
+            ensureEq(
+                    embeddingsSize,
+                    embedded.size(),
+                    "embeddings size (%s) is not equal to embedded size (%s)",
+                    embeddingsSize,
+                    embedded.size());
         }
     }
 
@@ -97,6 +133,50 @@ public class ValidationUtils {
     public static <T> T[] ensureNotEmpty(T[] array, String format, Object... args) {
         if (array == null || array.length == 0) {
             throw illegalArgument(format, args);
+        }
+        return array;
+    }
+
+    /**
+     * Ensures that the given collection has no null element. A null collection is accepted: use
+     * {@link #ensureNotEmpty(Collection, String)} to reject it too.
+     *
+     * @param collection The collection to check, or {@code null}.
+     * @param name The name of the collection to be used in the exception message.
+     * @return The collection.
+     * @param <T> The type of the collection.
+     * @throws IllegalArgumentException if an element is null, naming it by its position: {@code "name[1] cannot be null"}.
+     */
+    public static <T extends Collection<?>> @Nullable T ensureNoNullElements(@Nullable T collection, String name) {
+        if (collection != null) {
+            int index = 0;
+            for (Object element : collection) {
+                if (element == null) {
+                    throw illegalArgument("%s[%s] cannot be null", name, index);
+                }
+                index++;
+            }
+        }
+        return collection;
+    }
+
+    /**
+     * Ensures that the given array has no null element. A null array is accepted: use
+     * {@link #ensureNotEmpty(Object[], String)} to reject it too.
+     *
+     * @param array The array to check, or {@code null}.
+     * @param name The name of the array to be used in the exception message.
+     * @return The array.
+     * @param <T> The component type of the array.
+     * @throws IllegalArgumentException if an element is null, naming it by its position: {@code "name[1] cannot be null"}.
+     */
+    public static <T> T @Nullable [] ensureNoNullElements(T @Nullable [] array, String name) {
+        if (array != null) {
+            for (int i = 0; i < array.length; i++) {
+                if (array[i] == null) {
+                    throw illegalArgument("%s[%s] cannot be null", name, i);
+                }
+            }
         }
         return array;
     }
@@ -275,7 +355,7 @@ public class ValidationUtils {
         }
         return i;
     }
-    
+
     /**
      * Ensures that the given integer is either null or greater than zero.
      *

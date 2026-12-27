@@ -183,7 +183,12 @@ class FileSystemDocumentLoaderTest implements WithAssertions {
                         "file2.txt",
                         "test-file-3.banana",
                         "test-file-4.banana",
-                        "junit-platform.properties");
+                        "junit-platform.properties",
+                        "dev.langchain4j.spi.services.CompletableFutureAdapter",
+                        "dev.langchain4j.spi.services.DecisionServicesFactory",
+                        "dev.langchain4j.spi.services.PublisherAdapter",
+                        "dev.langchain4j.spi.services.TokenStreamAdapter",
+                        "dev.langchain4j.service.guardrail.spi.ToolGuardrailServiceBuilderFactory");
 
         // when-then
         assertThat(loadDocumentsRecursively(resourceDirectory.toString(), new TextDocumentParser()))

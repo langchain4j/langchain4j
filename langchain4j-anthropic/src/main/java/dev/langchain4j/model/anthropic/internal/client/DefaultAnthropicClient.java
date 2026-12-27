@@ -17,17 +17,18 @@ import static dev.langchain4j.internal.Utils.isNullOrEmpty;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.model.anthropic.internal.client.Json.fromJson;
 import static dev.langchain4j.model.anthropic.internal.client.Json.toJson;
-import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.REDACTED_THINKING_KEY;
 import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.SERVER_TOOL_RESULTS_KEY;
-import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.THINKING_SIGNATURE_KEY;
+import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toText;
+import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toThinking;
+import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toThinkingAttributes;
 import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toCacheDiagnostics;
 import static dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper.toFinishReason;
 import static java.util.Collections.synchronizedList;
-import static java.util.stream.Collectors.joining;
 
 import dev.langchain4j.Internal;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.exception.RetriableException;
 import dev.langchain4j.http.client.HttpClient;
 import dev.langchain4j.http.client.HttpClientBuilder;
 import dev.langchain4j.http.client.HttpClientBuilderLoader;
@@ -35,9 +36,13 @@ import dev.langchain4j.http.client.HttpRequest;
 import dev.langchain4j.http.client.SuccessfulHttpResponse;
 import dev.langchain4j.http.client.log.LoggingHttpClient;
 import dev.langchain4j.http.client.sse.CancellationUnsupportedHandle;
+import dev.langchain4j.http.client.sse.DefaultServerSentEventParser;
+import dev.langchain4j.http.client.sse.HttpResponseReceived;
+import dev.langchain4j.http.client.sse.HttpStreamingEvent;
 import dev.langchain4j.http.client.sse.ServerSentEvent;
 import dev.langchain4j.http.client.sse.ServerSentEventContext;
 import dev.langchain4j.http.client.sse.ServerSentEventListener;
+import dev.langchain4j.http.client.sse.ServerSentEventParsingHandle;
 import dev.langchain4j.internal.ExceptionMapper;
 import dev.langchain4j.internal.MappingTrackingStreamingChatResponseHandler;
 import dev.langchain4j.internal.ToolCallBuilder;
@@ -46,6 +51,7 @@ import dev.langchain4j.model.anthropic.AnthropicServerToolResult;
 import dev.langchain4j.model.anthropic.AnthropicTokenUsage;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicBatch;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicBatchResult;
+import dev.langchain4j.model.anthropic.internal.api.AnthropicContent;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicCountTokensRequest;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicCreateBatchRequest;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicCreateMessageRequest;
@@ -64,7 +70,10 @@ import dev.langchain4j.model.chat.response.ChatResponseMetadata;
 import dev.langchain4j.model.chat.response.CompleteToolCall;
 import dev.langchain4j.model.chat.response.PartialToolCall;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
+import dev.langchain4j.model.chat.response.ChatModelStreamingEvent;
 import dev.langchain4j.model.chat.response.StreamingHandle;
+import dev.langchain4j.reactive.streaming.TubeBackedStreamingChatResponseHandler;
+import dev.langchain4j.reactive.streaming.HttpStreamingChatPublisher;
 import dev.langchain4j.model.output.FinishReason;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -73,8 +82,12 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ConcurrentSkipListMap;
+import java.util.concurrent.Flow.Publisher;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
@@ -141,6 +154,18 @@ public class DefaultAnthropicClient extends AnthropicClient {
     private final String version;
     private final String beta;
     private final Supplier<Map<String, String>> customHeadersSupplier;
+
+    private static final ServerSentEventParsingHandle NO_OP_PARSING_HANDLE = new ServerSentEventParsingHandle() {
+        @Override
+        public void cancel() {
+            // reactive path cancels via Flow.Subscription
+        }
+
+        @Override
+        public boolean isCancelled() {
+            return false;
+        }
+    };
 
     /**
      * Creates a new builder for constructing a {@link DefaultAnthropicClient} instance.
@@ -240,6 +265,21 @@ public class DefaultAnthropicClient extends AnthropicClient {
     }
 
     /**
+     * Non-blocking counterpart of {@link #createMessageWithRawResponse(AnthropicCreateMessageRequest)}: issues the
+     * request via {@link dev.langchain4j.http.client.HttpClient#executeAsync} and parses the body once it arrives,
+     * without ever parking a thread.
+     */
+    @Override
+    public CompletableFuture<ParsedAndRawResponse> createMessageWithRawResponseAsync(AnthropicCreateMessageRequest request) {
+        HttpRequest httpRequest = toHttpRequest(toJson(request), "messages");
+        return httpClient.executeAsync(httpRequest).thenApply(rawResponse -> {
+            AnthropicCreateMessageResponse parsedResponse =
+                    fromJson(rawResponse.body(), AnthropicCreateMessageResponse.class);
+            return new ParsedAndRawResponse(parsedResponse, rawResponse);
+        });
+    }
+
+    /**
      * Creates a message with streaming response handling.
      *
      * <p>Sends a request to the {@code /messages} endpoint and processes the response as a stream
@@ -263,6 +303,11 @@ public class DefaultAnthropicClient extends AnthropicClient {
      *   <li>{@code error}: Error event from the API</li>
      * </ul>
      *
+     * <p>Exactly one terminal callback is delivered to the handler: {@code onCompleteResponse} when
+     * {@code message_stop} is received, or {@code onError} when an {@code error} event or a transport failure is
+     * received, or when the stream ends before {@code message_stop} (reported as a {@link RetriableException}).
+     * No terminal callback is delivered when the caller cancels the stream through its {@link StreamingHandle}.</p>
+     *
      * @param request the message creation request (should have {@code stream: true})
      * @param options options controlling what data to return (e.g., thinking outputs, server tool results)
      * @param handler the callback handler for streaming events
@@ -274,27 +319,106 @@ public class DefaultAnthropicClient extends AnthropicClient {
             AnthropicCreateMessageRequest request,
             AnthropicCreateMessageOptions options,
             StreamingChatResponseHandler handler) {
+        HttpRequest httpRequest = toHttpRequest(toJson(request), "messages");
+        httpClient.execute(httpRequest, buildStreamingEventListener(handler, options));
+    }
+
+    private static final class ContentBlockBuilder {
+
+        private final AnthropicContent start;
+        private final String type;
+        private final StringBuffer text = new StringBuffer();
+        private final StringBuffer thinking = new StringBuffer();
+        private final StringBuffer signature = new StringBuffer();
+        private final StringBuffer data = new StringBuffer();
+        private final StringBuffer partialJson = new StringBuffer();
+        private final List<Map<String, Object>> citations = synchronizedList(new ArrayList<>());
+        private volatile Object content;
+        private volatile String id;
+        private volatile boolean hasToolArgumentDeltas;
+
+        private ContentBlockBuilder(AnthropicContent start) {
+            this.start = start;
+            this.type = start.type;
+        }
+
+        /**
+         * Completes the block received in "content_block_start" with its deltas,
+         * so that it is the same as the block of a non-streaming response.
+         */
+        private AnthropicContent build() {
+            AnthropicContent content = start;
+            if (CONTENT_BLOCK_TEXT.equals(type)) {
+                content.text = text.toString();
+            } else if (CONTENT_BLOCK_THINKING.equals(type)) {
+                content.thinking = thinking.toString();
+                content.signature = signature.isEmpty() ? null : signature.toString();
+            } else if (CONTENT_BLOCK_REDACTED_THINKING.equals(type)) {
+                content.data = data.toString();
+            }
+            if (!partialJson.isEmpty()) {
+                content.input = parseInput(partialJson.toString());
+            }
+            if (this.content != null) {
+                content.content = this.content;
+            }
+            if (id != null) {
+                content.id = id;
+            }
+            if (!citations.isEmpty()) {
+                List<Object> allCitations = new ArrayList<>();
+                if (content.additionalProperties().get("citations") instanceof List<?> startCitations) {
+                    allCitations.addAll(startCitations);
+                }
+                allCitations.addAll(citations);
+                content.additionalProperty("citations", allCitations);
+            }
+            return content;
+        }
+    }
+
+    /**
+     * Returns {@code null} for incomplete JSON (for example, when the response was cut off by "max_tokens").
+     * The stored block then differs from the tool call, so the message is sent back without its thinking.
+     */
+    private static Map<String, Object> parseInput(String json) {
+        try {
+            return fromJson(json, Map.class);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static void appendIfNotEmpty(StringBuffer buffer, String value) {
+        if (isNotNullOrEmpty(value)) {
+            buffer.append(value);
+        }
+    }
+
+    /**
+     * Builds the {@link ServerSentEventListener} that interprets Anthropic's streaming SSE events and drives the given
+     * {@link StreamingChatResponseHandler}. Shared by the blocking handler path ({@link #createMessage} via
+     * {@code execute(listener)}) and the non-blocking reactive publisher path ({@link #createMessagePublisher} via
+     * {@code httpClient.stream(...)}), so the event-interpretation logic is not duplicated.
+     */
+    private ServerSentEventListener buildStreamingEventListener(
+            StreamingChatResponseHandler handler, AnthropicCreateMessageOptions options) {
 
         StreamingChatResponseHandler targetHandler = handler;
 
-        ServerSentEventListener eventListener = new ServerSentEventListener() {
+        return new ServerSentEventListener() {
 
             final MappingTrackingStreamingChatResponseHandler handler =
                     new MappingTrackingStreamingChatResponseHandler(targetHandler);
 
-            final List<String> contents = synchronizedList(new ArrayList<>());
-            final StringBuffer contentBuilder = new StringBuffer();
-
-            final List<String> thinkings = synchronizedList(new ArrayList<>());
-            final StringBuffer thinkingBuilder = new StringBuffer();
-            final List<String> thinkingSignatures = synchronizedList(new ArrayList<>());
-            final List<String> redactedThinkings = synchronizedList(new ArrayList<>());
-
-            final ConcurrentHashMap<Integer, String> contentBlockTypes = new ConcurrentHashMap<>();
+            final ConcurrentHashMap<Integer, ContentBlockBuilder> openContentBlocks = new ConcurrentHashMap<>();
+            final ConcurrentSkipListMap<Integer, AnthropicContent> completedContentBlocks =
+                    new ConcurrentSkipListMap<>();
 
             final ConcurrentHashMap<Integer, ToolCallBuilder> toolCallBuilders = new ConcurrentHashMap<>();
             final AtomicInteger toolCallIndex = new AtomicInteger(-1);
-            final Queue<ToolExecutionRequest> completedToolExecutionRequests = new ConcurrentLinkedQueue<>();
+            final ConcurrentSkipListMap<Integer, ToolExecutionRequest> completedToolExecutionRequests =
+                    new ConcurrentSkipListMap<>();
             final List<AnthropicServerToolResult> serverToolResults = synchronizedList(new ArrayList<>());
 
             final AtomicInteger inputTokenCount = new AtomicInteger();
@@ -313,6 +437,8 @@ public class DefaultAnthropicClient extends AnthropicClient {
             final AtomicReference<SuccessfulHttpResponse> rawHttpResponse = new AtomicReference<>();
             final Queue<ServerSentEvent> rawServerSentEvents = new ConcurrentLinkedQueue<>();
 
+            final AtomicBoolean terminated = new AtomicBoolean();
+
             @Override
             public void onOpen(SuccessfulHttpResponse response) {
                 rawHttpResponse.set(response);
@@ -325,6 +451,10 @@ public class DefaultAnthropicClient extends AnthropicClient {
 
             @Override
             public void onEvent(ServerSentEvent event, ServerSentEventContext context) {
+                if (terminated.get()) {
+                    return;
+                }
+
                 if (streamingHandle == null) {
                     streamingHandle = toStreamingHandle(context.parsingHandle());
                 }
@@ -423,29 +553,16 @@ public class DefaultAnthropicClient extends AnthropicClient {
                 }
 
                 String blockType = data.contentBlock.type;
-                contentBlockTypes.put(data.index, blockType);
+                ContentBlockBuilder contentBlock = new ContentBlockBuilder(data.contentBlock);
+                openContentBlocks.put(data.index, contentBlock);
 
                 if (CONTENT_BLOCK_TEXT.equals(blockType)) {
-                    String text = data.contentBlock.text;
-                    if (isNotNullOrEmpty(text)) {
-                        contentBuilder.append(text);
-                        onPartialResponse(handler, text, streamingHandle);
-                    }
+                    appendText(contentBlock, data.contentBlock.text, streamingHandle);
                 } else if (CONTENT_BLOCK_THINKING.equals(blockType) && options.returnThinking()) {
-                    String thinking = data.contentBlock.thinking;
-                    if (isNotNullOrEmpty(thinking)) {
-                        thinkingBuilder.append(thinking);
-                        onPartialThinking(handler, thinking, streamingHandle);
-                    }
-                    String signature = data.contentBlock.signature;
-                    if (isNotNullOrEmpty(signature)) {
-                        thinkingSignatures.add(signature);
-                    }
+                    appendThinking(
+                            contentBlock, data.contentBlock.thinking, data.contentBlock.signature, streamingHandle);
                 } else if (CONTENT_BLOCK_REDACTED_THINKING.equals(blockType) && options.returnThinking()) {
-                    String redactedThinking = data.contentBlock.data;
-                    if (isNotNullOrEmpty(redactedThinking)) {
-                        redactedThinkings.add(redactedThinking);
-                    }
+                    appendIfNotEmpty(contentBlock.data, data.contentBlock.data);
                 } else if (CONTENT_BLOCK_TOOL_USE.equals(blockType)) {
                     ToolCallBuilder toolCallBuilder = new ToolCallBuilder(toolCallIndex.incrementAndGet());
                     toolCallBuilder.updateId(data.contentBlock.id);
@@ -470,32 +587,33 @@ public class DefaultAnthropicClient extends AnthropicClient {
                     return;
                 }
 
-                String blockType = contentBlockTypes.get(data.index);
+                ContentBlockBuilder contentBlock = openContentBlocks.get(data.index);
+                if (contentBlock == null) {
+                    return;
+                }
+                String blockType = contentBlock.type;
+
+                if (options.returnThinking()) {
+                    // only needed for the "content_blocks" attribute, see AnthropicMapper.toThinkingAttributes()
+                    appendIfNotEmpty(contentBlock.partialJson, data.delta.partialJson);
+                    if (data.delta.citation != null) {
+                        contentBlock.citations.add(data.delta.citation);
+                    }
+                    if (data.delta.content != null) {
+                        contentBlock.content = data.delta.content;
+                    }
+                }
 
                 if (CONTENT_BLOCK_TEXT.equals(blockType)) {
-                    String text = data.delta.text;
-                    if (isNotNullOrEmpty(text)) {
-                        contentBuilder.append(text);
-                        onPartialResponse(handler, text, streamingHandle);
-                    }
+                    appendText(contentBlock, data.delta.text, streamingHandle);
                 } else if (CONTENT_BLOCK_THINKING.equals(blockType) && options.returnThinking()) {
-                    String thinking = data.delta.thinking;
-                    if (isNotNullOrEmpty(thinking)) {
-                        thinkingBuilder.append(thinking);
-                        onPartialThinking(handler, thinking, streamingHandle);
-                    }
-                    String signature = data.delta.signature;
-                    if (isNotNullOrEmpty(signature)) {
-                        thinkingSignatures.add(signature);
-                    }
+                    appendThinking(contentBlock, data.delta.thinking, data.delta.signature, streamingHandle);
                 } else if (CONTENT_BLOCK_REDACTED_THINKING.equals(blockType) && options.returnThinking()) {
-                    String redactedThinking = data.delta.data;
-                    if (isNotNullOrEmpty(redactedThinking)) {
-                        redactedThinkings.add(redactedThinking);
-                    }
+                    appendIfNotEmpty(contentBlock.data, data.delta.data);
                 } else if (CONTENT_BLOCK_TOOL_USE.equals(blockType)) {
                     String partialJson = data.delta.partialJson;
                     if (isNotNullOrEmpty(partialJson)) {
+                        contentBlock.hasToolArgumentDeltas = true;
                         ToolCallBuilder toolCallBuilder = toolCallBuilders.get(data.index);
                         toolCallBuilder.appendArguments(partialJson);
 
@@ -510,21 +628,45 @@ public class DefaultAnthropicClient extends AnthropicClient {
                 }
             }
 
+            private void appendText(ContentBlockBuilder contentBlock, String text, StreamingHandle streamingHandle) {
+                if (isNotNullOrEmpty(text)) {
+                    contentBlock.text.append(text);
+                    onPartialResponse(handler, text, streamingHandle);
+                }
+            }
+
+            private void appendThinking(
+                    ContentBlockBuilder contentBlock,
+                    String thinking,
+                    String signature,
+                    StreamingHandle streamingHandle) {
+                if (isNotNullOrEmpty(thinking)) {
+                    contentBlock.thinking.append(thinking);
+                    onPartialThinking(handler, thinking, streamingHandle);
+                }
+                appendIfNotEmpty(contentBlock.signature, signature);
+            }
+
             private void handleContentBlockStop(AnthropicStreamingData data, StreamingHandle streamingHandle) {
-                String blockType = contentBlockTypes.remove(data.index);
+                ContentBlockBuilder contentBlock = openContentBlocks.remove(data.index);
+                if (contentBlock == null) {
+                    return;
+                }
 
-                if (CONTENT_BLOCK_TEXT.equals(blockType)) {
-                    contents.add(contentBuilder.toString());
-                    contentBuilder.setLength(0);
-                } else if (CONTENT_BLOCK_THINKING.equals(blockType) && options.returnThinking()) {
-                    thinkings.add(thinkingBuilder.toString());
-                    thinkingBuilder.setLength(0);
-                } else if (CONTENT_BLOCK_TOOL_USE.equals(blockType)) {
+                if (CONTENT_BLOCK_TOOL_USE.equals(contentBlock.type)) {
                     ToolCallBuilder toolCallBuilder = toolCallBuilders.remove(data.index);
+                    Map<String, Object> startInput = contentBlock.start.input;
+                    boolean argumentsFromStart = !contentBlock.hasToolArgumentDeltas && !isNullOrEmpty(startInput);
+                    if (argumentsFromStart) {
+                        // the API can send the complete arguments in "content_block_start", without deltas
+                        toolCallBuilder.appendArguments(toJson(startInput));
+                    }
                     CompleteToolCall completeToolCall = toolCallBuilder.buildAndReset();
-                    completedToolExecutionRequests.add(completeToolCall.toolExecutionRequest());
+                    completedToolExecutionRequests.put(data.index, completeToolCall.toolExecutionRequest());
+                    contentBlock.id = completeToolCall.toolExecutionRequest().id();
 
-                    if (completeToolCall.toolExecutionRequest().arguments().equals("{}")) {
+                    if (argumentsFromStart
+                            || completeToolCall.toolExecutionRequest().arguments().equals("{}")) {
                         PartialToolCall partialToolRequest = PartialToolCall.builder()
                                 .index(completeToolCall.index())
                                 .id(completeToolCall.toolExecutionRequest().id())
@@ -537,6 +679,8 @@ public class DefaultAnthropicClient extends AnthropicClient {
 
                     onCompleteToolCall(handler, completeToolCall);
                 }
+
+                completedContentBlocks.put(data.index, contentBlock.build());
             }
 
             private void handleMessageDelta(AnthropicStreamingData data) {
@@ -552,33 +696,37 @@ public class DefaultAnthropicClient extends AnthropicClient {
             }
 
             private void handleMessageStop() {
-                ChatResponse completeResponse = build();
-                onCompleteResponse(handler, completeResponse);
+                ChatResponse completeResponse;
+                try {
+                    completeResponse = build();
+                } catch (Exception e) {
+                    // the SSE parser only logs exceptions thrown from onEvent()
+                    failOnce(e);
+                    return;
+                }
+                if (terminated.compareAndSet(false, true)) {
+                    onCompleteResponse(handler, completeResponse);
+                }
             }
 
             private ChatResponse build() {
 
-                String text =
-                        contents.stream().filter(content -> !content.isEmpty()).collect(joining("\n"));
+                List<AnthropicContent> contents = new ArrayList<>(completedContentBlocks.values());
 
-                String thinking =
-                        thinkings.stream().filter(content -> !content.isEmpty()).collect(joining("\n"));
+                String text = toText(contents);
 
+                String thinking = null;
                 Map<String, Object> attributes = new HashMap<>();
-                String thinkingSignature = thinkingSignatures.stream()
-                        .filter(content -> !content.isEmpty())
-                        .collect(joining("\n"));
-                if (isNotNullOrBlank(thinkingSignature)) {
-                    attributes.put(THINKING_SIGNATURE_KEY, thinkingSignature);
-                }
-                if (!redactedThinkings.isEmpty()) {
-                    attributes.put(REDACTED_THINKING_KEY, redactedThinkings);
+                if (options.returnThinking()) {
+                    thinking = toThinking(contents);
+                    attributes.putAll(toThinkingAttributes(contents));
                 }
                 if (options.returnServerToolResults() && !serverToolResults.isEmpty()) {
                     attributes.put(SERVER_TOOL_RESULTS_KEY, serverToolResults);
                 }
 
-                List<ToolExecutionRequest> toolExecutionRequests = new ArrayList<>(completedToolExecutionRequests);
+                List<ToolExecutionRequest> toolExecutionRequests =
+                        new ArrayList<>(completedToolExecutionRequests.values());
 
                 AnthropicTokenUsage tokenUsage = AnthropicTokenUsage.builder()
                         .inputTokenCount(inputTokenCount.get())
@@ -631,20 +779,81 @@ public class DefaultAnthropicClient extends AnthropicClient {
             }
 
             private void handleError(AnthropicStreamingData data) {
-                withLoggingExceptions(
-                        () -> handler.onError(new AnthropicStreamingException(data.error.message, data.error.type)));
+                failOnce(new AnthropicStreamingException(data.error.message, data.error.type));
             }
 
             @Override
             public void onError(Throwable error) {
-                RuntimeException mappedError = ExceptionMapper.DEFAULT.mapException(error);
-                withLoggingExceptions(() -> handler.onError(mappedError));
+                failOnce(ExceptionMapper.DEFAULT.mapException(error));
+            }
+
+            @Override
+            public void onClose() {
+                if (terminated.get()) {
+                    return;
+                }
+                if (streamingHandle != null && streamingHandle.isCancelled()) {
+                    return;
+                }
+                String message = "Anthropic stream ended before the message_stop event";
+                if (stopReason != null) {
+                    message += " (stop_reason '" + stopReason + "' was received)";
+                }
+                failOnce(new RetriableException(message));
+            }
+
+            private void failOnce(Throwable error) {
+                if (terminated.compareAndSet(false, true)) {
+                    withLoggingExceptions(() -> handler.onError(error));
+                }
             }
         };
+    }
+
+    /**
+     * Non-blocking reactive counterpart of {@link #createMessage(AnthropicCreateMessageRequest,
+     * AnthropicCreateMessageOptions, StreamingChatResponseHandler)}: drives the same SSE listener from the reactive
+     * {@code httpClient.stream(...)} publisher (nothing parked on socket reads), bridging events into a bounded
+     * {@code Tube} of {@link ChatModelStreamingEvent}s. Cancelling the returned publisher's subscription aborts the HTTP request
+     * - the subscriber cancels the upstream {@code Flow.Subscription} on any terminal signal (downstream cancel, error,
+     * or buffer overflow).
+     */
+    public Publisher<ChatModelStreamingEvent> createMessagePublisher(
+            AnthropicCreateMessageRequest request, AnthropicCreateMessageOptions options, int bufferSize) {
 
         HttpRequest httpRequest = toHttpRequest(toJson(request), "messages");
+        return HttpStreamingChatPublisher.create(
+                bufferSize,
+                () -> httpClient.stream(httpRequest, new DefaultServerSentEventParser()),
+                tube -> {
+                    ServerSentEventListener eventListener =
+                            buildStreamingEventListener(new TubeBackedStreamingChatResponseHandler(tube), options);
+                    return new HttpStreamingChatPublisher.Sink() {
+                        @Override
+                        public void onEvent(HttpStreamingEvent item) {
+                            if (item instanceof HttpResponseReceived responseReceived) {
+                                eventListener.onOpen(responseReceived.response());
+                            } else if (item instanceof ServerSentEvent serverSentEvent) {
+                                try {
+                                    eventListener.onEvent(
+                                            serverSentEvent, new ServerSentEventContext(NO_OP_PARSING_HANDLE));
+                                } catch (Exception e) {
+                                    eventListener.onError(e);
+                                }
+                            }
+                        }
 
-        httpClient.execute(httpRequest, eventListener);
+                        @Override
+                        public void onError(Throwable throwable) {
+                            eventListener.onError(throwable);
+                        }
+
+                        @Override
+                        public void onComplete() {
+                            eventListener.onClose();
+                        }
+                    };
+                });
     }
 
     /**

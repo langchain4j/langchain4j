@@ -90,6 +90,8 @@ public class MistralAiStreamingChatModel implements StreamingChatModel {
                 .randomSeed(getOrDefault(builder.randomSeed, mistralParameters.randomSeed()))
                 .sendThinking(getOrDefault(builder.sendThinking, mistralParameters.sendThinking()))
                 .returnThinking(getOrDefault(builder.returnThinking, mistralParameters.returnThinking()))
+                .reasoningEffort(getOrDefault(builder.reasoningEffort, mistralParameters.reasoningEffort()))
+                .customParameters(getOrDefault(builder.customParameters, mistralParameters.customParameters()))
                 .build();
     }
 
@@ -103,6 +105,8 @@ public class MistralAiStreamingChatModel implements StreamingChatModel {
                 chatRequest,
                 parameters.safePrompt(),
                 parameters.randomSeed(),
+                parameters.reasoningEffort(),
+                parameters.customParameters(),
                 true,
                 getOrDefault(parameters.sendThinking(), false),
                 strictJsonSchema);
@@ -149,6 +153,8 @@ public class MistralAiStreamingChatModel implements StreamingChatModel {
         private Boolean safePrompt;
         private Integer randomSeed;
         private Boolean returnThinking;
+        private String reasoningEffort;
+        private Map<String, Object> customParameters;
         private Boolean sendThinking;
         private ResponseFormat responseFormat;
         private List<String> stopSequences;
@@ -285,6 +291,33 @@ public class MistralAiStreamingChatModel implements StreamingChatModel {
          */
         public MistralAiStreamingChatModelBuilder sendThinking(Boolean sendThinking) {
             this.sendThinking = sendThinking;
+            return this;
+        }
+
+        /**
+         * Sets the reasoning effort (Mistral {@code reasoning_effort}), for example {@code "high"}.
+         * Supported values depend on the model, see the
+         * <a href="https://docs.mistral.ai/capabilities/reasoning">Mistral reasoning documentation</a>.
+         * To get the thinking text in {@link AiMessage#thinking()}, also enable
+         * {@code returnThinking}.
+         *
+         * @param reasoningEffort the reasoning effort; {@code null} means it is not sent and the model uses its default
+         * @return {@code this}
+         */
+        public MistralAiStreamingChatModelBuilder reasoningEffort(String reasoningEffort) {
+            this.reasoningEffort = reasoningEffort;
+            return this;
+        }
+
+        /**
+         * Sets custom parameters that are added to the JSON body of the chat completion request.
+         * Use them for Mistral request parameters that LangChain4j does not support yet.
+         *
+         * @param customParameters the custom parameters; {@code null} means none are sent
+         * @return {@code this}
+         */
+        public MistralAiStreamingChatModelBuilder customParameters(Map<String, Object> customParameters) {
+            this.customParameters = customParameters;
             return this;
         }
 

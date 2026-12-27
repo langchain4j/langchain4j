@@ -248,4 +248,22 @@ class MistralAiBatchChatModelTest {
             return new String(inputStream.readAllBytes(), StandardCharsets.UTF_8);
         }
     }
+
+    @Test
+    void submit_sends_reasoning_effort_and_custom_parameters_in_each_request_body() {
+        MistralAiBatchChatModel model = MistralAiBatchChatModel.builder()
+                .baseUrl(baseUrl)
+                .apiKey("test-key")
+                .modelName("mistral-medium-3-5")
+                .reasoningEffort("high")
+                .customParameters(Map.of("custom_flag", true))
+                .build();
+
+        model.submit(new BatchRequest<>(
+                List.of(ChatRequest.builder().messages(UserMessage.from("first")).build())));
+
+        assertThat(capturedCreateBody.get().replaceAll("\\s", ""))
+                .contains("\"reasoning_effort\":\"high\"")
+                .contains("\"custom_flag\":true");
+    }
 }

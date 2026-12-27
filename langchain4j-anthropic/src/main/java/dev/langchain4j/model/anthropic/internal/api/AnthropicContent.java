@@ -2,10 +2,11 @@ package dev.langchain4j.model.anthropic.internal.api;
 
 import static com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL;
 
+import com.fasterxml.jackson.annotation.JsonAnyGetter;
+import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
-import com.fasterxml.jackson.databind.PropertyNamingStrategies.SnakeCaseStrategy;
-import com.fasterxml.jackson.databind.annotation.JsonNaming;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
@@ -23,7 +24,6 @@ import java.util.Objects;
  */
 @JsonInclude(NON_NULL)
 @JsonIgnoreProperties(ignoreUnknown = true)
-@JsonNaming(SnakeCaseStrategy.class)
 public class AnthropicContent {
 
     /**
@@ -76,6 +76,11 @@ public class AnthropicContent {
      */
     public Object content;
 
+    /**
+     * The other fields of the block, as returned by the API (for example, "citations" of a text block).
+     */
+    private final Map<String, Object> additionalProperties = new LinkedHashMap<>();
+
     public AnthropicContent() {}
 
     private AnthropicContent(Builder builder) {
@@ -91,6 +96,16 @@ public class AnthropicContent {
         this.content = builder.content;
     }
 
+    @JsonAnySetter
+    public void additionalProperty(String name, Object value) {
+        additionalProperties.put(name, value);
+    }
+
+    @JsonAnyGetter
+    public Map<String, Object> additionalProperties() {
+        return additionalProperties;
+    }
+
     /**
      * Creates a new builder for constructing {@link AnthropicContent} instances.
      *
@@ -102,7 +117,8 @@ public class AnthropicContent {
 
     @Override
     public int hashCode() {
-        return Objects.hash(type, text, id, name, input, thinking, signature, data, toolUseId, content);
+        return Objects.hash(
+                type, text, id, name, input, thinking, signature, data, toolUseId, content, additionalProperties);
     }
 
     @Override
@@ -118,7 +134,8 @@ public class AnthropicContent {
                 && Objects.equals(signature, that.signature)
                 && Objects.equals(data, that.data)
                 && Objects.equals(toolUseId, that.toolUseId)
-                && Objects.equals(content, that.content);
+                && Objects.equals(content, that.content)
+                && Objects.equals(additionalProperties, that.additionalProperties);
     }
 
     @Override
@@ -133,7 +150,8 @@ public class AnthropicContent {
                 + signature + '\'' + ", data='"
                 + data + '\'' + ", toolUseId='"
                 + toolUseId + '\'' + ", content="
-                + content + '}';
+                + content + ", additionalProperties="
+                + additionalProperties + '}';
     }
 
     /**
