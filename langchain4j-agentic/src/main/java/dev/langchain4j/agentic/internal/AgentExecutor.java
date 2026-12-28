@@ -267,6 +267,8 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
                 monitor.asyncAgentSubmitted(new AgentRequest(agenticScope, agentInvoker, args.namedArgs()));
             }
             return new AsyncResponse<>(
+                    agenticScope,
+                    name(),
                     () -> invokeAsync(agenticScope, invokedAgent, planner, args, monitor, compensated));
         }
 

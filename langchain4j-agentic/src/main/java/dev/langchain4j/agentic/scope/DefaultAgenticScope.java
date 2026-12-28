@@ -666,21 +666,20 @@ public class DefaultAgenticScope implements AgenticScope {
 
     /**
      * @param operation what has to wait for those agents, to say what one of them cannot do
-     * @throws IllegalStateException if one of those agents is asking for it, since it would wait for itself forever
+     * @throws IllegalStateException if an asynchronous agent of this scope is asking for it, since it would wait for
+     *         itself forever
      */
     private void awaitRunningAsyncAgents(String operation) {
+        String asyncAgentName = AsyncResponse.agentRunningOnCurrentThread(this);
+        if (asyncAgentName != null) {
+            throw new IllegalStateException("Cannot " + operation + " the AgenticScope '" + memoryId
+                    + "' from its asynchronous agent '" + asyncAgentName
+                    + "', which is still running: it has to wait for that agent to complete");
+        }
         if (!runningAsyncAgents.isEmpty()) {
             Map<CompletableFuture<Void>, RunningAsyncAgent> running = Map.copyOf(runningAsyncAgents);
             List<String> agentNames =
                     running.values().stream().map(RunningAsyncAgent::agentName).toList();
-            running.values().stream()
-                    .filter(agent -> agent.response().isProvidedByCurrentThread())
-                    .findFirst()
-                    .ifPresent(agent -> {
-                        throw new IllegalStateException("Cannot " + operation + " the AgenticScope '" + memoryId
-                                + "' from its asynchronous agent '" + agent.agentName()
-                                + "', which is still running: it has to wait for that agent to complete");
-                    });
             LOG.debug(
                     "AgenticScope '{}' waits for the asynchronous agents {} of the previous call, still running",
                     memoryId,
