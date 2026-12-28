@@ -9,7 +9,6 @@ import dev.langchain4j.data.message.Content;
 import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.observability.api.event.CompensationReason;
 import dev.langchain4j.observability.api.event.ToolCompensatedEvent;
-
 import java.util.List;
 import org.jspecify.annotations.Nullable;
 
@@ -36,7 +35,8 @@ public class DefaultToolCompensatedEvent extends AbstractAiServiceEvent implemen
         this.compensationError = builder.compensationError();
 
         boolean hasResultText = builder.resultText() != null;
-        boolean hasResultContents = builder.resultContents() != null && !builder.resultContents().isEmpty();
+        boolean hasResultContents =
+                builder.resultContents() != null && !builder.resultContents().isEmpty();
 
         if (hasResultText && hasResultContents) {
             throw new IllegalArgumentException("resultText and resultContents are mutually exclusive");

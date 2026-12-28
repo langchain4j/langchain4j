@@ -9,10 +9,10 @@ import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.UserMessage;
-import dev.langchain4j.test.mock.MockChatModel;
 import dev.langchain4j.model.input.PromptTemplate;
 import dev.langchain4j.rag.query.Metadata;
 import dev.langchain4j.rag.query.Query;
+import dev.langchain4j.test.mock.MockChatModel;
 import java.time.Duration;
 import java.util.Collection;
 import java.util.List;
@@ -48,9 +48,7 @@ class ExpandingQueryTransformerTest {
                         Query.from("query 1", metadata),
                         Query.from("query 2", metadata),
                         Query.from("query 3", metadata));
-        assertThat(userMessageText(model))
-                .isEqualTo(
-                        """
+        assertThat(userMessageText(model)).isEqualTo("""
                 Generate 3 different versions of a provided user query. \
                 Each version should be worded differently, using synonyms or alternative sentence structures, \
                 but they should all retain the original meaning. \

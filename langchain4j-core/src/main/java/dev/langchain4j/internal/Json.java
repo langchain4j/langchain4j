@@ -1,14 +1,13 @@
 package dev.langchain4j.internal;
 
+import static dev.langchain4j.spi.ServiceHelper.loadFactory;
+
 import dev.langchain4j.Internal;
 import dev.langchain4j.exception.JsonException;
 import dev.langchain4j.exception.JsonReadException;
 import dev.langchain4j.exception.JsonWriteException;
 import dev.langchain4j.spi.json.JsonCodecFactory;
-
 import java.lang.reflect.Type;
-
-import static dev.langchain4j.spi.ServiceHelper.loadFactory;
 
 /**
  * JSON helper class. It is supposed to be used by "tools" and "structured output" functionalities.
@@ -16,8 +15,7 @@ import static dev.langchain4j.spi.ServiceHelper.loadFactory;
 @Internal
 public class Json {
 
-    private Json() {
-    }
+    private Json() {}
 
     /**
      * The abstract JSON codec interface.

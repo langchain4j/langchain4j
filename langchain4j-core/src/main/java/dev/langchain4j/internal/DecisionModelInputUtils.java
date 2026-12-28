@@ -70,7 +70,6 @@ public class DecisionModelInputUtils {
                         && !textContent.text().isBlank());
     }
 
-
     /**
      * The messages a decision model receives about a conversation: the system messages that pass the filter, and the
      * last {@code maxMessages} other messages that pass the filter, without the tool results at their start whose AI
@@ -129,22 +128,28 @@ public class DecisionModelInputUtils {
         }
         if (message instanceof AiMessage aiMessage) {
             List<ToolExecutionRequest> requests = aiMessage.toolExecutionRequests().stream()
-                    .map(request -> request.arguments() == null || request.arguments().length() <= maxLength
-                            ? request
-                            : request.toBuilder()
-                                    .arguments(truncate(request.arguments(), maxLength))
-                                    .build())
+                    .map(request ->
+                            request.arguments() == null || request.arguments().length() <= maxLength
+                                    ? request
+                                    : request.toBuilder()
+                                            .arguments(truncate(request.arguments(), maxLength))
+                                            .build())
                     .toList();
             String text = truncate(aiMessage.text(), maxLength);
             if (text == aiMessage.text() && requests.equals(aiMessage.toolExecutionRequests())) {
                 return message;
             }
-            return aiMessage.toBuilder().text(text).toolExecutionRequests(requests).build();
+            return aiMessage.toBuilder()
+                    .text(text)
+                    .toolExecutionRequests(requests)
+                    .build();
         }
         if (message instanceof ToolExecutionResultMessage result) {
             String text = markers(result.contents());
             if (text.length() > maxLength) {
-                return result.toBuilder().contents(List.of(TextContent.from(truncate(text, maxLength)))).build();
+                return result.toBuilder()
+                        .contents(List.of(TextContent.from(truncate(text, maxLength))))
+                        .build();
             }
         }
         return message;
@@ -170,7 +175,8 @@ public class DecisionModelInputUtils {
             tail--;
         }
         int omitted = text.length() - head - tail;
-        String note = "\n[" + omitted + " characters were omitted here to save space; the assistant saw the full text.]\n";
+        String note =
+                "\n[" + omitted + " characters were omitted here to save space; the assistant saw the full text.]\n";
         if (head + note.length() + tail >= text.length()) {
             return text;
         }
@@ -198,7 +204,9 @@ public class DecisionModelInputUtils {
         }
         if (message instanceof ToolExecutionResultMessage result
                 && !result.contents().stream().allMatch(TextContent.class::isInstance)) {
-            return result.toBuilder().contents(List.of(TextContent.from(markers(result.contents())))).build();
+            return result.toBuilder()
+                    .contents(List.of(TextContent.from(markers(result.contents()))))
+                    .build();
         }
         return message;
     }
@@ -328,7 +336,9 @@ public class DecisionModelInputUtils {
                 continue;
             }
             ContentType kind = content.type();
-            if (kind == null || !supportedContents.contains(kind) || !kind.getContentClass().isInstance(content)) {
+            if (kind == null
+                    || !supportedContents.contains(kind)
+                    || !kind.getContentClass().isInstance(content)) {
                 throw new UnsupportedFeatureException(provider + " supports only " + describe(supportedContents)
                         + " in a conversation, but it contains " + content.type());
             }

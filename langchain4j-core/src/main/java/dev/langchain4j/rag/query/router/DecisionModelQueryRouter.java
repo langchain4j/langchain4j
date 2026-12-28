@@ -13,17 +13,21 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static java.util.Collections.emptyList;
 
 import dev.langchain4j.Experimental;
-import dev.langchain4j.internal.DecisionModelInputUtils;
+import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.SystemMessage;
+import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.exception.AsyncNotSupportedException;
 import dev.langchain4j.exception.AuthenticationException;
 import dev.langchain4j.exception.ModelNotFoundException;
 import dev.langchain4j.exception.UnsupportedFeatureException;
+import dev.langchain4j.internal.DecisionModelInputUtils;
 import dev.langchain4j.model.decision.DecisionModel;
-import dev.langchain4j.model.input.PromptTemplate;
 import dev.langchain4j.model.decision.request.DecisionRequest;
 import dev.langchain4j.model.decision.request.YesNoQuestion;
 import dev.langchain4j.model.decision.response.DecisionResponse;
+import dev.langchain4j.model.input.PromptTemplate;
 import dev.langchain4j.rag.content.retriever.ContentRetriever;
+import dev.langchain4j.rag.query.Metadata;
 import dev.langchain4j.rag.query.Query;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -34,10 +38,6 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.function.Predicate;
-import dev.langchain4j.data.message.UserMessage;
-import dev.langchain4j.rag.query.Metadata;
-import dev.langchain4j.data.message.SystemMessage;
-import dev.langchain4j.data.message.ChatMessage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -79,6 +79,7 @@ public class DecisionModelQueryRouter implements QueryRouter {
      */
     public static final PromptTemplate DEFAULT_QUESTION_TEMPLATE = PromptTemplate.from(
             "Could the following data source contain information that helps answer the query?\n{{description}}");
+
     private static final double DEFAULT_MIN_PROBABILITY = 0.5;
     private static final int DEFAULT_MAX_MESSAGES = 10;
     private static final int DEFAULT_MAX_MESSAGE_LENGTH = 2000;
@@ -128,10 +129,11 @@ public class DecisionModelQueryRouter implements QueryRouter {
         ensureNotEmpty(builder.retrieverToDescription, "retrieverToDescription");
         PromptTemplate questionTemplate = getOrDefault(builder.questionTemplate, DEFAULT_QUESTION_TEMPLATE);
         validate(questionTemplate);
-        this.minProbability = ensureBetween(
-                getOrDefault(builder.minProbability, DEFAULT_MIN_PROBABILITY), 0, 1, "minProbability");
+        this.minProbability =
+                ensureBetween(getOrDefault(builder.minProbability, DEFAULT_MIN_PROBABILITY), 0, 1, "minProbability");
         this.fallbackStrategy = getOrDefault(builder.fallbackStrategy, FallbackStrategy.DO_NOT_ROUTE);
-        this.maxMessages = ensureGreaterThanZero(getOrDefault(builder.maxMessages, DEFAULT_MAX_MESSAGES), "maxMessages");
+        this.maxMessages =
+                ensureGreaterThanZero(getOrDefault(builder.maxMessages, DEFAULT_MAX_MESSAGES), "maxMessages");
         this.maxMessageLength = ensureGreaterThanZero(
                 getOrDefault(builder.maxMessageLength, DEFAULT_MAX_MESSAGE_LENGTH), "maxMessageLength");
         this.messageFilter = getOrDefault(builder.messageFilter, message -> true);
@@ -190,8 +192,7 @@ public class DecisionModelQueryRouter implements QueryRouter {
             template.apply(Map.of("description", "description"));
         } catch (RuntimeException e) {
             throw new IllegalArgumentException(
-                    "The question template can only use the {{description}} variable, but was: "
-                            + template.template(),
+                    "The question template can only use the {{description}} variable, but was: " + template.template(),
                     e);
         }
     }
@@ -201,7 +202,9 @@ public class DecisionModelQueryRouter implements QueryRouter {
         input.put("query", query.text());
         List<ChatMessage> previousMessages = previousMessages(query);
         if (!previousMessages.isEmpty()) {
-            input.put("messages", DecisionModelInputUtils.transcript(previousMessages).messages());
+            input.put(
+                    "messages",
+                    DecisionModelInputUtils.transcript(previousMessages).messages());
         }
         return DecisionRequest.builder().inputFields(input).questions(questions).build();
     }
@@ -242,11 +245,13 @@ public class DecisionModelQueryRouter implements QueryRouter {
             }
         });
         if (log.isDebugEnabled()) {
-            retrievers.keySet().forEach(name -> log.debug(
-                    "Retriever {} (question '{}'): probability {}",
-                    name,
-                    questions.get(name).text(),
-                    response.yesNo(name).probability()));
+            retrievers
+                    .keySet()
+                    .forEach(name -> log.debug(
+                            "Retriever {} (question '{}'): probability {}",
+                            name,
+                            questions.get(name).text(),
+                            response.yesNo(name).probability()));
         }
         return selected;
     }

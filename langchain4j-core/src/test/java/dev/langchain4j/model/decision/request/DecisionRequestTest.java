@@ -19,7 +19,6 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class DecisionRequestTest {
@@ -222,7 +221,8 @@ class DecisionRequestTest {
     @Test
     void should_reject_missing_input() {
 
-        assertThatThrownBy(() -> DecisionRequest.builder().question("spam", QUESTION).build())
+        assertThatThrownBy(() ->
+                        DecisionRequest.builder().question("spam", QUESTION).build())
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("input must be set with input(String), inputFields(Map), inputContents(List), "
                         + "inputMessages(List) or input(DecisionInput)");
@@ -250,7 +250,8 @@ class DecisionRequestTest {
     @Test
     void should_reject_duplicate_question_name() {
 
-        assertThatThrownBy(() -> DecisionRequest.builder().question("spam", QUESTION).question("spam", QUESTION))
+        assertThatThrownBy(() ->
+                        DecisionRequest.builder().question("spam", QUESTION).question("spam", QUESTION))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Question 'spam' is already defined");
     }
@@ -284,8 +285,10 @@ class DecisionRequestTest {
         Map<String, Object> input = new HashMap<>(Map.of("subject", "Buy now!"));
         Map<String, Question> questions = new LinkedHashMap<>(Map.of("spam", QUESTION));
 
-        DecisionRequest request =
-                DecisionRequest.builder().inputFields(input).questions(questions).build();
+        DecisionRequest request = DecisionRequest.builder()
+                .inputFields(input)
+                .questions(questions)
+                .build();
         input.put("body", "Limited offer");
         questions.put("phishing", QUESTION);
 
@@ -298,8 +301,10 @@ class DecisionRequestTest {
     @Test
     void should_have_no_instructions_by_default() {
 
-        DecisionRequest request =
-                DecisionRequest.builder().input("Buy now!").question("spam", QUESTION).build();
+        DecisionRequest request = DecisionRequest.builder()
+                .input("Buy now!")
+                .question("spam", QUESTION)
+                .build();
 
         assertThat(request.instructions()).isNull();
     }
@@ -338,8 +343,10 @@ class DecisionRequestTest {
     @Test
     void should_default_to_empty_parameters() {
 
-        DecisionRequest request =
-                DecisionRequest.builder().input("Buy now!").question("spam", QUESTION).build();
+        DecisionRequest request = DecisionRequest.builder()
+                .input("Buy now!")
+                .question("spam", QUESTION)
+                .build();
 
         assertThat(request.parameters()).isEqualTo(DecisionRequestParameters.EMPTY);
         assertThat(request.modelName()).isNull();
@@ -351,7 +358,8 @@ class DecisionRequestTest {
         DecisionRequest request = DecisionRequest.builder()
                 .input("Buy now!")
                 .question("spam", QUESTION)
-                .parameters(DecisionRequestParameters.builder().modelName("model").build())
+                .parameters(
+                        DecisionRequestParameters.builder().modelName("model").build())
                 .build();
 
         assertThat(request.modelName()).isEqualTo("model");

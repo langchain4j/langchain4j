@@ -51,7 +51,8 @@ public interface ToolCallEscalatedEvent extends AiServiceEvent {
      * the tool call approver ({@code ToolCallApproverDecision.escalate(reason)}); {@code null} when whoever escalated
      * the call gave none.
      */
-    @Nullable String approvalRequiredReason();
+    @Nullable
+    String approvalRequiredReason();
 
     /**
      * Returns the attributes of the decision that escalated the call: those of the tool call policy's decision

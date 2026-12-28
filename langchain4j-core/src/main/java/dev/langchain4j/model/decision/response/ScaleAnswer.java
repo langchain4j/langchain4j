@@ -99,8 +99,8 @@ public final class ScaleAnswer implements DecisionAnswer {
         public Builder probabilities(List<Double> probabilities) {
             this.probabilities.clear();
             if (probabilities != null) {
-                probabilities.forEach(
-                        probability -> this.probabilities.add(Probabilities.ensureProbability(probability, "probability")));
+                probabilities.forEach(probability ->
+                        this.probabilities.add(Probabilities.ensureProbability(probability, "probability")));
             }
             return this;
         }

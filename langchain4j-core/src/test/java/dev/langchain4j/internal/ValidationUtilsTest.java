@@ -113,7 +113,8 @@ class ValidationUtilsTest implements WithAssertions {
     void ensure_no_null_elements_array() {
         String[] array = {"a", "b"};
         assertThat(ValidationUtils.ensureNoNullElements(array, "guardrails")).isSameAs(array);
-        assertThat(ValidationUtils.ensureNoNullElements((String[]) null, "guardrails")).isNull();
+        assertThat(ValidationUtils.ensureNoNullElements((String[]) null, "guardrails"))
+                .isNull();
 
         assertThatExceptionOfType(IllegalArgumentException.class)
                 .isThrownBy(() -> ValidationUtils.ensureNoNullElements(new String[] {null, "b"}, "guardrails"))

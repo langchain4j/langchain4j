@@ -1,25 +1,5 @@
 package dev.langchain4j.model.scoring;
 
-import dev.langchain4j.internal.ObservabilityListeners;
-import dev.langchain4j.Experimental;
-import dev.langchain4j.exception.AsyncNotSupportedException;
-import dev.langchain4j.internal.AsyncNotSupported;
-import dev.langchain4j.data.segment.TextSegment;
-import dev.langchain4j.internal.CurrentInvocation;
-import dev.langchain4j.model.ModelProvider;
-import dev.langchain4j.model.output.Response;
-import dev.langchain4j.model.scoring.listener.ScoringModelListener;
-import dev.langchain4j.model.scoring.request.ScoringRequest;
-import dev.langchain4j.model.scoring.request.ScoringRequestParameters;
-import dev.langchain4j.model.scoring.response.ScoringResponse;
-
-import java.util.List;
-import java.util.Map;
-import java.util.UUID;
-import java.util.concurrent.CancellationException;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
-
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
@@ -31,6 +11,25 @@ import static dev.langchain4j.model.scoring.ScoringModelListenerUtils.onError;
 import static dev.langchain4j.model.scoring.ScoringModelListenerUtils.onRequest;
 import static dev.langchain4j.model.scoring.ScoringModelListenerUtils.onResponse;
 import static java.util.Collections.singletonList;
+
+import dev.langchain4j.Experimental;
+import dev.langchain4j.data.segment.TextSegment;
+import dev.langchain4j.exception.AsyncNotSupportedException;
+import dev.langchain4j.internal.AsyncNotSupported;
+import dev.langchain4j.internal.CurrentInvocation;
+import dev.langchain4j.internal.ObservabilityListeners;
+import dev.langchain4j.model.ModelProvider;
+import dev.langchain4j.model.output.Response;
+import dev.langchain4j.model.scoring.listener.ScoringModelListener;
+import dev.langchain4j.model.scoring.request.ScoringRequest;
+import dev.langchain4j.model.scoring.request.ScoringRequestParameters;
+import dev.langchain4j.model.scoring.response.ScoringResponse;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Represents a model capable of scoring a text against a query.
@@ -67,8 +66,11 @@ public interface ScoringModel {
      */
     default Response<Double> score(TextSegment segment, String query) {
         Response<List<Double>> response = scoreAll(singletonList(segment), query);
-        ensureEq(response.content().size(), 1,
-                "Expected a single score, but received %d", response.content().size());
+        ensureEq(
+                response.content().size(),
+                1,
+                "Expected a single score, but received %d",
+                response.content().size());
         return Response.from(response.content().get(0), response.tokenUsage(), response.finishReason());
     }
 

@@ -32,15 +32,15 @@ import dev.langchain4j.agentic.planner.PlanningContext;
 import dev.langchain4j.agentic.scope.AgentInvocation;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.AgenticScopeAccess;
+import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint.Event;
 import dev.langchain4j.agentic.scope.AgenticScopeRegistry;
+import dev.langchain4j.agentic.scope.AgenticScopeSerializer;
 import dev.langchain4j.agentic.scope.AgenticScopeStore;
 import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
-import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint.Event;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.agentic.scope.PendingAsyncInvocation;
-import dev.langchain4j.agentic.scope.RecordedChatMemory;
-import dev.langchain4j.agentic.scope.AgenticScopeSerializer;
 import dev.langchain4j.agentic.scope.PersistedDecisionAnswers;
+import dev.langchain4j.agentic.scope.RecordedChatMemory;
 import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
 import dev.langchain4j.agentic.workflow.impl.ParallelMapperServiceImpl;
 import dev.langchain4j.internal.DefaultExecutorProvider;
@@ -171,9 +171,7 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
             return (AgenticScopeOwner) service.agentInstanceFactory.apply(newHandler);
         }
         return (AgenticScopeOwner) Proxy.newProxyInstance(
-                type.getClassLoader(),
-                new Class<?>[] {type, InternalAgent.class, AgenticScopeOwner.class},
-                newHandler);
+                type.getClassLoader(), new Class<?>[] {type, InternalAgent.class, AgenticScopeOwner.class}, newHandler);
     }
 
     @Override
@@ -336,7 +334,8 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                 continue;
             }
             Object agent = executor.agent();
-            if (subagent.topology() == AgenticSystemTopology.AI_AGENT && agent instanceof AgenticScopeOwner scopeOwner) {
+            if (subagent.topology() == AgenticSystemTopology.AI_AGENT
+                    && agent instanceof AgenticScopeOwner scopeOwner) {
                 // an AI agent that is built for each scope keeps its chat memory in the instance of that scope
                 agent = scopeOwner.withAgenticScope(agenticScope);
             }
@@ -561,7 +560,8 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
      * seen then, so this is checked again once the call has started, which waits for those agents, and before its
      * arguments are written to the scope.
      */
-    private void checkNoArgumentAnswersAPendingResponse(DefaultAgenticScope agenticScope, Method method, Object[] args) {
+    private void checkNoArgumentAnswersAPendingResponse(
+            DefaultAgenticScope agenticScope, Method method, Object[] args) {
         Set<String> argumentNames = new HashSet<>();
         if (method.getDeclaringClass() == UntypedAgent.class) {
             argumentNames.addAll(((Map<String, Object>) args[0]).keySet());
@@ -1162,11 +1162,11 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         }
 
         private void parallelExecution(List<AgentExecutor> agents) {
-            Executor exec = executor != null ? executor : DefaultExecutorProvider.getDefaultExecutor();
+            Executor exec = DefaultExecutorProvider.contextAwareExecutor(
+                    executor != null ? executor : DefaultExecutorProvider.getDefaultExecutor());
             var tasks = agents.stream()
-                    .map(agentExecutor ->
-                            CompletableFuture.supplyAsync(
-                                    () -> agentExecutor.execute(agenticScope, this, compensated), exec))
+                    .map(agentExecutor -> CompletableFuture.supplyAsync(
+                            () -> agentExecutor.execute(agenticScope, this, compensated), exec))
                     .toArray(CompletableFuture[]::new);
             try {
                 CompletableFuture.allOf(tasks).get();
@@ -1226,7 +1226,11 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
             Map<String, Object> execState = new HashMap<>();
             Action action = nextAction;
             boolean actionCompleted = agentsInFlight == 0;
-            if (actionCompleted && action != null && action.isDone() && !action.isSuspended() && resultCanBeSaved(action)) {
+            if (actionCompleted
+                    && action != null
+                    && action.isDone()
+                    && !action.isSuspended()
+                    && resultCanBeSaved(action)) {
                 // the planner completed: a call resuming from this state returns its result without asking it again
                 execState.put(DONE_KEY, true);
                 if (output == null && action.result() != null) {
@@ -1272,7 +1276,8 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                 String subagentOutputKey = subagent.outputKey();
                 if (subagentOutputKey != null
                         && !subagentOutputKey.isBlank()
-                        && !DefaultAgenticScope.isSerializable(agenticScope.state().get(subagentOutputKey))) {
+                        && !DefaultAgenticScope.isSerializable(
+                                agenticScope.state().get(subagentOutputKey))) {
                     return false;
                 }
             }

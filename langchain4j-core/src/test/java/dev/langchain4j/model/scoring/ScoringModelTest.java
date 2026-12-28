@@ -1,19 +1,18 @@
 package dev.langchain4j.model.scoring;
 
+import static java.util.Collections.singletonList;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.exception.AsyncNotSupportedException;
 import dev.langchain4j.model.output.Response;
 import dev.langchain4j.model.scoring.request.ScoringRequest;
 import dev.langchain4j.model.scoring.request.ScoringRequestParameters;
 import dev.langchain4j.model.scoring.response.ScoringResponse;
-import org.junit.jupiter.api.Test;
-
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
-
-import static java.util.Collections.singletonList;
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import org.junit.jupiter.api.Test;
 
 class ScoringModelTest {
 
@@ -77,7 +76,9 @@ class ScoringModelTest {
 
             @Override
             public ScoringRequestParameters defaultRequestParameters() {
-                return ScoringRequestParameters.builder().modelName("default-model").build();
+                return ScoringRequestParameters.builder()
+                        .modelName("default-model")
+                        .build();
             }
         };
 

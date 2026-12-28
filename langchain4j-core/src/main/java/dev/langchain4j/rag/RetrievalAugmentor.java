@@ -1,11 +1,10 @@
 package dev.langchain4j.rag;
 
 import dev.langchain4j.Experimental;
+import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.exception.AsyncNotSupportedException;
 import dev.langchain4j.internal.AsyncNotSupported;
-import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.rag.content.Content;
-
 import java.util.concurrent.CompletableFuture;
 
 /**

@@ -1,13 +1,12 @@
 package dev.langchain4j.rag.query.transformer;
 
-import dev.langchain4j.rag.query.Query;
-import org.junit.jupiter.api.Test;
+import static org.assertj.core.api.Assertions.assertThat;
 
+import dev.langchain4j.rag.query.Query;
 import java.time.Duration;
 import java.util.Collection;
 import java.util.concurrent.ExecutionException;
-
-import static org.assertj.core.api.Assertions.assertThat;
+import org.junit.jupiter.api.Test;
 
 class DefaultQueryTransformerTest {
 

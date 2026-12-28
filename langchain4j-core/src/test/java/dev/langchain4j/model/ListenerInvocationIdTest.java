@@ -3,6 +3,10 @@ package dev.langchain4j.model;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Named.named;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.spy;
 
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.data.segment.TextSegment;
@@ -18,8 +22,6 @@ import dev.langchain4j.model.chat.listener.ChatModelErrorContext;
 import dev.langchain4j.model.chat.listener.ChatModelListener;
 import dev.langchain4j.model.chat.listener.ChatModelRequestContext;
 import dev.langchain4j.model.chat.listener.ChatModelResponseContext;
-import dev.langchain4j.test.mock.MockChatModel;
-import dev.langchain4j.test.mock.MockStreamingChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatModelStreamingEvent;
 import dev.langchain4j.model.chat.response.ChatResponse;
@@ -33,7 +35,6 @@ import dev.langchain4j.model.decision.listener.DecisionModelErrorContext;
 import dev.langchain4j.model.decision.listener.DecisionModelListener;
 import dev.langchain4j.model.decision.listener.DecisionModelRequestContext;
 import dev.langchain4j.model.decision.listener.DecisionModelResponseContext;
-import dev.langchain4j.test.mock.MockDecisionModel;
 import dev.langchain4j.model.decision.request.DecisionRequest;
 import dev.langchain4j.model.decision.request.YesNoQuestion;
 import dev.langchain4j.model.decision.response.YesNoAnswer;
@@ -41,24 +42,32 @@ import dev.langchain4j.model.embedding.listener.EmbeddingModelErrorContext;
 import dev.langchain4j.model.embedding.listener.EmbeddingModelListener;
 import dev.langchain4j.model.embedding.listener.EmbeddingModelRequestContext;
 import dev.langchain4j.model.embedding.listener.EmbeddingModelResponseContext;
-import dev.langchain4j.test.mock.MockEmbeddingModel;
 import dev.langchain4j.model.embedding.request.EmbeddingRequest;
 import dev.langchain4j.model.moderation.ModerationRequest;
+import dev.langchain4j.model.moderation.listener.ModerationModelErrorContext;
 import dev.langchain4j.model.moderation.listener.ModerationModelListener;
 import dev.langchain4j.model.moderation.listener.ModerationModelRequestContext;
 import dev.langchain4j.model.moderation.listener.ModerationModelResponseContext;
-import dev.langchain4j.test.mock.MockModerationModel;
 import dev.langchain4j.model.scoring.listener.ScoringModelErrorContext;
 import dev.langchain4j.model.scoring.listener.ScoringModelListener;
 import dev.langchain4j.model.scoring.listener.ScoringModelRequestContext;
 import dev.langchain4j.model.scoring.listener.ScoringModelResponseContext;
-import dev.langchain4j.test.mock.MockScoringModel;
 import dev.langchain4j.model.scoring.request.ScoringRequest;
 import dev.langchain4j.rag.content.retriever.ContentRetriever;
+import dev.langchain4j.rag.content.retriever.listener.ContentRetrieverErrorContext;
 import dev.langchain4j.rag.content.retriever.listener.ContentRetrieverListener;
 import dev.langchain4j.rag.content.retriever.listener.ContentRetrieverRequestContext;
 import dev.langchain4j.rag.content.retriever.listener.ContentRetrieverResponseContext;
 import dev.langchain4j.rag.query.Query;
+import dev.langchain4j.store.embedding.listener.EmbeddingStoreErrorContext;
+import dev.langchain4j.store.embedding.listener.EmbeddingStoreRequestContext;
+import dev.langchain4j.store.embedding.listener.EmbeddingStoreResponseContext;
+import dev.langchain4j.test.mock.MockChatModel;
+import dev.langchain4j.test.mock.MockDecisionModel;
+import dev.langchain4j.test.mock.MockEmbeddingModel;
+import dev.langchain4j.test.mock.MockModerationModel;
+import dev.langchain4j.test.mock.MockScoringModel;
+import dev.langchain4j.test.mock.MockStreamingChatModel;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -66,27 +75,17 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Flow;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.provider.MethodSource;
-import org.junit.jupiter.params.provider.Arguments;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import java.util.stream.Stream;
-import dev.langchain4j.store.embedding.listener.EmbeddingStoreResponseContext;
-import dev.langchain4j.store.embedding.listener.EmbeddingStoreRequestContext;
-import dev.langchain4j.store.embedding.listener.EmbeddingStoreErrorContext;
-import dev.langchain4j.rag.content.retriever.listener.ContentRetrieverErrorContext;
-import dev.langchain4j.model.moderation.listener.ModerationModelErrorContext;
-import static org.junit.jupiter.api.Named.named;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.spy;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 class ListenerInvocationIdTest {
 
-    static final ChatRequest CHAT_REQUEST = ChatRequest.builder()
-            .messages(UserMessage.from("hi"))
-            .build();
+    static final ChatRequest CHAT_REQUEST =
+            ChatRequest.builder().messages(UserMessage.from("hi")).build();
 
     @Test
     void chat_listener_should_get_no_invocation_id_outside_of_an_invocation() {
@@ -125,7 +124,8 @@ class ListenerInvocationIdTest {
     @Test
     void chat_listener_should_get_the_invocation_id_on_error() {
         RecordingChatModelListener listener = new RecordingChatModelListener();
-        ChatModel model = MockChatModel.thatFails(new RuntimeException("failed")).withListeners(listener);
+        ChatModel model =
+                MockChatModel.thatFails(new RuntimeException("failed")).withListeners(listener);
         InvocationContext invocation = invocationContext();
 
         assertThatThrownBy(() -> CurrentInvocation.callWith(invocation, () -> model.chat(CHAT_REQUEST)))
@@ -156,7 +156,8 @@ class ListenerInvocationIdTest {
         UUID passed = UUID.randomUUID();
         TestStreamingChatResponseHandler handler = new TestStreamingChatResponseHandler();
 
-        model.chat(CHAT_REQUEST, ChatRequestOptions.builder().invocationId(passed).build(), handler);
+        model.chat(
+                CHAT_REQUEST, ChatRequestOptions.builder().invocationId(passed).build(), handler);
 
         assertThat(handler.get()).isNotNull();
         assertThat(listener.invocationIds).containsExactly(passed, passed);
@@ -203,7 +204,9 @@ class ListenerInvocationIdTest {
         subscribe(model.chat(CHAT_REQUEST));
 
         assertThat(listener.invocationIds).hasSize(2).containsOnlyNulls();
-        assertThat(listener.attributes).hasSize(2).allSatisfy(attributes -> assertThat(attributes).isEmpty());
+        assertThat(listener.attributes)
+                .hasSize(2)
+                .allSatisfy(attributes -> assertThat(attributes).isEmpty());
     }
 
     @Test
@@ -287,22 +290,24 @@ class ListenerInvocationIdTest {
     @Test
     void embedding_listener_should_get_the_current_invocation_id() {
         List<UUID> invocationIds = new CopyOnWriteArrayList<>();
-        MockEmbeddingModel model = MockEmbeddingModel.thatEmbeds(1f, 2f, 3f).thenRepeats().withListeners(new EmbeddingModelListener() {
-            @Override
-            public void onRequest(EmbeddingModelRequestContext context) {
-                invocationIds.add(context.invocationId());
-            }
+        MockEmbeddingModel model = MockEmbeddingModel.thatEmbeds(1f, 2f, 3f)
+                .thenRepeats()
+                .withListeners(new EmbeddingModelListener() {
+                    @Override
+                    public void onRequest(EmbeddingModelRequestContext context) {
+                        invocationIds.add(context.invocationId());
+                    }
 
-            @Override
-            public void onResponse(EmbeddingModelResponseContext context) {
-                invocationIds.add(context.invocationId());
-            }
+                    @Override
+                    public void onResponse(EmbeddingModelResponseContext context) {
+                        invocationIds.add(context.invocationId());
+                    }
 
-            @Override
-            public void onError(EmbeddingModelErrorContext context) {
-                invocationIds.add(context.invocationId());
-            }
-        });
+                    @Override
+                    public void onError(EmbeddingModelErrorContext context) {
+                        invocationIds.add(context.invocationId());
+                    }
+                });
         InvocationContext invocation = invocationContext();
 
         model.embed("hello");
@@ -322,17 +327,19 @@ class ListenerInvocationIdTest {
     @Test
     void moderation_listener_should_get_the_current_invocation_id() {
         List<UUID> invocationIds = new CopyOnWriteArrayList<>();
-        MockModerationModel model = MockModerationModel.thatDoesNotFlag().thenRepeats().withListeners(new ModerationModelListener() {
-            @Override
-            public void onRequest(ModerationModelRequestContext context) {
-                invocationIds.add(context.invocationId());
-            }
+        MockModerationModel model = MockModerationModel.thatDoesNotFlag()
+                .thenRepeats()
+                .withListeners(new ModerationModelListener() {
+                    @Override
+                    public void onRequest(ModerationModelRequestContext context) {
+                        invocationIds.add(context.invocationId());
+                    }
 
-            @Override
-            public void onResponse(ModerationModelResponseContext context) {
-                invocationIds.add(context.invocationId());
-            }
-        });
+                    @Override
+                    public void onResponse(ModerationModelResponseContext context) {
+                        invocationIds.add(context.invocationId());
+                    }
+                });
         InvocationContext invocation = invocationContext();
 
         model.moderate("hello");
@@ -344,27 +351,27 @@ class ListenerInvocationIdTest {
     @Test
     void scoring_listener_should_get_the_current_invocation_id() {
         List<UUID> invocationIds = new CopyOnWriteArrayList<>();
-        MockScoringModel model = MockScoringModel.thatScores(0.5).thenRepeats().withListeners(new ScoringModelListener() {
-            @Override
-            public void onRequest(ScoringModelRequestContext context) {
-                invocationIds.add(context.invocationId());
-            }
+        MockScoringModel model = MockScoringModel.thatScores(0.5)
+                .thenRepeats()
+                .withListeners(new ScoringModelListener() {
+                    @Override
+                    public void onRequest(ScoringModelRequestContext context) {
+                        invocationIds.add(context.invocationId());
+                    }
 
-            @Override
-            public void onResponse(ScoringModelResponseContext context) {
-                invocationIds.add(context.invocationId());
-            }
+                    @Override
+                    public void onResponse(ScoringModelResponseContext context) {
+                        invocationIds.add(context.invocationId());
+                    }
 
-            @Override
-            public void onError(ScoringModelErrorContext context) {
-                invocationIds.add(context.invocationId());
-            }
-        });
+                    @Override
+                    public void onError(ScoringModelErrorContext context) {
+                        invocationIds.add(context.invocationId());
+                    }
+                });
         InvocationContext invocation = invocationContext();
-        ScoringRequest request = ScoringRequest.builder()
-                .documents(List.of("a"))
-                .query("query")
-                .build();
+        ScoringRequest request =
+                ScoringRequest.builder().documents(List.of("a")).query("query").build();
 
         model.score(request);
         CurrentInvocation.callWith(invocation, () -> model.score(request));
@@ -388,10 +395,8 @@ class ListenerInvocationIdTest {
                     }
                 });
         InvocationContext invocation = invocationContext();
-        ScoringRequest request = ScoringRequest.builder()
-                .documents(List.of("a"))
-                .query("query")
-                .build();
+        ScoringRequest request =
+                ScoringRequest.builder().documents(List.of("a")).query("query").build();
 
         assertThat(CurrentInvocation.callWith(invocation, () -> model.scoreAsync(request)))
                 .succeedsWithin(5, SECONDS);
@@ -458,8 +463,8 @@ class ListenerInvocationIdTest {
     @Test
     void streaming_chat_listener_should_get_the_invocation_id_on_error() {
         RecordingChatModelListener listener = new RecordingChatModelListener();
-        StreamingChatModel model =
-                MockStreamingChatModel.thatFails(new IllegalStateException("failed")).withListeners(listener);
+        StreamingChatModel model = MockStreamingChatModel.thatFails(new IllegalStateException("failed"))
+                .withListeners(listener);
         InvocationContext invocation = invocationContext();
         CompletableFuture<Throwable> error = new CompletableFuture<>();
 
@@ -484,14 +489,14 @@ class ListenerInvocationIdTest {
     @Test
     void publisher_chat_listener_should_get_the_invocation_id_on_error_on_another_thread() {
         RecordingChatModelListener listener = new RecordingChatModelListener();
-        StreamingChatModel model =
-                MockStreamingChatModel.thatFails(new IllegalStateException("failed")).withListeners(listener);
+        StreamingChatModel model = MockStreamingChatModel.thatFails(new IllegalStateException("failed"))
+                .withListeners(listener);
         InvocationContext invocation = invocationContext();
 
         Flow.Publisher<ChatModelStreamingEvent> publisher =
                 CurrentInvocation.callWith(invocation, () -> model.chat(CHAT_REQUEST));
-        CompletableFuture<Void> done = CompletableFuture.supplyAsync(() -> subscribeAsync(publisher))
-                .thenCompose(future -> future);
+        CompletableFuture<Void> done =
+                CompletableFuture.supplyAsync(() -> subscribeAsync(publisher)).thenCompose(future -> future);
 
         assertThat(done)
                 .failsWithin(5, SECONDS)
@@ -528,12 +533,13 @@ class ListenerInvocationIdTest {
     @Test
     void embedding_listener_should_get_the_invocation_id_on_error() {
         List<UUID> invocationIds = new CopyOnWriteArrayList<>();
-        MockEmbeddingModel model = withoutAsyncSupport(MockEmbeddingModel.thatEmbeds(1f, 2f, 3f)).withListeners(new EmbeddingModelListener() {
-            @Override
-            public void onError(EmbeddingModelErrorContext context) {
-                invocationIds.add(context.invocationId());
-            }
-        });
+        MockEmbeddingModel model = withoutAsyncSupport(MockEmbeddingModel.thatEmbeds(1f, 2f, 3f))
+                .withListeners(new EmbeddingModelListener() {
+                    @Override
+                    public void onError(EmbeddingModelErrorContext context) {
+                        invocationIds.add(context.invocationId());
+                    }
+                });
         InvocationContext invocation = invocationContext();
         EmbeddingRequest request = EmbeddingRequest.builder()
                 .textSegments(List.of(TextSegment.from("hello")))
@@ -558,10 +564,8 @@ class ListenerInvocationIdTest {
                     }
                 });
         InvocationContext invocation = invocationContext();
-        ScoringRequest request = ScoringRequest.builder()
-                .documents(List.of("a"))
-                .query("query")
-                .build();
+        ScoringRequest request =
+                ScoringRequest.builder().documents(List.of("a")).query("query").build();
 
         assertThatThrownBy(() -> CurrentInvocation.callWith(invocation, () -> model.score(request)))
                 .isExactlyInstanceOf(RuntimeException.class)
@@ -577,16 +581,17 @@ class ListenerInvocationIdTest {
                 .input("Buy now!")
                 .question("spam", YesNoQuestion.from("Is this spam?"))
                 .build();
-        ModerationRequest moderationRequest = ModerationRequest.builder().texts(List.of("hello")).build();
+        ModerationRequest moderationRequest =
+                ModerationRequest.builder().texts(List.of("hello")).build();
 
-        assertThat(new ChatModelRequestContext(CHAT_REQUEST, ModelProvider.OTHER, attributes).invocationId()).isNull();
+        assertThat(new ChatModelRequestContext(CHAT_REQUEST, ModelProvider.OTHER, attributes).invocationId())
+                .isNull();
         assertThat(new ChatModelErrorContext(new RuntimeException(), CHAT_REQUEST, ModelProvider.OTHER, attributes)
                         .chatRequest())
                 .isSameAs(CHAT_REQUEST);
         assertThat(new DecisionModelRequestContext(decisionRequest, ModelProvider.OTHER, attributes).invocationId())
                 .isNull();
-        assertThat(new ModerationModelRequestContext(moderationRequest, ModelProvider.OTHER, attributes)
-                        .invocationId())
+        assertThat(new ModerationModelRequestContext(moderationRequest, ModelProvider.OTHER, attributes).invocationId())
                 .isNull();
     }
 
@@ -601,70 +606,62 @@ class ListenerInvocationIdTest {
     static Stream<Arguments> builders_without_required_fields() {
         return Stream.of(
                 Arguments.of(
-                        named("ChatModelRequestContext", (ThrowingCallable) () -> ChatModelRequestContext.builder()
-                                .build()),
+                        named("ChatModelRequestContext", (ThrowingCallable)
+                                () -> ChatModelRequestContext.builder().build()),
                         "chatRequest cannot be null"),
                 Arguments.of(
-                        named("ChatModelResponseContext", (ThrowingCallable) () -> ChatModelResponseContext.builder()
-                                .build()),
+                        named("ChatModelResponseContext", (ThrowingCallable)
+                                () -> ChatModelResponseContext.builder().build()),
                         "chatResponse cannot be null"),
                 Arguments.of(
-                        named("ChatModelErrorContext", (ThrowingCallable) () -> ChatModelErrorContext.builder()
-                                .build()),
+                        named("ChatModelErrorContext", (ThrowingCallable)
+                                () -> ChatModelErrorContext.builder().build()),
                         "error cannot be null"),
                 Arguments.of(
-                        named(
-                                "DecisionModelRequestContext",
-                                (ThrowingCallable) () -> DecisionModelRequestContext.builder().build()),
+                        named("DecisionModelRequestContext", (ThrowingCallable)
+                                () -> DecisionModelRequestContext.builder().build()),
                         "decisionRequest cannot be null"),
                 Arguments.of(
-                        named(
-                                "DecisionModelResponseContext",
-                                (ThrowingCallable) () -> DecisionModelResponseContext.builder().build()),
+                        named("DecisionModelResponseContext", (ThrowingCallable)
+                                () -> DecisionModelResponseContext.builder().build()),
                         "decisionResponse cannot be null"),
                 Arguments.of(
-                        named(
-                                "DecisionModelErrorContext",
-                                (ThrowingCallable) () -> DecisionModelErrorContext.builder().build()),
+                        named("DecisionModelErrorContext", (ThrowingCallable)
+                                () -> DecisionModelErrorContext.builder().build()),
                         "error cannot be null"),
                 Arguments.of(
-                        named(
-                                "ModerationModelRequestContext",
-                                (ThrowingCallable) () -> ModerationModelRequestContext.builder().build()),
+                        named("ModerationModelRequestContext", (ThrowingCallable)
+                                () -> ModerationModelRequestContext.builder().build()),
                         "moderationRequest cannot be null"),
                 Arguments.of(
-                        named(
-                                "ModerationModelResponseContext",
-                                (ThrowingCallable) () -> ModerationModelResponseContext.builder().build()),
+                        named("ModerationModelResponseContext", (ThrowingCallable)
+                                () -> ModerationModelResponseContext.builder().build()),
                         "moderationResponse cannot be null"),
                 Arguments.of(
-                        named(
-                                "ModerationModelErrorContext",
-                                (ThrowingCallable) () -> ModerationModelErrorContext.builder().build()),
+                        named("ModerationModelErrorContext", (ThrowingCallable)
+                                () -> ModerationModelErrorContext.builder().build()),
                         "error cannot be null"),
                 Arguments.of(
-                        named(
-                                "EmbeddingStoreRequestContext.Search",
-                                (ThrowingCallable) () -> EmbeddingStoreRequestContext.Search.<String>builder()
+                        named("EmbeddingStoreRequestContext.Search", (ThrowingCallable)
+                                () -> EmbeddingStoreRequestContext.Search.<String>builder()
                                         .build()),
                         "embeddingStore cannot be null"),
                 Arguments.of(
-                        named(
-                                "EmbeddingStoreResponseContext.Search",
-                                (ThrowingCallable) () -> EmbeddingStoreResponseContext.Search.<String>builder()
+                        named("EmbeddingStoreResponseContext.Search", (ThrowingCallable)
+                                () -> EmbeddingStoreResponseContext.Search.<String>builder()
                                         .build()),
                         "requestContext cannot be null"),
                 Arguments.of(
-                        named(
-                                "EmbeddingStoreErrorContext",
-                                (ThrowingCallable) () -> EmbeddingStoreErrorContext.<String>builder().build()),
+                        named("EmbeddingStoreErrorContext", (ThrowingCallable) () ->
+                                EmbeddingStoreErrorContext.<String>builder().build()),
                         "error cannot be null"));
     }
 
     @Test
     void chat_listener_should_get_the_invocation_id_when_the_async_call_fails_on_another_thread() {
         RecordingChatModelListener listener = new RecordingChatModelListener();
-        ChatModel model = MockChatModel.thatFails(new RuntimeException("failed")).withListeners(listener);
+        ChatModel model =
+                MockChatModel.thatFails(new RuntimeException("failed")).withListeners(listener);
         InvocationContext invocation = invocationContext();
 
         CompletableFuture<?> future = CurrentInvocation.callWith(invocation, () -> model.chatAsync(CHAT_REQUEST));
@@ -682,7 +679,8 @@ class ListenerInvocationIdTest {
     @Test
     void decision_listener_should_get_the_invocation_id_when_the_async_call_fails_on_another_thread() {
         List<UUID> invocationIds = new CopyOnWriteArrayList<>();
-        MockDecisionModel model = MockDecisionModel.thatFails(new IllegalStateException("failed")) // fails on another thread
+        MockDecisionModel model = MockDecisionModel.thatFails(
+                        new IllegalStateException("failed")) // fails on another thread
                 .withListeners(new DecisionModelListener() {
                     @Override
                     public void onRequest(DecisionModelRequestContext context) {
@@ -777,17 +775,18 @@ class ListenerInvocationIdTest {
     @Test
     void embedding_listener_should_be_notified_without_the_current_invocation() {
         List<UUID> seenInListener = new CopyOnWriteArrayList<>();
-        MockEmbeddingModel model = MockEmbeddingModel.thatEmbeds(1f, 2f, 3f).withListeners(new EmbeddingModelListener() {
-            @Override
-            public void onRequest(EmbeddingModelRequestContext context) {
-                seenInListener.add(CurrentInvocation.invocationId());
-            }
+        MockEmbeddingModel model = MockEmbeddingModel.thatEmbeds(1f, 2f, 3f)
+                .withListeners(new EmbeddingModelListener() {
+                    @Override
+                    public void onRequest(EmbeddingModelRequestContext context) {
+                        seenInListener.add(CurrentInvocation.invocationId());
+                    }
 
-            @Override
-            public void onResponse(EmbeddingModelResponseContext context) {
-                seenInListener.add(CurrentInvocation.invocationId());
-            }
-        });
+                    @Override
+                    public void onResponse(EmbeddingModelResponseContext context) {
+                        seenInListener.add(CurrentInvocation.invocationId());
+                    }
+                });
 
         CurrentInvocation.callWith(invocationContext(), () -> model.embed("hello"));
 
@@ -828,10 +827,8 @@ class ListenerInvocationIdTest {
                 seenInListener.add(CurrentInvocation.invocationId());
             }
         });
-        ScoringRequest request = ScoringRequest.builder()
-                .documents(List.of("a"))
-                .query("query")
-                .build();
+        ScoringRequest request =
+                ScoringRequest.builder().documents(List.of("a")).query("query").build();
 
         CurrentInvocation.callWith(invocationContext(), () -> model.score(request));
 
@@ -926,8 +923,7 @@ class ListenerInvocationIdTest {
             }
 
             @Override
-            public CompletableFuture<ChatModelRoutingResult> routeAsync(
-                    ChatModelRoutingRequest request) {
+            public CompletableFuture<ChatModelRoutingResult> routeAsync(ChatModelRoutingRequest request) {
                 return CompletableFuture.supplyAsync(() -> ChatModelRoutingResult.route(routeName));
             }
         };

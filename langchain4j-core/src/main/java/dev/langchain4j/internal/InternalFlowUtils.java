@@ -3,7 +3,6 @@ package dev.langchain4j.internal;
 import static dev.langchain4j.internal.Exceptions.restoreInterruptIfInterrupted;
 
 import dev.langchain4j.Internal;
-
 import java.util.concurrent.Flow;
 import java.util.function.Supplier;
 

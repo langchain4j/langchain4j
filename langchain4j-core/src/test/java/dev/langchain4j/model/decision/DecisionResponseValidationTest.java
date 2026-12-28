@@ -6,7 +6,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import dev.langchain4j.exception.InvalidDecisionResponseException;
 import dev.langchain4j.model.decision.listener.DecisionModelErrorContext;
 import dev.langchain4j.model.decision.listener.DecisionModelListener;
-import dev.langchain4j.test.mock.MockDecisionModel;
 import dev.langchain4j.model.decision.request.ChoiceQuestion;
 import dev.langchain4j.model.decision.request.DecisionRequest;
 import dev.langchain4j.model.decision.request.ScaleQuestion;
@@ -17,6 +16,7 @@ import dev.langchain4j.model.decision.response.DecisionResponse;
 import dev.langchain4j.model.decision.response.RefusalAnswer;
 import dev.langchain4j.model.decision.response.ScaleAnswer;
 import dev.langchain4j.model.decision.response.YesNoAnswer;
+import dev.langchain4j.test.mock.MockDecisionModel;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -43,8 +43,8 @@ class DecisionResponseValidationTest {
     @Test
     void should_accept_matching_response() {
 
-        MockDecisionModel model = MockDecisionModel.thatAnswers(
-                Map.of("urgent", URGENT, "team", TEAM, "frustration", FRUSTRATION));
+        MockDecisionModel model =
+                MockDecisionModel.thatAnswers(Map.of("urgent", URGENT, "team", TEAM, "frustration", FRUSTRATION));
 
         assertThat(model.decide(REQUEST).choice("team").value()).isEqualTo("billing");
     }
@@ -52,8 +52,8 @@ class DecisionResponseValidationTest {
     @Test
     void should_accept_refusals_for_any_question_type() {
 
-        MockDecisionModel model = MockDecisionModel.thatAnswers(Map.of(
-                "urgent", RefusalAnswer.of(), "team", RefusalAnswer.of(), "frustration", FRUSTRATION));
+        MockDecisionModel model = MockDecisionModel.thatAnswers(
+                Map.of("urgent", RefusalAnswer.of(), "team", RefusalAnswer.of(), "frustration", FRUSTRATION));
 
         DecisionResponse response = model.decide(REQUEST);
 
@@ -70,7 +70,10 @@ class DecisionResponseValidationTest {
                 "urgent",
                 URGENT,
                 "team",
-                ChoiceAnswer.builder().value("billing").probability("billing", 0.9).build(),
+                ChoiceAnswer.builder()
+                        .value("billing")
+                        .probability("billing", 0.9)
+                        .build(),
                 "frustration",
                 FRUSTRATION));
 
@@ -138,7 +141,13 @@ class DecisionResponseValidationTest {
                                 FRUSTRATION),
                         "has a probability for 'sales', which is not one of the options"),
                 Arguments.of(
-                        Map.of("urgent", URGENT, "team", TEAM, "frustration", ScaleAnswer.builder().mean(3.0).build()),
+                        Map.of(
+                                "urgent",
+                                URGENT,
+                                "team",
+                                TEAM,
+                                "frustration",
+                                ScaleAnswer.builder().mean(3.0).build()),
                         "has a mean of 3.0, but the levels are 0 to 2"),
                 Arguments.of(
                         Map.of(
@@ -147,7 +156,10 @@ class DecisionResponseValidationTest {
                                 "team",
                                 TEAM,
                                 "frustration",
-                                ScaleAnswer.builder().mean(0.5).probabilities(List.of(0.5, 0.5)).build()),
+                                ScaleAnswer.builder()
+                                        .mean(0.5)
+                                        .probabilities(List.of(0.5, 0.5))
+                                        .build()),
                         "has 2 level probabilities, but the question has 3 levels"));
     }
 }

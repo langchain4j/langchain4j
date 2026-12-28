@@ -64,7 +64,8 @@ class AsyncNotSupportedTest {
             }
         });
 
-        // Reactive Streams: onSubscribe must precede the terminal signal; the terminal signal is onError (not onComplete).
+        // Reactive Streams: onSubscribe must precede the terminal signal; the terminal signal is onError (not
+        // onComplete).
         assertThat(subscribed.get()).isTrue();
         assertThat(completed.get()).isFalse();
         assertThat(error.get())

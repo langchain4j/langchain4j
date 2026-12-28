@@ -1,21 +1,15 @@
 package dev.langchain4j.data.message;
 
-
-import dev.langchain4j.Experimental;
-import dev.langchain4j.data.image.Image;
-
-import java.net.URI;
-import java.nio.file.Path;
-import java.util.Objects;
-
 import static dev.langchain4j.data.message.ContentType.IMAGE;
-import static dev.langchain4j.internal.ContentUtil.extractBase64Content;
 import static dev.langchain4j.data.message.ImageContent.DetailLevel.LOW;
+import static dev.langchain4j.internal.ContentUtil.extractBase64Content;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
+import dev.langchain4j.Experimental;
 import dev.langchain4j.data.image.Image;
 import java.net.URI;
+import java.nio.file.Path;
 import java.util.Objects;
 
 /**

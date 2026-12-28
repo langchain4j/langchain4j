@@ -20,7 +20,8 @@ import org.junit.jupiter.api.Test;
 
 class OutputGuardrailExecutorChatRequestTest {
 
-    static final ChatResponse GOOD = ChatResponse.builder().aiMessage(AiMessage.from("good")).build();
+    static final ChatResponse GOOD =
+            ChatResponse.builder().aiMessage(AiMessage.from("good")).build();
     static final ChatRequest FIRST_REQUEST =
             ChatRequest.builder().messages(UserMessage.from("Hi")).build();
 

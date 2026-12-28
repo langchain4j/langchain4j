@@ -43,7 +43,11 @@ class CompletableFutureUtilsTest {
             throw exception;
         });
 
-        assertThat(future).failsWithin(1, SECONDS).withThrowableThat().havingCause().isSameAs(exception);
+        assertThat(future)
+                .failsWithin(1, SECONDS)
+                .withThrowableThat()
+                .havingCause()
+                .isSameAs(exception);
     }
 
     @Test
@@ -54,7 +58,11 @@ class CompletableFutureUtilsTest {
             throw error;
         });
 
-        assertThat(future).failsWithin(1, SECONDS).withThrowableThat().havingCause().isSameAs(error);
+        assertThat(future)
+                .failsWithin(1, SECONDS)
+                .withThrowableThat()
+                .havingCause()
+                .isSameAs(error);
     }
 
     @Test
@@ -90,7 +98,11 @@ class CompletableFutureUtilsTest {
         boolean interruptFlagRestored = Thread.interrupted(); // also clears the flag for the next tests
 
         assertThat(interruptFlagRestored).isTrue();
-        assertThat(future).failsWithin(1, SECONDS).withThrowableThat().havingCause().isSameAs(interrupted);
+        assertThat(future)
+                .failsWithin(1, SECONDS)
+                .withThrowableThat()
+                .havingCause()
+                .isSameAs(interrupted);
     }
 
     @SuppressWarnings("unchecked")

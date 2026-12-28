@@ -3,13 +3,12 @@ package dev.langchain4j.store.memory.chat;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.UserMessage;
-import org.assertj.core.api.WithAssertions;
-import org.junit.jupiter.api.Test;
-
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
+import org.assertj.core.api.WithAssertions;
+import org.junit.jupiter.api.Test;
 
 class InMemoryChatMemoryStoreTest implements WithAssertions {
     @Test

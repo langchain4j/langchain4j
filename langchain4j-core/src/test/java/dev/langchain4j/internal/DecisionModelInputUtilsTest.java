@@ -55,7 +55,9 @@ class DecisionModelInputUtilsTest {
                         ToolExecutionResultMessage.from(TOOL_CALL, "{\"temperature\": 20}"),
                         AiMessage.from(TOOL_CALL),
                         ToolExecutionResultMessage.from(TOOL_CALL, "{\"temperature\": 21}"),
-                        AiMessage.builder().thinking("The user wants the weather.").build(),
+                        AiMessage.builder()
+                                .thinking("The user wants the weather.")
+                                .build(),
                         CustomMessage.from(Map.of("key", "value"))),
                 message -> true,
                 2,
@@ -72,9 +74,21 @@ class DecisionModelInputUtilsTest {
     @Test
     void window_should_leave_out_tool_results_at_its_start_without_the_ai_message_that_requested_them() {
 
-        ToolExecutionRequest a = ToolExecutionRequest.builder().id("a").name("weather").arguments("{}").build();
-        ToolExecutionRequest b = ToolExecutionRequest.builder().id("b").name("news").arguments("{}").build();
-        ToolExecutionRequest c = ToolExecutionRequest.builder().id("c").name("traffic").arguments("{}").build();
+        ToolExecutionRequest a = ToolExecutionRequest.builder()
+                .id("a")
+                .name("weather")
+                .arguments("{}")
+                .build();
+        ToolExecutionRequest b = ToolExecutionRequest.builder()
+                .id("b")
+                .name("news")
+                .arguments("{}")
+                .build();
+        ToolExecutionRequest c = ToolExecutionRequest.builder()
+                .id("c")
+                .name("traffic")
+                .arguments("{}")
+                .build();
 
         List<ChatMessage> window = DecisionModelInputUtils.window(
                 List.of(
@@ -97,8 +111,16 @@ class DecisionModelInputUtilsTest {
     @Test
     void window_should_keep_tool_results_that_fit_with_the_ai_message_that_requested_them() {
 
-        ToolExecutionRequest a = ToolExecutionRequest.builder().id("a").name("weather").arguments("{}").build();
-        ToolExecutionRequest b = ToolExecutionRequest.builder().id("b").name("news").arguments("{}").build();
+        ToolExecutionRequest a = ToolExecutionRequest.builder()
+                .id("a")
+                .name("weather")
+                .arguments("{}")
+                .build();
+        ToolExecutionRequest b = ToolExecutionRequest.builder()
+                .id("b")
+                .name("news")
+                .arguments("{}")
+                .build();
 
         List<ChatMessage> window = DecisionModelInputUtils.window(
                 List.of(
@@ -121,8 +143,16 @@ class DecisionModelInputUtilsTest {
     @Test
     void window_should_leave_out_tool_results_at_its_start_when_the_filter_drops_the_ai_messages() {
 
-        ToolExecutionRequest a = ToolExecutionRequest.builder().id("a").name("weather").arguments("{}").build();
-        ToolExecutionRequest b = ToolExecutionRequest.builder().id("b").name("news").arguments("{}").build();
+        ToolExecutionRequest a = ToolExecutionRequest.builder()
+                .id("a")
+                .name("weather")
+                .arguments("{}")
+                .build();
+        ToolExecutionRequest b = ToolExecutionRequest.builder()
+                .id("b")
+                .name("news")
+                .arguments("{}")
+                .build();
 
         List<ChatMessage> window = DecisionModelInputUtils.window(
                 List.of(
@@ -155,13 +185,17 @@ class DecisionModelInputUtilsTest {
         List<ChatMessage> window = DecisionModelInputUtils.window(
                 List.of(
                         SystemMessage.from("You are a helpful assistant"),
-                        UserMessage.from("Anna", TextContent.from("What is this?"), ImageContent.from("https://example.com/cat.png")),
+                        UserMessage.from(
+                                "Anna",
+                                TextContent.from("What is this?"),
+                                ImageContent.from("https://example.com/cat.png")),
                         AiMessage.from("A cat.")),
                 message -> !(message instanceof SystemMessage),
                 10,
                 100);
 
-        assertThat(window).containsExactly(UserMessage.from("Anna", "What is this?\n[attached image]"), AiMessage.from("A cat."));
+        assertThat(window)
+                .containsExactly(UserMessage.from("Anna", "What is this?\n[attached image]"), AiMessage.from("A cat."));
     }
 
     @Test
@@ -179,7 +213,8 @@ class DecisionModelInputUtilsTest {
                 10,
                 30);
 
-        String shortened = "a".repeat(20) + "\n[270 characters were omitted here to save space; the assistant saw the full text.]\n"
+        String shortened = "a".repeat(20)
+                + "\n[270 characters were omitted here to save space; the assistant saw the full text.]\n"
                 + "b".repeat(10);
         assertThat(window)
                 .containsExactly(
@@ -199,7 +234,8 @@ class DecisionModelInputUtilsTest {
                 .arguments("a".repeat(200) + "b".repeat(100))
                 .build();
 
-        List<ChatMessage> window = DecisionModelInputUtils.window(List.of(AiMessage.from(writeFile)), message -> true, 10, 30);
+        List<ChatMessage> window =
+                DecisionModelInputUtils.window(List.of(AiMessage.from(writeFile)), message -> true, 10, 30);
 
         assertThat(window)
                 .containsExactly(AiMessage.from(ToolExecutionRequest.builder()
@@ -214,10 +250,13 @@ class DecisionModelInputUtilsTest {
     @Test
     void transcript_should_leave_out_missing_ids_and_arguments() {
 
-        ToolExecutionRequest withoutId = ToolExecutionRequest.builder().name("now").build();
+        ToolExecutionRequest withoutId =
+                ToolExecutionRequest.builder().name("now").build();
 
         assertThat(DecisionModelInputUtils.transcript(
-                                List.of(AiMessage.from(withoutId), ToolExecutionResultMessage.from(null, "now", "12:00")),
+                                List.of(
+                                        AiMessage.from(withoutId),
+                                        ToolExecutionResultMessage.from(null, "now", "12:00")),
                                 "The test model")
                         .messages())
                 .containsExactly(

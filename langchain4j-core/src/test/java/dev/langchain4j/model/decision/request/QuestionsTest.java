@@ -12,8 +12,7 @@ class QuestionsTest {
     @Test
     void should_create_yes_no_question_without_criteria() {
 
-        YesNoQuestion question =
-                YesNoQuestion.builder().text("Is this spam?").build();
+        YesNoQuestion question = YesNoQuestion.builder().text("Is this spam?").build();
 
         assertThat(question.text()).isEqualTo("Is this spam?");
         assertThat(question.yesWhen()).isNull();
@@ -43,10 +42,8 @@ class QuestionsTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("yesWhen");
 
-        assertThatThrownBy(() -> YesNoQuestion.builder()
-                        .text("Is this spam?")
-                        .noWhen("")
-                        .build())
+        assertThatThrownBy(() ->
+                        YesNoQuestion.builder().text("Is this spam?").noWhen("").build())
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("noWhen");
     }
@@ -65,7 +62,8 @@ class QuestionsTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("text");
 
-        assertThatThrownBy(() -> ScaleQuestion.builder().level("low").level("high").build())
+        assertThatThrownBy(
+                        () -> ScaleQuestion.builder().level("low").level("high").build())
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("text");
     }
@@ -125,7 +123,8 @@ class QuestionsTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("at least 2 options");
 
-        assertThatThrownBy(() -> ChoiceQuestion.builder().option("billing", "Payments").option("billing", "Refunds"))
+        assertThatThrownBy(() ->
+                        ChoiceQuestion.builder().option("billing", "Payments").option("billing", "Refunds"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Option 'billing' is already defined");
 
@@ -195,10 +194,8 @@ class QuestionsTest {
     @Test
     void should_reject_invalid_scale_levels() {
 
-        assertThatThrownBy(() -> ScaleQuestion.builder()
-                        .text("How urgent?")
-                        .level("Now")
-                        .build())
+        assertThatThrownBy(() ->
+                        ScaleQuestion.builder().text("How urgent?").level("Now").build())
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("at least 2 levels");
 

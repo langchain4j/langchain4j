@@ -465,8 +465,10 @@ class CustomMimeTypesFileTypeDetectorTest {
 
         // when-then
         assertThat(detector.probeContentTypeFromName(file.toUri())).isNull();
-        assertThat(detector.probeContentTypeFromName(URI.create(file.toUri().getPath()))).isNull();
-        assertThat(detector.probeContentTypeFromName(directory.resolve("picture.png").toUri()))
+        assertThat(detector.probeContentTypeFromName(URI.create(file.toUri().getPath())))
+                .isNull();
+        assertThat(detector.probeContentTypeFromName(
+                        directory.resolve("picture.png").toUri()))
                 .isEqualTo("image/png");
     }
 

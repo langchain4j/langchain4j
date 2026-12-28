@@ -3,7 +3,6 @@ package dev.langchain4j.model.chat.common;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
-
 import java.util.concurrent.Flow;
 
 /**

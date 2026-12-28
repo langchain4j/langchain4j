@@ -21,7 +21,8 @@ class InvocationEndTest {
     void should_share_the_end_with_copies_of_the_same_invocation() {
         InvocationContext invocationContext =
                 InvocationContext.builder().invocationId(UUID.randomUUID()).build();
-        InvocationContext copy = invocationContext.toBuilder().chatMemoryId("memory").build();
+        InvocationContext copy =
+                invocationContext.toBuilder().chatMemoryId("memory").build();
 
         assertThat(InvocationEnd.markEnded(copy)).isTrue();
 

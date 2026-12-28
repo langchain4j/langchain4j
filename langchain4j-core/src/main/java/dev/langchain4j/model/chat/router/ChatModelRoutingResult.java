@@ -71,6 +71,8 @@ public final class ChatModelRoutingResult {
 
     @Override
     public String toString() {
-        return isDefaultRoute() ? "ChatModelRoutingResult{defaultRoute}" : "ChatModelRoutingResult{route=" + routeName + '}';
+        return isDefaultRoute()
+                ? "ChatModelRoutingResult{defaultRoute}"
+                : "ChatModelRoutingResult{route=" + routeName + '}';
     }
 }

@@ -33,7 +33,10 @@ public final class ToolInputGuardrailResult implements GuardrailResult<ToolInput
     private final @Nullable String rewrittenArguments;
 
     private ToolInputGuardrailResult(
-            Result result, @Nullable String successfulText, List<Failure> failures, @Nullable String rewrittenArguments) {
+            Result result,
+            @Nullable String successfulText,
+            List<Failure> failures,
+            @Nullable String rewrittenArguments) {
         this.result = ensureNotNull(result, "result");
         this.successfulText = successfulText;
         this.failures = Optional.ofNullable(failures).orElseGet(List::of);

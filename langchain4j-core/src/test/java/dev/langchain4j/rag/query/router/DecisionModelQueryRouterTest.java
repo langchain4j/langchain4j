@@ -1,5 +1,6 @@
 package dev.langchain4j.rag.query.router;
 
+import static dev.langchain4j.rag.query.router.DecisionModelQueryRouter.FallbackStrategy.DO_NOT_ROUTE;
 import static dev.langchain4j.rag.query.router.DecisionModelQueryRouter.FallbackStrategy.FAIL;
 import static dev.langchain4j.rag.query.router.DecisionModelQueryRouter.FallbackStrategy.ROUTE_TO_ALL;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -9,41 +10,40 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 
-import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
-import dev.langchain4j.internal.AsyncNotSupported;
-import dev.langchain4j.model.decision.request.DecisionRequest;
-import dev.langchain4j.data.message.SystemMessage;
-import dev.langchain4j.model.decision.request.FieldsInput;
-import dev.langchain4j.model.decision.response.RefusalAnswer;
 import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.SystemMessage;
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.exception.AsyncNotSupportedException;
-import dev.langchain4j.model.decision.DecisionModel;
-import dev.langchain4j.test.mock.MockDecisionModel;
-import dev.langchain4j.model.decision.request.YesNoQuestion;
-import dev.langchain4j.model.input.PromptTemplate;
-import dev.langchain4j.model.decision.response.YesNoAnswer;
-import dev.langchain4j.rag.content.retriever.ContentRetriever;
-import dev.langchain4j.rag.query.Metadata;
-import dev.langchain4j.rag.query.Query;
-import java.time.Duration;
-import java.util.LinkedHashMap;
-import java.util.ArrayList;
-import java.util.Collection;
-import dev.langchain4j.data.message.ChatMessage;
-import java.util.List;
-import java.util.Map;
-import org.junit.jupiter.api.Test;
 import dev.langchain4j.exception.AuthenticationException;
 import dev.langchain4j.exception.ModelNotFoundException;
 import dev.langchain4j.exception.UnsupportedFeatureException;
+import dev.langchain4j.internal.AsyncNotSupported;
+import dev.langchain4j.model.decision.DecisionModel;
+import dev.langchain4j.model.decision.request.DecisionRequest;
+import dev.langchain4j.model.decision.request.FieldsInput;
+import dev.langchain4j.model.decision.request.YesNoQuestion;
+import dev.langchain4j.model.decision.response.RefusalAnswer;
+import dev.langchain4j.model.decision.response.YesNoAnswer;
+import dev.langchain4j.model.input.PromptTemplate;
+import dev.langchain4j.rag.content.retriever.ContentRetriever;
+import dev.langchain4j.rag.query.Metadata;
+import dev.langchain4j.rag.query.Query;
+import dev.langchain4j.rag.query.router.DecisionModelQueryRouter.FallbackStrategy;
+import dev.langchain4j.test.mock.MockDecisionModel;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
-import java.util.stream.Stream;
-import dev.langchain4j.rag.query.router.DecisionModelQueryRouter.FallbackStrategy;
-import java.util.concurrent.ExecutionException;
-import static dev.langchain4j.rag.query.router.DecisionModelQueryRouter.FallbackStrategy.DO_NOT_ROUTE;
 
 class DecisionModelQueryRouterTest {
 
@@ -65,16 +65,18 @@ class DecisionModelQueryRouterTest {
         return decisionModel;
     }
 
-    final DecisionModel failing =
-            MockDecisionModel.thatFails(new RuntimeException("decision model is down")).thenRepeats();
+    final DecisionModel failing = MockDecisionModel.thatFails(new RuntimeException("decision model is down"))
+            .thenRepeats();
 
     @Test
     void should_route_to_retrievers_above_threshold() {
 
         QueryRouter router = new DecisionModelQueryRouter(answering(0.9, 0.2), retrievers);
 
-        assertThat(router.route(Query.from("How many vacation days do I have?"))).containsExactly(hr);
-        assertThat(decisionModel.request().input()).isEqualTo(FieldsInput.from(Map.of("query", "How many vacation days do I have?")));
+        assertThat(router.route(Query.from("How many vacation days do I have?")))
+                .containsExactly(hr);
+        assertThat(decisionModel.request().input())
+                .isEqualTo(FieldsInput.from(Map.of("query", "How many vacation days do I have?")));
         assertThat(decisionModel.request().questions())
                 .containsEntry(
                         "source1",
@@ -102,8 +104,10 @@ class DecisionModelQueryRouterTest {
                 .route(Query.from("What are the opening hours of the canteen?", metadata));
 
         FieldsInput expected = FieldsInput.from(Map.of(
-                "query", "What are the opening hours of the canteen?",
-                "messages", List.of(Map.of("role", "system", "text", "You are the assistant of the Berlin office."))));
+                "query",
+                "What are the opening hours of the canteen?",
+                "messages",
+                List.of(Map.of("role", "system", "text", "You are the assistant of the Berlin office."))));
         assertThat(decisionModel.requests()).extracting(DecisionRequest::input).containsExactly(expected, expected);
     }
 
@@ -136,7 +140,8 @@ class DecisionModelQueryRouterTest {
 
         assertThat(decisionModel.request().input())
                 .isEqualTo(FieldsInput.from(Map.of(
-                        "query", "How many vacation days do I get?",
+                        "query",
+                        "How many vacation days do I get?",
                         "messages",
                         List.of(
                                 Map.of("role", "system", "text", "You are the HR assistant."),
@@ -146,8 +151,15 @@ class DecisionModelQueryRouterTest {
                                         "assistant",
                                         "tool_calls",
                                         List.of(Map.of("id", "1", "name", "getEmployee", "arguments", "{}"))),
-                                Map.of("role", "tool", "tool_call_id", "1", "name", "getEmployee",
-                                        "text", "{\"country\":\"Germany\"}"),
+                                Map.of(
+                                        "role",
+                                        "tool",
+                                        "tool_call_id",
+                                        "1",
+                                        "name",
+                                        "getEmployee",
+                                        "text",
+                                        "{\"country\":\"Germany\"}"),
                                 Map.of("role", "assistant", "text", "You are Jan.")))));
         assertThatThrownBy(() -> DecisionModelQueryRouter.builder()
                         .decisionModel(decisionModel)
@@ -176,7 +188,8 @@ class DecisionModelQueryRouterTest {
 
         assertThat(decisionModel.request().input())
                 .isEqualTo(FieldsInput.from(Map.of(
-                        "query", "And for contractors?",
+                        "query",
+                        "And for contractors?",
                         "messages",
                         List.of(
                                 Map.of("role", "user", "text", "Hi!"),
@@ -199,9 +212,10 @@ class DecisionModelQueryRouterTest {
 
         List<Map<String, Object>> expected = new ArrayList<>();
         for (int i = 3; i <= 11; i++) {
-            expected.add(i % 2 == 0
-                    ? Map.of("role", "user", "text", "question " + i)
-                    : Map.of("role", "assistant", "text", "answer " + i));
+            expected.add(
+                    i % 2 == 0
+                            ? Map.of("role", "user", "text", "question " + i)
+                            : Map.of("role", "assistant", "text", "answer " + i));
         }
         assertThat(decisionModel.request().input())
                 .isEqualTo(FieldsInput.from(Map.of("query", "question 12", "messages", expected)));
@@ -222,7 +236,8 @@ class DecisionModelQueryRouterTest {
 
         router.route(Query.from("And for contractors?", metadata));
 
-        assertThat(decisionModel.request().input()).isEqualTo(FieldsInput.from(Map.of("query", "And for contractors?")));
+        assertThat(decisionModel.request().input())
+                .isEqualTo(FieldsInput.from(Map.of("query", "And for contractors?")));
     }
 
     @Test
@@ -270,8 +285,8 @@ class DecisionModelQueryRouterTest {
     @Test
     void should_apply_fallback_strategy_when_decision_model_refuses_to_answer() {
 
-        DecisionModel refusing = MockDecisionModel.thatAnswers(
-                Map.of("source1", RefusalAnswer.of(), "source2", YesNoAnswer.from(0.9)));
+        DecisionModel refusing =
+                MockDecisionModel.thatAnswers(Map.of("source1", RefusalAnswer.of(), "source2", YesNoAnswer.from(0.9)));
         QueryRouter router = DecisionModelQueryRouter.builder()
                 .decisionModel(refusing)
                 .retrieverToDescription(retrievers)
@@ -334,7 +349,8 @@ class DecisionModelQueryRouterTest {
                 .route(Query.from("query"));
 
         assertThat(decisionModel.request().questions())
-                .containsEntry("source1", YesNoQuestion.from("Can this source answer the question? Source: HR policies"));
+                .containsEntry(
+                        "source1", YesNoQuestion.from("Can this source answer the question? Source: HR policies"));
     }
 
     @Test

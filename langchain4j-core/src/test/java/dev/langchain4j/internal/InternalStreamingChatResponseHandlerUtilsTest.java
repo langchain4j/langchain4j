@@ -1,5 +1,14 @@
 package dev.langchain4j.internal;
 
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.model.chat.response.ChatResponse;
@@ -15,15 +24,6 @@ import dev.langchain4j.model.chat.response.StreamingHandle;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import static org.assertj.core.api.Assertions.assertThatCode;
-import static org.mockito.Mockito.any;
-import static org.mockito.Mockito.doNothing;
-import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.eq;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
-
 class InternalStreamingChatResponseHandlerUtilsTest {
 
     private StreamingChatResponseHandler handler;
@@ -38,8 +38,9 @@ class InternalStreamingChatResponseHandlerUtilsTest {
     @Test
     void withLoggingExceptions_shouldRunRunnableNormally() {
         assertThatCode(() -> InternalStreamingChatResponseHandlerUtils.withLoggingExceptions(() -> {
-            // no-op
-        })).doesNotThrowAnyException();
+                    // no-op
+                }))
+                .doesNotThrowAnyException();
     }
 
     @Test
@@ -102,11 +103,13 @@ class InternalStreamingChatResponseHandlerUtilsTest {
 
     @Test
     void onCompleteToolCall_shouldCallHandler() {
-        CompleteToolCall completeToolCall = new CompleteToolCall(0, ToolExecutionRequest.builder()
-                .id("id")
-                .name("name")
-                .arguments("arguments")
-                .build());
+        CompleteToolCall completeToolCall = new CompleteToolCall(
+                0,
+                ToolExecutionRequest.builder()
+                        .id("id")
+                        .name("name")
+                        .arguments("arguments")
+                        .build());
         InternalStreamingChatResponseHandlerUtils.onCompleteToolCall(handler, completeToolCall);
 
         verify(handler).onCompleteToolCall(completeToolCall);
@@ -129,7 +132,8 @@ class InternalStreamingChatResponseHandlerUtilsTest {
         doThrow(new RuntimeException("fail")).when(handler).onPartialResponse(any(PartialResponse.class), any());
         doNothing().when(handler).onError(any());
 
-        assertThatCode(() -> InternalStreamingChatResponseHandlerUtils.onPartialResponse(handler, response, streamingHandle))
+        assertThatCode(() ->
+                        InternalStreamingChatResponseHandlerUtils.onPartialResponse(handler, response, streamingHandle))
                 .doesNotThrowAnyException();
 
         verify(handler).onError(any(RuntimeException.class));

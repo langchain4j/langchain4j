@@ -14,7 +14,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 class DecisionResponseTest {
 
-    private static final YesNoAnswer YES_NO = YesNoAnswer.builder().probability(0.9).build();
+    private static final YesNoAnswer YES_NO =
+            YesNoAnswer.builder().probability(0.9).build();
 
     @Test
     void should_create_yes_no_answer() {

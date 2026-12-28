@@ -25,7 +25,8 @@ class CurrentInvocationTest {
         InvocationContext inner = invocationContext();
 
         UUID seenAfterInner = CurrentInvocation.callWith(outer, () -> {
-            assertThat(CurrentInvocation.callWith(inner, () -> CurrentInvocation.invocationId())).isEqualTo(inner.invocationId());
+            assertThat(CurrentInvocation.callWith(inner, () -> CurrentInvocation.invocationId()))
+                    .isEqualTo(inner.invocationId());
             return CurrentInvocation.invocationId();
         });
 

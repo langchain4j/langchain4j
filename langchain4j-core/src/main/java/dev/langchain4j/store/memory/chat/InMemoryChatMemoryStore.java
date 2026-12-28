@@ -3,7 +3,6 @@ package dev.langchain4j.store.memory.chat;
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 
 import dev.langchain4j.data.message.ChatMessage;
-
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;

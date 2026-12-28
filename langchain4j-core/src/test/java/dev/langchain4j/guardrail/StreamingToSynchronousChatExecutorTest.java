@@ -36,7 +36,8 @@ class StreamingToSynchronousChatExecutorTest {
                 .build();
 
         assertTimeoutPreemptively(
-                Duration.ofSeconds(5), () -> assertThatThrownBy(executor::execute).isSameAs(failure));
+                Duration.ofSeconds(5),
+                () -> assertThatThrownBy(executor::execute).isSameAs(failure));
         assertThat(handledErrors).containsExactly(failure);
     }
 
@@ -53,13 +54,15 @@ class StreamingToSynchronousChatExecutorTest {
                 .build();
 
         assertTimeoutPreemptively(
-                Duration.ofSeconds(5), () -> assertThatThrownBy(executor::execute).isSameAs(failure));
+                Duration.ofSeconds(5),
+                () -> assertThatThrownBy(executor::execute).isSameAs(failure));
         assertThat(handledErrors).containsExactly(failure);
     }
 
     @Test
     void execute_should_return_the_response_when_the_model_reports_an_error_after_it() {
-        ChatResponse response = ChatResponse.builder().aiMessage(AiMessage.from("Hi")).build();
+        ChatResponse response =
+                ChatResponse.builder().aiMessage(AiMessage.from("Hi")).build();
         IllegalStateException lateFailure = new IllegalStateException("closing the stream failed");
         ChatExecutor executor = ChatExecutor.builder(completingThenFailing(response, lateFailure))
                 .chatRequest(CHAT_REQUEST)
@@ -73,7 +76,8 @@ class StreamingToSynchronousChatExecutorTest {
 
     @Test
     void execute_should_pass_an_error_after_the_response_to_the_error_handler_and_return_the_response() {
-        ChatResponse response = ChatResponse.builder().aiMessage(AiMessage.from("Hi")).build();
+        ChatResponse response =
+                ChatResponse.builder().aiMessage(AiMessage.from("Hi")).build();
         IllegalStateException lateFailure = new IllegalStateException("closing the stream failed");
         List<Throwable> handledErrors = new CopyOnWriteArrayList<>();
         ChatExecutor executor = ChatExecutor.builder(completingThenFailing(response, lateFailure))
@@ -91,7 +95,8 @@ class StreamingToSynchronousChatExecutorTest {
     @Test
     void execute_should_fail_when_the_model_reports_an_error_before_the_response() {
         IllegalStateException failure = new IllegalStateException("stream failed");
-        ChatResponse response = ChatResponse.builder().aiMessage(AiMessage.from("Hi")).build();
+        ChatResponse response =
+                ChatResponse.builder().aiMessage(AiMessage.from("Hi")).build();
         List<Throwable> handledErrors = new CopyOnWriteArrayList<>();
         MockStreamingChatModel model = spy(MockStreamingChatModel.thatResponds("Hi"));
         doAnswer(invocation -> {
@@ -110,7 +115,8 @@ class StreamingToSynchronousChatExecutorTest {
                 .build();
 
         assertTimeoutPreemptively(
-                Duration.ofSeconds(5), () -> assertThatThrownBy(executor::execute).isSameAs(failure));
+                Duration.ofSeconds(5),
+                () -> assertThatThrownBy(executor::execute).isSameAs(failure));
         assertThat(handledErrors).containsExactly(failure);
     }
 

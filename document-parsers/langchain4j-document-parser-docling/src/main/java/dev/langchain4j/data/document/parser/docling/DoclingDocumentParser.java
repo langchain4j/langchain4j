@@ -224,7 +224,7 @@ public class DoclingDocumentParser implements DocumentParser {
      */
     public CompletionStage<Document> parseAsync(InputStream inputStream) {
         return failOnThrow(
-                () -> parseAsync(inputStream, getOrDefault(this.executor, DefaultExecutorProvider::getDefaultExecutor)));
+                () -> parseAsync(inputStream, DefaultExecutorProvider.contextAwareExecutor(getOrDefault(this.executor, DefaultExecutorProvider::getDefaultExecutor))));
     }
 
     private CompletableFuture<Document> parseAsync(InputStream inputStream, Executor executor) {

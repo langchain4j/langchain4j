@@ -6,5 +6,4 @@ package dev.langchain4j.model.chat.response;
  *
  * @param rawEvent the raw provider streaming event; see {@link RawStreamingEvent#rawEvent()}
  */
-record DefaultRawStreamingEvent(Object rawEvent) implements RawStreamingEvent {
-}
+record DefaultRawStreamingEvent(Object rawEvent) implements RawStreamingEvent {}

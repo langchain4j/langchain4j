@@ -84,6 +84,7 @@ public abstract class EmbeddingStoreResponseContext<Embedded> {
                     .attributes(attributes)
                     .returnedId(returnedId));
         }
+
         private Add(Builder<Embedded> builder) {
             super(builder.requestContext, builder.attributes);
             this.returnedId = builder.returnedId;
@@ -164,6 +165,7 @@ public abstract class EmbeddingStoreResponseContext<Embedded> {
                     .attributes(attributes)
                     .returnedIds(returnedIds));
         }
+
         private AddAll(Builder<Embedded> builder) {
             super(builder.requestContext, builder.attributes);
             this.returnedIds = copy(builder.returnedIds);
@@ -244,6 +246,7 @@ public abstract class EmbeddingStoreResponseContext<Embedded> {
                     .attributes(attributes)
                     .searchResult(searchResult));
         }
+
         private Search(Builder<Embedded> builder) {
             super(builder.requestContext, builder.attributes);
             this.searchResult = builder.searchResult;
@@ -314,10 +317,9 @@ public abstract class EmbeddingStoreResponseContext<Embedded> {
          */
         @Deprecated(since = "1.24.0")
         public Remove(EmbeddingStoreRequestContext.Remove<Embedded> requestContext, Map<Object, Object> attributes) {
-            this(Remove.<Embedded>builder()
-                    .requestContext(requestContext)
-                    .attributes(attributes));
+            this(Remove.<Embedded>builder().requestContext(requestContext).attributes(attributes));
         }
+
         private Remove(Builder<Embedded> builder) {
             super(builder.requestContext, builder.attributes);
         }
@@ -375,10 +377,9 @@ public abstract class EmbeddingStoreResponseContext<Embedded> {
         @Deprecated(since = "1.24.0")
         public RemoveAllIds(
                 EmbeddingStoreRequestContext.RemoveAllIds<Embedded> requestContext, Map<Object, Object> attributes) {
-            this(RemoveAllIds.<Embedded>builder()
-                    .requestContext(requestContext)
-                    .attributes(attributes));
+            this(RemoveAllIds.<Embedded>builder().requestContext(requestContext).attributes(attributes));
         }
+
         private RemoveAllIds(Builder<Embedded> builder) {
             super(builder.requestContext, builder.attributes);
         }
@@ -403,7 +404,8 @@ public abstract class EmbeddingStoreResponseContext<Embedded> {
             /**
              * Required: {@link #build()} fails if it is not set.
              */
-            public Builder<Embedded> requestContext(EmbeddingStoreRequestContext.RemoveAllIds<Embedded> requestContext) {
+            public Builder<Embedded> requestContext(
+                    EmbeddingStoreRequestContext.RemoveAllIds<Embedded> requestContext) {
                 this.requestContext = requestContext;
                 return this;
             }
@@ -440,6 +442,7 @@ public abstract class EmbeddingStoreResponseContext<Embedded> {
                     .requestContext(requestContext)
                     .attributes(attributes));
         }
+
         private RemoveAllFilter(Builder<Embedded> builder) {
             super(builder.requestContext, builder.attributes);
         }
@@ -464,7 +467,8 @@ public abstract class EmbeddingStoreResponseContext<Embedded> {
             /**
              * Required: {@link #build()} fails if it is not set.
              */
-            public Builder<Embedded> requestContext(EmbeddingStoreRequestContext.RemoveAllFilter<Embedded> requestContext) {
+            public Builder<Embedded> requestContext(
+                    EmbeddingStoreRequestContext.RemoveAllFilter<Embedded> requestContext) {
                 this.requestContext = requestContext;
                 return this;
             }
@@ -497,10 +501,9 @@ public abstract class EmbeddingStoreResponseContext<Embedded> {
         @Deprecated(since = "1.24.0")
         public RemoveAll(
                 EmbeddingStoreRequestContext.RemoveAll<Embedded> requestContext, Map<Object, Object> attributes) {
-            this(RemoveAll.<Embedded>builder()
-                    .requestContext(requestContext)
-                    .attributes(attributes));
+            this(RemoveAll.<Embedded>builder().requestContext(requestContext).attributes(attributes));
         }
+
         private RemoveAll(Builder<Embedded> builder) {
             super(builder.requestContext, builder.attributes);
         }

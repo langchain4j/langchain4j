@@ -46,16 +46,17 @@ final class StreamingToSynchronousChatExecutor extends AbstractChatExecutor {
     @Override
     protected ChatResponse execute(ChatRequest chatRequest) {
         var responseHandler = new StreamingToSyncResponseHandler(this.errorHandler);
-        CurrentInvocation.runWith(invocationContext, () -> this.streamingChatModel.chat(chatRequest, HandlerWithoutInvocation.wrap(responseHandler)));
+        CurrentInvocation.runWith(
+                invocationContext,
+                () -> this.streamingChatModel.chat(chatRequest, HandlerWithoutInvocation.wrap(responseHandler)));
 
         return Optional.ofNullable(responseHandler.getResponse()).orElseGet(ChatResponse.builder()::build);
     }
 
     @Override
     protected CompletableFuture<ChatResponse> executeAsync(ChatRequest chatRequest) {
-        Consumer<Throwable> errorHandlerWithoutInvocation = errorHandler == null
-                ? null
-                : error -> CurrentInvocation.runWithout(() -> errorHandler.accept(error));
+        Consumer<Throwable> errorHandlerWithoutInvocation =
+                errorHandler == null ? null : error -> CurrentInvocation.runWithout(() -> errorHandler.accept(error));
         return CurrentInvocation.callWith(
                 invocationContext,
                 () -> StreamingChatModelHelper.chatAsync(
@@ -125,6 +126,7 @@ final class StreamingToSynchronousChatExecutor extends AbstractChatExecutor {
             }
         }
 
-        private record Outcome(@Nullable ChatResponse response, @Nullable Throwable error) {}
+        private record Outcome(
+                @Nullable ChatResponse response, @Nullable Throwable error) {}
     }
 }

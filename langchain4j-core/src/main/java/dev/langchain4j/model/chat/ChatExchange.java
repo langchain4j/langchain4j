@@ -45,7 +45,9 @@ public final class ChatExchange {
 
     @Override
     public boolean equals(Object o) {
-        return o instanceof ChatExchange that && Objects.equals(request, that.request) && response.equals(that.response);
+        return o instanceof ChatExchange that
+                && Objects.equals(request, that.request)
+                && response.equals(that.response);
     }
 
     @Override

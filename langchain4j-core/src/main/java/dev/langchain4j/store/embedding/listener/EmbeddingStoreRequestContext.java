@@ -125,6 +125,7 @@ public abstract class EmbeddingStoreRequestContext<Embedded> {
                     .embedding(embedding)
                     .embedded(embedded));
         }
+
         private Add(Builder<Embedded> builder) {
             super(builder.embeddingStore, builder.attributes, builder.invocationId);
             this.id = builder.id;
@@ -252,6 +253,7 @@ public abstract class EmbeddingStoreRequestContext<Embedded> {
                     .embeddings(embeddings)
                     .embeddedList(embeddedList));
         }
+
         private AddAll(Builder<Embedded> builder) {
             super(builder.embeddingStore, builder.attributes, builder.invocationId);
             this.ids = copy(builder.ids);
@@ -373,6 +375,7 @@ public abstract class EmbeddingStoreRequestContext<Embedded> {
                     .attributes(attributes)
                     .searchRequest(searchRequest));
         }
+
         private Search(Builder<Embedded> builder) {
             super(builder.embeddingStore, builder.attributes, builder.invocationId);
             this.searchRequest = builder.searchRequest;
@@ -463,6 +466,7 @@ public abstract class EmbeddingStoreRequestContext<Embedded> {
                     .attributes(attributes)
                     .id(id));
         }
+
         private Remove(Builder<Embedded> builder) {
             super(builder.embeddingStore, builder.attributes, builder.invocationId);
             this.id = builder.id;
@@ -553,6 +557,7 @@ public abstract class EmbeddingStoreRequestContext<Embedded> {
                     .attributes(attributes)
                     .ids(ids));
         }
+
         private RemoveAllIds(Builder<Embedded> builder) {
             super(builder.embeddingStore, builder.attributes, builder.invocationId);
             this.ids = copy(builder.ids);
@@ -643,6 +648,7 @@ public abstract class EmbeddingStoreRequestContext<Embedded> {
                     .attributes(attributes)
                     .filter(filter));
         }
+
         private RemoveAllFilter(Builder<Embedded> builder) {
             super(builder.embeddingStore, builder.attributes, builder.invocationId);
             this.filter = builder.filter;
@@ -726,10 +732,9 @@ public abstract class EmbeddingStoreRequestContext<Embedded> {
          */
         @Deprecated(since = "1.24.0")
         public RemoveAll(EmbeddingStore<Embedded> embeddingStore, Map<Object, Object> attributes) {
-            this(RemoveAll.<Embedded>builder()
-                    .embeddingStore(embeddingStore)
-                    .attributes(attributes));
+            this(RemoveAll.<Embedded>builder().embeddingStore(embeddingStore).attributes(attributes));
         }
+
         private RemoveAll(Builder<Embedded> builder) {
             super(builder.embeddingStore, builder.attributes, builder.invocationId);
         }

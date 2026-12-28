@@ -15,7 +15,6 @@ import dev.langchain4j.exception.AsyncNotSupportedException;
 import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.internal.AsyncNotSupported;
 import dev.langchain4j.model.chat.ChatModel;
-import dev.langchain4j.test.mock.MockChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.input.PromptTemplate;
@@ -28,6 +27,7 @@ import dev.langchain4j.rag.content.retriever.ContentRetriever;
 import dev.langchain4j.rag.query.Metadata;
 import dev.langchain4j.rag.query.Query;
 import dev.langchain4j.rag.query.router.LanguageModelQueryRouter.FallbackStrategy;
+import dev.langchain4j.test.mock.MockChatModel;
 import java.time.Duration;
 import java.util.Collection;
 import java.util.HashMap;
@@ -123,8 +123,7 @@ class LanguageModelQueryRouterTest {
         retrieverToDescription.put(dogArticlesRetriever, "articles about dogs");
         MockChatModel model = MockChatModel.thatResponds("2");
 
-        QueryRouter router =
-                new LanguageModelQueryRouter(model, retrieverToDescription, promptTemplate, ROUTE_TO_ALL);
+        QueryRouter router = new LanguageModelQueryRouter(model, retrieverToDescription, promptTemplate, ROUTE_TO_ALL);
 
         assertThat(router.routeAsync(Query.from("Do Labradors shed?")))
                 .failsWithin(Duration.ofSeconds(1))
@@ -244,7 +243,8 @@ class LanguageModelQueryRouterTest {
                 .augmentAsync(new AugmentationRequest(userMessage, Metadata.from(userMessage, null, null)))
                 .get(5, SECONDS);
 
-        assertThat(result.contents()).extracting(content -> content.textSegment().text())
+        assertThat(result.contents())
+                .extracting(content -> content.textSegment().text())
                 .containsExactly("Labradors shed");
     }
 
@@ -442,7 +442,8 @@ class LanguageModelQueryRouterTest {
         // given
         Query query = Query.from("Hey what's up?");
 
-        MockChatModel model = MockChatModel.thatFails(new RuntimeException("Something went wrong, but this is an expected exception"));
+        MockChatModel model = MockChatModel.thatFails(
+                new RuntimeException("Something went wrong, but this is an expected exception"));
 
         Map<ContentRetriever, String> retrieverToDescription = new LinkedHashMap<>();
         retrieverToDescription.put(catArticlesRetriever, "articles about cats");
@@ -487,7 +488,8 @@ class LanguageModelQueryRouterTest {
 
         // given
         Query query = Query.from("Hey what's up?");
-        MockChatModel model = MockChatModel.thatFails(new RuntimeException("Something went wrong, but this is an expected exception"));
+        MockChatModel model = MockChatModel.thatFails(
+                new RuntimeException("Something went wrong, but this is an expected exception"));
         FallbackStrategy fallbackStrategy = ROUTE_TO_ALL;
 
         Map<ContentRetriever, String> retrieverToDescription = new LinkedHashMap<>();

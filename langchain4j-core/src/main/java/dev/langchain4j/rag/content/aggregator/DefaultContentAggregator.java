@@ -4,7 +4,6 @@ import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 
 import dev.langchain4j.rag.content.Content;
 import dev.langchain4j.rag.query.Query;
-
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;

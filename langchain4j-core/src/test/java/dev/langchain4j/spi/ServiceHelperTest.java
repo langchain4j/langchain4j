@@ -26,7 +26,8 @@ class ServiceHelperTest implements WithAssertions {
 
     @Test
     void load_factory() {
-        assertThat(ServiceHelper.loadFactory(ExampleService.class).getGreeting()).isEqualTo("Hello");
+        assertThat(ServiceHelper.loadFactory(ExampleService.class).getGreeting())
+                .isEqualTo("Hello");
         assertThat(ServiceHelper.ambiguityWarning(
                         ExampleService.class, List.copyOf(ServiceHelper.loadFactories(ExampleService.class))))
                 .contains("using " + ExampleServiceHello.class.getName())

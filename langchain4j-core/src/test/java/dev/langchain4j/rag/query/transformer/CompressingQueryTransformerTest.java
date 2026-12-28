@@ -16,10 +16,10 @@ import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.ChatModel;
-import dev.langchain4j.test.mock.MockChatModel;
 import dev.langchain4j.model.input.PromptTemplate;
 import dev.langchain4j.rag.query.Metadata;
 import dev.langchain4j.rag.query.Query;
+import dev.langchain4j.test.mock.MockChatModel;
 import java.time.Duration;
 import java.util.Collection;
 import java.util.List;
@@ -59,9 +59,7 @@ class CompressingQueryTransformerTest {
         // then
         assertThat(queries).containsExactly(Query.from(expectedCompressedQuery, metadata));
 
-        assertThat(userMessageText(model))
-                .isEqualTo(
-                        """
+        assertThat(userMessageText(model)).isEqualTo("""
                 Read and understand the conversation between the User and the AI. \
                 Then, analyze the new query from the User. \
                 Identify all relevant details, terms, and context from both the conversation \
@@ -206,9 +204,7 @@ class CompressingQueryTransformerTest {
         // then
         assertThat(queries).containsExactly(Query.from(expectedCompressedQuery, metadata));
 
-        assertThat(userMessageText(model))
-                .isEqualTo(
-                        """
+        assertThat(userMessageText(model)).isEqualTo("""
                 Given the following conversation: \
                 User: Tell me about Klaus Heisler
                 AI: He is a cool guy \
@@ -243,9 +239,7 @@ class CompressingQueryTransformerTest {
         // then
         assertThat(queries).containsExactly(Query.from(expectedCompressedQuery, metadata));
 
-        assertThat(userMessageText(model))
-                .isEqualTo(
-                        """
+        assertThat(userMessageText(model)).isEqualTo("""
                 Given the following conversation: \
                 User: Tell me about Klaus Heisler
                 AI: He is a cool guy \

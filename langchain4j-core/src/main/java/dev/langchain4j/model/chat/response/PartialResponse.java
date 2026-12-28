@@ -2,9 +2,9 @@ package dev.langchain4j.model.chat.response;
 
 import static dev.langchain4j.internal.ValidationUtils.ensureNotEmpty;
 
-import java.util.Objects;
 import dev.langchain4j.Experimental;
 import dev.langchain4j.internal.JacocoIgnoreCoverageGenerated;
+import java.util.Objects;
 
 /**
  * @since 1.8.0

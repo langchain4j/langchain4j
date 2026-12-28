@@ -111,7 +111,8 @@ public non-sealed class ToolInputGuardrailExecutor
             var message = "The tool input guardrail %s rewrote the arguments to something that is not a JSON object:"
                     + " return successWithArguments(Map) or successWith(String) with the JSON object the tool runs with";
             throw withToolCall(
-                    createGuardrailException(message.formatted(guardrail.getClass().getName()), null),
+                    createGuardrailException(
+                            message.formatted(guardrail.getClass().getName()), null),
                     request.toolExecutionRequest());
         }
         return result;

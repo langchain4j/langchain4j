@@ -4,7 +4,6 @@ import dev.langchain4j.Experimental;
 import dev.langchain4j.exception.AsyncNotSupportedException;
 import dev.langchain4j.internal.AsyncNotSupported;
 import dev.langchain4j.rag.query.Query;
-
 import java.util.Collection;
 import java.util.concurrent.CompletableFuture;
 
@@ -59,4 +58,3 @@ public interface QueryTransformer {
         return AsyncNotSupported.failedFuture(getClass(), "transformAsync");
     }
 }
-

@@ -98,7 +98,8 @@ public class DecisionModelMock implements DecisionModel {
      * together with this class, in 1.26.0 at the earliest.
      */
     @Deprecated(since = "1.24.0", forRemoval = true)
-    public DecisionModelMock withAsyncResponse(Function<DecisionRequest, CompletableFuture<DecisionResponse>> asyncResponse) {
+    public DecisionModelMock withAsyncResponse(
+            Function<DecisionRequest, CompletableFuture<DecisionResponse>> asyncResponse) {
         this.asyncResponse = asyncResponse;
         return this;
     }

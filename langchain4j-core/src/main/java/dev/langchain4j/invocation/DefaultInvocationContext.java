@@ -183,21 +183,20 @@ public class DefaultInvocationContext implements InvocationContext {
 
     @Override
     public String toString() {
-        return "DefaultInvocationContext{" +
-                "invocationId=" + invocationId +
-                ", parentInvocationId=" + parentInvocationId +
-                ", interfaceName='" + interfaceName + '\'' +
-                ", methodName='" + methodName + '\'' +
-                ", methodReturnType=" + methodReturnType +
-                ", methodArguments=" + methodArguments +
-                ", userMessage=" + userMessage +
-                ", originalUserMessage=" + originalUserMessage +
-                ", chatMemoryId=" + chatMemoryId +
-                ", defaultRequestParameters=" + defaultRequestParameters +
-                ", modelProvider=" + modelProvider +
-                ", invocationParameters=" + invocationParameters +
-                ", managedParameters=" + managedParameters +
-                ", timestamp=" + timestamp +
-                '}';
+        return "DefaultInvocationContext{" + "invocationId="
+                + invocationId + ", parentInvocationId="
+                + parentInvocationId + ", interfaceName='"
+                + interfaceName + '\'' + ", methodName='"
+                + methodName + '\'' + ", methodReturnType="
+                + methodReturnType + ", methodArguments="
+                + methodArguments + ", userMessage="
+                + userMessage + ", originalUserMessage="
+                + originalUserMessage + ", chatMemoryId="
+                + chatMemoryId + ", defaultRequestParameters="
+                + defaultRequestParameters + ", modelProvider="
+                + modelProvider + ", invocationParameters="
+                + invocationParameters + ", managedParameters="
+                + managedParameters + ", timestamp="
+                + timestamp + '}';
     }
 }

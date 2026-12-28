@@ -1,10 +1,10 @@
 package dev.langchain4j.model.scoring;
 
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
+import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.Utils.copy;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureGreaterThanZero;
-import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.internal.ValidationUtils.ensureTrue;
@@ -76,6 +76,7 @@ public class DecisionScoringModel implements ScoringModel {
      */
     public static final PromptTemplate DEFAULT_QUESTION_TEMPLATE =
             PromptTemplate.from("Does the document help answer the query?\nDocument: {{document}}");
+
     private static final int DEFAULT_MAX_SEGMENTS_PER_REQUEST = 20;
     private static final double DEFAULT_REFUSED_SCORE = 0;
 
@@ -336,7 +337,9 @@ public class DecisionScoringModel implements ScoringModel {
         for (int i = 0; i < batch.size(); i++) {
             request.question(
                     questionName(i),
-                    YesNoQuestion.from(questionTemplate.apply(Map.of("document", batch.get(i))).text()));
+                    YesNoQuestion.from(questionTemplate
+                            .apply(Map.of("document", batch.get(i)))
+                            .text()));
         }
         return request.build();
     }
@@ -350,8 +353,7 @@ public class DecisionScoringModel implements ScoringModel {
             template.apply(Map.of("document", "document"));
         } catch (RuntimeException e) {
             throw new IllegalArgumentException(
-                    "The question template can only use the {{document}} variable, but was: " + template.template(),
-                    e);
+                    "The question template can only use the {{document}} variable, but was: " + template.template(), e);
         }
     }
 

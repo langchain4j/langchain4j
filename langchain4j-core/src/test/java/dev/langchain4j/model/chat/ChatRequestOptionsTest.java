@@ -85,7 +85,9 @@ class ChatRequestOptionsTest {
 
         // then
         assertThat(options.invocationId()).isEqualTo(invocationId);
-        assertThat(options).isEqualTo(ChatRequestOptions.builder().invocationId(invocationId).build());
+        assertThat(options)
+                .isEqualTo(
+                        ChatRequestOptions.builder().invocationId(invocationId).build());
         assertThat(options).isNotEqualTo(ChatRequestOptions.EMPTY);
         assertThat(options.toString()).contains(invocationId.toString());
         assertThat(ChatRequestOptions.EMPTY.invocationId()).isNull();

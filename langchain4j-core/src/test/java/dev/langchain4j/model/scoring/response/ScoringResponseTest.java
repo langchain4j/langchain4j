@@ -1,12 +1,11 @@
 package dev.langchain4j.model.scoring.response;
 
-import dev.langchain4j.model.output.TokenUsage;
-import org.junit.jupiter.api.Test;
-
-import java.util.List;
-
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import dev.langchain4j.model.output.TokenUsage;
+import java.util.List;
+import org.junit.jupiter.api.Test;
 
 class ScoringResponseTest {
 
@@ -34,8 +33,10 @@ class ScoringResponseTest {
                 .tokenUsage(new TokenUsage(1))
                 .build();
 
-        ScoringResponse response =
-                ScoringResponse.builder().scores(List.of(0.5)).metadata(metadata).build();
+        ScoringResponse response = ScoringResponse.builder()
+                .scores(List.of(0.5))
+                .metadata(metadata)
+                .build();
 
         assertThat(response.metadata()).isEqualTo(metadata);
     }
@@ -54,9 +55,12 @@ class ScoringResponseTest {
 
     @Test
     void equals_hashCode_and_toString() {
-        ScoringResponse a = ScoringResponse.builder().scores(List.of(0.5)).modelName("m").build();
-        ScoringResponse b = ScoringResponse.builder().scores(List.of(0.5)).modelName("m").build();
-        ScoringResponse different = ScoringResponse.builder().scores(List.of(0.9)).modelName("m").build();
+        ScoringResponse a =
+                ScoringResponse.builder().scores(List.of(0.5)).modelName("m").build();
+        ScoringResponse b =
+                ScoringResponse.builder().scores(List.of(0.5)).modelName("m").build();
+        ScoringResponse different =
+                ScoringResponse.builder().scores(List.of(0.9)).modelName("m").build();
 
         assertThat(a).isEqualTo(a).isEqualTo(b).hasSameHashCodeAs(b).isNotEqualTo(different);
         assertThat(a.equals(null)).isFalse();
@@ -67,9 +71,12 @@ class ScoringResponseTest {
 
     @Test
     void metadata_equals_hashCode_and_toString() {
-        ScoringResponseMetadata a = ScoringResponseMetadata.builder().modelName("m").build();
-        ScoringResponseMetadata b = ScoringResponseMetadata.builder().modelName("m").build();
-        ScoringResponseMetadata different = ScoringResponseMetadata.builder().modelName("other").build();
+        ScoringResponseMetadata a =
+                ScoringResponseMetadata.builder().modelName("m").build();
+        ScoringResponseMetadata b =
+                ScoringResponseMetadata.builder().modelName("m").build();
+        ScoringResponseMetadata different =
+                ScoringResponseMetadata.builder().modelName("other").build();
 
         assertThat(a).isEqualTo(a).isEqualTo(b).hasSameHashCodeAs(b).isNotEqualTo(different);
         assertThat(a.equals(null)).isFalse();

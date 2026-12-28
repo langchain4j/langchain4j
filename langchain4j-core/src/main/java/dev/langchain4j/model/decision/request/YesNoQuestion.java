@@ -95,8 +95,7 @@ public final class YesNoQuestion implements Question {
 
     @Override
     public String toString() {
-        return "YesNoQuestion{text=" + text + ", yesWhen=" + yesWhen + ", noWhen=" + noWhen
-                + '}';
+        return "YesNoQuestion{text=" + text + ", yesWhen=" + yesWhen + ", noWhen=" + noWhen + '}';
     }
 
     public static final class Builder {

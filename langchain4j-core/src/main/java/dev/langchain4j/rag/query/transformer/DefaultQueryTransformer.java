@@ -1,12 +1,11 @@
 package dev.langchain4j.rag.query.transformer;
 
-import dev.langchain4j.rag.query.Query;
-
-import java.util.Collection;
-import java.util.concurrent.CompletableFuture;
-
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static java.util.Collections.singletonList;
+
+import dev.langchain4j.rag.query.Query;
+import java.util.Collection;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * Default implementation of {@link QueryTransformer} intended to be suitable for the majority of use cases.

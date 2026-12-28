@@ -172,7 +172,9 @@ public final class ToolOutputGuardrailResult implements GuardrailResult<ToolOutp
     }
 
     ToolOutputGuardrailRequest apply(ToolOutputGuardrailRequest request) {
-        return hasRewrittenResult() ? request.withContents(rewrittenContents(request), rewrittenIsError(request)) : request;
+        return hasRewrittenResult()
+                ? request.withContents(rewrittenContents(request), rewrittenIsError(request))
+                : request;
     }
 
     /**

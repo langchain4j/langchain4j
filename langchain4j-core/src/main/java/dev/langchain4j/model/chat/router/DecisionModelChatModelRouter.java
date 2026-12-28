@@ -82,6 +82,7 @@ public class DecisionModelChatModelRouter implements ChatModelRouter {
      * The default question asked to choose between the routes.
      */
     public static final String DEFAULT_QUESTION = "Which model should handle this request?";
+
     private static final int DEFAULT_MAX_MESSAGES = 10;
     private static final int DEFAULT_MAX_MESSAGE_LENGTH = 2000;
     private static final String QUESTION_NAME = "route";
@@ -123,11 +124,11 @@ public class DecisionModelChatModelRouter implements ChatModelRouter {
     protected DecisionModelChatModelRouter(Builder builder) {
         this.decisionModel = ensureNotNull(builder.decisionModel, "decisionModel");
         this.question = ensureNotBlank(getOrDefault(builder.question, DEFAULT_QUESTION), "question");
-        this.minProbability = builder.minProbability == null
-                ? null
-                : ensureBetween(builder.minProbability, 0, 1, "minProbability");
+        this.minProbability =
+                builder.minProbability == null ? null : ensureBetween(builder.minProbability, 0, 1, "minProbability");
         this.fallbackStrategy = getOrDefault(builder.fallbackStrategy, FallbackStrategy.DEFAULT_ROUTE);
-        this.maxMessages = ensureGreaterThanZero(getOrDefault(builder.maxMessages, DEFAULT_MAX_MESSAGES), "maxMessages");
+        this.maxMessages =
+                ensureGreaterThanZero(getOrDefault(builder.maxMessages, DEFAULT_MAX_MESSAGES), "maxMessages");
         this.maxMessageLength = ensureGreaterThanZero(
                 getOrDefault(builder.maxMessageLength, DEFAULT_MAX_MESSAGE_LENGTH), "maxMessageLength");
         this.messageFilter = getOrDefault(builder.messageFilter, message -> true);
@@ -167,7 +168,8 @@ public class DecisionModelChatModelRouter implements ChatModelRouter {
     public CompletableFuture<ChatModelRoutingResult> routeAsync(ChatModelRoutingRequest request) {
         return failOnThrow(() -> {
             if (request.routes().size() == 1) {
-                return CompletableFuture.completedFuture(ChatModelRoutingResult.route(request.routes().get(0).name()));
+                return CompletableFuture.completedFuture(
+                        ChatModelRoutingResult.route(request.routes().get(0).name()));
             }
             DecisionRequest decisionRequest = toDecisionRequest(request);
             if (decisionRequest == null) {
@@ -201,10 +203,12 @@ public class DecisionModelChatModelRouter implements ChatModelRouter {
     private DecisionRequest toDecisionRequest(ChatModelRoutingRequest request) {
         List<ChatMessage> messages = request.chatRequest().messages();
         int lastUserMessage = lastUserMessage(messages);
-        if (lastUserMessage < 0 || DecisionModelInputUtils.text(messages.get(lastUserMessage)).isBlank()) {
+        if (lastUserMessage < 0
+                || DecisionModelInputUtils.text(messages.get(lastUserMessage)).isBlank()) {
             return null;
         }
-        List<ChatMessage> conversation = DecisionModelInputUtils.window(messages, messageFilter, maxMessages, maxMessageLength);
+        List<ChatMessage> conversation =
+                DecisionModelInputUtils.window(messages, messageFilter, maxMessages, maxMessageLength);
         if (conversation.isEmpty()) {
             return null;
         }
@@ -237,7 +241,10 @@ public class DecisionModelChatModelRouter implements ChatModelRouter {
         for (ChatModelRoute route : routes) {
             List<String> descriptions = route.descriptions();
             if (descriptions.size() <= 1) {
-                addOption(options, route.name(), new RouteOption(route, descriptions.isEmpty() ? null : descriptions.get(0)));
+                addOption(
+                        options,
+                        route.name(),
+                        new RouteOption(route, descriptions.isEmpty() ? null : descriptions.get(0)));
             } else {
                 for (int i = 0; i < descriptions.size(); i++) {
                     addOption(options, route.name() + "#" + (i + 1), new RouteOption(route, descriptions.get(i)));
@@ -249,8 +256,9 @@ public class DecisionModelChatModelRouter implements ChatModelRouter {
 
     private static void addOption(Map<String, RouteOption> options, String name, RouteOption option) {
         if (options.putIfAbsent(name, option) != null) {
-            throw new IllegalArgumentException("The route names and descriptions give the option '%s' twice. "
-                    .formatted(name) + "Rename the route '%s'".formatted(option.route().name()));
+            throw new IllegalArgumentException(
+                    "The route names and descriptions give the option '%s' twice. ".formatted(name)
+                            + "Rename the route '%s'".formatted(option.route().name()));
         }
     }
 
@@ -265,7 +273,8 @@ public class DecisionModelChatModelRouter implements ChatModelRouter {
                     + "or remove minProbability");
         }
         if (answer.probabilities().isEmpty()) {
-            return ChatModelRoutingResult.route(options.get(answer.value()).route().name());
+            return ChatModelRoutingResult.route(
+                    options.get(answer.value()).route().name());
         }
         Map<String, Double> routeProbabilities = new LinkedHashMap<>();
         options.forEach((name, option) -> routeProbabilities.merge(

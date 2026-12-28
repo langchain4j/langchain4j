@@ -140,7 +140,8 @@ public abstract sealed class AbstractToolGuardrailExecutor<
     static GuardrailException withToolCall(GuardrailException exception, ToolExecutionRequest call) {
         var message = "Tool '%s': %s".formatted(call.name(), exception.getMessage());
         GuardrailException withCall = exception;
-        if ((exception instanceof ToolInputGuardrailException input) && input.toolExecutionRequest().isEmpty()) {
+        if ((exception instanceof ToolInputGuardrailException input)
+                && input.toolExecutionRequest().isEmpty()) {
             withCall = input.withToolExecutionRequest(message, call);
         } else if ((exception instanceof ToolOutputGuardrailException output)
                 && output.toolExecutionRequest().isEmpty()) {

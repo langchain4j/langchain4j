@@ -34,6 +34,7 @@ public class EmbeddingStoreErrorContext<Embedded> {
                 .requestContext(requestContext)
                 .attributes(attributes));
     }
+
     private EmbeddingStoreErrorContext(Builder<Embedded> builder) {
         this.error = ensureNotNull(builder.error, "error");
         this.requestContext = ensureNotNull(builder.requestContext, "requestContext");

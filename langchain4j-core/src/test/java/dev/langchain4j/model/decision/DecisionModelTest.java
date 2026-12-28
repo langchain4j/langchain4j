@@ -2,7 +2,6 @@ package dev.langchain4j.model.decision;
 
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static org.assertj.core.api.Assertions.assertThat;
-
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
@@ -152,14 +151,16 @@ class DecisionModelTest {
     void decideAsync_should_apply_default_parameters_and_dispatch_to_doDecideAsync() {
 
         // given
-        TestDecisionModel model = new TestDecisionModel(
-                DecisionRequestParameters.builder().modelName("default-model").build()) {
+        TestDecisionModel model =
+                new TestDecisionModel(DecisionRequestParameters.builder()
+                        .modelName("default-model")
+                        .build()) {
 
-            @Override
-            public CompletableFuture<DecisionResponse> doDecideAsync(DecisionRequest request) {
-                return CompletableFuture.completedFuture(doDecide(request));
-            }
-        };
+                    @Override
+                    public CompletableFuture<DecisionResponse> doDecideAsync(DecisionRequest request) {
+                        return CompletableFuture.completedFuture(doDecide(request));
+                    }
+                };
 
         // when
         DecisionResponse response =
@@ -201,7 +202,8 @@ class DecisionModelTest {
 
         @Override
         public void onError(DecisionModelErrorContext context) {
-            events.add("error:" + context.attributes().get("id") + ":" + context.error().getMessage());
+            events.add("error:" + context.attributes().get("id") + ":"
+                    + context.error().getMessage());
         }
     }
 
@@ -432,7 +434,8 @@ class DecisionModelTest {
                 .havingCause()
                 .isInstanceOf(IllegalStateException.class)
                 .withMessageContaining("doDecideAsync(DecisionRequest) returned null");
-        Throwable failure = unwrapCompletionException(future.handle((response, error) -> error).join());
+        Throwable failure = unwrapCompletionException(
+                future.handle((response, error) -> error).join());
         ArgumentCaptor<DecisionModelErrorContext> errorContext =
                 ArgumentCaptor.forClass(DecisionModelErrorContext.class);
         verify(listener).onRequest(any());
@@ -469,7 +472,8 @@ class DecisionModelTest {
     }
 
     @Test
-    void decideAsync_should_return_failed_future_without_calling_the_model_when_a_listener_on_request_throws_an_error() {
+    void
+            decideAsync_should_return_failed_future_without_calling_the_model_when_a_listener_on_request_throws_an_error() {
 
         // given
         DecisionModelListener listener = mock(DecisionModelListener.class);
@@ -493,8 +497,8 @@ class DecisionModelTest {
     @Test
     void decideAsync_should_return_a_failed_future_for_a_null_request_without_notifying_listeners() {
         DecisionModelListener listener = mock(DecisionModelListener.class);
-        MockDecisionModel model =
-                MockDecisionModel.thatAnswers(Map.of("urgent", YesNoAnswer.from(0.9))).withListeners(listener);
+        MockDecisionModel model = MockDecisionModel.thatAnswers(Map.of("urgent", YesNoAnswer.from(0.9)))
+                .withListeners(listener);
 
         CompletableFuture<DecisionResponse> future = model.decideAsync(null);
 

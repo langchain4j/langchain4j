@@ -19,10 +19,10 @@ import dev.langchain4j.model.scoring.listener.ScoringModelErrorContext;
 import dev.langchain4j.model.scoring.listener.ScoringModelListener;
 import dev.langchain4j.model.scoring.listener.ScoringModelRequestContext;
 import dev.langchain4j.model.scoring.listener.ScoringModelResponseContext;
-import dev.langchain4j.test.mock.MockScoringModel;
 import dev.langchain4j.model.scoring.request.ScoringRequest;
 import dev.langchain4j.model.scoring.request.ScoringRequestParameters;
 import dev.langchain4j.model.scoring.response.ScoringResponse;
+import dev.langchain4j.test.mock.MockScoringModel;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -130,7 +130,9 @@ class ScoringModelListenerTest {
         ScoringResponse response = model.score(ScoringRequest.builder()
                 .documents(List.of("a"))
                 .query("query")
-                .parameters(ScoringRequestParameters.builder().modelName("per-call-model").build())
+                .parameters(ScoringRequestParameters.builder()
+                        .modelName("per-call-model")
+                        .build())
                 .build());
 
         // then
@@ -226,8 +228,8 @@ class ScoringModelListenerTest {
 
         // given
         RecordingListener listener = new RecordingListener();
-        ScoringModel model = MockScoringModel.thatFails(new RuntimeException("boom"))
-                .withListeners(new FailingListener(), listener);
+        ScoringModel model =
+                MockScoringModel.thatFails(new RuntimeException("boom")).withListeners(new FailingListener(), listener);
 
         // when-then
         assertThatThrownBy(() -> model.scoreAll(List.of(TextSegment.from("a")), "query"))
@@ -245,7 +247,9 @@ class ScoringModelListenerTest {
         ScoringRequest request = ScoringRequest.builder()
                 .documents(List.of("a", "b"))
                 .query("query")
-                .parameters(ScoringRequestParameters.builder().modelName("per-call-model").build())
+                .parameters(ScoringRequestParameters.builder()
+                        .modelName("per-call-model")
+                        .build())
                 .build();
 
         // when
@@ -265,15 +269,19 @@ class ScoringModelListenerTest {
 
         // given
         RecordingListener listener = new RecordingListener();
-        ScoringModel model = MockScoringModel.thatFails(new RuntimeException("boom"))
-                .withListeners(new FailingListener(), listener);
+        ScoringModel model =
+                MockScoringModel.thatFails(new RuntimeException("boom")).withListeners(new FailingListener(), listener);
 
         // when
         CompletableFuture<ScoringResponse> future = model.scoreAsync(
                 ScoringRequest.builder().documents(List.of("a")).query("query").build());
 
         // then
-        assertThat(future).failsWithin(5, SECONDS).withThrowableThat().havingCause().withMessage("boom");
+        assertThat(future)
+                .failsWithin(5, SECONDS)
+                .withThrowableThat()
+                .havingCause()
+                .withMessage("boom");
         assertThat(listener.events).containsExactly("onRequest", "onError");
         assertThat(listener.errorContext.error()).hasMessage("boom");
         assertThat(listener.errorContext.attributes()).containsEntry("id", "12345");
@@ -295,8 +303,11 @@ class ScoringModelListenerTest {
                 ScoringRequest.builder().documents(List.of("a")).query("query").build());
 
         // then
-        assertThat(future).failsWithin(5, SECONDS).withThrowableThat().havingCause().isInstanceOf(
-                AsyncNotSupportedException.class);
+        assertThat(future)
+                .failsWithin(5, SECONDS)
+                .withThrowableThat()
+                .havingCause()
+                .isInstanceOf(AsyncNotSupportedException.class);
         assertThat(listener.events).containsExactly("onRequest", "onError");
         assertThat(listener.errorContext.error()).isInstanceOf(AsyncNotSupportedException.class);
         assertThat(listener.errorContext.attributes()).containsEntry("id", "12345");
@@ -327,7 +338,8 @@ class ScoringModelListenerTest {
 
         // given
         RecordingListener listener = new RecordingListener();
-        MockScoringModel model = spy(MockScoringModel.thatScores(0.5).thenRepeats()); // a model that reports no provider
+        MockScoringModel model =
+                spy(MockScoringModel.thatScores(0.5).thenRepeats()); // a model that reports no provider
         doReturn(null).when(model).provider();
         model.withListeners(listener);
         ScoringRequest request =
@@ -339,7 +351,10 @@ class ScoringModelListenerTest {
 
         // then
         assertThat(response.scores()).containsExactly(0.5);
-        assertThat(future).succeedsWithin(5, SECONDS).extracting(ScoringResponse::scores).isEqualTo(List.of(0.5));
+        assertThat(future)
+                .succeedsWithin(5, SECONDS)
+                .extracting(ScoringResponse::scores)
+                .isEqualTo(List.of(0.5));
         assertThat(listener.events).containsExactly("onRequest", "onResponse", "onRequest", "onResponse");
         assertThat(listener.responseContext.modelProvider()).isNull();
     }
@@ -379,7 +394,11 @@ class ScoringModelListenerTest {
                 ScoringRequest.builder().documents(List.of("a")).query("query").build());
 
         // then
-        assertThat(future).failsWithin(5, SECONDS).withThrowableThat().havingCause().withMessage("boom");
+        assertThat(future)
+                .failsWithin(5, SECONDS)
+                .withThrowableThat()
+                .havingCause()
+                .withMessage("boom");
         assertThat(listener.events).containsExactly("onRequest", "onError");
         assertThat(listener.errorContext.error()).hasMessage("boom");
     }
@@ -398,7 +417,10 @@ class ScoringModelListenerTest {
                 ScoringRequest.builder().documents(List.of("a")).query("query").build());
 
         // then
-        assertThat(future).failsWithin(5, SECONDS).withThrowableThat().havingCause()
+        assertThat(future)
+                .failsWithin(5, SECONDS)
+                .withThrowableThat()
+                .havingCause()
                 .isInstanceOf(IllegalStateException.class)
                 .withMessageContaining("doScoreAsync(ScoringRequest) returned null");
         assertThat(listener.events).containsExactly("onRequest", "onError");
@@ -457,7 +479,11 @@ class ScoringModelListenerTest {
                 ScoringRequest.builder().documents(List.of("a")).query("query").build());
 
         // then
-        assertThat(future).failsWithin(5, SECONDS).withThrowableThat().havingCause().isSameAs(error);
+        assertThat(future)
+                .failsWithin(5, SECONDS)
+                .withThrowableThat()
+                .havingCause()
+                .isSameAs(error);
         assertThat(listener.events).containsExactly("onRequest", "onError");
         assertThat(listener.errorContext.error()).isSameAs(error);
     }
@@ -524,7 +550,9 @@ class ScoringModelListenerTest {
 
         @Override
         public ScoringRequestParameters defaultRequestParameters() {
-            return ScoringRequestParameters.builder().modelName(defaultModelName).build();
+            return ScoringRequestParameters.builder()
+                    .modelName(defaultModelName)
+                    .build();
         }
 
         @Override

@@ -64,10 +64,7 @@ public class RoutingStreamingChatModel implements StreamingChatModel {
 
     protected RoutingStreamingChatModel(Builder builder) {
         this.selector = new RouteSelector<>(
-                builder.routes,
-                builder.router,
-                builder.defaultRoute,
-                StreamingChatModel::supportedCapabilities);
+                builder.routes, builder.router, builder.defaultRoute, StreamingChatModel::supportedCapabilities);
     }
 
     @Override
@@ -123,7 +120,8 @@ public class RoutingStreamingChatModel implements StreamingChatModel {
                     }
                     try {
                         CurrentInvocation.callWithIdOrWithout(
-                                        invocationId, () -> selector.model(routeName).chat(request))
+                                        invocationId,
+                                        () -> selector.model(routeName).chat(request))
                                 .subscribe(new RouteRecordingSubscriber(downstream, subscription, routeName));
                     } catch (Throwable error) {
                         restoreInterruptIfInterrupted(error);
@@ -157,7 +155,8 @@ public class RoutingStreamingChatModel implements StreamingChatModel {
         @Override
         public void onNext(ChatModelStreamingEvent event) {
             if (event instanceof CompleteResponse completeResponse) {
-                downstream.onNext(new CompleteResponse(RouteSelector.withRoute(completeResponse.chatResponse(), routeName)));
+                downstream.onNext(
+                        new CompleteResponse(RouteSelector.withRoute(completeResponse.chatResponse(), routeName)));
             } else {
                 downstream.onNext(event);
             }

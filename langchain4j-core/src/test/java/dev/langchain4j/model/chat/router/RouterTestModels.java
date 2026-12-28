@@ -4,8 +4,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.spy;
 
-import dev.langchain4j.model.decision.DecisionModel;
 import dev.langchain4j.internal.AsyncNotSupported;
+import dev.langchain4j.model.decision.DecisionModel;
 import dev.langchain4j.test.mock.MockDecisionModel;
 
 /**

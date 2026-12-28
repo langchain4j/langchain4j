@@ -1,11 +1,12 @@
 package dev.langchain4j.model.chat;
 
 import static dev.langchain4j.internal.Exceptions.restoreInterruptIfInterrupted;
+
 import dev.langchain4j.Internal;
 import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.model.chat.response.ChatModelStreamingEvent;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.CompleteResponse;
-import dev.langchain4j.model.chat.response.ChatModelStreamingEvent;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Flow;
 import java.util.function.Consumer;
@@ -28,7 +29,8 @@ public final class StreamingChatModelHelper {
 
     private StreamingChatModelHelper() {}
 
-    public static CompletableFuture<ChatResponse> chatAsync(StreamingChatModel streamingChatModel, ChatRequest request) {
+    public static CompletableFuture<ChatResponse> chatAsync(
+            StreamingChatModel streamingChatModel, ChatRequest request) {
         return chatAsync(streamingChatModel, request, null);
     }
 

@@ -20,7 +20,8 @@ class ArgumentsRewriteNoteTemplatesTest {
     void a_template_without_text_of_its_own_renders_an_empty_result_as_it_is() {
         var template = PromptTemplate.from("{{result}}");
 
-        assertThat(ArgumentsRewriteNoteTemplates.render(template, "{\"a\":1}").apply("")).isEmpty();
+        assertThat(ArgumentsRewriteNoteTemplates.render(template, "{\"a\":1}").apply(""))
+                .isEmpty();
     }
 
     @Test
