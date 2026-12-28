@@ -375,6 +375,7 @@ You can transcribe audio files with the `AzureOpenAiAudioTranscriptionModel`:
 import dev.langchain4j.data.audio.Audio;
 import dev.langchain4j.model.audio.AudioTranscriptionRequest;
 import dev.langchain4j.model.audio.AudioTranscriptionResponse;
+import dev.langchain4j.model.azure.AzureOpenAiAudioTranscriptionModel;
 import java.io.File;
 import java.nio.file.Files;
 

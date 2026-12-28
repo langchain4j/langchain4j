@@ -1,6 +1,5 @@
 package dev.langchain4j.model.catalog;
 
-import dev.langchain4j.Experimental;
 import dev.langchain4j.model.ModelProvider;
 
 import java.time.Instant;
@@ -16,9 +15,10 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
  * All other fields are optional and may be <code>null</code> depending on what information
  * the provider makes available.
  *
+ * <p>Two descriptions are equal when their {@code name} and {@code provider} are equal; the other fields are not compared.
+ *
  * @since 1.10.0
  */
-@Experimental
 public class ModelDescription {
 
     private final String name;
@@ -64,7 +64,8 @@ public class ModelDescription {
     }
 
     /**
-     * Optional textual description of the model's characteristics and intended use cases.
+     * Textual description of the model's characteristics and intended use cases.
+     * May be <code>null</code> if this information is not provided by the provider.
      */
     public String description() {
         return description;
@@ -165,7 +166,8 @@ public class ModelDescription {
         }
 
         /**
-         * Required. Human-readable display name for the model.
+         * Optional. Human-readable display name for the model.
+         * If it is not set, {@link ModelDescription#displayName()} returns the name.
          */
         public Builder displayName(String name) {
             this.displayName = name;
@@ -219,7 +221,7 @@ public class ModelDescription {
         /**
          * Constructs a ModelDescription instance.
          *
-         * @throws NullPointerException if id, name, or provider is <code>null</code>
+         * @throws IllegalArgumentException if name or provider is <code>null</code>
          */
         public ModelDescription build() {
             return new ModelDescription(this);

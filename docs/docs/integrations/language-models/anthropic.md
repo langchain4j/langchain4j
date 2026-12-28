@@ -257,7 +257,7 @@ ChatModel model = AnthropicChatModel.builder()
         .returnServerToolResults(true)
         .build();
 
-ChatResponse response = model.chat("What is the weather in Munich?");
+ChatResponse response = model.chat(UserMessage.from("What is the weather in Munich?"));
 AiMessage aiMessage = response.aiMessage();
 
 List<AnthropicServerToolResult> results = aiMessage.attribute("server_tool_results", List.class);
@@ -972,7 +972,7 @@ System.out.println(rawServerSentEvents.get(0).event());
 
 ```java
 TokenCountEstimator tokenCountEstimator = AnthropicTokenCountEstimator.builder()
-        .modelName(CLAUDE_3_OPUS_20240229)
+        .modelName("claude-sonnet-4-6")
         .apiKey(System.getenv("ANTHROPIC_API_KEY"))
         .logRequests(true)
         .logResponses(true)
