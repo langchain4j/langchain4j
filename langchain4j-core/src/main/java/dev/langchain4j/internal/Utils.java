@@ -753,9 +753,10 @@ public class Utils {
                 continue;
             }
             for (Map.Entry<K, V> e : map.entrySet()) {
-                if (result.putIfAbsent(e.getKey(), e.getValue()) != null) {
+                if (result.containsKey(e.getKey())) {
                     throw new IllegalArgumentException("Duplicate key: " + e.getKey());
                 }
+                result.put(e.getKey(), e.getValue());
             }
         }
         return result;

@@ -695,7 +695,8 @@ class UtilsTest {
         Method interfaceMethod = MyInterface.class.getDeclaredMethod("myMethod");
 
         assertThat(getAnnotatedMethod(implementationMethod, MyAnnotation.class)).contains(interfaceMethod);
-        assertThat(getAnnotatedMethod(implementationMethod, AnotherAnnotation.class)).isEmpty();
+        assertThat(getAnnotatedMethod(implementationMethod, AnotherAnnotation.class))
+                .isEmpty();
     }
 
     @Test
@@ -754,6 +755,25 @@ class UtilsTest {
         assertThatThrownBy(() -> merge(Map.of("one", 1), Map.of("one", 1)))
                 .isExactlyInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Duplicate key: one");
+    }
+
+    @MethodSource
+    @ParameterizedTest
+    void test_merge_maps_rejects_duplicate_keys_with_null_values(Integer first, Integer second) {
+        assertThatThrownBy(() -> merge(singletonMap("k", first), singletonMap("k", second)))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Duplicate key: k");
+    }
+
+    static Stream<Arguments> test_merge_maps_rejects_duplicate_keys_with_null_values() {
+        return Stream.of(Arguments.of(null, 2), Arguments.of(1, null), Arguments.of(null, null));
+    }
+
+    @Test
+    void test_merge_maps_preserves_null_values() {
+        Map<String, Integer> map = singletonMap("k", null);
+        assertThat(merge(map, Map.of())).isEqualTo(map);
+        assertThat(merge(map, singletonMap("other", null))).containsOnly(entry("k", null), entry("other", null));
     }
 
     @Test
