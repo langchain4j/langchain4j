@@ -22,7 +22,7 @@ sidebar_position: 2
 
 ## Observability
 
-Attach [listeners](/tutorials/observability#scoringmodel-listener) with `CohereScoringModel.builder().listeners(...)` to observe
+Attach [listeners](../../tutorials/observability.md#scoringmodel-listener) with `CohereScoringModel.builder().listeners(...)` to observe
 requests, responses and errors.
 
 ## Examples

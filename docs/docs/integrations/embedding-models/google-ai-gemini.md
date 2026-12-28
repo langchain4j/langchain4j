@@ -453,7 +453,7 @@ API with per-call parameters:
   as base64 (`ImageContent`).
 - **Listeners**: configure via `GoogleAiEmbeddingModel.builder().listeners(...)`.
 
-See [Embedding Model](/tutorials/rag#embedding-model) for the request/response API and multimodal usage.
+See [Embedding Model](../../tutorials/rag.md#embedding-model) for the request/response API and multimodal usage.
 
 ## Learn more
 

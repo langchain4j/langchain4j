@@ -2,7 +2,7 @@ package dev.langchain4j.model.typesafe.internal;
 
 import dev.langchain4j.Internal;
 import static dev.langchain4j.http.client.HttpMethod.POST;
-import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
+import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.Utils.ensureTrailingForwardSlash;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
@@ -59,18 +59,15 @@ public class TypeSafeClient {
         return new Builder();
     }
 
-    public TypeSafeResponse decide(TypeSafeRequest request) {
-        return parse(httpClient.execute(toHttpRequest(request)));
+    public SuccessfulHttpResponse decide(TypeSafeRequest request) {
+        return httpClient.execute(toHttpRequest(request));
     }
 
-    public CompletableFuture<TypeSafeResponse> decideAsync(TypeSafeRequest request) {
-        CompletableFuture<SuccessfulHttpResponse> httpFuture = httpClient.executeAsync(toHttpRequest(request));
-        CompletableFuture<TypeSafeResponse> result = httpFuture.thenApply(TypeSafeClient::parse);
-        propagateCancellation(result, httpFuture);
-        return result;
+    public CompletableFuture<SuccessfulHttpResponse> decideAsync(TypeSafeRequest request) {
+        return failOnThrow(() -> httpClient.executeAsync(toHttpRequest(request)));
     }
 
-    private static TypeSafeResponse parse(SuccessfulHttpResponse httpResponse) {
+    public static TypeSafeResponse parse(SuccessfulHttpResponse httpResponse) {
         TypeSafeResponse response = CODEC.fromJson(httpResponse.body(), TypeSafeResponse.class);
         if (response != null) {
             response.rawHttpResponse = httpResponse;

@@ -24,8 +24,9 @@ public interface HttpClientBuilder {
     /**
      * Sets whether the HTTP client follows HTTP redirects (3xx responses with a {@code Location} header).
      * <p>
-     * When this method is not called, the HTTP client keeps its own default:
-     * the JDK HTTP client does not follow redirects, OkHttp and Apache HttpClient follow them.
+     * When this method is not called, the JDK, OkHttp and Apache HTTP clients of LangChain4j do not follow redirects.
+     * If you pass your own builder of the underlying library to them (for example
+     * {@code OkHttpClientBuilder.okHttpClientBuilder(...)}), the redirect setting of that builder is used instead.
      * <p>
      * When redirects are followed, the request to the redirect target can carry the headers that the application
      * added to the original request (API keys, session IDs) and, for {@code 307} and {@code 308} responses,

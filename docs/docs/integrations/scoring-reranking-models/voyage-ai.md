@@ -22,7 +22,7 @@ sidebar_position: 5
 
 ## Observability
 
-Attach [listeners](/tutorials/observability#scoringmodel-listener) with `VoyageAiScoringModel.builder().listeners(...)` to observe
+Attach [listeners](../../tutorials/observability.md#scoringmodel-listener) with `VoyageAiScoringModel.builder().listeners(...)` to observe
 requests, responses and errors.
 
 ## Examples

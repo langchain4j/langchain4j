@@ -30,7 +30,7 @@ It comes with two main classes:
   interface that uses Elasticsearch to retrieve relevant documents based on vector similarity search.
 
 The module also contains `ElasticsearchDecisionModel`, a decision model that uses the `decision` task of the
-Elasticsearch inference API, see [Elasticsearch decision model](/integrations/decision-models/elasticsearch).
+Elasticsearch inference API, see [Elasticsearch decision model](../decision-models/elasticsearch.md).
 
 Both classes need an [Elasticsearch Client](https://www.elastic.co/docs/reference/elasticsearch/clients/java) to 
 connect to the Elasticsearch server.
