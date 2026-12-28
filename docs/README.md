@@ -114,6 +114,30 @@ Only `dev.langchain4j` artifacts can be listed; show other libraries in a normal
 `scope=test`. An artifact that is in none of these places fails the build. The page does not need to import the tab
 components: they are imported for you.
 
+### Release snapshots
+
+The site keeps a copy of the docs of the latest release, made from the release tag. `npm run snapshot` makes this
+copy after a release:
+
+```bash
+npm run snapshot -- --tag 1.26.0 --core 1.26.0 --beta 1.26.0-beta36 --community 1.26.0-beta36 \
+    --spring 1.26.0-beta36 --apply <commit>
+```
+
+- `--tag`: the release tag. The copy contains only what this tag contains, never later changes from `main`.
+- `--core`, `--beta`, `--community`, `--spring`: the released version of each release line. They are written to the
+  `release.json` of the copy.
+- `--apply <commit>` (can be repeated): a commit whose page changes are applied to the tag first. The tag still
+  shows the versions of the release before it, so pass the commit that updated the versions in the pages after the
+  release. If a change does not apply, nothing is written.
+
+The command expands the pages of the tag with the tag's own `scripts/expand.mjs` and runs
+`docusaurus docs:version` on them. The result replaces the previous release in `versioned_docs`,
+`versioned_sidebars` and `versions.json`. `versioned_inputs/<version>` keeps what the copy was made from (the page
+sources, `snippets`, `pom.xml` and `release.json`). Commit these folders in a pull request, like any other change.
+
+A fix made directly in `versioned_docs` is overwritten by the next snapshot, so make the same fix in `docs` too.
+
 ### Blog
 
 Blog posts are Markdown files in `blog`, published under `/blog`, with an RSS and an Atom feed. Each post has:
