@@ -402,7 +402,8 @@ choose the threshold for the language of the input in your code.
 
 The model to use is usually configured when building the `DecisionModel`.
 It can also be set per request, which overrides the configured one. If it is set in neither place, and the
-implementation requires one, `decide(...)` throws `IllegalArgumentException`. Some decision models take no model name,
+implementation requires one, `IllegalArgumentException` is thrown: some implementations throw it when the model is
+built, others when `decide(...)` is called. Some decision models take no model name,
 because the model is chosen elsewhere, for example in an Elasticsearch inference endpoint: see the page of each
 decision model.
 

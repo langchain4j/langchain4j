@@ -9,6 +9,7 @@ sidebar_position: 0
 | [Elasticsearch](/integrations/decision-models/elasticsearch)       | `langchain4j-elasticsearch`    | ✅/✅/✅                             | ✅                     | text, structured, image, audio, video, PDF (one per call), conversation | ✅                            | ❌                                               | ✅                                         |                                                                 | ❌                                                                                  | 🆘                                                 |
 | [Google AI Gemini](/integrations/decision-models/google-ai-gemini)  | `langchain4j-google-ai-gemini` | ✅/✅/✅                             | ✅                     | text, structured, image, audio, video, PDF, conversation | ✅                            | ✅                                               | ✅                                         | ✅                                                               | ❌                                                                                  | 🆘                                                 |
 | [Google Gen AI](/integrations/decision-models/google-genai)         | `langchain4j-google-genai`     | ✅/✅/✅                             | ✅                     | text, structured, image, audio, video, PDF, conversation | ✅                            | ✅                                               | ✅                                         |                                                                 | ❌                                                                                  | 🆘                                                 |
+| [Jina](/integrations/decision-models/jina)                          | `langchain4j-jina`             | ✅/✅/✅                             | ✅                     | text, structured, conversation | ✅                            | ❌                                               | ✅                                         | ✅                                                               | ❌                                                                                  | 🆘                                                 |
 | [Ollama](/integrations/decision-models/ollama)                      | `langchain4j-ollama`           | ✅/✅/✅                             | ✅                     | text, structured, image, conversation | ✅                            | ❌                                               | ✅                                         | ✅                                                               | ✅                                                                                  | ✅                                                 |
 | [OpenAI](/integrations/decision-models/open-ai)                     | `langchain4j-open-ai`          | ✅/✅/✅                             | ✅                     | text, structured, image, conversation | ✅                            | ✅                                               | ✅                                         | ✅                                                               | ❌                                                                                  | ✅                                                 |
 | [OpenAI Official](/integrations/decision-models/open-ai)            | `langchain4j-open-ai-official` | ✅/✅/✅                             | ✅                     | text, structured, image, conversation | ✅                            | ✅                                               | ✅                                         |                                                                 | ❌                                                                                  | ✅                                                 |
@@ -24,7 +25,7 @@ Legend:
 Notes:
 
 - "structured" input is named fields (`inputFields(...)`). Elasticsearch, Google AI Gemini, Google Gen AI and OpenAI
-  send them as text, TypeSafe and Ollama as a JSON object.
+  send them as text, Jina, TypeSafe and Ollama as a JSON object.
 - "conversation" input is a list of `ChatMessage`s (`inputMessages(...)`), including tool calls and their results,
   sent as a JSON transcript (see [Conversations](/tutorials/decision-models#conversations)).
 - Images on Ollama need a model with vision, such as Clef.
@@ -32,7 +33,7 @@ Notes:
   work depends on the model of the inference endpoint.
 - [Instructions for all questions](/tutorials/decision-models#instructions-for-all-questions)
   (`instructions(...)`): OpenAI and OpenAI Official send them as a `developer` message in front of the input. The APIs
-  of Elasticsearch, Google AI Gemini, Google Gen AI, Ollama and TypeSafe have no separate place for them, so they are added in front
+  of Elasticsearch, Google AI Gemini, Google Gen AI, Jina, Ollama and TypeSafe have no separate place for them, so they are added in front
   of the text of each question.
 - Google AI Gemini and Google Gen AI refuse either the whole input or nothing: when they block the input, every
   question is refused.
