@@ -254,10 +254,17 @@ class ToolSpecificationHelper {
             String nodeType = (String) typeNode;
             if (nodeType.equals("string")) {
                 // only the string values of an enum apply to a string: a nullable enum also lists null
-                List<String> enumValues = array(node.get("enum")).stream()
+                List<Object> values = array(node.get("enum"));
+                List<String> enumValues = values.stream()
                         .filter(String.class::isInstance)
                         .map(String.class::cast)
                         .toList();
+                if (values.stream().anyMatch(value -> value != null && !(value instanceof String))) {
+                    refInlining.warnOnce(
+                            "Ignoring the values that are not strings in 'enum' {} while converting a tool input"
+                                    + " schema",
+                            node.get("enum"));
+                }
                 if (!enumValues.isEmpty()) {
                     JsonEnumSchema.Builder builder = JsonEnumSchema.builder();
                     if (node.containsKey("description")) {
@@ -350,9 +357,11 @@ class ToolSpecificationHelper {
             // Each type is converted like a single "type", so it keeps the keywords that apply to it:
             // the Go and Rust MCP SDKs generate {"type": ["null", "array"], "items": {...}} for slices,
             // and ["null", "object"] with "properties" for pointers.
+            // The narrowed nodes go to convertNode directly: the size of this node, including its types,
+            // was counted when it was entered.
             JsonAnyOfSchema.Builder anyOf = JsonAnyOfSchema.builder();
-            JsonSchemaElement[] types = array(typeNode).stream()
-                    .map(type -> jsonNodeToJsonSchemaElement(singleTypeNode(node, type), definitions, refInlining))
+            JsonSchemaElement[] types = typesAllowedByEnum(node, distinctTypeNames(typeNode)).stream()
+                    .map(type -> convertNode(singleTypeNode(node, type), definitions, refInlining))
                     .toArray(JsonSchemaElement[]::new);
             anyOf.anyOf(types);
             if (node.containsKey("description")) {
@@ -606,15 +615,42 @@ class ToolSpecificationHelper {
     }
 
     /**
+     * Returns the types of a "type" array without repeats: each type converts the subtree that applies to it,
+     * so a repeated type would convert that subtree again.
+     */
+    private static List<String> distinctTypeNames(Object typeNode) {
+        return array(typeNode).stream()
+                .distinct()
+                .map(type -> {
+                    if (!(type instanceof String name)) {
+                        throw new IllegalArgumentException(type + " is not a string");
+                    }
+                    return name;
+                })
+                .toList();
+    }
+
+    /**
+     * An "enum" limits the value whatever its type, so a type without any listed value is left out.
+     * If no type has a listed value, all the types are kept, without an enum.
+     */
+    private static List<String> typesAllowedByEnum(Map<String, Object> node, List<String> types) {
+        if (!(node.get("enum") instanceof List<?> values)) {
+            return types;
+        }
+        List<String> typesWithValues = types.stream()
+                .filter(type -> values.stream().anyMatch(value -> hasType(value, type)))
+                .toList();
+        return typesWithValues.isEmpty() ? types : typesWithValues;
+    }
+
+    /**
      * Narrows a node whose "type" lists several types to one of them. The description stays on the
      * enclosing anyOf, the enum keeps only the values of that type, and items that accept any value
-     * ({} or true, as generated for []any or Vec<serde_json::Value>) are left out, so that the array
-     * keeps accepting any item.
+     * ({@code {}} or {@code true}, as generated for {@code []any} or {@code Vec<serde_json::Value>}) are left
+     * out, so that the array keeps accepting any item.
      */
-    private static Map<String, Object> singleTypeNode(Map<String, Object> node, Object type) {
-        if (!(type instanceof String)) {
-            throw new IllegalArgumentException(type + " is not a string");
-        }
+    private static Map<String, Object> singleTypeNode(Map<String, Object> node, String type) {
         Map<String, Object> singleTypeNode = new LinkedHashMap<>(node);
         singleTypeNode.put("type", type);
         singleTypeNode.remove("description");
@@ -623,7 +659,7 @@ class ToolSpecificationHelper {
         }
         if (node.get("enum") instanceof List<?> values) {
             List<?> valuesOfType = values.stream()
-                    .filter(value -> hasType(value, (String) type))
+                    .filter(value -> hasType(value, type))
                     .toList();
             if (valuesOfType.isEmpty()) {
                 singleTypeNode.remove("enum");

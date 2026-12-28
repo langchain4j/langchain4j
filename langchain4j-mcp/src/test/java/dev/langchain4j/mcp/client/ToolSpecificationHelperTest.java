@@ -366,8 +366,9 @@ class ToolSpecificationHelperTest {
                 .containsExactly(
                         JsonEnumSchema.builder().enumValues("asc", "desc").build(), new JsonNullSchema());
 
+        // the enum allows only null, so the string type is left out
         JsonAnyOfSchema nothing = (JsonAnyOfSchema) properties.get("nothing");
-        assertThat(nothing.anyOf()).containsExactly(JsonStringSchema.builder().build(), new JsonNullSchema());
+        assertThat(nothing.anyOf()).containsExactly(new JsonNullSchema());
 
         JsonAnyOfSchema mode = (JsonAnyOfSchema) properties.get("mode");
         assertThat(mode.anyOf())
@@ -421,14 +422,126 @@ class ToolSpecificationHelperTest {
                                 .enumValues(List.of(0.25, 0.5))
                                 .build(),
                         JsonEnumSchema.builder().enumValues("auto").build());
-        // no integer value is listed: the integer stays unrestricted, as for an enum that does not match its type
+        // no integer value is listed: the enum allows only "all", so the integer type is left out
         assertThat(((JsonAnyOfSchema) properties.get("limit")).anyOf())
-                .containsExactly(
-                        JsonIntegerSchema.builder().build(),
-                        JsonEnumSchema.builder().enumValues("all").build());
+                .containsExactly(JsonEnumSchema.builder().enumValues("all").build());
         // a value beyond the range of long: the enum is omitted, as for a single type, rather than narrowed to [1]
         assertThat(((JsonAnyOfSchema) properties.get("id")).anyOf())
                 .containsExactly(JsonIntegerSchema.builder().build(), new JsonNullSchema());
+    }
+
+    @Test
+    void arrayTypeLeavesOutTheTypesThatTheEnumDoesNotList() throws JsonProcessingException {
+        String text = """
+                [{
+                  "name": "schedule",
+                  "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                      "order": {
+                        "type": ["string", "null"],
+                        "enum": ["asc", "desc"]
+                      },
+                      "step": {
+                        "type": ["integer", "number"],
+                        "enum": [1, 2.0, 2.5]
+                      },
+                      "unmatched": {
+                        "type": ["integer", "null"],
+                        "enum": ["x"]
+                      }
+                    }
+                  }
+                }]
+                """;
+        List<Map<String, Object>> json = toolList(text);
+        List<ToolSpecification> toolSpecifications = ToolSpecificationHelper.toolSpecificationListFromMcpResponse(json);
+        Map<String, JsonSchemaElement> properties =
+                toolSpecifications.get(0).parameters().properties();
+
+        assertThat(((JsonAnyOfSchema) properties.get("order")).anyOf())
+                .containsExactly(JsonEnumSchema.builder().enumValues("asc", "desc").build());
+        assertThat(((JsonAnyOfSchema) properties.get("step")).anyOf())
+                .containsExactly(
+                        JsonIntegerSchema.builder().enumValues(List.of(1, 2)).build(),
+                        JsonNumberSchema.builder()
+                                .enumValues(List.of(1, 2.0, 2.5))
+                                .build());
+        // the enum matches none of the types: all the types are kept, without an enum
+        assertThat(((JsonAnyOfSchema) properties.get("unmatched")).anyOf())
+                .containsExactly(JsonIntegerSchema.builder().build(), new JsonNullSchema());
+    }
+
+    @Test
+    void arrayTypeItemsCanReferenceADefinition() throws JsonProcessingException {
+        String text = """
+                [{
+                  "name": "write_files",
+                  "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                      "files": {
+                        "type": ["null", "array"],
+                        "items": {"$ref": "#/$defs/File"}
+                      }
+                    },
+                    "$defs": {
+                      "File": {
+                        "type": "object",
+                        "properties": {"path": {"type": "string"}}
+                      }
+                    }
+                  }
+                }]
+                """;
+        List<Map<String, Object>> json = toolList(text);
+        JsonObjectSchema parameters =
+                ToolSpecificationHelper.toolSpecificationListFromMcpResponse(json).get(0).parameters();
+
+        assertThat(((JsonAnyOfSchema) parameters.properties().get("files")).anyOf())
+                .containsExactly(
+                        new JsonNullSchema(),
+                        JsonArraySchema.builder()
+                                .items(JsonReferenceSchema.builder()
+                                        .reference("File")
+                                        .build())
+                                .build());
+        assertThat(parameters.definitions()).containsOnlyKeys("File");
+    }
+
+    @Test
+    void repeatedTypesAreConvertedOnce() throws JsonProcessingException {
+        String text = """
+                [{
+                  "name": "query",
+                  "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                      "status": {"type": ["string", "string", "null"]}
+                    }
+                  }
+                }]
+                """;
+        List<Map<String, Object>> json = toolList(text);
+        List<ToolSpecification> toolSpecifications = ToolSpecificationHelper.toolSpecificationListFromMcpResponse(json);
+
+        assertThat(((JsonAnyOfSchema) toolSpecifications.get(0).parameters().properties().get("status")).anyOf())
+                .containsExactly(JsonStringSchema.builder().build(), new JsonNullSchema());
+    }
+
+    @Test
+    @Timeout(value = 5, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void repeatedTypesDoNotConvertNestedPropertiesAgain() {
+        // converting the properties once for each repeat of "object" would take 2^25 conversions
+        String schema = "{\"type\": \"string\"}";
+        for (int i = 0; i < 25; i++) {
+            schema = "{\"type\": [\"object\", \"object\"], \"properties\": {\"p\": " + schema + "}}";
+        }
+        String tools = toolListJson(tool("nested", "{\"type\": \"object\", \"properties\": {\"p\": " + schema + "}}"));
+
+        assertThat(ToolSpecificationHelper.toolSpecificationListFromMcpResponse(toolList(tools)))
+                .extracting(ToolSpecification::name)
+                .containsExactly("nested");
     }
 
     @Test
@@ -478,6 +591,49 @@ class ToolSpecificationHelperTest {
         List<ToolSpecification> toolSpecifications = ToolSpecificationHelper.toolSpecificationListFromMcpResponse(json);
         assertThat(toolSpecifications.get(0).parameters().properties().get("mode"))
                 .isEqualTo(JsonEnumSchema.builder().enumValues("fast", "slow").build());
+    }
+
+    @Test
+    void stringEnumIgnoresValuesThatAreNotStrings() throws JsonProcessingException {
+        String text = """
+                [{
+                  "name": "query",
+                  "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "type": "string",
+                        "enum": ["fast", 1, true]
+                      }
+                    }
+                  }
+                }]
+                """;
+        List<Map<String, Object>> json = toolList(text);
+        List<ToolSpecification> toolSpecifications = ToolSpecificationHelper.toolSpecificationListFromMcpResponse(json);
+        assertThat(toolSpecifications.get(0).parameters().properties().get("mode"))
+                .isEqualTo(JsonEnumSchema.builder().enumValues("fast").build());
+    }
+
+    @Test
+    void arrayTypeWithUnknownTypeNameIsRejected() throws JsonProcessingException {
+        String text = """
+                [{
+                  "name": "query",
+                  "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                      "status": {
+                        "type": ["string", "date"]
+                      }
+                    }
+                  }
+                }]
+                """;
+        List<Map<String, Object>> json = toolList(text);
+        assertThatThrownBy(() -> ToolSpecificationHelper.toolSpecificationListFromMcpResponse(json))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Unknown element type: date");
     }
 
     @Test
@@ -2174,6 +2330,17 @@ class ToolSpecificationHelperTest {
         assertThat(ToolSpecificationHelper.toolSpecificationListFromMcpResponse(toolList(tools), 100))
                 .isEmpty();
         assertThat(ToolSpecificationHelper.toolSpecificationListFromMcpResponse(toolList(tools), 10_000))
+                .extracting(ToolSpecification::name)
+                .containsExactly("type_array");
+    }
+
+    @Test
+    void typeArrayIsCountedOnceTowardsTheLimit() {
+        String schema = "{\"type\": \"object\", \"$defs\": {\"T\": {\"properties\": {\"p\": {\"type\":"
+                + " [\"string\", \"null\"]}}}}, \"allOf\": [{\"$ref\": \"#/$defs/T\"}]}";
+        String tools = toolListJson(tool("type_array", schema));
+
+        assertThat(ToolSpecificationHelper.toolSpecificationListFromMcpResponse(toolList(tools), 100))
                 .extracting(ToolSpecification::name)
                 .containsExactly("type_array");
     }
