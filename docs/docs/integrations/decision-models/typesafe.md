@@ -199,7 +199,7 @@ provider.
 Local and self-hosted servers usually need no API key. Without a GPU, a request can take several seconds, so consider
 a longer `timeout(...)`.
 
-`TypeSafeDecisionModel` is tested with the TypeSafe API and OpenRouter.
+`TypeSafeDecisionModel` is tested with the TypeSafe API, OpenRouter and the Jina API.
 
 Servers can differ in the limits they apply (for example, the maximum number of options),
 in how they compute confidence and in the quality of their answers: small models and general-purpose language models
@@ -207,6 +207,24 @@ served as decision models are usually less accurate and less decisive than dedic
 Check the documentation of the server you use, and evaluate the answers on your own data.
 
 Whatever the base URL, the model reports `ModelProvider.TYPESAFE` as its provider, for example in listeners and metrics.
+
+### Jina
+
+[Jina](https://jina.ai/models/jina-decision-v1) serves its `jina-decision-v1` decision model through the same API, at
+the path `v1/decisions`. Create an API key in the [Jina dashboard](https://jina.ai/api-dashboard/), then set the base
+URL, the API path and the model name:
+
+```java
+DecisionModel decisionModel = TypeSafeDecisionModel.builder()
+        .baseUrl("https://api.jina.ai")
+        .apiPath("v1/decisions")
+        .apiKey(System.getenv("JINA_API_KEY"))
+        .modelName("jina-decision-v1")
+        .build();
+```
+
+Jina says that this model is experimental. Its weights are published under a non-commercial license
+(CC BY-NC 4.0): check the [Jina terms](https://jina.ai/models/jina-decision-v1) before you use it in a product.
 
 ## Spring Boot
 
