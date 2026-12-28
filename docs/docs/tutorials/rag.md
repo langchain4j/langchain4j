@@ -1095,13 +1095,12 @@ All supported `WebSearchEngine` integrations can be [found here](/category/web-s
 
 Here is an example:
 ```java
-WebSearchEngine googleSearchEngine = GoogleCustomWebSearchEngine.builder()
-        .apiKey(System.getenv("GOOGLE_API_KEY"))
-        .csi(System.getenv("GOOGLE_SEARCH_ENGINE_ID"))
+WebSearchEngine webSearchEngine = TavilyWebSearchEngine.builder()
+        .apiKey(System.getenv("TAVILY_API_KEY"))
         .build();
 
 ContentRetriever contentRetriever = WebSearchContentRetriever.builder()
-        .webSearchEngine(googleSearchEngine)
+        .webSearchEngine(webSearchEngine)
         .maxResults(3)
         .build();
 ```
