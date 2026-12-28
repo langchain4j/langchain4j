@@ -2,9 +2,12 @@ package dev.langchain4j.data.message;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.audio.Audio;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.assertj.core.api.WithAssertions;
 import org.junit.jupiter.api.Test;
 
@@ -35,6 +38,34 @@ class AiMessageTest implements WithAssertions {
                     .hasToString(
                             "AiMessage { text = null, thinking = null, toolExecutionRequests = [ToolExecutionRequest { id = \"foo\", name = null, arguments = null }, ToolExecutionRequest { id = \"bar\", name = null, arguments = null }], attributes = {} }");
         }
+    }
+
+    @Test
+    void should_defensively_copy_tool_execution_requests() {
+        ToolExecutionRequest request = ToolExecutionRequest.builder().id("foo").build();
+        List<ToolExecutionRequest> requests = new ArrayList<>(List.of(request));
+        AiMessage message = new AiMessage(requests);
+        AiMessage expected = new AiMessage(List.of(request));
+        int originalHashCode = message.hashCode();
+        Set<AiMessage> messages = new HashSet<>();
+        messages.add(message);
+
+        requests.clear();
+
+        assertThat(message.toolExecutionRequests()).containsExactly(request);
+        assertThat(message).isEqualTo(expected);
+        assertThat(message.hashCode()).isEqualTo(originalHashCode);
+        assertThat(messages.contains(message)).isTrue();
+    }
+
+    @Test
+    void should_fail_when_tool_execution_requests_are_null_or_empty() {
+        assertThatThrownBy(() -> new AiMessage((List<ToolExecutionRequest>) null))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("toolExecutionRequests cannot be null or empty");
+        assertThatThrownBy(() -> new AiMessage(List.of()))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("toolExecutionRequests cannot be null or empty");
     }
 
     @Test
