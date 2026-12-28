@@ -15,6 +15,8 @@ import dev.langchain4j.agentic.observability.AgentInvocationError;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.observability.AgentMonitor;
 import dev.langchain4j.agentic.observability.AgentResponse;
+import dev.langchain4j.agentic.planner.Action;
+import dev.langchain4j.agentic.planner.PlanningContext;
 import dev.langchain4j.agentic.scope.AgentInvocation;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.AgenticScopeAccess;
@@ -25,6 +27,7 @@ import dev.langchain4j.agentic.scope.AgenticScopeKey;
 import dev.langchain4j.agentic.scope.AgenticScopeStore;
 import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
 import dev.langchain4j.agentic.scope.InMemoryAgenticScopeStore;
+import dev.langchain4j.agentic.workflow.impl.SequentialPlanner;
 import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.V;
 import java.util.Arrays;
@@ -1655,6 +1658,62 @@ class AgenticScopeRollbackTest {
                 .hasMessageContaining("Cannot call the root agent on the AgenticScope '" + MEMORY_ID + "'")
                 .hasMessageContaining("'late'");
         assertThat(workflow.get().run(MEMORY_ID, "next")).isEqualTo("a(next)");
+    }
+
+    @Test
+    void asynchronous_agent_calling_the_system_on_its_own_scope_before_it_is_tracked_is_refused() {
+        AtomicReference<Throwable> refusal = new AtomicReference<>();
+        AtomicBoolean firstCall = new AtomicBoolean(true);
+        CountDownLatch called = new CountDownLatch(1);
+        AtomicReference<Workflow> workflow = new AtomicReference<>();
+        workflow.set(AgenticServices.plannerBuilder(Workflow.class)
+                .subAgents(
+                        step("a", "input"),
+                        AgenticServices.<Object>nonAiAgentBuilder(scope -> {
+                                    if (firstCall.getAndSet(false)) {
+                                        try {
+                                            workflow.get().run(MEMORY_ID, "again");
+                                        } catch (Exception e) {
+                                            refusal.set(e);
+                                        } finally {
+                                            called.countDown();
+                                        }
+                                    }
+                                    return "late-done";
+                                })
+                                .name("late")
+                                .outputKey("late")
+                                .async(true)
+                                .build())
+                // the planner is told of the submission of the asynchronous agent before the scope tracks it as
+                // running: the agent calls the system in between
+                .planner(() -> new SequentialPlanner() {
+                    @Override
+                    public Action nextAction(PlanningContext planningContext) {
+                        AgentInvocation previous = planningContext.previousAgentInvocation();
+                        if (previous != null && "late".equals(previous.agentName())) {
+                            try {
+                                assertThat(called.await(10, SECONDS))
+                                        .as("call of the agent over before the scope tracks it")
+                                        .isTrue();
+                            } catch (InterruptedException e) {
+                                throw new IllegalStateException(e);
+                            }
+                        }
+                        return super.nextAction(planningContext);
+                    }
+                })
+                .outputKey("a")
+                .agenticScopeStore(new InMemoryAgenticScopeStore())
+                .build());
+
+        assertThat(workflow.get().run(MEMORY_ID, "in")).isEqualTo("a(in)");
+
+        assertThat(refusal.get())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Cannot call the root agent on the AgenticScope '" + MEMORY_ID + "'")
+                .hasMessageContaining("'late'");
+        assertThat(runs).containsExactly("a");
     }
 
     /** The branch that the input names: "A", a system of two steps, or "B", a single one that can fail. */

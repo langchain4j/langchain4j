@@ -770,7 +770,7 @@ When such an agent fails:
 When such an agent suspends the agentic system, like an A2A client agent whose remote task needs more input:
 
 - its pending response is left in the `AgenticScope`, as for a synchronous agent, and an agent reading its result suspends the agentic system as usual.
-- when the root call returns without noticing the suspension, it cannot throw the `AgenticSystemSuspendedException` to its caller, so the `onAgenticSystemSuspended` of the listener of the agentic system is notified instead. The next root call on the same memory id resumes from the pending response once it is completed, or suspends again otherwise.
+- when the root call returns without noticing the suspension, it cannot throw the `AgenticSystemSuspendedException` to its caller, so the `onAgenticSystemSuspended` of the listener of the agentic system is notified instead. The next root call on the same memory id resumes from the pending response once it is completed, or suspends again otherwise. The listener is notified before that agent is over, usually on its thread, so it must not call the agentic system on the same memory id itself, as explained below: make that call after the listener has returned, without waiting for it in the listener.
 
 An asynchronous agent can also return the pending response as its result, like a [human-in-the-loop](#human-in-the-loop) step declared `async` whose response provider returns a `SuspendedResponse`. The agentic system then suspends once that response is in the `AgenticScope`, and at the latest where the result of the agent is read, so the agents that do not read it can still be invoked before. In this case the listener is not notified when the root call has already returned: the pending response is found with `pendingResponseIds()`, and the next root call on the same memory id suspends until it is completed.
 
@@ -780,7 +780,7 @@ The `AgenticScope` and the later root calls behave as follows:
 
 - an ephemeral `AgenticScope` is destroyed at the end of the root call as usual, so `beforeAgenticScopeDestroyed` is notified before the events of the asynchronous agents of that scope still running. These agents keep writing their results to it, where the caller can read them through a `ResultWithAgenticScope`.
 - a persistent `AgenticScope` is saved at the end of the root call without the pending results, and again when each of them completes.
-- a later root call on the same memory id waits for the asynchronous agents of the previous call still running before it starts, so that only one root call at a time runs on an `AgenticScope`. A caller invoking the same memory id again right after the previous call returned may therefore block until they complete.
+- a later root call on the same memory id waits for the asynchronous agents of the previous call still running before it starts, so that only one root call at a time runs on an `AgenticScope`. A caller invoking the same memory id again right after the previous call returned may therefore block until they complete. For the same reason an asynchronous agent must never call the agentic system on its own memory id: the call would wait for the agent making it. It is refused with an `IllegalStateException` when the agent makes it on the thread it runs on, but what the agent runs on another thread, like the agents of a parallel workflow that it calls, is not recognized as part of it, and the call then waits forever.
 
 Also note that:
 
