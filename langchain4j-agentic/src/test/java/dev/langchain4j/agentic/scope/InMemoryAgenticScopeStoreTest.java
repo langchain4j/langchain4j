@@ -124,6 +124,24 @@ class InMemoryAgenticScopeStoreTest {
     }
 
     @Test
+    void checkpoint_of_an_answer_is_kept_as_long_as_the_ones_of_calls() {
+        InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore(3);
+        store.saveCheckpoint(KEY, checkpoint(1, Event.SUSPENDED), scopeHolding("1"));
+        store.saveCheckpoint(KEY, checkpoint(2, Event.RESPONSE_COMPLETED), scopeHolding("2"));
+        store.saveCheckpoint(KEY, checkpoint(3, Event.AGENT_COMPLETED), scopeHolding("3"));
+
+        // the one of an agent goes first, though it is newer
+        store.saveCheckpoint(KEY, checkpoint(4, Event.CALL_ENDED), scopeHolding("4"));
+        assertThat(described(store.checkpoints(KEY)))
+                .containsExactly("1 SUSPENDED", "2 RESPONSE_COMPLETED", "4 CALL_ENDED");
+
+        // then the oldest of the others
+        store.saveCheckpoint(KEY, checkpoint(5, Event.CALL_ENDED), scopeHolding("5"));
+        assertThat(described(store.checkpoints(KEY)))
+                .containsExactly("2 RESPONSE_COMPLETED", "4 CALL_ENDED", "5 CALL_ENDED");
+    }
+
+    @Test
     void checkpoint_just_saved_is_never_the_one_discarded() {
         InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore(2);
         store.saveCheckpoint(KEY, checkpoint(1, Event.NAMED), scopeHolding("1"));

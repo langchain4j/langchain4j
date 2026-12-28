@@ -60,8 +60,8 @@ public class AgenticScopeRegistry {
     }
 
     /**
-     * @param agentId the name of the type of the root agent, which identifies its scopes in the store together with
-     *        their memory ids
+     * @param agentId what identifies the scopes of the root agent in the store, together with their memory ids: the
+     *        name of its type or, for an untyped agentic system, its name
      * @param store the store where the scopes are persisted, or {@code null} to use the global store of
      *        {@link AgenticScopePersister}, if there is one
      */
@@ -70,8 +70,8 @@ public class AgenticScopeRegistry {
     }
 
     /**
-     * @param agentId the name of the type of the root agent, which identifies its scopes in the store together with
-     *        their memory ids
+     * @param agentId what identifies the scopes of the root agent in the store, together with their memory ids: the
+     *        name of its type or, for an untyped agentic system, its name
      * @param store the store where the scopes are persisted, or {@code null} to use the global store of
      *        {@link AgenticScopePersister}, if there is one
      * @param owner the agentic system that this registry belongs to, or {@code null} for a registry without one,
@@ -83,7 +83,10 @@ public class AgenticScopeRegistry {
         this.owner = owner;
     }
 
-    private boolean hasStore() {
+    /**
+     * @return whether the scopes of this registry that have a memory id are saved in a store
+     */
+    public boolean hasStore() {
         return store != null;
     }
 
@@ -112,8 +115,13 @@ public class AgenticScopeRegistry {
      * same call: this instance stops using the scope, which is dropped from memory without being saved again, and
      * the call fails with an {@link AgenticScopeConflictException}. When the save fails with an exception, the scope
      * keeps its version, so that the next save expects the copy still in the store.
+     * <p>
+     * A store that does not check versions has nothing to refuse: when its
+     * {@link AgenticScopeStore#save(AgenticScopeKey, DefaultAgenticScope)} returns false it did not save the scope,
+     * which is a failure of the save like an exception of the store, and no conflict.
      *
      * @return the checkpoint that was saved, or {@code null} when the scope has no history
+     * @throws IllegalStateException if the store tells that it did not save the scope
      */
     AgenticScopeCheckpoint save(
             DefaultAgenticScope agenticScope,
@@ -142,7 +150,11 @@ public class AgenticScopeRegistry {
                         .build();
         if (!store.checksVersion()) {
             if (checkpoint == null) {
-                store.save(key, agenticScope);
+                if (!store.save(key, agenticScope)) {
+                    throw new IllegalStateException("AgenticScope '" + key.memoryId() + "' of agent '" + key.agentId()
+                            + "' was not saved: the save method of its store " + store.getClass().getName()
+                            + " returned false");
+                }
             } else {
                 checkpointStore.saveCheckpoint(key, checkpoint, agenticScope);
             }

@@ -97,10 +97,14 @@ public interface AgenticScope extends LangChain4jManaged {
     /**
      * Reads the value associated with the given key from the shared state.
      * If the value is a {@link dev.langchain4j.agentic.internal.DelayedResponse}, this method
-     * blocks until the response is available.
+     * blocks until the response is available, unless the response is one that suspends the agentic system until
+     * somebody completes it, like the question of a human-in-the-loop step that is not answered yet: this method
+     * then throws an {@link AgenticSystemSuspendedException} instead of blocking.
      *
      * @param key the state key
      * @return the value, or {@code null} if the key is not present
+     * @throws AgenticSystemSuspendedException if the value is a response, like the question of a human-in-the-loop
+     *         step, that is still to be completed
      */
     Object readState(String key);
 
@@ -108,12 +112,16 @@ public interface AgenticScope extends LangChain4jManaged {
      * Reads the value associated with the given key from the shared state,
      * returning a default value if the key is not present.
      * If the value is a {@link dev.langchain4j.agentic.internal.DelayedResponse}, this method
-     * blocks until the response is available.
+     * blocks until the response is available, unless the response is one that suspends the agentic system until
+     * somebody completes it, like the question of a human-in-the-loop step that is not answered yet: this method
+     * then throws an {@link AgenticSystemSuspendedException} instead of blocking.
      *
      * @param key          the state key
      * @param defaultValue the value to return if the key is not present
      * @param <T>          the type of the value
      * @return the value, or {@code defaultValue} if the key is not present
+     * @throws AgenticSystemSuspendedException if the value is a response, like the question of a human-in-the-loop
+     *         step, that is still to be completed
      */
     <T> T readState(String key, T defaultValue);
 
@@ -121,11 +129,15 @@ public interface AgenticScope extends LangChain4jManaged {
      * Reads the value associated with the given typed key from the shared state.
      * The key's name and default value are derived from the {@link TypedKey} class.
      * If the value is a {@link dev.langchain4j.agentic.internal.DelayedResponse}, this method
-     * blocks until the response is available.
+     * blocks until the response is available, unless the response is one that suspends the agentic system until
+     * somebody completes it, like the question of a human-in-the-loop step that is not answered yet: this method
+     * then throws an {@link AgenticSystemSuspendedException} instead of blocking.
      *
      * @param key the typed key class
      * @param <T> the type of the value
      * @return the value, or the key's default value if not present
+     * @throws AgenticSystemSuspendedException if the value is a response, like the question of a human-in-the-loop
+     *         step, that is still to be completed
      */
     <T> T readState(Class<? extends TypedKey<T>> key);
 
@@ -184,11 +196,19 @@ public interface AgenticScope extends LangChain4jManaged {
      * Completes a {@link DeferredResponse} stored in this scope's state.
      * This is typically called by an external system (e.g., a REST endpoint) to provide
      * a human's response after a process restart or when using a polling/event-driven model.
+     * <p>
+     * A scope kept in an {@link AgenticScopeStore} is saved with the value before this method returns, so an answer
+     * is not lost when the application stops before the agentic system is invoked again. When the store fails, its
+     * exception is thrown, and the response is completed in this instance of the scope anyway: calling this method
+     * again then returns {@code false}, and the answer is saved with the next save of the scope. Since it can write
+     * to the store, this method can block the calling thread.
      *
      * @param responseId the unique identifier of the pending response
      * @param value the value to complete the response with, or {@code null} to complete it with no value,
      *              which removes the key from the state as {@link #writeState(String, Object)} does
      * @return {@code true} if a matching pending response was found and completed
+     * @throws IllegalStateException if several responses with that id are pending, under different keys: the id
+     *         does not tell which of them the value is for, so none is completed
      */
     default boolean completePendingResponse(String responseId, Object value) {
         return false;
@@ -295,7 +315,7 @@ public interface AgenticScope extends LangChain4jManaged {
      * <p>
      * A rollback does not undo what the agents did outside the scope and their chat memories, like the effects of
      * their tools, and does not run the compensating actions of those tools. It does not rewind either a chat
-     * memory that is not bound to this scope, like the single chat memory of an agent whose method has no
+     * memory that is not bound to this scope, like the single chat memory of a typed agent whose method has no
      * {@code @MemoryId} parameter, which is shared by all the scopes.
      * <p>
      * The checkpoints of a call that failed are kept like the others, and a rollback to one of them goes on with
@@ -351,8 +371,8 @@ public interface AgenticScope extends LangChain4jManaged {
      * compensated them is still running.
      * <p>
      * What the agents hold outside the scope and their chat memories is not copied: the new scope shares with this
-     * one a task waited for on a remote agent, and the chat memory of an agent whose method has no {@code @MemoryId}
-     * parameter.
+     * one a task waited for on a remote agent, and the chat memory of a typed agent whose method has no
+     * {@code @MemoryId} parameter.
      * <p>
      * A fork that fails does not exist. It is saved before its chat memories are written, so one that its store
      * cannot save leaves no chat memory under the new memory id, and one whose chat memories cannot all be written

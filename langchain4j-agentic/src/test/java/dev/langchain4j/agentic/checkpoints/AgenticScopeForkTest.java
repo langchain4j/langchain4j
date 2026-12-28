@@ -8,6 +8,7 @@ import static org.awaitility.Awaitility.await;
 import dev.langchain4j.agentic.Agent;
 import dev.langchain4j.agentic.AgenticServices;
 import dev.langchain4j.agentic.JsonInMemoryAgenticScopeStore;
+import dev.langchain4j.agentic.UntypedAgent;
 import dev.langchain4j.agentic.internal.SuspendedResponse;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.scope.AgenticScope;
@@ -467,6 +468,71 @@ class AgenticScopeForkTest {
                 .containsExactly("one", "answer to one", "three", "answer to three");
         assertThat(texts(chatMemories.getChatMemory(MEMORY_ID).messages()))
                 .containsExactly("one", "answer to one", "two", "answer to two", "four", "answer to four");
+    }
+
+    @Test
+    void fork_of_the_scope_of_an_untyped_system_has_its_memory_id_and_the_chat_messages_of_its_untyped_agent() {
+        UntypedAgent assistant = AgenticServices.agentBuilder()
+                .chatModel(model())
+                .name("assistant")
+                .description("Answers a question")
+                .userMessage("{{question}}")
+                .inputKey(String.class, "question")
+                .outputKey("answer")
+                .chatMemoryProvider(memoryId -> MessageWindowChatMemory.withMaxMessages(20))
+                .build();
+        UntypedAgent conversation = AgenticServices.sequenceBuilder()
+                .name("conversation")
+                .subAgents(assistant)
+                .outputKey("answer")
+                .agenticScopeStore(new InMemoryAgenticScopeStore())
+                .build();
+        conversation.invoke(Map.of(UntypedAgent.MEMORY_ID_KEY, MEMORY_ID, "question", "one"));
+        conversation.invoke(Map.of(UntypedAgent.MEMORY_ID_KEY, MEMORY_ID, "question", "two"));
+        AgenticScope origin = conversation.getAgenticScope(MEMORY_ID);
+        ChatMemoryAccess chatMemories = (ChatMemoryAccess) assistant;
+
+        AgenticScope fork = origin.fork(endOfTheFirstCall(origin), "fork");
+
+        // the memory id that the call wrote to the state with the rest of its input
+        assertThat(fork.readState(UntypedAgent.MEMORY_ID_KEY)).isEqualTo("fork");
+        assertThat(origin.readState(UntypedAgent.MEMORY_ID_KEY)).isEqualTo(MEMORY_ID);
+        assertThat(texts(chatMemories.getChatMemory("fork").messages())).containsExactly("one", "answer to one");
+        conversation.invoke(Map.of(UntypedAgent.MEMORY_ID_KEY, "fork", "question", "three"));
+        assertThat(texts(chatMemories.getChatMemory("fork").messages()))
+                .containsExactly("one", "answer to one", "three", "answer to three");
+        assertThat(texts(chatMemories.getChatMemory(MEMORY_ID).messages()))
+                .containsExactly("one", "answer to one", "two", "answer to two");
+    }
+
+    public interface UntypedConversation extends UntypedAgent {}
+
+    @Test
+    void fork_of_the_scope_of_a_system_whose_interface_extends_untyped_agent_has_its_memory_id() {
+        UntypedAgent assistant = AgenticServices.agentBuilder()
+                .chatModel(model())
+                .name("assistant")
+                .description("Answers a question")
+                .userMessage("{{question}}")
+                .inputKey(String.class, "question")
+                .outputKey("answer")
+                .chatMemoryProvider(memoryId -> MessageWindowChatMemory.withMaxMessages(20))
+                .build();
+        UntypedConversation conversation = AgenticServices.sequenceBuilder(UntypedConversation.class)
+                .subAgents(assistant)
+                .outputKey("answer")
+                .agenticScopeStore(new InMemoryAgenticScopeStore())
+                .build();
+        conversation.invoke(Map.of(UntypedAgent.MEMORY_ID_KEY, MEMORY_ID, "question", "one"));
+        conversation.invoke(Map.of(UntypedAgent.MEMORY_ID_KEY, MEMORY_ID, "question", "two"));
+        AgenticScope origin = conversation.getAgenticScope(MEMORY_ID);
+
+        AgenticScope fork = origin.fork(endOfTheFirstCall(origin), "fork");
+
+        // the inherited invoke(Map) wrote the memory id to the state with the rest of its input
+        assertThat(fork.readState(UntypedAgent.MEMORY_ID_KEY)).isEqualTo("fork");
+        assertThat(texts(((ChatMemoryAccess) assistant).getChatMemory("fork").messages()))
+                .containsExactly("one", "answer to one");
     }
 
     @Test

@@ -57,6 +57,10 @@ public class OkHttpClient implements HttpClient {
         if (builder.readTimeout() != null) {
             okBuilder.readTimeout(builder.readTimeout().toMillis(), TimeUnit.MILLISECONDS);
         }
+        if (builder.followRedirects() != null) {
+            okBuilder.followRedirects(builder.followRedirects());
+            okBuilder.followSslRedirects(builder.followRedirects());
+        }
 
         this.client = okBuilder.build();
         this.streamingBufferSize = ensureGreaterThanZero(

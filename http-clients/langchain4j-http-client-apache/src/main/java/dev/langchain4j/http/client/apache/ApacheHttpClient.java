@@ -94,6 +94,13 @@ public class ApacheHttpClient implements HttpClient {
             requestConfigBuilder.setResponseTimeout(
                     Timeout.ofMilliseconds(builder.readTimeout().toMillis()));
         }
+        if (builder.followRedirects() != null) {
+            requestConfigBuilder.setRedirectsEnabled(builder.followRedirects());
+            if (!builder.followRedirects()) {
+                syncHttpClientBuilder.disableRedirectHandling();
+                asyncHttpClientBuilder.disableRedirectHandling();
+            }
+        }
 
         RequestConfig requestConfig = requestConfigBuilder.build();
         asyncHttpClientBuilder.setDefaultRequestConfig(requestConfig);
