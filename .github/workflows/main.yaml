@@ -73,7 +73,8 @@ jobs:
       - name: Compile and unit test with JDK ${{ matrix.java_version }}
         run: |
           set -o pipefail
-          mvn -B -U -DembeddingsSkipDownload -T8C test javadoc:aggregate 2>&1 | tee maven-output.log
+          # -Pdocs adds the documentation snippet modules (docs/pom.xml), so their code is compiled here; they are never installed or deployed
+          mvn -B -U -DembeddingsSkipDownload -T8C -Pdocs test javadoc:aggregate 2>&1 | tee maven-output.log
 
       - name: Save the Maven repository
         # JDK 25 builds every module (jdk21 and jdk25 profiles in pom.xml), so it resolves most of what the other jobs need.
