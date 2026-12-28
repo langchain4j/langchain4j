@@ -31,6 +31,7 @@ public class MockHttpClient implements HttpClient, AutoCloseable {
     private final SuccessfulHttpResponse response;
     private final List<ServerSentEvent> events;
     private RuntimeException failure;
+    private RuntimeException thrownFailure;
     private boolean neverResponds;
     private final List<CompletableFuture<SuccessfulHttpResponse>> pendingResponses =
             Collections.synchronizedList(new ArrayList<>());
@@ -89,6 +90,9 @@ public class MockHttpClient implements HttpClient, AutoCloseable {
     @Override
     public CompletableFuture<SuccessfulHttpResponse> executeAsync(HttpRequest request) {
         requests.add(request);
+        if (thrownFailure != null) {
+            throw thrownFailure;
+        }
         if (neverResponds) {
             CompletableFuture<SuccessfulHttpResponse> pendingResponse = new CompletableFuture<>();
             pendingResponses.add(pendingResponse);
@@ -119,6 +123,10 @@ public class MockHttpClient implements HttpClient, AutoCloseable {
      */
     @Override
     public Flow.Publisher<HttpStreamingEvent> stream(HttpRequest request, ServerSentEventParser parser) {
+        if (thrownFailure != null) {
+            requests.add(request);
+            throw thrownFailure;
+        }
         if (!scriptedStreaming) {
             return HttpClient.super.stream(request, parser);
         }
@@ -196,6 +204,17 @@ public class MockHttpClient implements HttpClient, AutoCloseable {
     public static MockHttpClient thatAlwaysFails(RuntimeException failure) {
         MockHttpClient client = new MockHttpClient();
         client.failure = ensureNotNull(failure, "failure");
+        return client;
+    }
+
+    /**
+     * Creates a client whose {@link #executeAsync(HttpRequest)} and {@link #stream(HttpRequest, ServerSentEventParser)}
+     * throw the given failure right away, instead of returning a failed future or publisher, for example to check
+     * that a caller that must never throw turns it into a failed future or publisher.
+     */
+    public static MockHttpClient thatThrows(RuntimeException failure) {
+        MockHttpClient client = new MockHttpClient();
+        client.thrownFailure = ensureNotNull(failure, "failure");
         return client;
     }
 

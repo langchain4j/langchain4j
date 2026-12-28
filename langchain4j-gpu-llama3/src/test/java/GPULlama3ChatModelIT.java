@@ -332,4 +332,9 @@ class GPULlama3ChatModelIT extends AbstractChatModelIT {
     @Disabled("GPU Llama3 does not support default model parameters")
     protected void should_respect_common_parameters_wrapped_in_integration_specific_class_in_chat_request(
             ChatModel model) {}
+
+    @Override
+    protected boolean supportsCustomHttpHeaders() {
+        return false; // a local model, no HTTP call
+    }
 }

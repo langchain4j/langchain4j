@@ -289,4 +289,9 @@ public class GPULlama3CStreamingChatModelIT extends AbstractStreamingChatModelIT
     protected void should_respect_system_message(StreamingChatModel model) {
         // This test might fail due to GPU Llama3 limitations
     }
+
+    @Override
+    protected boolean supportsCustomHttpHeaders() {
+        return false; // a local model, no HTTP call
+    }
 }

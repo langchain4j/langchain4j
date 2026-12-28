@@ -151,4 +151,9 @@ public class WatsonxDeploymentStreamingChatModelIT extends AbstractStreamingChat
                 .temperature(0.0)
                 .timeout(Duration.ofSeconds(120));
     }
+
+    @Override
+    protected boolean supportsCustomHttpHeaders() {
+        return false; // not supported by watsonx.ai
+    }
 }

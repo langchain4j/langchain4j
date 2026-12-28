@@ -1,5 +1,6 @@
 package dev.langchain4j.model.openaiofficial;
 
+import static dev.langchain4j.model.openaiofficial.InternalOpenAiOfficialHelper.userAgentHeaderOf;
 import static dev.langchain4j.internal.Utils.copy;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.Utils.isNotNullOrBlank;
@@ -100,6 +101,7 @@ public class OpenAiOfficialResponsesChatModel implements ChatModel {
                 .toolSpecifications(getOrDefault(builder.toolSpecifications, commonParameters.toolSpecifications()))
                 .toolChoice(getOrDefault(builder.toolChoice, commonParameters.toolChoice()))
                 .responseFormat(getOrDefault(builder.responseFormat, commonParameters.responseFormat()))
+                .httpParameters(commonParameters.httpParameters())
                 .previousResponseId(getOrDefault(builder.previousResponseId, responsesParameters.previousResponseId()))
                 .maxToolCalls(getOrDefault(builder.maxToolCalls, responsesParameters.maxToolCalls()))
                 .parallelToolCalls(getOrDefault(builder.parallelToolCalls, responsesParameters.parallelToolCalls()))
@@ -141,7 +143,7 @@ public class OpenAiOfficialResponsesChatModel implements ChatModel {
                 (OpenAiOfficialResponsesChatRequestParameters) chatRequest.parameters();
 
         try {
-            ResponseCreateParams params = buildRequestParams(chatRequest, parameters);
+            ResponseCreateParams params = buildRequestParams(chatRequest, parameters, () -> userAgentHeaderOf(client::withOptions));
             Response response = client.responses().create(params);
 
             String refusal = extractRefusal(response);

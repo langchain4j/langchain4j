@@ -6,6 +6,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.time.Duration;
+import java.util.Map;
 import okhttp3.mockwebserver.Dispatcher;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
@@ -63,7 +64,7 @@ class OllamaApiIT {
                 .build();
 
         OllamaChatResponse ollamaChatResponse =
-                ollamaClient.chat(OllamaChatRequest.builder().build());
+                ollamaClient.chat(OllamaChatRequest.builder().build(), Map.of());
 
         assertThat(ollamaChatResponse.getMessage().getContent()).endsWith(mockWebServer.getPort() + "/api/chat");
     }
@@ -78,7 +79,7 @@ class OllamaApiIT {
                 .build();
 
         OllamaChatResponse ollamaChatResponse =
-                ollamaClient.chat(OllamaChatRequest.builder().build());
+                ollamaClient.chat(OllamaChatRequest.builder().build(), Map.of());
 
         assertThat(ollamaChatResponse.getMessage().getContent()).endsWith(mockWebServer.getPort() + "/api/chat");
     }
@@ -93,7 +94,7 @@ class OllamaApiIT {
                 .build();
 
         OllamaChatResponse ollamaChatResponse =
-                ollamaClient.chat(OllamaChatRequest.builder().build());
+                ollamaClient.chat(OllamaChatRequest.builder().build(), Map.of());
 
         assertThat(ollamaChatResponse.getMessage().getContent())
                 .endsWith(mockWebServer.getPort() + "/additional/api/chat");
@@ -109,7 +110,7 @@ class OllamaApiIT {
                 .build();
 
         OllamaChatResponse ollamaChatResponse =
-                ollamaClient.chat(OllamaChatRequest.builder().build());
+                ollamaClient.chat(OllamaChatRequest.builder().build(), Map.of());
 
         assertThat(ollamaChatResponse.getMessage().getContent())
                 .endsWith(mockWebServer.getPort() + "/additional/api/chat");

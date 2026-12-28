@@ -121,4 +121,9 @@ class VertexAiAnthropicChatModelIT extends AbstractChatModelIT {
     public static boolean isMonday() {
         return LocalDate.now().getDayOfWeek() == MONDAY;
     }
+
+    @Override
+    protected boolean supportsCustomHttpHeaders() {
+        return false; // not supported by Vertex AI Anthropic
+    }
 }

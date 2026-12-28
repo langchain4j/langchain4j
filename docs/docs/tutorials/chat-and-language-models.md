@@ -87,11 +87,152 @@ ChatRequest chatRequest = ChatRequest.builder()
     .toolSpecifications(...)
     .toolChoice(...)
     .responseFormat(...)
+    .customHeaders(...) // HTTP headers for this request only, see below
     .parameters(...) // you can also set common or provider-specific parameters all at once
     .build();
 
 ChatResponse chatResponse = chatModel.chat(chatRequest);
 ```
+
+### Per-request HTTP headers
+
+:::note
+Experimental. The API is annotated `@Experimental` and may change in future releases.
+:::
+
+Sometimes a single call needs extra HTTP headers, for example a correlation ID for tracing,
+or a tenant ID that a gateway in front of the LLM provider uses for routing or billing.
+You can set them on the `ChatRequest`:
+```java
+String correlationId = UUID.randomUUID().toString();
+
+ChatRequest chatRequest = ChatRequest.builder()
+        .messages(UserMessage.from("Hello"))
+        .customHeaders(Map.of("X-Correlation-Id", correlationId))
+        .build();
+
+ChatResponse chatResponse = chatModel.chat(chatRequest);
+```
+
+These headers are sent with this request only, in addition to the headers that the model sends anyway.
+When a header with the same name (ignoring case) is set somewhere else too, for example with the
+`customHeaders(...)` option of the model builder, the value from the request wins.
+The exception is `User-Agent`: it holds a list of product tokens (for example `my-app/1.0`),
+so a per-request `User-Agent` is added after the one the model sends, separated by a space.
+A few integrations have more exceptions, listed below.
+Headers that are the same for every request are better set once, on the model builder.
+
+Header names must not be blank and can contain only letters, digits and the characters ``!#$%&'*+-.^_`|~``.
+Values must not be `null` and must not contain control characters such as line breaks (a tab is allowed).
+A name must not appear twice with different letter case.
+Otherwise, building the `HttpParameters` (or the `ChatRequest`, when you use `customHeaders(...)` on it)
+fails with an `IllegalArgumentException`.
+Its message names the header, but never shows its value, as the value may be a secret.
+
+`customHeaders(...)` is a shortcut for `HttpParameters` (in the `dev.langchain4j.http` package)
+in `ChatRequestParameters`, so you can also set them together with other parameters:
+```java
+ChatRequestParameters parameters = ChatRequestParameters.builder()
+        .temperature(0.3)
+        .httpParameters(HttpParameters.builder()
+                .customHeaders(Map.of("X-Correlation-Id", correlationId))
+                .build())
+        .build();
+
+ChatRequest chatRequest = ChatRequest.builder()
+        .messages(UserMessage.from("Hello"))
+        .parameters(parameters)
+        .build();
+```
+
+Headers can also be set in the `defaultRequestParameters(...)` of the model builder.
+They are combined with the headers of the request in two steps:
+1. The headers of the request and of the `defaultRequestParameters(...)` are merged by name (ignoring case).
+   The value from the request wins, also for `User-Agent`.
+2. The result is applied on top of the headers that the model sends anyway, as described above:
+   it wins, except `User-Agent`, which is added after the model's value.
+
+For example, with `User-Agent: tool-a/1.0` in the `defaultRequestParameters(...)` and `User-Agent: tool-b/2.0`
+in the request, the model sends its own `User-Agent` followed by `tool-b/2.0`.
+
+With [AI Services](/tutorials/ai-services), pass them in a
+[`ChatRequestParameters` method argument](/tutorials/ai-services#chatrequestparameters).
+They are then sent with every request of that call, including the requests after tool calls.
+Note that the `@UserMessage` annotation of AI Services is `dev.langchain4j.service.UserMessage`,
+not the `dev.langchain4j.data.message.UserMessage` class used above:
+```java
+import dev.langchain4j.service.UserMessage;
+
+interface Assistant {
+
+    String chat(@UserMessage String userMessage, ChatRequestParameters parameters);
+}
+
+Assistant assistant = AiServices.create(Assistant.class, chatModel);
+
+String answer = assistant.chat("Hello", ChatRequestParameters.builder()
+        .httpParameters(HttpParameters.builder()
+                .customHeaders(Map.of("X-Correlation-Id", correlationId))
+                .build())
+        .build());
+```
+
+You can also add headers with a `chatRequestTransformer`:
+```java
+String clientVersion = "2.4.1";
+
+Assistant assistant = AiServices.builder(Assistant.class)
+        .chatModel(chatModel)
+        .chatRequestTransformer(chatRequest -> chatRequest.toBuilder()
+                .customHeaders(Map.of("X-Client-Version", clientVersion))
+                .build())
+        .build();
+```
+The transformer runs before the first request of an AI Service call and before each request after a tool call.
+When an output guardrail asks the model again (a reprompt), the request is not transformed again:
+it keeps the headers of the request it replaces.
+With streaming and asynchronous AI Services,
+the transformer can run on another thread than the one that called the AI Service,
+so do not read values from thread-bound state (for example MDC) inside it:
+use a `ChatRequestParameters` method argument for values that change from call to call.
+Model calls made by other components with their own model (for example a query transformer in RAG)
+do not go through the transformer.
+
+These model integrations send per-request headers with their chat models, including the streaming ones:
+[OpenAI](/integrations/language-models/open-ai),
+[OpenAI Official SDK](/integrations/language-models/open-ai-official),
+[Azure OpenAI](/integrations/language-models/azure-open-ai),
+[Anthropic](/integrations/language-models/anthropic),
+[Google AI Gemini](/integrations/language-models/google-ai-gemini),
+[Google GenAI](/integrations/language-models/google-genai),
+[Mistral AI](/integrations/language-models/mistral-ai),
+[Ollama](/integrations/language-models/ollama) and
+[Amazon Bedrock](/integrations/language-models/amazon-bedrock).
+The other model integrations in the main LangChain4j repository fail the call with an `UnsupportedFeatureException`.
+So do batch chat models, as the requests of a batch are not sent as separate HTTP calls.
+
+Exceptions in some integrations:
+- Google AI Gemini and Google GenAI also add a per-request `x-goog-api-client` after the value already sent.
+- Google GenAI always sets the authentication header itself, so a per-request one has no effect.
+  With Google Cloud credentials that have a quota project, it also sets `x-goog-user-project` itself.
+- Amazon Bedrock signs every request itself, so a per-request `Authorization` header fails the call
+  with an `UnsupportedFeatureException`. Each token of a per-request `User-Agent` must have the form `name/version`.
+- When you pass your own provider client to the model builder, that client's own headers can behave differently:
+  with Azure OpenAI (`openAIClient(...)`, `openAIAsyncClient(...)`), the client's own headers with the same name win;
+  with Google GenAI (`client(...)`), use the same letter case for header names as the client does;
+  with Amazon Bedrock (`client(...)`), a header set on the client and a per-request header with the same name are both sent;
+  with the OpenAI Official SDK (`openAIClient(...)`), if your client has no `User-Agent` header of its own,
+  a per-request `User-Agent` replaces the SDK's default one instead of being added after it.
+
+See the page of each integration for details.
+
+:::note
+Some `ChatModel` implementations may not know about per-request headers yet and ignore them:
+the community integrations, model classes of a framework integration (for example Quarkus),
+and implementations from other projects. Check their documentation.
+Keep this in mind before you rely on a per-request header for authentication:
+if it is ignored, the request is sent with the credentials configured on the model.
+:::
 
 ### Types of `ChatMessage`
 There are currently five types of chat messages, one for each "source" of the message:

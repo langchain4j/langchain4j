@@ -141,30 +141,41 @@ public class HttpRequest {
             return this;
         }
 
+        /**
+         * Adds a header. It replaces a header added earlier with the same name, ignoring case,
+         * as HTTP header names are case-insensitive.
+         */
         public Builder addHeader(String name, String... values) {
             ensureNotBlank(name, "name");
             ensureNotEmpty(values, "values");
 
-            if (this.headers == null) {
-                this.headers = new HashMap<>();
-            }
-            this.headers.put(name, asList(values));
+            putHeader(name, asList(values));
             return this;
         }
 
+        /**
+         * Adds the headers. Each one replaces a header added earlier with the same name, ignoring case,
+         * as HTTP header names are case-insensitive.
+         */
         public Builder addHeaders(Map<String, String> headers) {
             if (isNullOrEmpty(headers)) {
                 return this;
             }
-            if (this.headers == null) {
-                this.headers = new HashMap<>();
-            }
-            headers.forEach((name, value) -> this.headers.put(name, List.of(value)));
+            headers.forEach((name, value) -> putHeader(name, List.of(value)));
             return this;
         }
 
+        private void putHeader(String name, List<String> values) {
+            if (this.headers == null) {
+                this.headers = new HashMap<>();
+            } else {
+                this.headers.keySet().removeIf(name::equalsIgnoreCase);
+            }
+            this.headers.put(name, values);
+        }
+
         public Builder headers(Map<String, List<String>> headers) {
-            this.headers = headers;
+            this.headers = headers == null ? null : new HashMap<>(headers);
             return this;
         }
 

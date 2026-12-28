@@ -139,6 +139,7 @@ abstract class OpenAiOfficialBaseChatModel {
                 .toolChoice(commonParameters.toolChoice())
                 .responseFormat(
                         getOrDefault(fromOpenAiResponseFormat(responseFormat), commonParameters.responseFormat()))
+                .httpParameters(commonParameters.httpParameters())
                 // OpenAI-specific parameters
                 .maxCompletionTokens(getOrDefault(maxCompletionTokens, openAiParameters.maxCompletionTokens()))
                 .logitBias(getOrDefault(logitBias, openAiParameters.logitBias()))

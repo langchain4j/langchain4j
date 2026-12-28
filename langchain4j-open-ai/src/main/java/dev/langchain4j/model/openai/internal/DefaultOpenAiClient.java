@@ -1,5 +1,9 @@
 package dev.langchain4j.model.openai.internal;
 
+import static dev.langchain4j.internal.CustomHeadersUtils.perRequestHeaders;
+import static dev.langchain4j.internal.CustomHeadersUtils.mergeCustomHeaders;
+import static dev.langchain4j.internal.CustomHeadersUtils.customHeadersOf;
+import static dev.langchain4j.internal.InternalFlowUtils.failPublisherOnThrow;
 import static dev.langchain4j.http.client.HttpMethod.GET;
 import static dev.langchain4j.http.client.HttpMethod.POST;
 import static dev.langchain4j.internal.Utils.getOrDefault;
@@ -56,6 +60,8 @@ import java.util.Map;
 import java.util.concurrent.Flow.Publisher;
 
 import java.util.function.Supplier;
+import dev.langchain4j.http.HttpParameters;
+import org.jspecify.annotations.Nullable;
 
 public class DefaultOpenAiClient extends OpenAiClient {
 
@@ -118,15 +124,24 @@ public class DefaultOpenAiClient extends OpenAiClient {
         }
     }
 
+    /**
+     * The model's headers, with the per-request custom headers applied on top (see {@code perRequestHeaders}).
+     */
+    private Map<String, String> buildRequestHeaders(Map<String, String> customHeaders) {
+        Map<String, String> modelHeaders = buildRequestHeaders();
+        if (customHeaders.isEmpty()) {
+            return modelHeaders;
+        }
+        return mergeCustomHeaders(modelHeaders, perRequestHeaders(modelHeaders, customHeaders));
+    }
+
     private Map<String, String> buildRequestHeaders() {
         Map<String, String> dynamicHeaders = customHeadersSupplier.get();
         if (isNullOrEmpty(dynamicHeaders)) {
             return defaultHeaders;
         }
 
-        Map<String, String> headers = new HashMap<>(defaultHeaders);
-        headers.putAll(dynamicHeaders);
-        return headers;
+        return mergeCustomHeaders(defaultHeaders, dynamicHeaders);
     }
 
     @Override
@@ -157,13 +172,21 @@ public class DefaultOpenAiClient extends OpenAiClient {
 
     @Override
     public SyncOrAsyncOrStreaming<ChatCompletionResponse> chatCompletion(ChatCompletionRequest request) {
+        return chatCompletion(request, (HttpParameters) null);
+    }
+
+    @Override
+    public SyncOrAsyncOrStreaming<ChatCompletionResponse> chatCompletion(
+            ChatCompletionRequest request, @Nullable HttpParameters httpParameters) {
+
+        Map<String, String> customHeaders = customHeadersOf(httpParameters);
 
         HttpRequest httpRequest = HttpRequest.builder()
                 .method(POST)
                 .url(baseUrl, "chat/completions")
                 .addQueryParams(customQueryParams)
                 .addHeader("Content-Type", "application/json")
-                .addHeaders(buildRequestHeaders())
+                .addHeaders(buildRequestHeaders(customHeaders))
                 .body(Json.toJson(ChatCompletionRequest.builder().from(request).stream(false)
                         .build()))
                 .build();
@@ -173,7 +196,7 @@ public class DefaultOpenAiClient extends OpenAiClient {
                 .url(baseUrl, "chat/completions")
                 .addQueryParams(customQueryParams)
                 .addHeader("Content-Type", "application/json")
-                .addHeaders(buildRequestHeaders())
+                .addHeaders(buildRequestHeaders(customHeaders))
                 .body(Json.toJson(ChatCompletionRequest.builder().from(request).stream(true)
                         .build()))
                 .build();
@@ -184,20 +207,27 @@ public class DefaultOpenAiClient extends OpenAiClient {
     @Override
     public Publisher<ChatModelStreamingEvent> chatCompletionPublisher(
             ChatCompletionRequest request, ChatCompletionOptions options) {
+        return chatCompletionPublisher(request, options, null);
+    }
 
-        HttpRequest httpRequest = HttpRequest.builder()
-                .method(POST)
-                .url(baseUrl, "chat/completions")
-                .addQueryParams(customQueryParams)
-                .addHeader("Content-Type", "application/json")
-                .addHeaders(buildRequestHeaders())
-                .body(Json.toJson(request))
-                .build();
+    @Override
+    public Publisher<ChatModelStreamingEvent> chatCompletionPublisher(
+            ChatCompletionRequest request, ChatCompletionOptions options, @Nullable HttpParameters httpParameters) {
+        return failPublisherOnThrow(() -> {
+            HttpRequest httpRequest = HttpRequest.builder()
+                    .method(POST)
+                    .url(baseUrl, "chat/completions")
+                    .addQueryParams(customQueryParams)
+                    .addHeader("Content-Type", "application/json")
+                    .addHeaders(buildRequestHeaders(customHeadersOf(httpParameters)))
+                    .body(Json.toJson(request))
+                    .build();
 
-        return HttpStreamingChatPublisher.create(
-                streamingBufferSize,
-                () -> httpClient.stream(httpRequest),
-                tube -> new ChatCompletionEventSink(tube, options));
+            return HttpStreamingChatPublisher.create(
+                    streamingBufferSize,
+                    () -> httpClient.stream(httpRequest),
+                    tube -> new ChatCompletionEventSink(tube, options));
+        });
     }
 
     private static final class ChatCompletionEventSink implements HttpStreamingChatPublisher.Sink {

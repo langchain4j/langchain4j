@@ -280,6 +280,19 @@ See [Per-request metadata tagging](https://docs.aws.amazon.com/bedrock/latest/us
 for more information.
 
 
+## Per-request HTTP headers
+
+To send HTTP headers with a single request (for example a correlation ID), see
+[Per-request HTTP headers](/tutorials/chat-and-language-models#per-request-http-headers).
+Bedrock signs every request itself with AWS SigV4, so a per-request `Authorization` header cannot be sent:
+the call fails with an `UnsupportedFeatureException` before anything is sent.
+A per-request `User-Agent` is added after the AWS SDK's own value. Each of its tokens must have the form
+`name/version` (for example `my-app/1.0`); otherwise the call fails with an `IllegalArgumentException`.
+If you pass your own AWS client with `client(...)` and set headers on it (for example with
+`ClientOverrideConfiguration.Builder.putHeader(...)`), a per-request header with the same name does not replace
+the client's header: both values are sent.
+`BedrockBatchChatModel` does not support per-request headers.
+
 ## Thinking / Reasoning
 
 To enable Claude thinking process, call `enableReasoning` on `BedrockChatRequestParameters` and set it via

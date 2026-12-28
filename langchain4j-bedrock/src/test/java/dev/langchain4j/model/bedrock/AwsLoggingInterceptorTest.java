@@ -23,6 +23,7 @@ import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.http.SdkHttpFullRequest;
 import software.amazon.awssdk.http.SdkHttpMethod;
 import software.amazon.awssdk.http.SdkHttpRequest;
+import software.amazon.awssdk.services.bedrockruntime.model.ConverseRequest;
 
 class AwsLoggingInterceptorTest {
 
@@ -172,7 +173,7 @@ class AwsLoggingInterceptorTest {
         return new Context.BeforeTransmission() {
             @Override
             public SdkRequest request() {
-                throw new UnsupportedOperationException();
+                return ConverseRequest.builder().build();
             }
 
             @Override

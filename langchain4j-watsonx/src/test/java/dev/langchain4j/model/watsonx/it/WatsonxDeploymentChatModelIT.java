@@ -120,4 +120,9 @@ public class WatsonxDeploymentChatModelIT extends AbstractChatModelIT {
                 .deploymentId(deploymentId)
                 .timeout(Duration.ofSeconds(120));
     }
+
+    @Override
+    protected boolean supportsCustomHttpHeaders() {
+        return false; // not supported by watsonx.ai
+    }
 }

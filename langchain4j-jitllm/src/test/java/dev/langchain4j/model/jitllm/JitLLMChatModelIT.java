@@ -184,4 +184,9 @@ class JitLLMChatModelIT extends AbstractChatModelIT {
     protected boolean assertResponseModel() {
         return false;
     }
+
+    @Override
+    protected boolean supportsCustomHttpHeaders() {
+        return false; // not supported by JitLLM
+    }
 }
