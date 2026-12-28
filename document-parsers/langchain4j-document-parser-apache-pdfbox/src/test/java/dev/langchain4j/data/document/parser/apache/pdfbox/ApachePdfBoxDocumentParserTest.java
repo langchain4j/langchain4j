@@ -1,8 +1,20 @@
 package dev.langchain4j.data.document.parser.apache.pdfbox;
 
+import static dev.langchain4j.data.document.parser.apache.pdfbox.ApachePdfBoxDocumentParser.PAGE_NUMBER;
+import static java.nio.charset.StandardCharsets.US_ASCII;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
 import dev.langchain4j.data.document.BlankDocumentException;
 import dev.langchain4j.data.document.Document;
 import dev.langchain4j.data.document.DocumentParser;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.List;
+import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.cos.COSName;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
@@ -15,17 +27,6 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
-
-import static java.nio.charset.StandardCharsets.US_ASCII;
-
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class ApachePdfBoxDocumentParserTest {
 
@@ -46,8 +47,7 @@ class ApachePdfBoxDocumentParserTest {
     void should_throw_BlankDocumentException() {
         try (InputStream inputStream = getClass().getClassLoader().getResourceAsStream("blank-file.pdf")) {
             DocumentParser parser = new ApachePdfBoxDocumentParser();
-            assertThatThrownBy(() -> parser.parse(inputStream))
-                    .isExactlyInstanceOf(BlankDocumentException.class);
+            assertThatThrownBy(() -> parser.parse(inputStream)).isExactlyInstanceOf(BlankDocumentException.class);
         } catch (IOException e) {
             throw new RuntimeException(e);
         }
@@ -93,6 +93,84 @@ class ApachePdfBoxDocumentParserTest {
             assertThat(document.text()).isEqualToIgnoringWhitespace("test content");
             assertThat(document.metadata().toMap()).containsEntry("Author", "ljuba");
         }
+    }
+
+    @Test
+    void should_keep_original_page_numbers_when_skipping_blank_pages() throws IOException {
+        ApachePdfBoxDocumentParser parser = new ApachePdfBoxDocumentParser();
+
+        List<Document> pages = parser.parsePages(pdfWithPages(3, 0, 5));
+
+        assertThat(pages).hasSize(2);
+        assertThat(pages.get(0).text()).isEqualToIgnoringWhitespace("aaa");
+        assertThat(pages.get(1).text()).isEqualToIgnoringWhitespace("aaaaa");
+        assertThat(pages.get(0).metadata().toMap())
+                .containsOnlyKeys(PAGE_NUMBER)
+                .containsEntry(PAGE_NUMBER, 1);
+        assertThat(pages.get(1).toTextSegment().metadata().getInteger(PAGE_NUMBER))
+                .isEqualTo(3);
+    }
+
+    @Test
+    void should_copy_pdf_metadata_to_each_page_and_use_the_actual_page_number() throws IOException {
+        ApachePdfBoxDocumentParser parser = new ApachePdfBoxDocumentParser(true);
+        try (PDDocument pdf = Loader.loadPDF(pdfWithPages(3, 5).readAllBytes())) {
+            pdf.getDocumentInformation().setAuthor("Alice");
+            pdf.getDocumentInformation().setCustomMetadataValue(PAGE_NUMBER, "42");
+
+            List<Document> pages = parser.parsePages(toInputStream(pdf));
+
+            assertThat(pages).hasSize(2);
+            assertThat(pages.get(0).metadata().toMap())
+                    .containsEntry("Author", "Alice")
+                    .containsEntry(PAGE_NUMBER, 1);
+            assertThat(pages.get(1).metadata().toMap())
+                    .containsEntry("Author", "Alice")
+                    .containsEntry(PAGE_NUMBER, 2);
+        }
+    }
+
+    @Test
+    void should_reject_pdf_without_text_when_parsing_pages() throws IOException {
+        ApachePdfBoxDocumentParser parser = new ApachePdfBoxDocumentParser();
+        InputStream pdf = pdfWithContent("(   ) Tj", null);
+
+        assertThatThrownBy(() -> parser.parsePages(pdf)).isExactlyInstanceOf(BlankDocumentException.class);
+    }
+
+    @Test
+    void should_preserve_the_full_text_at_the_document_limit_when_parsing_pages() throws IOException {
+        Document document = new ApachePdfBoxDocumentParser().parse(pdfWithPages(50, 50));
+        ApachePdfBoxDocumentParser parser = ApachePdfBoxDocumentParser.builder()
+                .maxCharacters(document.text().length())
+                .build();
+
+        List<Document> pages = parser.parsePages(pdfWithPages(50, 50));
+
+        assertThat(pages).hasSize(2);
+        assertThat(pages.get(0).text() + pages.get(1).text()).isEqualTo(document.text());
+    }
+
+    @Test
+    void should_enforce_the_document_limit_across_pages() throws IOException {
+        int textLength = textLength(pdfWithPages(50, 50));
+        ApachePdfBoxDocumentParser parser = ApachePdfBoxDocumentParser.builder()
+                .maxCharacters(textLength - 1)
+                .build();
+
+        assertThatThrownBy(() -> parser.parsePages(pdfWithPages(50, 50)))
+                .isExactlyInstanceOf(RuntimeException.class)
+                .hasMessageStartingWith("The text extracted from the PDF document has more than " + (textLength - 1));
+    }
+
+    @Test
+    void should_enforce_the_page_limit_when_parsing_pages() {
+        ApachePdfBoxDocumentParser parser =
+                ApachePdfBoxDocumentParser.builder().maxCharactersPerPage(10).build();
+
+        assertThatThrownBy(() -> parser.parsePages(pdfWithPages(10, 11)))
+                .isExactlyInstanceOf(RuntimeException.class)
+                .hasMessageStartingWith("Page 2 of the PDF document contains more than 10 characters");
     }
 
     @Test

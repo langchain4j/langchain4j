@@ -1,9 +1,18 @@
 package dev.langchain4j.data.document.parser.apache.pdfbox;
 
+import static dev.langchain4j.internal.Exceptions.illegalArgument;
+import static dev.langchain4j.internal.Utils.getOrDefault;
+import static dev.langchain4j.internal.Utils.isNullOrBlank;
+
 import dev.langchain4j.data.document.BlankDocumentException;
 import dev.langchain4j.data.document.Document;
 import dev.langchain4j.data.document.DocumentParser;
 import dev.langchain4j.data.document.Metadata;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.Writer;
+import java.util.ArrayList;
+import java.util.List;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDDocumentInformation;
@@ -12,16 +21,9 @@ import org.apache.pdfbox.text.PDFTextStripper;
 import org.apache.pdfbox.text.TextPosition;
 import org.jspecify.annotations.Nullable;
 
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.Writer;
-
-import static dev.langchain4j.internal.Exceptions.illegalArgument;
-import static dev.langchain4j.internal.Utils.getOrDefault;
-import static dev.langchain4j.internal.Utils.isNullOrBlank;
-
 /**
  * Parses a PDF file into a {@link Document} using the Apache PDFBox library.
+ * Use {@link #parsePages(InputStream)} to get a separate document for each page with text.
  * <p>
  * Create a parser with the default settings using {@code new ApachePdfBoxDocumentParser()},
  * or configure it with {@link #builder()}:
@@ -44,8 +46,8 @@ import static dev.langchain4j.internal.Utils.isNullOrBlank;
  *     before it adds spaces and line breaks. Every character drawn on the page counts, also when it is drawn
  *     more than once at the same position.</li>
  * </ul>
- * If a document or a page contains more characters, {@link #parse(InputStream)} throws a {@link RuntimeException}
- * instead of returning a {@link Document}. The exception message names the limit that was passed.
+ * If a document or a page contains more characters, {@link #parse(InputStream)} and {@link #parsePages(InputStream)}
+ * throw a {@link RuntimeException}. The exception message names the limit that was passed.
  * Use {@link Builder#maxCharacters(Integer)} and {@link Builder#maxCharactersPerPage(Integer)} to set different
  * limits, or {@code -1} for no limit.
  * <p>
@@ -59,6 +61,13 @@ import static dev.langchain4j.internal.Utils.isNullOrBlank;
  * own heap limit.
  */
 public class ApachePdfBoxDocumentParser implements DocumentParser {
+
+    /**
+     * Metadata key for the one-based page number in the original PDF, stored as an {@link Integer}.
+     *
+     * @since 1.26.0
+     */
+    public static final String PAGE_NUMBER = "page_number";
 
     private static final int DEFAULT_MAX_CHARACTERS = 10_000_000;
     private static final int DEFAULT_MAX_CHARACTERS_PER_PAGE = 100_000;
@@ -104,8 +113,8 @@ public class ApachePdfBoxDocumentParser implements DocumentParser {
      */
     protected ApachePdfBoxDocumentParser(Builder builder) {
         this.includeMetadata = getOrDefault(builder.includeMetadata, false);
-        this.maxCharacters = ensureValidLimit(
-                getOrDefault(builder.maxCharacters, DEFAULT_MAX_CHARACTERS), "maxCharacters");
+        this.maxCharacters =
+                ensureValidLimit(getOrDefault(builder.maxCharacters, DEFAULT_MAX_CHARACTERS), "maxCharacters");
         this.maxCharactersPerPage = ensureValidLimit(
                 getOrDefault(builder.maxCharactersPerPage, DEFAULT_MAX_CHARACTERS_PER_PAGE), "maxCharactersPerPage");
     }
@@ -137,9 +146,41 @@ public class ApachePdfBoxDocumentParser implements DocumentParser {
             if (isNullOrBlank(text)) {
                 throw new BlankDocumentException();
             }
-            return includeMetadata
-                    ? Document.from(text, toMetadata(pdfDocument))
-                    : Document.from(text);
+            return includeMetadata ? Document.from(text, toMetadata(pdfDocument)) : Document.from(text);
+        } catch (IOException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    /**
+     * Extracts one document per page in PDF order. Pages without text are skipped without renumbering later pages.
+     * Each document includes its {@link #PAGE_NUMBER}, even when {@link Builder#includeMetadata(Boolean)} is disabled.
+     * The same character limits as in {@link #parse(InputStream)} apply across the PDF and to each page.
+     *
+     * @param inputStream the PDF to parse
+     * @return the pages with non-blank text
+     * @throws BlankDocumentException if no page contains text
+     * @since 1.26.0
+     */
+    public List<Document> parsePages(InputStream inputStream) {
+        try (PDDocument pdfDocument = Loader.loadPDF(inputStream.readAllBytes())) {
+            List<Document> pages = new ArrayList<>();
+            Metadata metadata = includeMetadata ? toMetadata(pdfDocument) : new Metadata();
+            LimitedWriter writer = new LimitedWriter(maxCharacters);
+            new LimitedTextStripper(maxCharacters, maxCharactersPerPage) {
+                @Override
+                protected void endPage(PDPage page) throws IOException {
+                    super.endPage(page);
+                    String text = writer.takePageText();
+                    if (!isNullOrBlank(text)) {
+                        pages.add(Document.from(text, metadata.copy().put(PAGE_NUMBER, getCurrentPageNo())));
+                    }
+                }
+            }.writeText(pdfDocument, writer);
+            if (pages.isEmpty()) {
+                throw new BlankDocumentException();
+            }
+            return pages;
         } catch (IOException e) {
             throw new RuntimeException(e);
         }
@@ -198,6 +239,7 @@ public class ApachePdfBoxDocumentParser implements DocumentParser {
 
         private final int maxCharacters;
         private final StringBuilder text = new StringBuilder();
+        private long previousPagesLength;
 
         private LimitedWriter(int maxCharacters) {
             this.maxCharacters = maxCharacters;
@@ -221,8 +263,15 @@ public class ApachePdfBoxDocumentParser implements DocumentParser {
             text.append(string, offset, offset + length);
         }
 
+        private String takePageText() {
+            String pageText = text.toString();
+            previousPagesLength += text.length();
+            text.setLength(0);
+            return pageText;
+        }
+
         private void ensureCapacityFor(int length) {
-            if (maxCharacters != NO_LIMIT && (long) text.length() + length > maxCharacters) {
+            if (maxCharacters != NO_LIMIT && previousPagesLength + text.length() + length > maxCharacters) {
                 throw maxCharactersExceeded(maxCharacters);
             }
         }
