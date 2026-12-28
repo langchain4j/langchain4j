@@ -5,6 +5,7 @@ import java.io.BufferedInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.URLConnection;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -170,7 +171,7 @@ public class CustomMimeTypesFileTypeDetector extends FileTypeDetector {
         }
 
         // First let's try to guess via the Path
-        Path path = Path.of(uriPath);
+        Path path = toPath(uri, uriPath);
 
         // Paths that denote a root (e.g. "file:///") have no file name either
         Path fileName = path.getFileName();
@@ -224,9 +225,23 @@ public class CustomMimeTypesFileTypeDetector extends FileTypeDetector {
         String mimeTypeFromMappings = lastDotPosition > 0
                 ? mappings.get(fileName.substring(lastDotPosition + 1).toLowerCase(Locale.ROOT))
                 : null;
-        return mimeTypeFromMappings != null
-                ? mimeTypeFromMappings
-                : URLConnection.guessContentTypeFromName(fileName);
+        return mimeTypeFromMappings != null ? mimeTypeFromMappings : URLConnection.guessContentTypeFromName(fileName);
+    }
+
+    private static Path toPath(URI uri, String uriPath) {
+        if (uri.getScheme() == null) {
+            return Path.of(uriPath);
+        }
+        if (uri.getRawAuthority() == null && uri.getRawQuery() == null && uri.getRawFragment() == null) {
+            return Path.of(uri);
+        }
+        try {
+            // Strip authority, query, and fragment so Path.of(URI) accepts e.g. file://localhost/... or
+            // file:///C:/...?v=1#foo while still parsing Windows drive-letter paths ("/C:/...") properly.
+            return Path.of(new URI(uri.getScheme(), null, uriPath, null, null));
+        } catch (URISyntaxException e) {
+            return Path.of(uriPath);
+        }
     }
 
     static String extension(Path path) {
