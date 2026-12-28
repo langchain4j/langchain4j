@@ -1172,6 +1172,8 @@ The `ContentAggregator` is responsible for aggregating multiple ranked lists of 
 #### Default Content Aggregator
 The `DefaultContentAggregator` is the default implementation of `ContentAggregator`,
 which performs two-stage Reciprocal Rank Fusion (RRF).
+The RRF constant `k` defaults to 60 and can be changed with `new DefaultContentAggregator(k)`;
+a smaller `k` gives more weight to top-ranked results.
 Please see [`DefaultContentAggregator` Javadoc](https://javadoc.io/doc/dev.langchain4j/langchain4j-core/latest/dev/langchain4j/rag/content/aggregator/DefaultContentAggregator.html) for more details.
 
 #### Re-Ranking Content Aggregator
@@ -1180,6 +1182,7 @@ A [decision model](/tutorials/decision-models#re-ranking-retrieved-content) can 
 The calls of a scoring model can be observed with [listeners](/tutorials/observability#scoringmodel-listener).
 The complete list of supported scoring (re-ranking) models can be found
 [here](https://docs.langchain4j.dev/category/scoring-reranking-models).
+Before re-ranking, contents are fused with RRF in the same way; its `k` can be set with `.rrfK(...)` on the builder.
 Please see [`ReRankingContentAggregator` Javadoc](https://javadoc.io/doc/dev.langchain4j/langchain4j-core/latest/dev/langchain4j/rag/content/aggregator/ReRankingContentAggregator.html) for more details.
 
 ### Content Injector
