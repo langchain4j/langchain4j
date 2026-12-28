@@ -10,8 +10,8 @@ Google discontinues the Custom Search JSON API on **January 1, 2027**, and it is
 After that date, `GoogleCustomWebSearchEngine` will no longer work.
 The `langchain4j-web-search-engine-google-custom` module is deprecated and will be removed in a future release.
 
-Use another web search engine instead, for example [Tavily](/integrations/web-search-engines/tavily)
-or [SearchApi](/integrations/web-search-engines/searchapi). All of them implement `WebSearchEngine`,
+Use another web search engine instead, for example [Tavily](tavily.md)
+or [SearchApi](searchapi.md). All of them implement `WebSearchEngine`,
 so you only need to change the dependency and the code that creates the engine.
 :::
 

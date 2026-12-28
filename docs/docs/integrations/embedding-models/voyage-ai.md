@@ -31,7 +31,7 @@ sidebar_position: 19
   models accept it, so a multimodal model rejects it.
 - **Listeners**: configure via `VoyageAiEmbeddingModel.builder().listeners(...)`.
 
-See [Embedding Model](/tutorials/rag#embedding-model) for the request/response API and multimodal usage.
+See [Embedding Model](../../tutorials/rag.md#embedding-model) for the request/response API and multimodal usage.
 
 ## Examples
 

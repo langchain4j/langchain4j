@@ -9,7 +9,7 @@ sidebar_position: 7
 
 [Jina](https://jina.ai/) provides decision models, such as `jina-decision-v1`, through its Decisions API
 (`POST https://api.jina.ai/v1/decisions`): it answers yes/no, choice and scale questions about one input in a single
-call, with a probability for each answer. `JinaDecisionModel` implements the [`DecisionModel`](/tutorials/decision-models)
+call, with a probability for each answer. `JinaDecisionModel` implements the [`DecisionModel`](../../tutorials/decision-models.md)
 API on top of it.
 
 :::note
@@ -56,7 +56,7 @@ ChoiceAnswer team = response.choice("team");
 YesNoAnswer urgent = response.yesNo("urgent");
 ```
 
-See the [Decision Models](/tutorials/decision-models) tutorial for all question types and how to use the answers.
+See the [Decision Models](../../tutorials/decision-models.md) tutorial for all question types and how to use the answers.
 
 ## Configuration
 
@@ -94,7 +94,7 @@ builder fails with an `IllegalArgumentException`. A request can use another mode
 contain personal data. The API key is masked in the log.
 
 To use another HTTP client, or to configure one (for example a proxy), set `httpClientBuilder(...)`; see
-[Customizable HTTP Client](/tutorials/customizable-http-client).
+[Customizable HTTP Client](../../tutorials/customizable-http-client.md).
 
 Both `decide()` and `decideAsync()` are supported. `decideAsync()` is non-blocking: it uses the asynchronous call of
 the HTTP client.
@@ -104,7 +104,7 @@ documentation, yes/no questions are called "noul" questions and scale questions 
 The criteria of a yes/no question (`yesWhen` and `noWhen`) are sent as the criteria of the "noul" question: a side
 that is not set keeps its plain yes or no meaning. A scale level with a description (`level(label, description)`) is
 sent as an object with a `label` and a `description`.
-[Instructions for all questions](/tutorials/decision-models#instructions-for-all-questions) (`instructions(...)`) are
+[Instructions for all questions](../../tutorials/decision-models.md#instructions-for-all-questions) (`instructions(...)`) are
 added in front of the text of each question, because the Decisions API has no separate place for them.
 
 Jina limits the number of questions, options and levels per request (for example, 2 to 10 levels on a scale).
@@ -120,7 +120,7 @@ The Decisions API reads text only. The input can be:
 - named fields (`inputFields(...)`), sent as a JSON object,
 - text contents (`inputContents(...)`), joined with blank lines,
 - a conversation (`inputMessages(...)`) with text only, sent as a
-  [transcript](/tutorials/decision-models#conversations).
+  [transcript](../../tutorials/decision-models.md#conversations).
 
 An image, or any other content that is not text, throws an `UnsupportedFeatureException` before anything is sent.
 
@@ -178,7 +178,7 @@ Errors of the API are mapped by their HTTP status code, for example `Authenticat
 The token usage reports the input tokens, the output tokens and their total. Jina bills the input tokens only.
 
 The input and the questions are sent to Jina. Check its data processing terms, and see
-[Data protection](/tutorials/decision-models#data-protection).
+[Data protection](../../tutorials/decision-models.md#data-protection).
 
 ## Response metadata
 

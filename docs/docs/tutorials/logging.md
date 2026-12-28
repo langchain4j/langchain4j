@@ -31,7 +31,7 @@ Make sure you have one of the SLF4J logging backends in your dependencies, for e
 
 ## Quarkus
 
-When using [Quarkus integration](/tutorials/quarkus-integration),
+When using [Quarkus integration](quarkus-integration.md),
 logging is configured in the `application.properties` file:
 
 ```properties
@@ -48,7 +48,7 @@ The Dev UI is then available at `http://localhost:8080/q/dev-ui`.
 
 ## Spring Boot
 
-When using [Spring Boot integration](/tutorials/spring-boot-integration),
+When using [Spring Boot integration](spring-boot-integration.md),
 logging is configured in the `application.properties` file:
 
 ```properties

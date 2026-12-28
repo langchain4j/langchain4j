@@ -8,7 +8,7 @@ description: "Use Google Gemini models in Java with the Gemini API: chat and str
 https://ai.google.dev/gemini-api/docs
 
 To answer yes/no, choice and scale questions with probabilities, see the
-[Google AI Gemini decision model](/integrations/decision-models/google-ai-gemini).
+[Google AI Gemini decision model](../decision-models/google-ai-gemini.md).
 
 ## Table of Contents
 
@@ -369,7 +369,7 @@ to `JsonRawSchema`, otherwise the request fails with a `400`.
 
 ## Structured Outputs
 
-See more info on Structured Outputs [here](/tutorials/structured-outputs).
+See more info on Structured Outputs [here](../../tutorials/structured-outputs.md).
 
 ### Type-safe data extraction from free form text
 Large Language Models are great at extracting structured information out of unstructured text.

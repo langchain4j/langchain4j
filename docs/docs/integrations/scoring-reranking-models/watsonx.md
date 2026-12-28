@@ -146,7 +146,7 @@ System.out.println(scores);
 
 ## Observability
 
-Attach [listeners](/tutorials/observability#scoringmodel-listener) with `WatsonxScoringModel.builder().listeners(...)` to observe
+Attach [listeners](../../tutorials/observability.md#scoringmodel-listener) with `WatsonxScoringModel.builder().listeners(...)` to observe
 requests, responses and errors.
 
 ## Examples

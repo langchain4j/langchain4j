@@ -52,8 +52,8 @@ return AiServices.builder(Assistant.class)
 
 ## Observability
 
-Attach [listeners](/tutorials/observability#scoringmodel-listener) with `JinaScoringModel.builder().listeners(...)` to observe
+Attach [listeners](../../tutorials/observability.md#scoringmodel-listener) with `JinaScoringModel.builder().listeners(...)` to observe
 requests, responses and errors.
 
-The `langchain4j-jina` module also provides `JinaEmbeddingModel` (see [Jina embeddings](/integrations/embedding-models/jina))
-and `JinaDecisionModel` (see [Jina decision model](/integrations/decision-models/jina)).
+The `langchain4j-jina` module also provides `JinaEmbeddingModel` (see [Jina embeddings](../embedding-models/jina.md))
+and `JinaDecisionModel` (see [Jina decision model](../decision-models/jina.md)).
