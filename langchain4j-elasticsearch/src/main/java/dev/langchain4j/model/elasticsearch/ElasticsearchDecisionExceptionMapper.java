@@ -1,17 +1,13 @@
 package dev.langchain4j.model.elasticsearch;
 
 import co.elastic.clients.elasticsearch._types.ElasticsearchException;
-import co.elastic.clients.json.JsonpMappingException;
 import co.elastic.clients.transport.TransportException;
 import co.elastic.clients.transport.rest5_client.low_level.ResponseException;
-import co.elastic.clients.util.MissingRequiredPropertyException;
-import dev.langchain4j.exception.InvalidDecisionResponseException;
 import dev.langchain4j.internal.ExceptionMapper;
 
 /**
  * Maps the errors of the Elasticsearch client to the exceptions of LangChain4j: an error response of Elasticsearch by
- * its HTTP status code, and a response that cannot be read to an {@link InvalidDecisionResponseException}. Both the
- * current and the legacy low-level REST clients of Elasticsearch are supported.
+ * its HTTP status code. Both the current and the legacy low-level REST clients of Elasticsearch are supported.
  */
 class ElasticsearchDecisionExceptionMapper extends ExceptionMapper.DefaultExceptionMapper {
 
@@ -31,12 +27,6 @@ class ElasticsearchDecisionExceptionMapper extends ExceptionMapper.DefaultExcept
             }
             if (cause instanceof org.elasticsearch.client.ResponseException error) {
                 return mapHttpStatusCode(error, error.getResponse().getStatusLine().getStatusCode());
-            }
-            if (cause instanceof MissingRequiredPropertyException || cause instanceof JsonpMappingException) {
-                return new InvalidDecisionResponseException(
-                        "The response of " + ElasticsearchDecisionMapper.PROVIDER + " is invalid: "
-                                + cause.getMessage(),
-                        cause);
             }
         }
         return super.mapException(t);

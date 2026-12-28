@@ -61,7 +61,8 @@ class ElasticsearchDecisionModelTest {
     private volatile String responseBody = YES_NO_RESPONSE;
     private ElasticsearchClient client;
 
-    record RecordedRequest(String method, String path, String query, Map<String, List<String>> headers, String body) {
+    record RecordedRequest(
+            String method, String path, String rawPath, String query, Map<String, List<String>> headers, String body) {
 
         JsonNode json() {
             try {
@@ -88,6 +89,7 @@ class ElasticsearchDecisionModelTest {
             requests.add(new RecordedRequest(
                     exchange.getRequestMethod(),
                     exchange.getRequestURI().getPath(),
+                    exchange.getRequestURI().getRawPath(),
                     exchange.getRequestURI().getQuery(),
                     new LinkedHashMap<>(exchange.getRequestHeaders()),
                     body));
@@ -408,14 +410,17 @@ class ElasticsearchDecisionModelTest {
         assertThat(lastRequest().header("X-Call")).isEqualTo("2");
     }
 
+    // TODO elastic-decision-011: test the setting for custom request parameters
+
     @Test
-    void should_apply_request_customizer() {
-        modelBuilder()
-                .requestCustomizer(builder -> builder.inferenceId("other-endpoint"))
+    void should_encode_inference_id_in_path() {
+        ElasticsearchDecisionModel.builder()
+                .client(client)
+                .inferenceId("my decision/v1")
                 .build()
                 .decide(spamRequest());
 
-        assertThat(lastRequest().path()).isEqualTo("/_inference/decision/other-endpoint");
+        assertThat(lastRequest().rawPath()).isEqualTo("/_inference/decision/my%20decision%2Fv1");
     }
 
     @Test
@@ -544,7 +549,7 @@ class ElasticsearchDecisionModelTest {
         assertThat(response.modelName()).isNull();
         assertThat(response.tokenUsage()).isNull();
         ElasticsearchDecisionResponseMetadata metadata = (ElasticsearchDecisionResponseMetadata) response.metadata();
-        assertThat(metadata.rawResponse().decision().answers()).containsKey("spam");
+        assertThat(metadata.rawResponseBody()).isEqualToIgnoringWhitespace(YES_NO_RESPONSE);
     }
 
     @Test

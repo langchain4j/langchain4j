@@ -6,8 +6,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.elasticsearch._types.ElasticsearchException;
-import co.elastic.clients.elasticsearch.inference.TaskType;
-import co.elastic.clients.json.JsonData;
 import dev.langchain4j.model.ModelProvider;
 import dev.langchain4j.model.decision.DecisionModel;
 import dev.langchain4j.model.decision.listener.DecisionModelListener;
@@ -73,17 +71,14 @@ class ElasticsearchDecisionModelIT {
         String configuredInferenceId = System.getenv("ELASTICSEARCH_DECISION_INFERENCE_ID");
         inferenceId = isNullOrBlank(configuredInferenceId) ? DEFAULT_INFERENCE_ID : configuredInferenceId;
         if (isNullOrBlank(configuredInferenceId) && !endpointExists(inferenceId)) {
-            client.inference()
-                    .put(put -> put.inferenceId(inferenceId)
-                            .taskType(TaskType.Decision)
-                            .inferenceConfig(config -> config.service("elastic")
-                                    .serviceSettings(JsonData.of(Map.of("model_id", "jina-decision-v1")))));
+            ElasticsearchDecisionTestEndpoints.create(client, inferenceId, "elastic", "jina-decision-v1");
         }
     }
 
     private static boolean endpointExists(String id) throws IOException {
         try {
-            return !client.inference().get(get -> get.inferenceId(id)).endpoints().isEmpty();
+            ElasticsearchDecisionTestEndpoints.get(client, id);
+            return true;
         } catch (ElasticsearchException e) {
             if (e.status() == 404) {
                 return false;
@@ -118,8 +113,8 @@ class ElasticsearchDecisionModelIT {
 
         assertThat(spam.yesNo("spam").probability()).isGreaterThan(notSpam.yesNo("spam").probability());
         assertThat(spam.metadata()).isInstanceOf(ElasticsearchDecisionResponseMetadata.class);
-        assertThat(((ElasticsearchDecisionResponseMetadata) spam.metadata()).rawResponse())
-                .isNotNull();
+        assertThat(((ElasticsearchDecisionResponseMetadata) spam.metadata()).rawResponseBody())
+                .contains("\"spam\"");
     }
 
     @Test

@@ -1,38 +1,30 @@
 package dev.langchain4j.model.elasticsearch;
 
-import co.elastic.clients.elasticsearch.inference.DecisionResponse;
 import dev.langchain4j.Experimental;
 import dev.langchain4j.model.decision.response.DecisionResponseMetadata;
 import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /**
- * The metadata of a decision response returned by {@link ElasticsearchDecisionModel}: in addition to the model name
- * and the token usage, which the decision task of Elasticsearch does not report, the {@link #rawResponse()}.
- * <pre>{@code
- * var response = decisionModel.decide(request);
- * ElasticsearchDecisionResponseMetadata metadata = (ElasticsearchDecisionResponseMetadata) response.metadata();
- * var rawResponse = metadata.rawResponse(); // the response of the Elasticsearch client
- * }</pre>
+ * The metadata of a decision response returned by {@link ElasticsearchDecisionModel}. The decision task of
+ * Elasticsearch reports neither the model name nor the token usage.
  *
  * @since 1.26.0
  */
 @Experimental
 public class ElasticsearchDecisionResponseMetadata extends DecisionResponseMetadata {
 
-    private final @Nullable DecisionResponse rawResponse;
+    // TODO elastic-decision-011: public accessor for the raw response
+    private final @Nullable String rawResponseBody;
 
     private ElasticsearchDecisionResponseMetadata(Builder builder) {
         super(builder);
-        this.rawResponse = builder.rawResponse;
+        this.rawResponseBody = builder.rawResponseBody;
     }
 
-    /**
-     * The response of the Elasticsearch client, for example to read a field that this class does not expose.
-     * {@code null} only if this metadata was built without it.
-     */
-    public @Nullable DecisionResponse rawResponse() {
-        return rawResponse;
+    @Nullable
+    String rawResponseBody() {
+        return rawResponseBody;
     }
 
     @Override
@@ -41,18 +33,18 @@ public class ElasticsearchDecisionResponseMetadata extends DecisionResponseMetad
         if (o == null || getClass() != o.getClass()) return false;
         if (!super.equals(o)) return false;
         ElasticsearchDecisionResponseMetadata that = (ElasticsearchDecisionResponseMetadata) o;
-        return Objects.equals(rawResponse, that.rawResponse);
+        return Objects.equals(rawResponseBody, that.rawResponseBody);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(super.hashCode(), rawResponse);
+        return Objects.hash(super.hashCode(), rawResponseBody);
     }
 
     @Override
     public String toString() {
         return "ElasticsearchDecisionResponseMetadata{modelName=" + modelName() + ", tokenUsage=" + tokenUsage()
-                + ", rawResponse=" + rawResponse + '}';
+                + ", rawResponseBody=" + rawResponseBody + '}';
     }
 
     public static Builder builder() {
@@ -61,10 +53,10 @@ public class ElasticsearchDecisionResponseMetadata extends DecisionResponseMetad
 
     public static class Builder extends DecisionResponseMetadata.Builder<Builder> {
 
-        private @Nullable DecisionResponse rawResponse;
+        private @Nullable String rawResponseBody;
 
-        public Builder rawResponse(@Nullable DecisionResponse rawResponse) {
-            this.rawResponse = rawResponse;
+        Builder rawResponseBody(@Nullable String rawResponseBody) {
+            this.rawResponseBody = rawResponseBody;
             return this;
         }
 

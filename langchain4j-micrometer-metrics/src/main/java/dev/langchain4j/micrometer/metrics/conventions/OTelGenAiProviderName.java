@@ -15,6 +15,7 @@ public enum OTelGenAiProviderName {
     @Deprecated
     AZURE_OPEN_AI(ModelProvider.AZURE_OPEN_AI, "azure.ai.openai"),
     COHERE(ModelProvider.COHERE, "cohere"),
+    ELASTIC(ModelProvider.ELASTIC, "elastic"),
     GITHUB_MODELS(ModelProvider.GITHUB_MODELS, "github"),
     GOOGLE_AI_GEMINI(ModelProvider.GOOGLE_AI_GEMINI, "gcp.gemini"),
     GOOGLE_GENAI(ModelProvider.GOOGLE_GENAI, "gcp.gen_ai"),

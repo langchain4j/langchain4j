@@ -7,10 +7,10 @@ import static dev.langchain4j.internal.Utils.copy;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
 
-import co.elastic.clients.ApiClient;
-import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient;
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
+import co.elastic.clients.transport.ElasticsearchTransport;
 import co.elastic.clients.transport.TransportOptions;
+import co.elastic.clients.transport.endpoints.BinaryResponse;
 import dev.langchain4j.Experimental;
 import dev.langchain4j.data.message.AudioContent;
 import dev.langchain4j.data.message.ChatMessage;
@@ -30,7 +30,6 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
-import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
@@ -38,10 +37,10 @@ import org.jspecify.annotations.Nullable;
 /**
  * A {@link DecisionModel} backed by the
  * <a href="https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-inference-decision">decision task of
- * the Elasticsearch inference API</a> ({@code POST _inference/decision/{inference_id}}), using the official
+ * the Elasticsearch inference API</a> ({@code POST _inference/decision/{inference_id}}), sent through the official
  * Elasticsearch Java client. It answers yes/no, choice and scale questions about one input in a single call, with a
- * probability for each answer. The decision task is available from Elasticsearch 9.6, for example with the
- * {@code jina-decision-v1} model on the Elastic Inference Service.
+ * probability for each answer. The cluster must run Elasticsearch 9.6 or later, for example with the
+ * {@code jina-decision-v1} model on the Elastic Inference Service; any 9.x version of the Java client works.
  * <p>
  * The model is chosen when the inference endpoint is created in Elasticsearch, so this class takes the id of that
  * endpoint, not a model name:
@@ -66,9 +65,7 @@ import org.jspecify.annotations.Nullable;
  * Elasticsearch takes a single input per call: a list of several contents, and contents other than text in named
  * fields or in a conversation, fail with an {@link UnsupportedFeatureException} before anything is sent.
  * <p>
- * The decision task does not report token usage. The response of Elasticsearch is available in the
- * {@link ElasticsearchDecisionResponseMetadata metadata} of the response, see
- * {@link ElasticsearchDecisionResponseMetadata#rawResponse()}.
+ * The decision task does not report token usage.
  * <p>
  * Requests are not retried by this class. To retry failed requests, configure retries on the Elasticsearch client.
  *
@@ -78,7 +75,6 @@ import org.jspecify.annotations.Nullable;
 public class ElasticsearchDecisionModel implements DecisionModel {
 
     private final ElasticsearchClient client;
-    private final ElasticsearchAsyncClient asyncClient;
     private final ElasticsearchDecisionMapper mapper;
     private final Supplier<Map<String, String>> customHeadersSupplier;
     private final DecisionRequestParameters defaultRequestParameters;
@@ -95,12 +91,10 @@ public class ElasticsearchDecisionModel implements DecisionModel {
                     + "endpoint with the task type 'decision'");
         }
         this.client = builder.client;
-        this.asyncClient = new ElasticsearchAsyncClient(client._transport(), client._transportOptions());
         this.mapper = new ElasticsearchDecisionMapper(
                 builder.inferenceId,
                 builder.timeout,
-                getOrDefault(builder.yesNoInstructions, ElasticsearchDecisionMapper::defaultYesNoInstructions),
-                builder.requestCustomizer);
+                getOrDefault(builder.yesNoInstructions, ElasticsearchDecisionMapper::defaultYesNoInstructions));
         this.customHeadersSupplier = builder.customHeadersSupplier != null ? builder.customHeadersSupplier : Map::of;
         this.defaultRequestParameters =
                 getOrDefault(builder.defaultRequestParameters, DecisionRequestParameters.EMPTY);
@@ -113,35 +107,41 @@ public class ElasticsearchDecisionModel implements DecisionModel {
 
     @Override
     public DecisionResponse doDecide(DecisionRequest request) {
-        var elasticRequest = mapper.toElasticRequest(request);
-        ElasticsearchClient clientWithHeaders = withCustomHeaders(client);
+        ElasticsearchDecisionCall call = mapper.toCall(request);
+        ElasticsearchClient clientWithHeaders = withCustomHeaders();
         return ElasticsearchDecisionExceptionMapper.INSTANCE.withExceptionMapper(() -> {
-            var elasticResponse = clientWithHeaders.inference().decision(elasticRequest);
-            return mapper.toDecisionResponse(elasticResponse, request);
+            BinaryResponse response = clientWithHeaders
+                    ._transport()
+                    .performRequest(call, ElasticsearchDecisionCall.ENDPOINT, clientWithHeaders._transportOptions());
+            return mapper.toDecisionResponse(ElasticsearchDecisionCall.bodyOf(response), request);
         });
     }
 
     @Override
     public CompletableFuture<DecisionResponse> doDecideAsync(DecisionRequest request) {
         return failOnThrow(() -> {
-            var elasticRequest = mapper.toElasticRequest(request);
-            var elasticFuture = withCustomHeaders(asyncClient).inference().decision(elasticRequest);
-            CompletableFuture<DecisionResponse> result = elasticFuture
-                    .thenApply(elasticResponse -> mapper.toDecisionResponse(elasticResponse, request))
+            ElasticsearchDecisionCall call = mapper.toCall(request);
+            ElasticsearchClient clientWithHeaders = withCustomHeaders();
+            ElasticsearchTransport transport = clientWithHeaders._transport();
+            CompletableFuture<BinaryResponse> responseFuture = transport.performRequestAsync(
+                    call, ElasticsearchDecisionCall.ENDPOINT, clientWithHeaders._transportOptions());
+            CompletableFuture<DecisionResponse> result = responseFuture
+                    .thenApply(response ->
+                            mapper.toDecisionResponse(ElasticsearchDecisionCall.bodyOf(response), request))
                     .exceptionallyCompose(error -> CompletableFuture.failedFuture(
                             ElasticsearchDecisionExceptionMapper.INSTANCE.mapException(
                                     unwrapCompletionException(error))));
-            propagateCancellation(result, elasticFuture);
+            propagateCancellation(result, responseFuture);
             return result;
         });
     }
 
-    private <C extends ApiClient<?, C>> C withCustomHeaders(C apiClient) {
+    private ElasticsearchClient withCustomHeaders() {
         Map<String, String> customHeaders = customHeadersSupplier.get();
         if (customHeaders == null || customHeaders.isEmpty()) {
-            return apiClient;
+            return client;
         }
-        return apiClient.withTransportOptions((TransportOptions.Builder options) -> {
+        return client.withTransportOptions((TransportOptions.Builder options) -> {
             customHeaders.forEach(options::setHeader);
             return options;
         });
@@ -168,8 +168,6 @@ public class ElasticsearchDecisionModel implements DecisionModel {
         private @Nullable String inferenceId;
         private @Nullable Duration timeout;
         private @Nullable Supplier<Map<String, String>> customHeadersSupplier;
-        private @Nullable Consumer<co.elastic.clients.elasticsearch.inference.DecisionRequest.Builder>
-                requestCustomizer;
         private @Nullable Function<YesNoQuestion, String> yesNoInstructions;
         private @Nullable DecisionRequestParameters defaultRequestParameters;
         private @Nullable List<DecisionModelListener> listeners;
@@ -219,17 +217,7 @@ public class ElasticsearchDecisionModel implements DecisionModel {
             return this;
         }
 
-        /**
-         * Changes each request of the Elasticsearch client after this class has built it and before it is sent, for
-         * example to set a field of the decision task that this class does not support yet. When not set
-         * ({@code null}), requests are sent as built.
-         */
-        public Builder requestCustomizer(
-                @Nullable Consumer<co.elastic.clients.elasticsearch.inference.DecisionRequest.Builder>
-                        requestCustomizer) {
-            this.requestCustomizer = requestCustomizer;
-            return this;
-        }
+        // TODO elastic-decision-011: the setting for custom request parameters
 
         /**
          * Builds the instructions sent for a {@link YesNoQuestion}. The decision task has no separate fields for

@@ -12,6 +12,9 @@ yes/no, choice and scale questions about one input in a single call, with a prob
 Elastic Inference Service, the task is available with the `jina-decision-v1` model.
 `ElasticsearchDecisionModel` implements the [`DecisionModel`](/tutorials/decision-models) API on top of it.
 
+Your cluster must run Elasticsearch 9.6 or later. On the client side, any 9.x version of the Elasticsearch Java client
+works: `ElasticsearchDecisionModel` sends the request as JSON through the client's transport.
+
 :::note
 This integration is experimental and may change in future releases. The decision task of Elasticsearch is in
 technical preview.
@@ -46,6 +49,9 @@ PUT _inference/decision/my-decision-endpoint
 
 `ElasticsearchDecisionModel` takes the id of this endpoint (`inferenceId`), not a model name. To use another
 model, create another endpoint.
+
+On Elastic Cloud, the Elastic Inference Service is available by default. A self-managed cluster must first be
+connected to it (Cloud Connected Mode, `PUT _inference/_ccm`); otherwise the creation of the endpoint fails.
 
 ## Usage
 
@@ -87,7 +93,6 @@ ElasticsearchDecisionModel decisionModel = ElasticsearchDecisionModel.builder()
         .inferenceId(...)              // required: the id of an inference endpoint with the task type "decision"
         .timeout(...)                  // how long Elasticsearch waits for the answer; defaults to 30s (set by Elasticsearch)
         .customHeaders(...)            // additional HTTP headers, as a Map or a Supplier<Map>
-        .requestCustomizer(...)        // changes each request before it is sent, see "Request customizer" below
         .yesNoInstructions(...)        // how yes/no questions are written, see "Yes/no questions" below
         .defaultRequestParameters(...) // the default parameters of each request
         .listeners(...)                // DecisionModelListeners, see Observability in the Decision Models tutorial
@@ -101,8 +106,8 @@ The model name is set by the inference endpoint, so `ElasticsearchDecisionModel`
 `modelName()` returns `null`, and a request with a model name (in its parameters or in the default request
 parameters) fails with an `IllegalArgumentException` before anything is sent.
 
-Both `decide()` and `decideAsync()` are supported. `decideAsync()` uses the non-blocking client of Elasticsearch
-(`ElasticsearchAsyncClient`), created with the same connection as the `ElasticsearchClient`.
+Both `decide()` and `decideAsync()` are supported. `decideAsync()` is non-blocking: it uses the asynchronous transport
+of the `ElasticsearchClient`.
 
 The model supports the `YesNoQuestion`, `ChoiceQuestion` and `ScaleQuestion` question types. In the Elasticsearch
 documentation, yes/no questions are called "predicate" questions and scale questions are called "score" questions.
@@ -157,32 +162,7 @@ endpoint (for example the Elastic Inference Service). Check its data processing 
 
 ## Response metadata
 
-The metadata of a response is an `ElasticsearchDecisionResponseMetadata`. It contains the response of the
-Elasticsearch client, with all the fields that Elasticsearch returned:
-
-```java
-DecisionResponse response = decisionModel.decide(request);
-
-ElasticsearchDecisionResponseMetadata metadata = (ElasticsearchDecisionResponseMetadata) response.metadata();
-metadata.rawResponse(); // the DecisionResponse of the Elasticsearch Java client
-```
-
-## Request customizer
-
-To set a field of the decision task that `ElasticsearchDecisionModel` does not support yet, use
-`requestCustomizer(...)`. It receives the request builder of the Elasticsearch client after `ElasticsearchDecisionModel`
-has filled it, and before the request is sent. For example, to set the timeout as text (here it could also be set
-with `timeout(...)`):
-
-```java
-DecisionModel decisionModel = ElasticsearchDecisionModel.builder()
-        .client(client)
-        .inferenceId("my-decision-endpoint")
-        .requestCustomizer(elasticRequest -> elasticRequest.timeout(t -> t.time("10s")))
-        .build();
-```
-
-Answers are always read against the questions of the `DecisionRequest`, so do not replace the questions.
+The metadata of a response is an `ElasticsearchDecisionResponseMetadata`.
 
 Whatever the inference endpoint, the model reports `ModelProvider.ELASTIC` as its provider, for example in listeners
 and metrics.
