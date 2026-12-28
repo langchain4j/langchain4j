@@ -12,6 +12,7 @@ import static dev.langchain4j.model.ModelProvider.TYPESAFE;
 
 import dev.langchain4j.Experimental;
 import dev.langchain4j.http.client.HttpClientBuilder;
+import dev.langchain4j.http.client.SuccessfulHttpResponse;
 import dev.langchain4j.model.ModelProvider;
 import dev.langchain4j.model.decision.DecisionModel;
 import dev.langchain4j.model.decision.listener.DecisionModelListener;
@@ -20,7 +21,6 @@ import dev.langchain4j.model.decision.response.DecisionResponse;
 import dev.langchain4j.model.typesafe.internal.TypeSafeClient;
 import dev.langchain4j.model.typesafe.internal.TypeSafeMapper;
 import dev.langchain4j.model.typesafe.internal.TypeSafeRequest;
-import dev.langchain4j.model.typesafe.internal.TypeSafeResponse;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -95,19 +95,20 @@ public class TypeSafeDecisionModel implements DecisionModel {
     @Override
     public DecisionResponse doDecide(DecisionRequest request) {
         TypeSafeRequest typeSafeRequest = TypeSafeMapper.toTypeSafeRequest(request);
-        TypeSafeResponse response = withRetryMappingExceptions(() -> client.decide(typeSafeRequest), maxRetries);
-        return TypeSafeMapper.toDecisionResponse(response, request);
+        SuccessfulHttpResponse httpResponse =
+                withRetryMappingExceptions(() -> client.decide(typeSafeRequest), maxRetries);
+        return TypeSafeMapper.toDecisionResponse(httpResponse, request);
     }
 
     @Override
     public CompletableFuture<DecisionResponse> doDecideAsync(DecisionRequest request) {
         return failOnThrow(() -> {
             TypeSafeRequest typeSafeRequest = TypeSafeMapper.toTypeSafeRequest(request);
-            CompletableFuture<TypeSafeResponse> responseFuture =
+            CompletableFuture<SuccessfulHttpResponse> httpFuture =
                     withRetryMappingExceptionsAsync(() -> client.decideAsync(typeSafeRequest), maxRetries);
             CompletableFuture<DecisionResponse> result =
-                    responseFuture.thenApply(response -> TypeSafeMapper.toDecisionResponse(response, request));
-            propagateCancellation(result, responseFuture);
+                    httpFuture.thenApply(httpResponse -> TypeSafeMapper.toDecisionResponse(httpResponse, request));
+            propagateCancellation(result, httpFuture);
             return result;
         });
     }

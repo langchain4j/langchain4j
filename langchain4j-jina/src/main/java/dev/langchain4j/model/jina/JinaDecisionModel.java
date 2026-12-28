@@ -6,6 +6,7 @@ import static dev.langchain4j.internal.RetryUtils.withRetryMappingExceptions;
 import static dev.langchain4j.internal.RetryUtils.withRetryMappingExceptionsAsync;
 import static dev.langchain4j.internal.Utils.copy;
 import static dev.langchain4j.internal.Utils.getOrDefault;
+import static dev.langchain4j.internal.SecretMasking.withoutCredentials;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static java.time.Duration.ofSeconds;
@@ -13,6 +14,7 @@ import static java.time.Duration.ofSeconds;
 import dev.langchain4j.Experimental;
 import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.http.client.HttpClientBuilder;
+import dev.langchain4j.http.client.SuccessfulHttpResponse;
 import dev.langchain4j.model.ModelProvider;
 import dev.langchain4j.model.decision.DecisionModel;
 import dev.langchain4j.model.decision.listener.DecisionModelListener;
@@ -20,7 +22,6 @@ import dev.langchain4j.model.decision.request.DecisionRequest;
 import dev.langchain4j.model.decision.request.DecisionRequestParameters;
 import dev.langchain4j.model.decision.response.DecisionResponse;
 import dev.langchain4j.model.jina.internal.api.JinaDecisionRequest;
-import dev.langchain4j.model.jina.internal.api.JinaDecisionResponse;
 import dev.langchain4j.model.jina.internal.client.JinaClient;
 import java.time.Duration;
 import java.util.List;
@@ -59,7 +60,7 @@ public class JinaDecisionModel implements DecisionModel {
     public JinaDecisionModel(JinaDecisionModelBuilder builder) {
         this.client = JinaClient.builder()
                 .httpClientBuilder(builder.httpClientBuilder)
-                .baseUrl(getOrDefault(builder.baseUrl, DEFAULT_BASE_URL))
+                .baseUrl(ensureNotBlank(getOrDefault(builder.baseUrl, DEFAULT_BASE_URL), "baseUrl"))
                 .apiKey(ensureNotBlank(builder.apiKey, "apiKey"))
                 .timeout(getOrDefault(builder.timeout, ofSeconds(60)))
                 .logRequests(getOrDefault(builder.logRequests, false))
@@ -90,19 +91,20 @@ public class JinaDecisionModel implements DecisionModel {
     @Override
     public DecisionResponse doDecide(DecisionRequest request) {
         JinaDecisionRequest jinaRequest = JinaDecisionMapper.toJinaRequest(request);
-        JinaDecisionResponse response = withRetryMappingExceptions(() -> client.decide(jinaRequest), maxRetries);
-        return JinaDecisionMapper.toDecisionResponse(response, request);
+        SuccessfulHttpResponse httpResponse =
+                withRetryMappingExceptions(() -> client.decide(jinaRequest), maxRetries);
+        return JinaDecisionMapper.toDecisionResponse(httpResponse, request);
     }
 
     @Override
     public CompletableFuture<DecisionResponse> doDecideAsync(DecisionRequest request) {
         return failOnThrow(() -> {
             JinaDecisionRequest jinaRequest = JinaDecisionMapper.toJinaRequest(request);
-            CompletableFuture<JinaDecisionResponse> responseFuture =
+            CompletableFuture<SuccessfulHttpResponse> httpFuture =
                     withRetryMappingExceptionsAsync(() -> client.decideAsync(jinaRequest), maxRetries);
             CompletableFuture<DecisionResponse> result =
-                    responseFuture.thenApply(response -> JinaDecisionMapper.toDecisionResponse(response, request));
-            propagateCancellation(result, responseFuture);
+                    httpFuture.thenApply(httpResponse -> JinaDecisionMapper.toDecisionResponse(httpResponse, request));
+            propagateCancellation(result, httpFuture);
             return result;
         });
     }
@@ -185,7 +187,8 @@ public class JinaDecisionModel implements DecisionModel {
         }
 
         /**
-         * Whether to log the requests. When not set ({@code null}), {@code false}.
+         * Whether to log the requests. The logged requests contain the input and the questions, which can be
+         * personal data; the API key is masked. When not set ({@code null}), {@code false}.
          */
         public JinaDecisionModelBuilder logRequests(@Nullable Boolean logRequests) {
             this.logRequests = logRequests;
@@ -193,7 +196,8 @@ public class JinaDecisionModel implements DecisionModel {
         }
 
         /**
-         * Whether to log the responses. When not set ({@code null}), {@code false}.
+         * Whether to log the responses. The logged responses contain the answers, which can be personal data. When
+         * not set ({@code null}), {@code false}.
          */
         public JinaDecisionModelBuilder logResponses(@Nullable Boolean logResponses) {
             this.logResponses = logResponses;
@@ -223,9 +227,8 @@ public class JinaDecisionModel implements DecisionModel {
          * ({@code null}), no custom headers are added.
          */
         public JinaDecisionModelBuilder customHeaders(@Nullable Map<String, String> customHeaders) {
-            Map<String, String> headers = customHeaders == null ? null : copy(customHeaders);
-            this.customHeadersSupplier = headers == null ? null : () -> headers;
-            return this;
+            Map<String, String> headers = copy(customHeaders);
+            return customHeaders(() -> headers);
         }
 
         /**
@@ -242,7 +245,8 @@ public class JinaDecisionModel implements DecisionModel {
          * the Jina Decisions API that this class does not support yet. A custom parameter with the same name as a
          * parameter set by this class ({@code model}, {@code state} or {@code questions}) replaces it. They can be
          * replaced for a single request with {@link JinaDecisionRequestParameters.Builder#customParameters(Map)}.
-         * When not set ({@code null}), no custom parameters are added.
+         * When not set ({@code null}) or empty, the custom parameters of the
+         * {@link #defaultRequestParameters(DecisionRequestParameters) default request parameters} are used, if any.
          */
         public JinaDecisionModelBuilder customParameters(@Nullable Map<String, Object> customParameters) {
             this.customParameters = customParameters;
@@ -252,8 +256,8 @@ public class JinaDecisionModel implements DecisionModel {
         /**
          * The parameters applied to every request, unless the request sets its own: either
          * {@link JinaDecisionRequestParameters} or {@code DecisionRequestParameters.builder()}. Parameters made for
-         * another decision model fail with an {@link IllegalArgumentException}. {@link #modelName(String)} and
-         * {@link #customParameters(Map)}, if set, replace the ones set here. When not set ({@code null}), there are
+         * another decision model fail with an {@link IllegalArgumentException}. {@link #modelName(String)}, if set, and
+         * {@link #customParameters(Map)}, if not empty, replace the ones set here. When not set ({@code null}), there are
          * no default parameters.
          */
         public JinaDecisionModelBuilder defaultRequestParameters(
@@ -281,7 +285,7 @@ public class JinaDecisionModel implements DecisionModel {
 
         @Override
         public String toString() {
-            return "JinaDecisionModel.JinaDecisionModelBuilder(baseUrl=" + baseUrl + ", apiKey="
+            return "JinaDecisionModel.JinaDecisionModelBuilder(baseUrl=" + withoutCredentials(baseUrl) + ", apiKey="
                     + (apiKey == null ? null : "********") + ", modelName=" + modelName + ", timeout=" + timeout
                     + ", maxRetries=" + maxRetries + ", logRequests=" + logRequests + ", logResponses=" + logResponses
                     + ")";

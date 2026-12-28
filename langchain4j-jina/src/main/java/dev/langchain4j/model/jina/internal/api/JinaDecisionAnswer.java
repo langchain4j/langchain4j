@@ -1,9 +1,11 @@
 package dev.langchain4j.model.jina.internal.api;
 
+import dev.langchain4j.Internal;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import java.util.Map;
 
 @JsonIgnoreProperties(ignoreUnknown = true)
+@Internal
 public class JinaDecisionAnswer {
 
     public String type;

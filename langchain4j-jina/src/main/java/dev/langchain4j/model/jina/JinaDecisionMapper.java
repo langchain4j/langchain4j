@@ -2,12 +2,14 @@ package dev.langchain4j.model.jina;
 
 import static dev.langchain4j.internal.DecisionModelInputUtils.questionInstructions;
 import static dev.langchain4j.internal.Utils.getOrDefault;
+import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static dev.langchain4j.internal.Utils.isNullOrEmpty;
 
 import dev.langchain4j.data.message.Content;
 import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.exception.InvalidDecisionResponseException;
 import dev.langchain4j.exception.UnsupportedFeatureException;
+import dev.langchain4j.http.client.SuccessfulHttpResponse;
 import dev.langchain4j.internal.DecisionModelInputUtils;
 import dev.langchain4j.model.decision.request.ChoiceQuestion;
 import dev.langchain4j.model.decision.request.ContentsInput;
@@ -28,6 +30,7 @@ import dev.langchain4j.model.jina.internal.api.JinaDecisionAnswer;
 import dev.langchain4j.model.jina.internal.api.JinaDecisionQuestion;
 import dev.langchain4j.model.jina.internal.api.JinaDecisionRequest;
 import dev.langchain4j.model.jina.internal.api.JinaDecisionResponse;
+import dev.langchain4j.model.jina.internal.client.JinaClient;
 import dev.langchain4j.model.output.TokenUsage;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -47,6 +50,11 @@ class JinaDecisionMapper {
     private JinaDecisionMapper() {}
 
     static JinaDecisionRequest toJinaRequest(DecisionRequest request) {
+        if (isNullOrBlank(request.modelName())) {
+            throw new IllegalArgumentException("The model name must not be blank: set it with "
+                    + "JinaDecisionModel.builder().modelName(...), or on the request with "
+                    + "DecisionRequestParameters.builder().modelName(...)");
+        }
         JinaDecisionRequest jinaRequest = new JinaDecisionRequest();
         jinaRequest.model = request.modelName();
         jinaRequest.state = state(request.input());
@@ -155,7 +163,14 @@ class JinaDecisionMapper {
         return levels;
     }
 
-    static DecisionResponse toDecisionResponse(JinaDecisionResponse response, DecisionRequest request) {
+    static DecisionResponse toDecisionResponse(SuccessfulHttpResponse httpResponse, DecisionRequest request) {
+        JinaDecisionResponse response;
+        try {
+            response = JinaClient.parseDecisionResponse(httpResponse);
+        } catch (RuntimeException e) {
+            throw new InvalidDecisionResponseException(
+                    "The response of the Jina Decisions API cannot be read: " + e.getMessage(), e);
+        }
         if (response == null) {
             throw new InvalidDecisionResponseException("The response of the Jina Decisions API is empty");
         }

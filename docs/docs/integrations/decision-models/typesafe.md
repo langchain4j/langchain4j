@@ -115,9 +115,9 @@ Only PNG and JPEG images given as base64 data are supported: other formats and i
 image can be at most 16 MiB and the request body at most 32 MiB.
 Like all models, decision models answer less reliably about images than about text, so keep the questions simple.
 
-Answers are validated against the request: a missing answer, an answer of the wrong type, an option that was not
-offered, a probability outside of 0 to 1, or a scale mean outside of the levels throws
-`InvalidDecisionResponseException`. Levels of a scale answer without a reported probability get a probability of 0.
+Answers are validated against the request: a response that cannot be read, a missing answer, an answer of the wrong
+type, an option that was not offered, a probability outside of 0 to 1, or a scale mean outside of the levels throws
+`InvalidDecisionResponseException`. Such a response is not retried. Levels of a scale answer without a reported probability get a probability of 0.
 
 The input and the questions are sent to the server you configure. When using a hosted service, check its data
 processing and retention terms, and see [Data protection](/tutorials/decision-models#data-protection).

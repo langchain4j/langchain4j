@@ -1,13 +1,14 @@
 package dev.langchain4j.model.jina.internal.client;
 
 import static dev.langchain4j.http.client.HttpMethod.POST;
-import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
+import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.Utils.ensureTrailingForwardSlash;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.model.jina.internal.client.JinaJsonUtils.fromJson;
 import static dev.langchain4j.model.jina.internal.client.JinaJsonUtils.toJson;
 
+import dev.langchain4j.Internal;
 import dev.langchain4j.http.client.HttpClient;
 import dev.langchain4j.http.client.HttpClientBuilder;
 import dev.langchain4j.http.client.HttpClientBuilderLoader;
@@ -71,19 +72,21 @@ public class JinaClient {
         return post("rerank", request, JinaRerankingResponse.class);
     }
 
-    public JinaDecisionResponse decide(JinaDecisionRequest request) {
-        return parseDecisionResponse(httpClient.execute(toHttpRequest("decisions", request)));
+    @Internal
+    public SuccessfulHttpResponse decide(JinaDecisionRequest request) {
+        return httpClient.execute(toHttpRequest("decisions", request));
     }
 
-    public CompletableFuture<JinaDecisionResponse> decideAsync(JinaDecisionRequest request) {
-        CompletableFuture<SuccessfulHttpResponse> httpFuture =
-                httpClient.executeAsync(toHttpRequest("decisions", request));
-        CompletableFuture<JinaDecisionResponse> result = httpFuture.thenApply(JinaClient::parseDecisionResponse);
-        propagateCancellation(result, httpFuture);
-        return result;
+    @Internal
+    public CompletableFuture<SuccessfulHttpResponse> decideAsync(JinaDecisionRequest request) {
+        return failOnThrow(() -> httpClient.executeAsync(toHttpRequest("decisions", request)));
     }
 
-    private static JinaDecisionResponse parseDecisionResponse(SuccessfulHttpResponse httpResponse) {
+    /**
+     * Reads the body of a successful response of the Decisions API.
+     */
+    @Internal
+    public static JinaDecisionResponse parseDecisionResponse(SuccessfulHttpResponse httpResponse) {
         JinaDecisionResponse response = fromJson(httpResponse.body(), JinaDecisionResponse.class);
         if (response != null) {
             response.rawHttpResponse = httpResponse;
@@ -157,6 +160,7 @@ public class JinaClient {
             return this;
         }
 
+        @Internal
         public JinaClientBuilder customHeaders(Supplier<Map<String, String>> customHeadersSupplier) {
             this.customHeadersSupplier = customHeadersSupplier;
             return this;

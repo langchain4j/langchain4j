@@ -25,6 +25,11 @@ class JinaDecisionModelIT extends AbstractDecisionModelIT {
     }
 
     @Override
+    protected boolean reportsTokenUsage() {
+        return true;
+    }
+
+    @Override
     protected DecisionModel modelWithListener(DecisionModelListener listener) {
         return jina().listeners(listener).build();
     }

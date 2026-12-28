@@ -48,6 +48,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.stream.Stream;
+import dev.langchain4j.model.jina.internal.api.JinaDecisionAnswer;
+import dev.langchain4j.model.jina.internal.api.JinaDecisionQuestion;
+import dev.langchain4j.model.jina.internal.api.JinaDecisionRequest;
+import dev.langchain4j.model.jina.internal.api.JinaDecisionResponse;
+import dev.langchain4j.model.jina.internal.api.JinaDecisionUsage;
 
 class JinaDecisionModelTest {
 
@@ -375,15 +383,18 @@ class JinaDecisionModelTest {
     void should_fill_missing_level_probabilities_with_zero() {
 
         // given
-        JinaDecisionModel model = model(MockHttpClient.thatAlwaysResponds(ok(RESPONSE.replace(
-                "\"probabilities\": {\"0\": 0.06, \"1\": 0.44, \"2\": 0.5}", "\"probabilities\": {\"2\": 1.0}"))));
+        JinaDecisionModel model = model(MockHttpClient.thatAlwaysResponds(ok(RESPONSE.replace("\"score\": 1.44", "\"score\": 2.0")
+                .replace(
+                        "\"probabilities\": {\"0\": 0.06, \"1\": 0.44, \"2\": 0.5}",
+                        "\"probabilities\": {\"2\": 1.0}"))));
 
         // when
         DecisionResponse response = model.decide(REQUEST);
 
         // then
-        assertThat(response.answer("frustration", ScaleAnswer.class).probabilities())
-                .containsExactly(0.0, 0.0, 1.0);
+        ScaleAnswer frustration = response.answer("frustration", ScaleAnswer.class);
+        assertThat(frustration.probabilities()).containsExactly(0.0, 0.0, 1.0);
+        assertThat(frustration.mean()).isEqualTo(2.0);
     }
 
     @ParameterizedTest
@@ -423,6 +434,99 @@ class JinaDecisionModelTest {
                 .isExactlyInstanceOf(InvalidDecisionResponseException.class)
                 .hasMessageContaining("empty");
         assertThat(httpClient.requests()).hasSize(1);
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+            delimiter = '|',
+            value = {"{\"answers\": {\"urgent\": {\"noul\": {}}}}", "not json"})
+    void should_reject_unreadable_responses_without_retrying(String body) {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(body));
+        JinaDecisionModel model = model(httpClient);
+
+        // when-then
+        assertThatThrownBy(() -> model.decide(REQUEST))
+                .isExactlyInstanceOf(InvalidDecisionResponseException.class)
+                .hasMessageContaining("cannot be read");
+        assertThat(model.decideAsync(REQUEST))
+                .failsWithin(Duration.ofSeconds(5))
+                .withThrowableOfType(ExecutionException.class)
+                .withCauseExactlyInstanceOf(InvalidDecisionResponseException.class);
+        assertThat(httpClient.requests()).hasSize(2);
+    }
+
+    @ParameterizedTest
+    @CsvSource(value = {"''", "' '"})
+    void should_reject_blank_request_model_name_without_calling_the_api(String modelName) {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(RESPONSE));
+        JinaDecisionModel model = model(httpClient);
+        DecisionRequest request = REQUEST.toBuilder()
+                .parameters(DecisionRequestParameters.builder().modelName(modelName).build())
+                .build();
+
+        // when-then
+        assertThatThrownBy(() -> model.decide(request))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("DecisionRequestParameters.builder().modelName(...)");
+        assertThat(model.decideAsync(request))
+                .failsWithin(Duration.ZERO)
+                .withThrowableOfType(ExecutionException.class)
+                .withCauseExactlyInstanceOf(IllegalArgumentException.class);
+        assertThat(httpClient.requests()).isEmpty();
+    }
+
+    @Test
+    void do_decide_async_should_return_failed_future_instead_of_throwing() {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(RESPONSE));
+        JinaDecisionModel model = model(httpClient);
+        DecisionRequest request = DecisionRequest.builder()
+                .inputContents(
+                        TextContent.from("text"),
+                        ImageContent.from(Image.builder()
+                                .base64Data("iVBORw0KGgo=")
+                                .mimeType("image/png")
+                                .build()))
+                .question("spam", YesNoQuestion.from("Is this spam?"))
+                .parameters(DecisionRequestParameters.builder()
+                        .modelName("jina-decision-v1")
+                        .build())
+                .build();
+
+        // when
+        CompletableFuture<DecisionResponse> future = model.doDecideAsync(request);
+
+        // then
+        assertThat(future)
+                .failsWithin(Duration.ZERO)
+                .withThrowableOfType(ExecutionException.class)
+                .withCauseExactlyInstanceOf(UnsupportedFeatureException.class);
+        assertThat(httpClient.requests()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"''", "' '"})
+    void should_reject_blank_base_url(String baseUrl) {
+        assertThatThrownBy(() -> JinaDecisionModel.builder()
+                        .baseUrl(baseUrl)
+                        .apiKey("test-key")
+                        .modelName("jina-decision-v1")
+                        .build())
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("baseUrl");
+    }
+
+    @Test
+    void should_mask_credentials_of_base_url_in_builder_to_string() {
+        assertThat(JinaDecisionModel.builder()
+                        .baseUrl("https://user:password@gateway.example.com/v1/")
+                        .toString())
+                .doesNotContain("password");
     }
 
     @Test
@@ -766,13 +870,15 @@ class JinaDecisionModelTest {
     void should_reject_invalid_async_responses_through_the_future() {
 
         // given
-        JinaDecisionModel model = model(MockHttpClient.thatAlwaysResponds(ok(answers("\"team\": {\"choice\": \"x\"}"))));
+        String responseWithWrongAnswerType = RESPONSE.replaceFirst("\"type\": \"choice\"", "\"type\": \"noul\"");
+        JinaDecisionModel model = model(MockHttpClient.thatAlwaysResponds(ok(responseWithWrongAnswerType)));
 
         // when-then
         assertThat(model.decideAsync(REQUEST))
                 .failsWithin(Duration.ofSeconds(5))
                 .withThrowableOfType(ExecutionException.class)
-                .withCauseExactlyInstanceOf(InvalidDecisionResponseException.class);
+                .withCauseExactlyInstanceOf(InvalidDecisionResponseException.class)
+                .withMessageContaining("team");
     }
 
     @Test
@@ -807,6 +913,30 @@ class JinaDecisionModelTest {
                 .doesNotContain("secret-key");
     }
 
+
+    @Test
+    void should_list_every_decision_class_in_native_image_config() throws Exception {
+
+        // given
+        String config;
+        try (InputStream in = getClass()
+                .getResourceAsStream("/META-INF/native-image/dev.langchain4j/langchain4j-jina/reflect-config.json")) {
+            config = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+
+        // when
+        List<String> classNames = Stream.of(
+                        JinaDecisionRequest.class,
+                        JinaDecisionQuestion.class,
+                        JinaDecisionResponse.class,
+                        JinaDecisionAnswer.class,
+                        JinaDecisionUsage.class)
+                .map(Class::getName)
+                .toList();
+
+        // then
+        assertThat(classNames).allSatisfy(className -> assertThat(config).contains("\"" + className + "\""));
+    }
     private static JinaDecisionModel model(MockHttpClient httpClient) {
         return JinaDecisionModel.builder()
                 .httpClientBuilder(new MockHttpClientBuilder(httpClient))

@@ -87,7 +87,11 @@ JinaDecisionModel decisionModel = JinaDecisionModel.builder()
 
 There is no default model name: if it is not set with `modelName(...)` or in the default request parameters, the
 builder fails with an `IllegalArgumentException`. A request can use another model with
-`DecisionRequestParameters.builder().modelName(...)`.
+`DecisionRequestParameters.builder().modelName(...)`. A blank model name in a request fails with an
+`IllegalArgumentException` before anything is sent.
+
+`logRequests(true)` and `logResponses(true)` write the input, the questions and the answers to the log, and these can
+contain personal data. The API key is masked in the log.
 
 To use another HTTP client, or to configure one (for example a proxy), set `httpClientBuilder(...)`; see
 [Customizable HTTP Client](/tutorials/customizable-http-client).
@@ -104,8 +108,9 @@ sent as an object with a `label` and a `description`.
 added in front of the text of each question, because the Decisions API has no separate place for them.
 
 Jina limits the number of questions, options and levels per request (for example, 2 to 10 levels on a scale).
-Check the [Jina documentation](https://jina.ai/decision/) for the current limits: a request that breaks them fails
-with an error of the API.
+Check the [Jina documentation](https://jina.ai/decision/) for the current limits. LangChain4j checks some of them when
+a question is built (a choice question needs at least 2 options and a scale question at least 2 levels). A request
+that breaks the other limits fails with an error of the API.
 
 ### Input
 
@@ -123,9 +128,12 @@ An image, or any other content that is not text, throws an `UnsupportedFeatureEx
 
 To send a field of the Decisions API that `JinaDecisionModel` does not support yet, add it with
 `customParameters(...)`. The custom parameters are added at the top level of the JSON body of the request.
+Values are written to JSON as they are, so a `Map` value becomes a JSON object and a `String` stays a string.
 A custom parameter with the same name as a field that the model sends (`model`, `state` or `questions`) replaces that
-field. A custom `questions` cannot be combined with the instructions of the request (`instructions(...)`): this fails
-with an `IllegalArgumentException` before anything is sent.
+field. To choose the model, use `modelName(...)`: a `model` custom parameter is not reflected in `modelName()` or in
+what listeners receive. Answers are always read against the questions of the `DecisionRequest`, so do not replace
+`questions` or `state`. A custom `questions` cannot be combined with the instructions of the request
+(`instructions(...)`): this fails with an `IllegalArgumentException` before anything is sent.
 
 ```java
 DecisionModel decisionModel = JinaDecisionModel.builder()
@@ -136,7 +144,8 @@ DecisionModel decisionModel = JinaDecisionModel.builder()
 ```
 
 To use other custom parameters for one request, set them in the parameters of the request. If not empty, they
-replace (they are not merged with) the custom parameters of the builder:
+replace (they are not merged with) the custom parameters of the builder. If not set or empty, the custom parameters of
+the builder are used:
 
 ```java
 DecisionRequest request = DecisionRequest.builder()
@@ -151,10 +160,15 @@ DecisionRequest request = DecisionRequest.builder()
 The `toString()` of `JinaDecisionRequestParameters` prints the names of the custom parameters, but not their values,
 because they can contain personal data.
 
+Passing the parameters class of another decision model to `JinaDecisionModel` fails with an
+`IllegalArgumentException`. `DecisionRequestParameters.builder()`, which has only the parameters common to all
+decision models, works with every model.
+
 ### Answers
 
-Answers are validated against the request: a missing answer, an answer of the wrong type, a probability outside of
-0 to 1, or a score outside of the levels throws `InvalidDecisionResponseException`. The confidence of choice and scale
+Answers are validated against the request: a response that cannot be read, a missing answer, an answer of the wrong
+type, a probability outside of 0 to 1, or a score outside of the levels throws `InvalidDecisionResponseException`.
+Such a response is not retried. The confidence of choice and scale
 answers is computed by Jina. If Jina reports probabilities for some levels of a scale answer only, the other levels
 get a probability of 0. If it reports no probabilities, `probabilities()` is empty.
 
