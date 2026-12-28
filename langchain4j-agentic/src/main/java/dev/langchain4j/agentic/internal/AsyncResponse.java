@@ -10,8 +10,10 @@ import java.util.function.Supplier;
 public class AsyncResponse<T> implements DelayedResponse<T> {
 
     /**
-     * The asynchronous agents that the current thread is running, innermost first: more than one when the executor
-     * runs its tasks on the submitting thread, so that an agent runs within another one.
+     * The asynchronous agents that the current thread is running, innermost first. More than one only when the
+     * executor runs its tasks on the submitting thread and an asynchronous agent calls another agentic system, whose
+     * asynchronous agents then run within it: they are agents of different scopes, since an agentic system is never
+     * asynchronous itself.
      */
     private static final ThreadLocal<RunningAgent> RUNNING_AGENT = new ThreadLocal<>();
 
