@@ -55,6 +55,7 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -176,6 +177,13 @@ public class DefaultAgenticScope implements AgenticScope {
      */
     private final transient Map<CompletableFuture<Void>, RunningAsyncAgent> runningAsyncAgents =
             new ConcurrentHashMap<>();
+
+    /**
+     * The threads running an asynchronous agent of this scope, with the name of that agent, from the moment the agent
+     * starts: it is tracked in {@link #runningAsyncAgents} only once its response has been written to the scope, and it
+     * can call the agentic system before that.
+     */
+    private final transient Map<Thread, String> asyncAgentThreads = new ConcurrentHashMap<>();
 
     private record RunningAsyncAgent(PendingAsyncInvocation invocation, AsyncResponse<?> response) {
 
@@ -665,22 +673,41 @@ public class DefaultAgenticScope implements AgenticScope {
     }
 
     /**
+     * Runs an asynchronous agent of this scope on the current thread, which is the one of its executor, so that the
+     * agent cannot call the agentic system on this scope, or roll it back, while it runs, see
+     * {@link #awaitRunningAsyncAgents(String)}.
+     */
+    public <T> T runAsyncAgent(String agentName, Supplier<T> agent) {
+        Thread thread = Thread.currentThread();
+        // an executor running the tasks on the submitting thread can run an agent within another one
+        String outerAgentName = asyncAgentThreads.put(thread, agentName);
+        try {
+            return agent.get();
+        } finally {
+            if (outerAgentName == null) {
+                asyncAgentThreads.remove(thread);
+            } else {
+                asyncAgentThreads.put(thread, outerAgentName);
+            }
+        }
+    }
+
+    /**
      * @param operation what has to wait for those agents, to say what one of them cannot do
-     * @throws IllegalStateException if one of those agents is asking for it, since it would wait for itself forever
+     * @throws IllegalStateException if an asynchronous agent of this scope is asking for it, since it would wait for
+     *         itself forever
      */
     private void awaitRunningAsyncAgents(String operation) {
+        String asyncAgentName = asyncAgentThreads.get(Thread.currentThread());
+        if (asyncAgentName != null) {
+            throw new IllegalStateException("Cannot " + operation + " the AgenticScope '" + memoryId
+                    + "' from its asynchronous agent '" + asyncAgentName
+                    + "', which is still running: it has to wait for that agent to complete");
+        }
         if (!runningAsyncAgents.isEmpty()) {
             Map<CompletableFuture<Void>, RunningAsyncAgent> running = Map.copyOf(runningAsyncAgents);
             List<String> agentNames =
                     running.values().stream().map(RunningAsyncAgent::agentName).toList();
-            running.values().stream()
-                    .filter(agent -> agent.response().isProvidedByCurrentThread())
-                    .findFirst()
-                    .ifPresent(agent -> {
-                        throw new IllegalStateException("Cannot " + operation + " the AgenticScope '" + memoryId
-                                + "' from its asynchronous agent '" + agent.agentName()
-                                + "', which is still running: it has to wait for that agent to complete");
-                    });
             LOG.debug(
                     "AgenticScope '{}' waits for the asynchronous agents {} of the previous call, still running",
                     memoryId,

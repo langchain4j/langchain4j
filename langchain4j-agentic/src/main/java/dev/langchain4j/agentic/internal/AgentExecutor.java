@@ -266,8 +266,8 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
             if (monitor != null) {
                 monitor.asyncAgentSubmitted(new AgentRequest(agenticScope, agentInvoker, args.namedArgs()));
             }
-            return new AsyncResponse<>(
-                    () -> invokeAsync(agenticScope, invokedAgent, planner, args, monitor, compensated));
+            return new AsyncResponse<>(() -> agenticScope.runAsyncAgent(
+                    name(), () -> invokeAsync(agenticScope, invokedAgent, planner, args, monitor, compensated)));
         }
 
         Object response = agentInvoker.invoke(agenticScope, invokedAgent, args, compensated);
