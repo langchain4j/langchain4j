@@ -2,6 +2,7 @@ package dev.langchain4j.model.elasticsearch;
 
 import static dev.langchain4j.internal.DecisionModelInputUtils.questionInstructions;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
+import static dev.langchain4j.internal.Utils.isNullOrEmpty;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 import dev.langchain4j.data.message.AudioContent;
@@ -88,7 +89,17 @@ class ElasticsearchDecisionMapper {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("input", input);
         body.put("task_settings", Map.of("questions", questions));
-        // TODO elastic-decision-011: apply the custom parameters to the body here
+        if (request.parameters() instanceof ElasticsearchDecisionRequestParameters parameters
+                && !isNullOrEmpty(parameters.customParameters())) {
+            Map<String, Object> customParameters = parameters.customParameters();
+            if (customParameters.containsKey("task_settings") && request.instructions() != null) {
+                throw new IllegalArgumentException("The instructions of the DecisionRequest cannot be combined with "
+                        + "the custom parameter 'task_settings': they are added to the instructions of each question "
+                        + "in 'task_settings'. Either add the instructions to the questions in the custom "
+                        + "'task_settings', or remove the custom 'task_settings'");
+            }
+            body.putAll(customParameters);
+        }
         return new ElasticsearchDecisionCall(path, queryParameters, Json.toJson(body).getBytes(UTF_8));
     }
 

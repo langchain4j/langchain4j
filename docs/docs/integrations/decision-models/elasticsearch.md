@@ -93,6 +93,7 @@ ElasticsearchDecisionModel decisionModel = ElasticsearchDecisionModel.builder()
         .inferenceId(...)              // required: the id of an inference endpoint with the task type "decision"
         .timeout(...)                  // how long Elasticsearch waits for the answer; defaults to 30s (set by Elasticsearch)
         .customHeaders(...)            // additional HTTP headers, as a Map or a Supplier<Map>
+        .customParameters(...)         // additional fields of the JSON body, see "Custom parameters" below
         .yesNoInstructions(...)        // how yes/no questions are written, see "Yes/no questions" below
         .defaultRequestParameters(...) // the default parameters of each request
         .listeners(...)                // DecisionModelListeners, see Observability in the Decision Models tutorial
@@ -144,6 +145,35 @@ DecisionModel decisionModel = ElasticsearchDecisionModel.builder()
         .build();
 ```
 
+### Custom parameters
+
+To send a field of the decision task that `ElasticsearchDecisionModel` does not support yet, add it with
+`customParameters(...)`. The custom parameters are added at the top level of the JSON body of the request.
+A custom parameter with the same name as a field that the model sends (`input` or `task_settings`) replaces that
+field. A custom `task_settings` cannot be combined with the instructions of the request (`instructions(...)`): this
+fails with an `IllegalArgumentException` before anything is sent.
+
+```java
+DecisionModel decisionModel = ElasticsearchDecisionModel.builder()
+        .client(client)
+        .inferenceId("my-decision-endpoint")
+        .customParameters(Map.of("parameter_name", "value"))
+        .build();
+```
+
+To use other custom parameters for one request, set them in the parameters of the request. If not empty, they
+replace (they are not merged with) the custom parameters of the builder:
+
+```java
+DecisionRequest request = DecisionRequest.builder()
+        .input("You won a free cruise, click here!")
+        .question("spam", YesNoQuestion.from("Is this message spam?"))
+        .parameters(ElasticsearchDecisionRequestParameters.builder()
+                .customParameters(Map.of("parameter_name", "other value"))
+                .build())
+        .build();
+```
+
 ### Answers
 
 Answers are validated against the request: a missing answer, an answer of the wrong type, an option that was not
@@ -162,7 +192,14 @@ endpoint (for example the Elastic Inference Service). Check its data processing 
 
 ## Response metadata
 
-The metadata of a response is an `ElasticsearchDecisionResponseMetadata`.
+The metadata of a response is an `ElasticsearchDecisionResponseMetadata`. It contains the raw JSON body of the
+response, for example to read a field that the model does not map:
+
+```java
+DecisionResponse response = decisionModel.decide(request);
+ElasticsearchDecisionResponseMetadata metadata = (ElasticsearchDecisionResponseMetadata) response.metadata();
+String rawResponseBody = metadata.rawResponseBody();
+```
 
 Whatever the inference endpoint, the model reports `ModelProvider.ELASTIC` as its provider, for example in listeners
 and metrics.

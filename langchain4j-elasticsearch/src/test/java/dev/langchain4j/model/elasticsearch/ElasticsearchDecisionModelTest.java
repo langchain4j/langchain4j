@@ -23,6 +23,7 @@ import dev.langchain4j.model.decision.listener.DecisionModelResponseContext;
 import dev.langchain4j.model.decision.request.ChoiceQuestion;
 import dev.langchain4j.model.decision.request.DecisionRequest;
 import dev.langchain4j.model.decision.request.DecisionRequestParameters;
+import dev.langchain4j.model.decision.request.DefaultDecisionRequestParameters;
 import dev.langchain4j.model.decision.request.ScaleQuestion;
 import dev.langchain4j.model.decision.request.YesNoQuestion;
 import dev.langchain4j.model.decision.response.ChoiceAnswer;
@@ -410,7 +411,141 @@ class ElasticsearchDecisionModelTest {
         assertThat(lastRequest().header("X-Call")).isEqualTo("2");
     }
 
-    // TODO elastic-decision-011: test the setting for custom request parameters
+    @Test
+    void should_add_custom_parameters_to_top_level_of_body() {
+        Map<String, Object> customParameters = new LinkedHashMap<>();
+        customParameters.put("new_flag", true);
+        customParameters.put("new_settings", Map.of("depth", 2));
+
+        modelBuilder().customParameters(customParameters).build().decide(spamRequest());
+
+        JsonNode body = lastRequest().json();
+        assertThat(body.get("new_flag").asBoolean()).isTrue();
+        assertThat(body.at("/new_settings/depth").asInt()).isEqualTo(2);
+        assertThat(body.get("input").asText()).isEqualTo("You won a free cruise, click here!");
+        assertThat(body.at("/task_settings/questions/spam/type").asText()).isEqualTo("predicate");
+    }
+
+    @Test
+    void custom_parameter_should_replace_field_of_same_name() {
+        Map<String, Object> taskSettings = Map.of(
+                "questions", Map.of("spam", Map.of("type", "predicate", "instructions", "Custom question?")));
+
+        modelBuilder()
+                .customParameters(Map.of("input", "Custom input", "task_settings", taskSettings))
+                .build()
+                .decide(spamRequest());
+
+        JsonNode body = lastRequest().json();
+        assertThat(body.get("input").asText()).isEqualTo("Custom input");
+        assertThat(body.at("/task_settings/questions/spam/instructions").asText())
+                .isEqualTo("Custom question?");
+        assertThat(body.size()).isEqualTo(2);
+    }
+
+    @Test
+    void custom_parameters_of_request_should_replace_those_of_builder() {
+        ElasticsearchDecisionModel model = modelBuilder()
+                .customParameters(Map.of("from_builder", 1))
+                .build();
+        DecisionRequest request = spamRequest().toBuilder()
+                .parameters(ElasticsearchDecisionRequestParameters.builder()
+                        .customParameters(Map.of("from_request", 2))
+                        .build())
+                .build();
+
+        model.decide(request);
+
+        JsonNode body = lastRequest().json();
+        assertThat(body.get("from_request").asInt()).isEqualTo(2);
+        assertThat(body.has("from_builder")).isFalse();
+    }
+
+    @Test
+    void empty_custom_parameters_of_request_should_keep_those_of_builder() {
+        ElasticsearchDecisionModel model = modelBuilder()
+                .customParameters(Map.of("from_builder", 1))
+                .build();
+        DecisionRequest request = spamRequest().toBuilder()
+                .parameters(ElasticsearchDecisionRequestParameters.builder()
+                        .customParameters(Map.of())
+                        .build())
+                .build();
+
+        model.decide(request);
+
+        assertThat(lastRequest().json().get("from_builder").asInt()).isEqualTo(1);
+    }
+
+    @Test
+    void should_take_custom_parameters_from_default_request_parameters() {
+        ElasticsearchDecisionModel model = modelBuilder()
+                .defaultRequestParameters(ElasticsearchDecisionRequestParameters.builder()
+                        .customParameters(Map.of("from_defaults", 1))
+                        .build())
+                .build();
+
+        model.decide(spamRequest());
+
+        assertThat(lastRequest().json().get("from_defaults").asInt()).isEqualTo(1);
+        assertThat(model.defaultRequestParameters())
+                .isEqualTo(ElasticsearchDecisionRequestParameters.builder()
+                        .customParameters(Map.of("from_defaults", 1))
+                        .build());
+    }
+
+    @Test
+    void custom_parameters_of_builder_should_replace_those_of_default_request_parameters() {
+        ElasticsearchDecisionModel model = modelBuilder()
+                .defaultRequestParameters(ElasticsearchDecisionRequestParameters.builder()
+                        .customParameters(Map.of("from_defaults", 1))
+                        .build())
+                .customParameters(Map.of("from_builder", 2))
+                .build();
+
+        model.decide(spamRequest());
+
+        JsonNode body = lastRequest().json();
+        assertThat(body.get("from_builder").asInt()).isEqualTo(2);
+        assertThat(body.has("from_defaults")).isFalse();
+    }
+
+    @Test
+    void should_reject_custom_task_settings_with_request_instructions_before_sending() {
+        ElasticsearchDecisionModel model = modelBuilder()
+                .customParameters(Map.of("task_settings", Map.of("questions", Map.of())))
+                .build();
+        DecisionRequest request = spamRequest().toBuilder()
+                .instructions("You moderate a support inbox.")
+                .build();
+
+        assertThatThrownBy(() -> model.decide(request))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("'task_settings'");
+        assertThat(model.decideAsync(request))
+                .failsWithin(Duration.ofSeconds(10))
+                .withThrowableOfType(ExecutionException.class)
+                .withCauseExactlyInstanceOf(IllegalArgumentException.class);
+        assertThat(requests).isEmpty();
+    }
+
+    @Test
+    void should_reject_parameters_of_another_model() {
+        ElasticsearchDecisionModel model = modelBuilder().build();
+        DecisionRequest request =
+                spamRequest().toBuilder().parameters(new OtherModelParameters()).build();
+
+        assertThatThrownBy(() -> model.decide(request))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("OtherModelParameters")
+                .hasMessageContaining("ElasticsearchDecisionRequestParameters");
+        assertThatThrownBy(() -> modelBuilder()
+                        .defaultRequestParameters(new OtherModelParameters())
+                        .build())
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("OtherModelParameters");
+        assertThat(requests).isEmpty();
+    }
 
     @Test
     void should_encode_inference_id_in_path() {
@@ -549,7 +684,7 @@ class ElasticsearchDecisionModelTest {
         assertThat(response.modelName()).isNull();
         assertThat(response.tokenUsage()).isNull();
         ElasticsearchDecisionResponseMetadata metadata = (ElasticsearchDecisionResponseMetadata) response.metadata();
-        assertThat(metadata.rawResponseBody()).isEqualToIgnoringWhitespace(YES_NO_RESPONSE);
+        assertThat(metadata.rawResponseBody()).isEqualTo(YES_NO_RESPONSE);
     }
 
     @Test
@@ -570,5 +705,12 @@ class ElasticsearchDecisionModelTest {
         modelBuilder().listeners(listener).build().decide(spamRequest());
 
         assertThat(events).containsExactly("request ELASTIC", "response");
+    }
+
+    static class OtherModelParameters extends DefaultDecisionRequestParameters {
+
+        OtherModelParameters() {
+            super(DefaultDecisionRequestParameters.builder());
+        }
     }
 }

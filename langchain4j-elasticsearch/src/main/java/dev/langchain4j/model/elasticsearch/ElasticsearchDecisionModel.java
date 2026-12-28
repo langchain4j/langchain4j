@@ -96,8 +96,12 @@ public class ElasticsearchDecisionModel implements DecisionModel {
                 builder.timeout,
                 getOrDefault(builder.yesNoInstructions, ElasticsearchDecisionMapper::defaultYesNoInstructions));
         this.customHeadersSupplier = builder.customHeadersSupplier != null ? builder.customHeadersSupplier : Map::of;
-        this.defaultRequestParameters =
-                getOrDefault(builder.defaultRequestParameters, DecisionRequestParameters.EMPTY);
+        this.defaultRequestParameters = ElasticsearchDecisionRequestParameters.builder()
+                .overrideWith(builder.defaultRequestParameters)
+                .overrideWith(ElasticsearchDecisionRequestParameters.builder()
+                        .customParameters(builder.customParameters)
+                        .build())
+                .build();
         this.listeners = copy(builder.listeners);
     }
 
@@ -169,6 +173,7 @@ public class ElasticsearchDecisionModel implements DecisionModel {
         private @Nullable Duration timeout;
         private @Nullable Supplier<Map<String, String>> customHeadersSupplier;
         private @Nullable Function<YesNoQuestion, String> yesNoInstructions;
+        private @Nullable Map<String, Object> customParameters;
         private @Nullable DecisionRequestParameters defaultRequestParameters;
         private @Nullable List<DecisionModelListener> listeners;
 
@@ -217,7 +222,17 @@ public class ElasticsearchDecisionModel implements DecisionModel {
             return this;
         }
 
-        // TODO elastic-decision-011: the setting for custom request parameters
+        /**
+         * Custom parameters added at the top level of the JSON body of every request, for example to use a feature of
+         * the decision task that this class does not support yet. A custom parameter with the same name as a
+         * parameter set by this class ({@code input} or {@code task_settings}) replaces it. They can be replaced for a
+         * single request with {@link ElasticsearchDecisionRequestParameters.Builder#customParameters(Map)}. When not
+         * set ({@code null}), no custom parameters are added.
+         */
+        public Builder customParameters(@Nullable Map<String, Object> customParameters) {
+            this.customParameters = customParameters;
+            return this;
+        }
 
         /**
          * Builds the instructions sent for a {@link YesNoQuestion}. The decision task has no separate fields for
@@ -232,10 +247,12 @@ public class ElasticsearchDecisionModel implements DecisionModel {
         }
 
         /**
-         * The parameters applied to every request, unless the request sets its own. Do not set a model name: the
+         * The parameters applied to every request, unless the request sets its own: either
+         * {@link ElasticsearchDecisionRequestParameters} or {@code DecisionRequestParameters.builder()}. Parameters
+         * made for another decision model fail with an {@link IllegalArgumentException}. Do not set a model name: the
          * model is defined by the {@link #inferenceId(String) inference endpoint}, and a request with a model name
-         * fails with an {@link IllegalArgumentException}. When not set ({@code null}), there are no default
-         * parameters.
+         * fails with an {@link IllegalArgumentException}. {@link #customParameters(Map)}, if not empty, replaces the
+         * custom parameters set here. When not set ({@code null}), there are no default parameters.
          */
         public Builder defaultRequestParameters(@Nullable DecisionRequestParameters defaultRequestParameters) {
             this.defaultRequestParameters = defaultRequestParameters;

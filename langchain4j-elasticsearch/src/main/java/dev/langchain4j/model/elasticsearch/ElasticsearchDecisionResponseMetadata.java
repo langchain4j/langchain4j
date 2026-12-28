@@ -7,14 +7,19 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * The metadata of a decision response returned by {@link ElasticsearchDecisionModel}. The decision task of
- * Elasticsearch reports neither the model name nor the token usage.
+ * Elasticsearch reports neither the model name nor the token usage. The raw JSON body of the response is available
+ * with {@link #rawResponseBody()}:
+ * <pre>{@code
+ * DecisionResponse response = model.decide(request);
+ * ElasticsearchDecisionResponseMetadata metadata = (ElasticsearchDecisionResponseMetadata) response.metadata();
+ * String rawResponseBody = metadata.rawResponseBody();
+ * }</pre>
  *
  * @since 1.26.0
  */
 @Experimental
 public class ElasticsearchDecisionResponseMetadata extends DecisionResponseMetadata {
 
-    // TODO elastic-decision-011: public accessor for the raw response
     private final @Nullable String rawResponseBody;
 
     private ElasticsearchDecisionResponseMetadata(Builder builder) {
@@ -22,8 +27,12 @@ public class ElasticsearchDecisionResponseMetadata extends DecisionResponseMetad
         this.rawResponseBody = builder.rawResponseBody;
     }
 
-    @Nullable
-    String rawResponseBody() {
+    /**
+     * The raw JSON body of the response, as returned by Elasticsearch, for example to read a field that this class
+     * does not map. {@link ElasticsearchDecisionModel} always sets it; it is {@code null} only when this metadata is
+     * built without it.
+     */
+    public @Nullable String rawResponseBody() {
         return rawResponseBody;
     }
 
@@ -55,7 +64,7 @@ public class ElasticsearchDecisionResponseMetadata extends DecisionResponseMetad
 
         private @Nullable String rawResponseBody;
 
-        Builder rawResponseBody(@Nullable String rawResponseBody) {
+        public Builder rawResponseBody(@Nullable String rawResponseBody) {
             this.rawResponseBody = rawResponseBody;
             return this;
         }
