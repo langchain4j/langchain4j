@@ -5,6 +5,7 @@ import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static dev.langchain4j.internal.Utils.isNullOrEmpty;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
+import dev.langchain4j.data.audio.Audio;
 import dev.langchain4j.data.message.AudioContent;
 import dev.langchain4j.data.message.Content;
 import dev.langchain4j.data.message.ImageContent;
@@ -15,6 +16,8 @@ import dev.langchain4j.exception.InvalidDecisionResponseException;
 import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.internal.DecisionModelInputUtils;
 import dev.langchain4j.internal.Json;
+import dev.langchain4j.internal.ProviderJson;
+import dev.langchain4j.internal.ProviderJsonSpec;
 import dev.langchain4j.model.decision.request.ChoiceQuestion;
 import dev.langchain4j.model.decision.request.ContentsInput;
 import dev.langchain4j.model.decision.request.DecisionRequest;
@@ -34,6 +37,7 @@ import java.net.URLEncoder;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -49,8 +53,9 @@ class ElasticsearchDecisionMapper {
 
     static final String PROVIDER = "The Elasticsearch decision task";
 
+    private static final Json.JsonCodec CODEC = ProviderJson.codec(ProviderJsonSpec.builder().build());
     private static final double PROBABILITY_TOLERANCE = 1e-6;
-    private static final String MODEL_NAME_NOT_SUPPORTED = "ElasticsearchDecisionModel does not use a model name: the "
+    static final String MODEL_NAME_NOT_SUPPORTED = "ElasticsearchDecisionModel does not use a model name: the "
             + "model is defined by the Elasticsearch inference endpoint. Remove the model name from the request and "
             + "from the default request parameters, and set the endpoint with ElasticsearchDecisionModel.builder()"
             + ".inferenceId(...)";
@@ -100,7 +105,7 @@ class ElasticsearchDecisionMapper {
             }
             body.putAll(customParameters);
         }
-        return new ElasticsearchDecisionCall(path, queryParameters, Json.toJson(body).getBytes(UTF_8));
+        return new ElasticsearchDecisionCall(path, queryParameters, CODEC.toJson(body).getBytes(UTF_8));
     }
 
     private static Object toInput(DecisionRequest request) {
@@ -121,13 +126,13 @@ class ElasticsearchDecisionMapper {
         List<String> lines = new ArrayList<>();
         fields.forEach((name, value) -> {
             if (value instanceof TextContent text) {
-                lines.add(name + ": " + Json.toJson(text.text()));
+                lines.add(name + ": " + CODEC.toJson(text.text()));
             } else if (value instanceof Content || isContents(value)) {
                 throw new UnsupportedFeatureException(PROVIDER + " takes a single input, so the field '" + name
                         + "' can hold only text. To decide on an image, audio, video or PDF file, use a list with "
                         + "this single content as input");
             } else {
-                lines.add(name + ": " + Json.toJson(value));
+                lines.add(name + ": " + CODEC.toJson(value));
             }
         });
         return String.join("\n", lines);
@@ -140,7 +145,7 @@ class ElasticsearchDecisionMapper {
     private static String toTranscriptText(MessagesInput messages) {
         DecisionModelInputUtils.Transcript transcript =
                 DecisionModelInputUtils.transcript(messages.messages(), PROVIDER, Set.of());
-        return "messages: " + Json.toJson(transcript.messages());
+        return "messages: " + CODEC.toJson(transcript.messages());
     }
 
     private static Object toInput(ContentsInput input) {
@@ -153,20 +158,30 @@ class ElasticsearchDecisionMapper {
         if (content instanceof TextContent text) {
             return text.text();
         } else if (content instanceof ImageContent image) {
+            if (image.detailLevelSpecified() && image.detailLevel() != ImageContent.DetailLevel.AUTO) {
+                throw new UnsupportedFeatureException(PROVIDER + " does not support the detail level "
+                        + image.detailLevel() + " of an image. Create the ImageContent without a detail level");
+            }
             return media("image", image.image().base64Data(), image.image().mimeType(),
                     image.image().url());
         } else if (content instanceof PdfFileContent pdf) {
             return media("pdf", pdf.pdfFile().base64Data(), pdf.pdfFile().mimeType(),
                     pdf.pdfFile().url());
         } else if (content instanceof AudioContent audio) {
-            return media("audio", audio.audio().base64Data(), audio.audio().mimeType(),
-                    audio.audio().url());
+            return media("audio", base64Data(audio.audio()), audio.audio().mimeType(), audio.audio().url());
         } else if (content instanceof VideoContent video) {
             return media("video", video.video().base64Data(), video.video().mimeType(),
                     video.video().url());
         }
         throw new UnsupportedFeatureException(PROVIDER + " supports text, image, audio, video and PDF input, but the "
                 + "input contains " + content.type());
+    }
+
+    private static @Nullable String base64Data(Audio audio) {
+        if (audio.base64Data() != null || audio.binaryData() == null) {
+            return audio.base64Data();
+        }
+        return Base64.getEncoder().encodeToString(audio.binaryData());
     }
 
     private static Map<String, Object> media(
@@ -226,7 +241,7 @@ class ElasticsearchDecisionMapper {
     }
 
     private static DecisionResponse mapDecisionResponse(String responseBody, DecisionRequest request) {
-        Map<?, ?> response = Json.fromJson(responseBody, Map.class);
+        Map<?, ?> response = CODEC.fromJson(responseBody, Map.class);
         Map<?, ?> answers = map(map(response, "decision", "the response"), "answers", "the decision");
         DecisionResponse.Builder builder = DecisionResponse.builder()
                 .metadata(ElasticsearchDecisionResponseMetadata.builder()
@@ -300,6 +315,13 @@ class ElasticsearchDecisionMapper {
                     throw new InvalidDecisionResponseException(
                             "The answer to question '%s' has a probability for the level %s, but the levels are 0 to %s"
                                     .formatted(name, probability.get("value"), probabilities.length - 1));
+                }
+                Object label = probability.get("label");
+                if (label != null && !label.equals(scale.levels().get(index))) {
+                    throw new InvalidDecisionResponseException(
+                            "The answer to question '%s' has a probability for the level %s with the label '%s', "
+                                            .formatted(name, index, label)
+                                    + "but the label of this level is '%s'".formatted(scale.levels().get(index)));
                 }
                 probabilities[index] = probability(name, number(name, probability, "probability"), "probability");
             }

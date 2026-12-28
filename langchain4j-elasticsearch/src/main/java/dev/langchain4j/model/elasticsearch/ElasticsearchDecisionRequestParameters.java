@@ -64,8 +64,9 @@ public class ElasticsearchDecisionRequestParameters extends DefaultDecisionReque
 
     @Override
     public String toString() {
+        // the values of the custom parameters are left out on purpose: they can contain personal data
         return "ElasticsearchDecisionRequestParameters{modelName=" + modelName() + ", customParameters="
-                + customParameters + '}';
+                + customParameters.keySet() + '}';
     }
 
     public static Builder builder() {

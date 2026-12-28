@@ -8,12 +8,17 @@ import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
+import dev.langchain4j.data.audio.Audio;
+import dev.langchain4j.data.image.Image;
 import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.AudioContent;
 import dev.langchain4j.data.message.ImageContent;
 import dev.langchain4j.data.message.PdfFileContent;
 import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.data.message.VideoContent;
 import dev.langchain4j.exception.InvalidDecisionResponseException;
+import dev.langchain4j.exception.TimeoutException;
 import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.model.ModelProvider;
 import dev.langchain4j.model.decision.DecisionModel;
@@ -32,14 +37,18 @@ import dev.langchain4j.model.decision.response.ScaleAnswer;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.SocketTimeoutException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -60,6 +69,7 @@ class ElasticsearchDecisionModelTest {
     private final List<RecordedRequest> requests = new CopyOnWriteArrayList<>();
     private volatile int status = 200;
     private volatile String responseBody = YES_NO_RESPONSE;
+    private volatile CountDownLatch responseGate = new CountDownLatch(0);
     private ElasticsearchClient client;
 
     record RecordedRequest(
@@ -94,6 +104,11 @@ class ElasticsearchDecisionModelTest {
                     exchange.getRequestURI().getQuery(),
                     new LinkedHashMap<>(exchange.getRequestHeaders()),
                     body));
+            try {
+                responseGate.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
             byte[] response = responseBody.getBytes(UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
             exchange.getResponseHeaders().add("X-Elastic-Product", "Elasticsearch");
@@ -109,6 +124,7 @@ class ElasticsearchDecisionModelTest {
 
     @AfterEach
     void stopServer() throws IOException {
+        responseGate.countDown();
         client.close();
         server.stop(0);
     }
@@ -578,17 +594,20 @@ class ElasticsearchDecisionModelTest {
     }
 
     @Test
-    void should_reject_model_name_from_default_parameters_before_sending() {
-        ElasticsearchDecisionModel model = modelBuilder()
+    void should_reject_model_name_from_default_parameters_when_built() {
+        ElasticsearchDecisionModel.Builder builder = modelBuilder()
                 .defaultRequestParameters(DecisionRequestParameters.builder()
                         .modelName("jina-decision-v1")
-                        .build())
-                .build();
+                        .build());
 
-        assertThatThrownBy(() -> model.decide(spamRequest()))
+        assertThatThrownBy(builder::build)
                 .isExactlyInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("inferenceId(...)");
-        assertThat(requests).isEmpty();
+    }
+
+    @Test
+    void should_have_no_model_name() {
+        assertThat(modelBuilder().build().modelName()).isNull();
     }
 
     @Test
@@ -633,7 +652,7 @@ class ElasticsearchDecisionModelTest {
             delimiter = '|',
             value = {
                 "{\"decision\": {\"answers\": {\"spam\": {\"type\": \"predicate\", \"probability\": 1.5}}}}",
-                "{\"decision\": {\"answers\": {\"other\": {\"type\": \"predicate\", \"probability\": 0.5}}}}",
+                "{\"decision\": {\"answers\": {\"spam\": {\"type\": \"predicate\", \"probability\": 0.5}, \"other\": {\"type\": \"predicate\", \"probability\": 0.5}}}}",
                 "{\"decision\": {\"answers\": {}}}",
                 "{\"decision\": {\"answers\": {\"spam\": {\"type\": \"choice\", \"choice\": \"x\", \"probabilities\": []}}}}"
             })
@@ -707,10 +726,201 @@ class ElasticsearchDecisionModelTest {
         assertThat(events).containsExactly("request ELASTIC", "response");
     }
 
+    @ParameterizedTest
+    @CsvSource(
+            delimiter = '|',
+            value = {
+                "401 | {\"message\": \"denied\"} | dev.langchain4j.exception.AuthenticationException",
+                "429 | \"slow down\" | dev.langchain4j.exception.RateLimitException",
+                "502 | {} | dev.langchain4j.exception.InternalServerException"
+            })
+    void should_map_error_responses_that_are_not_standard_elasticsearch_errors(
+            int httpStatus, String body, Class<? extends Exception> expected) {
+        status = httpStatus;
+        responseBody = body;
+        ElasticsearchDecisionModel model = modelBuilder().build();
+
+        assertThatThrownBy(() -> model.decide(spamRequest()))
+                .isExactlyInstanceOf(expected)
+                .hasMessageContaining(String.valueOf(httpStatus));
+        assertThat(model.decideAsync(spamRequest()))
+                .failsWithin(Duration.ofSeconds(10))
+                .withThrowableOfType(ExecutionException.class)
+                .withCauseExactlyInstanceOf(expected);
+    }
+
+    @Test
+    void should_map_socket_timeout_to_timeout_exception() {
+        RuntimeException mapped =
+                ElasticsearchDecisionExceptionMapper.INSTANCE.mapException(new SocketTimeoutException("Read timed out"));
+
+        assertThat(mapped).isExactlyInstanceOf(TimeoutException.class);
+    }
+
+    @Test
+    void should_fill_levels_without_probability_with_zero() {
+        DecisionRequest request = DecisionRequest.builder()
+                .input("text")
+                .question("mood", ScaleQuestion.from("How upset?", List.of("calm", "annoyed", "furious")))
+                .build();
+        responseBody =
+                """
+                {"decision": {"answers": {"mood": {"type": "score", "score": 1.8,
+                  "probabilities": [{"value": 2, "label": "furious", "probability": 0.8},
+                                    {"value": 1, "label": "annoyed", "probability": 0.2}]
+                }}}}
+                """;
+
+        ScaleAnswer answer = modelBuilder().build().decide(request).scale("mood");
+
+        assertThat(answer.probabilities()).containsExactly(0.0, 0.2, 0.8);
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+            delimiter = '|',
+            value = {
+                "{\"value\": 3, \"label\": \"calm\", \"probability\": 1.0}",
+                "{\"value\": 0.5, \"label\": \"calm\", \"probability\": 1.0}",
+                "{\"value\": 1, \"label\": \"calm\", \"probability\": 1.0}"
+            })
+    void should_fail_on_invalid_level_probability(String levelProbability) {
+        DecisionRequest request = DecisionRequest.builder()
+                .input("text")
+                .question("mood", ScaleQuestion.from("How upset?", List.of("calm", "annoyed")))
+                .build();
+        responseBody = "{\"decision\": {\"answers\": {\"mood\": {\"type\": \"score\", \"score\": 0.5, "
+                + "\"probabilities\": [" + levelProbability + "]}}}}";
+
+        assertThatThrownBy(() -> modelBuilder().build().decide(request))
+                .isExactlyInstanceOf(InvalidDecisionResponseException.class)
+                .hasMessageContaining("level");
+    }
+
+    @Test
+    void should_reject_image_detail_level_before_sending() {
+        DecisionRequest request = spamRequest().toBuilder()
+                .inputContents(ImageContent.from("https://example.com/cat.png", ImageContent.DetailLevel.HIGH))
+                .build();
+        ElasticsearchDecisionModel model = modelBuilder().build();
+
+        assertThatThrownBy(() -> model.decide(request))
+                .isExactlyInstanceOf(UnsupportedFeatureException.class)
+                .hasMessageContaining("HIGH");
+        assertThat(model.decideAsync(request))
+                .failsWithin(Duration.ofSeconds(10))
+                .withThrowableOfType(ExecutionException.class)
+                .withCauseExactlyInstanceOf(UnsupportedFeatureException.class);
+        assertThat(requests).isEmpty();
+    }
+
+    @Test
+    void should_accept_auto_image_detail_level() {
+        DecisionRequest request = spamRequest().toBuilder()
+                .inputContents(ImageContent.from("https://example.com/cat.png", ImageContent.DetailLevel.AUTO))
+                .build();
+
+        modelBuilder().build().decide(request);
+
+        assertThat(lastRequest().json().at("/input/value").asText()).isEqualTo("https://example.com/cat.png");
+    }
+
+    @Test
+    void should_send_binary_audio_in_base64() {
+        DecisionRequest request = spamRequest().toBuilder()
+                .inputContents(AudioContent.from(Audio.builder()
+                        .binaryData("hello".getBytes(UTF_8))
+                        .mimeType("audio/wav")
+                        .build()))
+                .build();
+
+        modelBuilder().build().decide(request);
+
+        JsonNode input = lastRequest().json().get("input");
+        assertThat(input.get("type").asText()).isEqualTo("audio");
+        assertThat(input.get("format").asText()).isEqualTo("base64");
+        assertThat(input.get("value").asText()).isEqualTo("data:audio/wav;base64,aGVsbG8=");
+    }
+
+    @Test
+    void should_send_video_by_url() {
+        DecisionRequest request = spamRequest().toBuilder()
+                .inputContents(VideoContent.from("https://example.com/clip.mp4"))
+                .build();
+
+        modelBuilder().build().decide(request);
+
+        JsonNode input = lastRequest().json().get("input");
+        assertThat(input.get("type").asText()).isEqualTo("video");
+        assertThat(input.get("format").asText()).isEqualTo("url");
+    }
+
+    @Test
+    void should_reject_base64_content_without_mime_type_before_sending() {
+        DecisionRequest request = spamRequest().toBuilder()
+                .inputContents(ImageContent.from(Image.builder().base64Data("aGVsbG8=").build()))
+                .build();
+
+        assertThatThrownBy(() -> modelBuilder().build().decide(request))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("MIME type");
+        assertThat(requests).isEmpty();
+    }
+
+    @Test
+    void should_copy_custom_headers() {
+        Map<String, String> headers = new HashMap<>(Map.of("X-Team", "support"));
+        ElasticsearchDecisionModel model = modelBuilder().customHeaders(headers).build();
+        headers.put("X-Team", "sales");
+
+        model.decide(spamRequest());
+
+        assertThat(lastRequest().header("X-Team")).isEqualTo("support");
+    }
+
+    @Test
+    void should_not_block_and_should_cancel_pending_request() throws Exception {
+        responseGate = new CountDownLatch(1);
+        ElasticsearchDecisionModel model = modelBuilder().build();
+
+        CompletableFuture<DecisionResponse> pending = model.decideAsync(spamRequest());
+        assertThat(pending).isNotDone();
+        pending.cancel(true);
+        assertThat(pending).isCancelled();
+
+        CompletableFuture<DecisionResponse> released = model.decideAsync(spamRequest());
+        responseGate.countDown();
+        assertThat(released.get(10, TimeUnit.SECONDS).yesNo("spam").probability()).isEqualTo(0.87);
+    }
+
+    @Test
+    void should_fail_async_when_custom_headers_supplier_throws() {
+        ElasticsearchDecisionModel model = modelBuilder()
+                .customHeaders(() -> {
+                    throw new IllegalStateException("no token");
+                })
+                .build();
+
+        assertThat(model.decideAsync(spamRequest()))
+                .failsWithin(Duration.ofSeconds(10))
+                .withThrowableOfType(ExecutionException.class)
+                .withCauseExactlyInstanceOf(IllegalStateException.class);
+        assertThat(requests).isEmpty();
+    }
+
     static class OtherModelParameters extends DefaultDecisionRequestParameters {
 
         OtherModelParameters() {
             super(DefaultDecisionRequestParameters.builder());
         }
+    }
+
+    @Test
+    void should_leave_custom_parameter_values_out_of_to_string() {
+        ElasticsearchDecisionRequestParameters parameters = ElasticsearchDecisionRequestParameters.builder()
+                .customParameters(Map.of("input", "Patient John Doe"))
+                .build();
+
+        assertThat(parameters.toString()).contains("input").doesNotContain("John Doe");
     }
 }

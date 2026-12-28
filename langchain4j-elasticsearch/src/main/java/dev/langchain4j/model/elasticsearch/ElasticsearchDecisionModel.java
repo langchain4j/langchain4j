@@ -8,7 +8,6 @@ import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
 
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
-import co.elastic.clients.transport.ElasticsearchTransport;
 import co.elastic.clients.transport.TransportOptions;
 import co.elastic.clients.transport.endpoints.BinaryResponse;
 import dev.langchain4j.Experimental;
@@ -77,7 +76,7 @@ public class ElasticsearchDecisionModel implements DecisionModel {
     private final ElasticsearchClient client;
     private final ElasticsearchDecisionMapper mapper;
     private final Supplier<Map<String, String>> customHeadersSupplier;
-    private final DecisionRequestParameters defaultRequestParameters;
+    private final ElasticsearchDecisionRequestParameters defaultRequestParameters;
     private final List<DecisionModelListener> listeners;
 
     public ElasticsearchDecisionModel(Builder builder) {
@@ -102,6 +101,9 @@ public class ElasticsearchDecisionModel implements DecisionModel {
                         .customParameters(builder.customParameters)
                         .build())
                 .build();
+        if (defaultRequestParameters.modelName() != null) {
+            throw new IllegalArgumentException(ElasticsearchDecisionMapper.MODEL_NAME_NOT_SUPPORTED);
+        }
         this.listeners = copy(builder.listeners);
     }
 
@@ -123,21 +125,20 @@ public class ElasticsearchDecisionModel implements DecisionModel {
 
     @Override
     public CompletableFuture<DecisionResponse> doDecideAsync(DecisionRequest request) {
-        return failOnThrow(() -> {
+        CompletableFuture<BinaryResponse> responseFuture = failOnThrow(() -> {
             ElasticsearchDecisionCall call = mapper.toCall(request);
             ElasticsearchClient clientWithHeaders = withCustomHeaders();
-            ElasticsearchTransport transport = clientWithHeaders._transport();
-            CompletableFuture<BinaryResponse> responseFuture = transport.performRequestAsync(
-                    call, ElasticsearchDecisionCall.ENDPOINT, clientWithHeaders._transportOptions());
-            CompletableFuture<DecisionResponse> result = responseFuture
-                    .thenApply(response ->
-                            mapper.toDecisionResponse(ElasticsearchDecisionCall.bodyOf(response), request))
-                    .exceptionallyCompose(error -> CompletableFuture.failedFuture(
-                            ElasticsearchDecisionExceptionMapper.INSTANCE.mapException(
-                                    unwrapCompletionException(error))));
-            propagateCancellation(result, responseFuture);
-            return result;
+            return clientWithHeaders
+                    ._transport()
+                    .performRequestAsync(
+                            call, ElasticsearchDecisionCall.ENDPOINT, clientWithHeaders._transportOptions());
         });
+        CompletableFuture<DecisionResponse> result = responseFuture
+                .thenApply(response -> mapper.toDecisionResponse(ElasticsearchDecisionCall.bodyOf(response), request))
+                .exceptionallyCompose(error -> CompletableFuture.failedFuture(
+                        ElasticsearchDecisionExceptionMapper.INSTANCE.mapException(unwrapCompletionException(error))));
+        propagateCancellation(result, responseFuture);
+        return result;
     }
 
     private ElasticsearchClient withCustomHeaders() {
@@ -152,7 +153,7 @@ public class ElasticsearchDecisionModel implements DecisionModel {
     }
 
     @Override
-    public DecisionRequestParameters defaultRequestParameters() {
+    public ElasticsearchDecisionRequestParameters defaultRequestParameters() {
         return defaultRequestParameters;
     }
 
@@ -206,10 +207,12 @@ public class ElasticsearchDecisionModel implements DecisionModel {
         }
 
         /**
-         * HTTP headers added to every request. When not set ({@code null}), no custom headers are added.
+         * HTTP headers added to every request. The map is copied: later changes to it have no effect. When not set
+         * ({@code null}), no custom headers are added.
          */
         public Builder customHeaders(@Nullable Map<String, String> customHeaders) {
-            this.customHeadersSupplier = customHeaders == null ? null : () -> customHeaders;
+            Map<String, String> headers = customHeaders == null ? null : copy(customHeaders);
+            this.customHeadersSupplier = headers == null ? null : () -> headers;
             return this;
         }
 
@@ -250,9 +253,9 @@ public class ElasticsearchDecisionModel implements DecisionModel {
          * The parameters applied to every request, unless the request sets its own: either
          * {@link ElasticsearchDecisionRequestParameters} or {@code DecisionRequestParameters.builder()}. Parameters
          * made for another decision model fail with an {@link IllegalArgumentException}. Do not set a model name: the
-         * model is defined by the {@link #inferenceId(String) inference endpoint}, and a request with a model name
-         * fails with an {@link IllegalArgumentException}. {@link #customParameters(Map)}, if not empty, replaces the
-         * custom parameters set here. When not set ({@code null}), there are no default parameters.
+         * model is defined by the {@link #inferenceId(String) inference endpoint}, and {@link #build()} fails with an
+         * {@link IllegalArgumentException} if a model name is set. {@link #customParameters(Map)}, if not empty,
+         * replaces the custom parameters set here. When not set ({@code null}), there are no default parameters.
          */
         public Builder defaultRequestParameters(@Nullable DecisionRequestParameters defaultRequestParameters) {
             this.defaultRequestParameters = defaultRequestParameters;

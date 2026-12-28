@@ -47,8 +47,8 @@ PUT _inference/decision/my-decision-endpoint
 }
 ```
 
-`ElasticsearchDecisionModel` takes the id of this endpoint (`inferenceId`), not a model name. To use another
-model, create another endpoint.
+`ElasticsearchDecisionModel` takes the id of this endpoint (`inferenceId`), not a model name. The model is chosen
+when the endpoint is created. To use another model, when one is available, create another endpoint.
 
 On Elastic Cloud, the Elastic Inference Service is available by default. A self-managed cluster must first be
 connected to it (Cloud Connected Mode, `PUT _inference/_ccm`); otherwise the creation of the endpoint fails.
@@ -85,27 +85,41 @@ See the [Decision Models](/tutorials/decision-models) tutorial for all question 
 See the [Elasticsearch documentation](https://www.elastic.co/docs/reference/elasticsearch/clients/java/setup/connecting)
 on how to create an `ElasticsearchClient`.
 
+`ElasticsearchDecisionModel` does not close the `ElasticsearchClient`: your application owns it. Usually one client is
+shared by the whole application and closed when the application stops. Keep it open until all asynchronous calls are
+complete. One `ElasticsearchDecisionModel` can be used by several threads at the same time, if the functions,
+suppliers and listeners you give to its builder can too.
+
 ## Configuration
 
 ```java
 ElasticsearchDecisionModel decisionModel = ElasticsearchDecisionModel.builder()
-        .client(...)                   // required: the ElasticsearchClient that sends the requests
-        .inferenceId(...)              // required: the id of an inference endpoint with the task type "decision"
-        .timeout(...)                  // how long Elasticsearch waits for the answer; defaults to 30s (set by Elasticsearch)
-        .customHeaders(...)            // additional HTTP headers, as a Map or a Supplier<Map>
-        .customParameters(...)         // additional fields of the JSON body, see "Custom parameters" below
-        .yesNoInstructions(...)        // how yes/no questions are written, see "Yes/no questions" below
-        .defaultRequestParameters(...) // the default parameters of each request
-        .listeners(...)                // DecisionModelListeners, see Observability in the Decision Models tutorial
+        // required: the ElasticsearchClient that sends the requests
+        .client(client)
+        // required: the id of an inference endpoint with the task type "decision"
+        .inferenceId("my-decision-endpoint")
+        // how long Elasticsearch waits for the answer; if not set, Elasticsearch waits 30 seconds
+        .timeout(Duration.ofSeconds(60))
+        // additional HTTP headers, as a Map, or as a Supplier<Map> that is called for each request
+        .customHeaders(Map.of("X-Team", "support"))
+        // additional fields of the JSON body, see "Custom parameters" below
+        .customParameters(Map.of("parameter_name", "value"))
+        // how yes/no questions are written, see "Yes/no questions" below
+        .yesNoInstructions(YesNoQuestion::text)
+        // the default parameters of each request
+        .defaultRequestParameters(ElasticsearchDecisionRequestParameters.builder().build())
+        // DecisionModelListeners, see Observability in the Decision Models tutorial
+        .listeners(listener)
         .build();
 ```
 
 The address of the cluster, the credentials, retries and logging are settings of the `ElasticsearchClient`.
 `ElasticsearchDecisionModel` does not retry failed requests itself.
 
-The model name is set by the inference endpoint, so `ElasticsearchDecisionModel` does not take one:
-`modelName()` returns `null`, and a request with a model name (in its parameters or in the default request
-parameters) fails with an `IllegalArgumentException` before anything is sent.
+The model name is set by the inference endpoint, so `ElasticsearchDecisionModel` does not take one, and
+`modelName()` returns `null`. A model name in the default request parameters fails with an `IllegalArgumentException`
+when the model is built. A model name in the parameters of a request fails with an `IllegalArgumentException` before
+anything is sent.
 
 Both `decide()` and `decideAsync()` are supported. `decideAsync()` is non-blocking: it uses the asynchronous transport
 of the `ElasticsearchClient`.
@@ -124,7 +138,9 @@ Elasticsearch takes a single input per call. The input can be:
 - text (`input(...)`),
 - named fields (`inputFields(...)`), sent as text, one line per field: the name of the field and its value as JSON,
 - exactly one text, image, audio, video or PDF content (`inputContents(...)`). Media can be given as base64 data or
-  as a URL. Base64 data is sent as a `data:` URL, so its MIME type must be set,
+  as a URL, and audio also as binary data. Base64 and binary data are sent as a `data:` URL, so the MIME type must be
+  set. The decision task has no detail level for images: an image with a detail level other than `AUTO` throws an
+  `UnsupportedFeatureException` before anything is sent,
 - a conversation (`inputMessages(...)`) with text only, sent as a
   [transcript](/tutorials/decision-models#conversations).
 
@@ -179,10 +195,11 @@ DecisionRequest request = DecisionRequest.builder()
 Answers are validated against the request: a missing answer, an answer of the wrong type, an option that was not
 offered, a probability outside of 0 to 1, or a score outside of the levels throws
 `InvalidDecisionResponseException`. The confidence of choice and scale answers is computed by Elasticsearch.
-Levels of a scale answer without a reported probability get a probability of 0.
+If Elasticsearch reports probabilities for some levels of a scale answer only, the other levels get a probability
+of 0. If it reports no probabilities, `probabilities()` is empty.
 
 Errors of Elasticsearch are mapped by their HTTP status code, for example `AuthenticationException` for 401 and
-`RateLimitException` for 429.
+`RateLimitException` for 429. A socket timeout of the client, such as a read timeout, throws a `TimeoutException`.
 
 The decision task does not report token usage: `tokenUsage()` returns `null`.
 

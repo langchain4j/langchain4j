@@ -99,8 +99,8 @@ frustration.mean();         // 1.4
 frustration.probabilities(); // [0.05, 0.5, 0.45]
 ```
 
-The response also carries the name of the model that produced the answers and the token usage:
-`response.modelName()` and `response.tokenUsage()`.
+The response also carries the name of the model that produced the answers and the token usage, if the decision
+model reports them: `response.modelName()` and `response.tokenUsage()`. Otherwise, they are `null`.
 
 ## Question types
 
@@ -402,7 +402,9 @@ choose the threshold for the language of the input in your code.
 
 The model to use is usually configured when building the `DecisionModel`.
 It can also be set per request, which overrides the configured one. If it is set in neither place, and the
-implementation requires one, `decide(...)` throws `IllegalArgumentException`:
+implementation requires one, `decide(...)` throws `IllegalArgumentException`. Some decision models take no model name,
+because the model is chosen elsewhere, for example in an Elasticsearch inference endpoint: see the page of each
+decision model.
 
 ```java
 DecisionRequest request = DecisionRequest.builder()
@@ -800,7 +802,8 @@ do not block in them, for example hand slow work such as writing to a database o
 Model aliases such as `jev-latest` can start pointing to a new version at any time,
 which changes the answers and the calibration of the probabilities.
 In production, use a fixed version, and record `response.modelName()` together with each decision,
-so you can tell which version made it.
+so you can tell which version made it. If the decision model does not report a model name, record the setting that
+chooses the model instead, for example the id of the Elasticsearch inference endpoint.
 
 ## Data protection
 
@@ -809,4 +812,5 @@ The input is sent to the provider of the model, so treat it like any other data 
 - redact personal data that is not needed for the decision;
 - do not enable request and response logging in production if the input contains personal data.
 
-`DecisionRequest.toString()` leaves the input and the instructions out, so requests can be logged without them.
+`DecisionRequest.toString()` leaves the input, the instructions and the values of custom parameters out, so requests
+can be logged without them.

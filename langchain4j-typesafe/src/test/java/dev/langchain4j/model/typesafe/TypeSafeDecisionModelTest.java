@@ -1513,4 +1513,13 @@ class TypeSafeDecisionModelTest {
             super(DefaultDecisionRequestParameters.builder().modelName("other-model"));
         }
     }
+
+    @Test
+    void should_leave_custom_parameter_values_out_of_to_string() {
+        TypeSafeDecisionRequestParameters parameters = TypeSafeDecisionRequestParameters.builder()
+                .customParameters(Map.of("input", "Patient John Doe"))
+                .build();
+
+        assertThat(parameters.toString()).contains("input").doesNotContain("John Doe");
+    }
 }
