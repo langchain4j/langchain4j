@@ -71,8 +71,9 @@ jobs:
           ## over 2 weeks each JDK gets Jackson 3 too. A manual run uses Jackson 2 unless it asks for another.
           ##
           ## Weekly ITs: some integration tests are expensive and test code that changes rarely (image generation,
-          ## thinking, token counting). The scheduled runs run them once a week, on the Tuesday night, so a retired
-          ## model shows up within a week. A manual run (one JDK, or "all" before a release) runs them on one JDK.
+          ## thinking, token counting), or use a provider plan with few credits (Hugging Face). The scheduled runs
+          ## run them once a week, on the Tuesday night, so a retired model shows up within a week. A manual run
+          ## (one JDK, or "all" before a release) runs them on one JDK.
           ## Pull request builds also run the image generation tests when a Google module changes (main.yaml).
           night_day_of_week=$(date -u -d '+2 hours' +%u)
           night_number=$(( $(date -u -d '+2 hours' +%s) / 86400 ))
