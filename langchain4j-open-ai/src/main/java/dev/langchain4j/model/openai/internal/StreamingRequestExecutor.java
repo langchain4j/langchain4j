@@ -14,8 +14,12 @@ import dev.langchain4j.http.client.sse.ServerSentEventListener;
 import dev.langchain4j.model.chat.response.StreamingHandle;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 class StreamingRequestExecutor<Response> {
+
+    private static final Logger log = LoggerFactory.getLogger(StreamingRequestExecutor.class);
 
     private final HttpClient httpClient;
     private final HttpRequest streamingHttpRequest;
@@ -107,6 +111,7 @@ class StreamingRequestExecutor<Response> {
             volatile SuccessfulHttpResponse response;
             volatile StreamingHandle streamingHandle;
             volatile boolean eventReceived;
+            volatile boolean doneReceived;
             final AtomicBoolean failed = new AtomicBoolean();
 
             @Override
@@ -130,6 +135,7 @@ class StreamingRequestExecutor<Response> {
                 eventReceived = true;
 
                 if ("[DONE]".equals(event.data())) {
+                    doneReceived = true;
                     return;
                 }
                 if ("error".equals(event.event())) {
@@ -173,6 +179,10 @@ class StreamingRequestExecutor<Response> {
 
             @Override
             public void onError(Throwable t) {
+                if (doneReceived) {
+                    log.warn("Ignoring an error after the end of the stream ([DONE]) was received", t);
+                    return;
+                }
                 fail(t);
             }
 

@@ -46,6 +46,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -258,7 +259,7 @@ class GeminiService {
 
             AtomicInteger toolIndex = new AtomicInteger(0);
             volatile StreamingHandle streamingHandle;
-            volatile boolean failed;
+            final AtomicBoolean failed = new AtomicBoolean();
 
             @Override
             public void onEvent(ServerSentEvent event) {
@@ -267,14 +268,24 @@ class GeminiService {
 
             @Override
             public void onEvent(ServerSentEvent event, ServerSentEventContext context) {
+                if (failed.get()) {
+                    return;
+                }
                 if (streamingHandle == null) {
                     streamingHandle = toStreamingHandle(context.parsingHandle());
                 }
 
                 handler.resetMappingTracking();
 
-                GeminiGenerateContentResponse response = fromJson(event.data(), GeminiGenerateContentResponse.class);
-                GeminiStreamingResponseBuilder.TextAndTools textAndTools = responseBuilder.append(response);
+                GeminiStreamingResponseBuilder.TextAndTools textAndTools;
+                try {
+                    GeminiGenerateContentResponse response =
+                            fromJson(event.data(), GeminiGenerateContentResponse.class);
+                    textAndTools = responseBuilder.append(response);
+                } catch (Exception e) {
+                    onError(e);
+                    return;
+                }
                 textAndTools.maybeText().ifPresent(text -> {
                     onPartialResponse(handler, text, streamingHandle);
                 });
@@ -298,7 +309,7 @@ class GeminiService {
 
             @Override
             public void onClose() {
-                if (failed) {
+                if (failed.get()) {
                     return; // onError() was already called, e.g. for a lost connection: the response is incomplete
                 }
                 if (streamingHandle == null || !streamingHandle.isCancelled()) {
@@ -309,7 +320,9 @@ class GeminiService {
 
             @Override
             public void onError(Throwable error) {
-                failed = true;
+                if (!failed.compareAndSet(false, true)) {
+                    return;
+                }
                 RuntimeException mappedError = ExceptionMapper.DEFAULT.mapException(error);
                 withLoggingExceptions(() -> handler.onError(mappedError));
             }

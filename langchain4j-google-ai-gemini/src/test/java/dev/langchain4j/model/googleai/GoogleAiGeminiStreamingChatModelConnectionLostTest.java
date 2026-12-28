@@ -16,23 +16,43 @@ class GoogleAiGeminiStreamingChatModelConnectionLostTest {
     private static final String FIRST_CHUNK =
             "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Hello\"}],\"role\":\"model\"}}]}\n\n";
 
+    private static final String WORLD_CHUNK =
+            "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\" world\"}],\"role\":\"model\"}}]}\n\n";
+
     @Test
     void should_only_report_the_error_when_the_connection_is_lost_during_the_stream() {
         IOException connectionLost = new IOException("Connection reset");
-        GoogleAiGeminiStreamingChatModel model = GoogleAiGeminiStreamingChatModel.builder()
-                .httpClientBuilder(new MockHttpClientBuilder(MockHttpClient.thatLosesConnectionAfter(FIRST_CHUNK, connectionLost)))
-                .baseUrl("http://localhost")
-                .apiKey("does not matter")
-                .modelName("gemini-2.5-flash")
-                .build();
-        RecordingHandler handler = new RecordingHandler();
 
-        model.chat("Hi", handler);
+        RecordingHandler handler = chat(MockHttpClient.thatLosesConnectionAfter(FIRST_CHUNK, connectionLost));
 
         assertThat(handler.partialResponses).containsExactly("Hello");
         assertThat(handler.errors).hasSize(1);
         assertThat(handler.errors.get(0)).hasRootCause(connectionLost);
         assertThat(handler.completeResponses).isEmpty();
+    }
+
+    @Test
+    void should_only_report_the_error_when_a_chunk_cannot_be_parsed() {
+        IOException connectionLost = new IOException("Connection reset");
+
+        RecordingHandler handler = chat(MockHttpClient.thatLosesConnectionAfter(
+                FIRST_CHUNK + "data: {not json\n\n" + WORLD_CHUNK, connectionLost));
+
+        assertThat(handler.partialResponses).containsExactly("Hello");
+        assertThat(handler.errors).hasSize(1);
+        assertThat(handler.completeResponses).isEmpty();
+    }
+
+    private static RecordingHandler chat(MockHttpClient httpClient) {
+        GoogleAiGeminiStreamingChatModel model = GoogleAiGeminiStreamingChatModel.builder()
+                .httpClientBuilder(new MockHttpClientBuilder(httpClient))
+                .baseUrl("http://localhost")
+                .apiKey("does not matter")
+                .modelName("gemini-2.5-flash")
+                .build();
+        RecordingHandler handler = new RecordingHandler();
+        model.chat("Hi", handler);
+        return handler;
     }
 
     private static class RecordingHandler implements StreamingChatResponseHandler {

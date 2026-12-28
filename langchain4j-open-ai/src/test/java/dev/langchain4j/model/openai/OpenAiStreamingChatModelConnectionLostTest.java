@@ -38,6 +38,19 @@ class OpenAiStreamingChatModelConnectionLostTest {
     }
 
     @Test
+    void should_complete_when_the_connection_is_lost_after_the_end_of_the_stream() {
+        IOException connectionLost = new IOException("Connection reset");
+
+        RecordingHandler handler = chat(MockHttpClient.thatLosesConnectionAfter(
+                sse(HELLO_CHUNK) + sse(WORLD_CHUNK) + sse("[DONE]"), connectionLost));
+
+        assertThat(handler.partialResponses).containsExactly("Hello", " world");
+        assertThat(handler.errors).isEmpty();
+        assertThat(handler.completeResponses).hasSize(1);
+        assertThat(handler.completeResponses.get(0).aiMessage().text()).isEqualTo("Hello world");
+    }
+
+    @Test
     void should_report_only_one_error_when_the_connection_is_lost_before_the_first_event() {
         IOException connectionLost = new IOException("Connection reset");
 
