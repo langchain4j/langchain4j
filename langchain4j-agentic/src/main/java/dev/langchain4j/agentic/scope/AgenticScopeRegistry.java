@@ -55,6 +55,7 @@ public class AgenticScopeRegistry {
          * @return what the root agent does about the failure of one of its agents, or {@code null} when it was
          *         given no error handler
          */
+        @Nullable
         Function<ErrorContext, ErrorRecoveryResult> errorHandler();
     }
 

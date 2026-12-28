@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.mockito.Mockito.mock;
 
+import dev.langchain4j.agentic.AgenticServices;
 import dev.langchain4j.agentic.declarative.ChatModelSupplier;
 import dev.langchain4j.agentic.declarative.DeclarativeUtil;
 import dev.langchain4j.agentic.declarative.SupplierParameterResolver;
@@ -17,6 +18,7 @@ import dev.langchain4j.service.IllegalConfigurationException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -62,6 +64,20 @@ class SupervisorAgentServiceImplTest {
         assertThat(summarizer((SupervisorPlanner) plannerSupplier(secondSupervisor).get())
                         .summarize("a conversation"))
                 .isEqualTo("second summary");
+    }
+
+    @Test
+    void output_function_of_a_supervisor_is_applied_once() {
+        AtomicInteger applied = new AtomicInteger();
+        SupervisorAgent supervisor = AgenticServices.supervisorBuilder(SupervisorAgent.class)
+                .chatModel(MockChatModel.thatResponds(
+                        "{\"agentName\": \"done\", \"arguments\": {\"response\": \"over\"}}"))
+                .subAgents(AgenticServices.agentAction(() -> {}))
+                .output(scope -> "output " + applied.incrementAndGet())
+                .build();
+
+        assertThat(supervisor.invoke("request")).isEqualTo("output 1");
+        assertThat(applied).hasValue(1);
     }
 
     @Test

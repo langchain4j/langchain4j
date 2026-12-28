@@ -107,6 +107,19 @@ class ContextTest {
     }
 
     @Test
+    void summarizer_should_not_keep_a_blank_summary() {
+        AgenticScope agenticScope = mock(AgenticScope.class);
+        when(agenticScope.contextAsConversation("expert")).thenReturn("expert conversation");
+        MockChatModel model = MockChatModel.thatResponds(" ").thenRepeats();
+        Context.Summarizer summarizer = new Context.Summarizer(agenticScope, model, "expert");
+
+        summarizer.transformUserMessage("question", "memory");
+        summarizer.transformUserMessage("question", "memory");
+
+        assertThat(model.requests()).hasSize(2);
+    }
+
+    @Test
     void summarizer_should_not_invoke_model_when_context_is_blank() {
         AgenticScope agenticScope = mock(AgenticScope.class);
         when(agenticScope.contextAsConversation("expert")).thenReturn("");

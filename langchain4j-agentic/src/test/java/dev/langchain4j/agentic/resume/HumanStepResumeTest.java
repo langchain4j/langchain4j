@@ -855,7 +855,6 @@ class HumanStepResumeTest {
         }
     }
 
-    /** Invokes its agent and records the input of each invocation that it is told of. */
     /**
      * A planner that reads the answers to choose what comes next, and lets out the suspension thrown by reading one
      * that is still awaited.
@@ -928,6 +927,7 @@ class HumanStepResumeTest {
         assertThat(invoked).containsExactlyInAnyOrder("ask first question", "ask second question");
     }
 
+    /** Invokes its agent and records the input of each invocation that it is told of. */
     private static class InputPlanner implements Planner {
 
         private final List<Map<String, Object>> inputs;

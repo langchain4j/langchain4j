@@ -49,9 +49,8 @@ public class LoopPlanner implements Planner {
     @Override
     public Action nextAction(PlanningContext planningContext) {
         if (hasSuspendedResponses(planningContext.agenticScope())) {
-            // the exit condition can read the answer that the scope is waiting for: the loop is told of the agent
-            // that just completed again, and tests the condition, when the system is resumed. So it is when the
-            // condition reads a response that is still to be completed and was not in the scope yet
+            // the exit condition can read the answer that the scope is waiting for: when the system is resumed, the
+            // loop is told again of the agent that just completed, and tests the condition then
             throw new AgenticSystemSuspendedException(planningContext.agenticScope());
         }
         agentCursor = (agentCursor+1) % agents.size();

@@ -1,5 +1,6 @@
 package dev.langchain4j.agentic.workflow.impl;
 
+import static dev.langchain4j.agentic.internal.AgentUtil.hasSuspendedResponses;
 import static dev.langchain4j.agentic.internal.AgentUtil.intState;
 
 import dev.langchain4j.agentic.internal.AgentExecutor;
@@ -11,6 +12,7 @@ import dev.langchain4j.agentic.planner.InitPlanningContext;
 import dev.langchain4j.agentic.planner.Planner;
 import dev.langchain4j.agentic.planner.PlanningContext;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
 import java.lang.reflect.Array;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -129,6 +131,11 @@ public class ParallelMapperPlanner implements Planner {
      */
     private Action collectResults(PlanningContext planningContext) {
         AgenticScope agenticScope = planningContext.agenticScope();
+        if (hasSuspendedResponses(agenticScope)) {
+            // also when the question is not of an instance: the system suspends before the results are used, and
+            // could not collect them again
+            throw new AgenticSystemSuspendedException(agenticScope);
+        }
         List<Object> results = new ArrayList<>(itemCount);
         for (String instanceOutputKey : instanceOutputKeys) {
             results.add(agenticScope.readState(instanceOutputKey));

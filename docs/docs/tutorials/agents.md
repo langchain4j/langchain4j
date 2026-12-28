@@ -3848,7 +3848,7 @@ LegalExpertWithMemory legalExpert = AgenticServices
         .build();
 ```
 
-By doing so it internally sends a summarization prompt, similar to the one of the `ContextSummarizer` agent discussed before, to the same model of the agent where it has been defined. This also works for an agent configured with a `StreamingChatModel`: the summary is then generated with that streaming model, but it is fully collected before the agent sends its own request. In both cases the summarization is an additional, blocking LLM call that happens before the agent starts answering. The summary is generated again only when the context to summarize changed, so an agent that calls tools, whose request is sent again after each of them, makes that call once. It is also possible to add to this method a varargs of the names of the agents whose context should be summarized, so that the summarization is done only for those agents, and not for all the ones used in the agentic system.
+By doing so it internally sends a summarization prompt, similar to the one of the `ContextSummarizer` agent discussed before, to the same model of the agent where it has been defined. This also works for an agent configured with a `StreamingChatModel`: the summary is then generated with that streaming model, but it is fully collected before the agent sends its own request. In both cases the summarization is an additional, blocking LLM call that happens before the agent starts answering. The summary is reused as long as the context to summarize and the model instance are the same, so an agent that calls tools, whose request is sent again after each of them, makes that call once. It is also possible to add to this method a varargs of the names of the agents whose context should be summarized, so that the summarization is done only for those agents, and not for all the ones used in the agentic system.
 
 ### Memory ID of an untyped agent
 
@@ -4049,6 +4049,8 @@ For instance, stateful planners like the sequential and the loop ones implement 
 
 A planner asked again in this way can find that all its subagents had completed. If it computes its result itself, as the `VotingPlanner` does with the votes it collected, its `firstAction` has to return `done(result)` then: an action calling subagents that all completed would otherwise be completed by the loop without a result.
 
+The `nextAction` method of a custom `Planner` can read from the `AgenticScope` an answer that a [human](#human-in-the-loop) has still to give. This throws an `AgenticSystemSuspendedException`, which the planner can let out of the method: the system is suspended with the state that the planner had before that call. When the call is resumed, `firstAction` has to return the action calling the same subagents again. The ones that had completed are not invoked again, and `nextAction` is called again for the ones that the planner could not be told of, this time with the answer in the `AgenticScope`. A planner that cannot return the same action again catches the exception, returns `suspend()`, and continues from its own `executionState()` when it is resumed.
+
 All of this is kept in the state of the `AgenticScope`, under keys reserved to the framework that start with `__planner_state_`, from the first step of a call until it ends. An agent reading the state of the scope can see them, but they are not part of the input map that an untyped agent receives, so they are not recorded with its invocation either.
 
 Resuming is at-least-once: a subagent that was running when the scope was last saved runs again, so a subagent with side effects should be idempotent. The [compensating actions](#cross-agent-compensation) do not cover this case: the tool calls to compensate are kept in memory only, so after a restart the ones made before it are not compensated. The subagents that completed are not invoked again. What each pattern does when it is resumed in the middle of a run is the following:
@@ -4059,7 +4061,7 @@ When several instances of an application share the store, two of them can resume
 |---|---|
 | Sequence, loop | Continues with the next subagent, in the same iteration for a loop. |
 | Parallel | Invokes the subagents that had not completed. |
-| Parallel mapper | Invokes the subagent for the items that had not completed, and builds its result with the saved ones. |
+| Parallel mapper | Invokes the subagent for the items that had not completed, and builds its result with the saved ones. The number of items has to be the same as in the interrupted call, otherwise the call fails with an `IllegalStateException`, and the next one maps its items from the first one. |
 | Conditional | Invokes the selected subagents that had not completed. Once one of them completed, the conditions are not evaluated again, since it may have changed what they read. Until then they are evaluated again, as after a suspension, where the answer of a human can select another branch. |
 | Supervisor | Invokes the subagent that its model had chosen, then asks the model for the next steps, with the conversation up to that point, which it saves itself only when it uses its default chat memory. |
 | Goal oriented | Goes on with the path that it had planned, from the subagent that had not completed, without planning again. |

@@ -61,6 +61,8 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -891,7 +893,7 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                 }
                 nextAction = planner.firstAction(
                         new PlanningContext(agenticScope, null, PlannerBasedInvocationHandler.this));
-                plannerState = new HashMap<>(planner.executionState());
+                plannerState = snapshot(planner.executionState());
                 if (savedState.isEmpty()) {
                     // without waiting for an agent to complete: an agentic system nested in this one saves the
                     // scope at each of its own steps, and a planner resumed from the first of those copies would
@@ -925,7 +927,7 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                 nextAction = null;
                 // the agents that completed and that the planner has still to be told of are not invoked again: it is
                 // told of them now, in the order they completed. The ones that it does not call again are forgotten
-                List<String> undeliveredIds = takeUndeliveredAgents();
+                List<String> undeliveredIds = undeliveredAgentsAmong(agents);
                 List<AgentExecutor> undelivered = agents.stream()
                         .filter(agent -> undeliveredIds.contains(agent.agentId()))
                         .sorted(Comparator.comparingInt(agent -> undeliveredIds.indexOf(agent.agentId())))
@@ -933,13 +935,14 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                 // nor are the ones that it was told of, when the action of several agents of a resumed planner was
                 // in flight. The only agent of an action is invoked again, to compute a result that was not saved
                 List<AgentExecutor> toInvoke = agents.stream()
-                        .filter(agent -> !undelivered.contains(agent)
+                        .filter(agent -> !undeliveredIds.contains(agent.agentId())
                                 && (agents.size() == 1 || !completedAgentIds.contains(agent.agentId())))
                         .toList();
                 actionInFlight(undelivered.size() + toInvoke.size());
                 undelivered.forEach(this::tellOfCompletion);
                 if (plannerOnHold) {
                     // the scope is waiting for an answer again: the other agents are invoked when it is resumed
+                    saveQuestionLeftLater();
                 } else if (toInvoke.size() == 1) {
                     toInvoke.get(0).execute(agenticScope, this, compensated);
                 } else if (!toInvoke.isEmpty()) {
@@ -1044,15 +1047,46 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
             agenticScope.writeState(executionStateId, execState.isEmpty() ? null : execState);
         }
 
-        private List<String> takeUndeliveredAgents() {
+        /**
+         * Forgets the undelivered agents that are not among the given ones. The others stay recorded, each until the
+         * planner is told of it, so that a copy of the scope saved in the meantime does not lose them.
+         */
+        private List<String> undeliveredAgentsAmong(List<AgentExecutor> agents) {
             lock.lock();
             try {
-                List<String> agentIds = List.copyOf(undeliveredAgentIds);
-                undeliveredAgentIds.clear();
-                return agentIds;
+                undeliveredAgentIds.retainAll(
+                        agents.stream().map(AgentExecutor::agentId).toList());
+                return List.copyOf(undeliveredAgentIds);
             } finally {
                 lock.unlock();
             }
+        }
+
+        /**
+         * A copy of the given state that the planner does not change when it goes on, also when the collections in
+         * it are the ones that the planner works with.
+         */
+        private static Map<String, Object> snapshot(Map<String, Object> plannerState) {
+            Map<String, Object> copy = new HashMap<>();
+            plannerState.forEach((key, value) -> copy.put(key, snapshotOf(value)));
+            return copy;
+        }
+
+        private static Object snapshotOf(Object value) {
+            if (value instanceof Map<?, ?> map) {
+                Map<Object, Object> copy = new LinkedHashMap<>();
+                map.forEach((key, element) -> copy.put(key, snapshotOf(element)));
+                return copy;
+            }
+            if (value instanceof Set<?> set) {
+                return new LinkedHashSet<>(set);
+            }
+            if (value instanceof List<?> list) {
+                List<Object> copy = new ArrayList<>();
+                list.forEach(element -> copy.add(snapshotOf(element)));
+                return copy;
+            }
+            return value;
         }
 
         /**
@@ -1076,8 +1110,8 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         }
 
         /**
-         * @return the last invocation of the given agent as the scope recorded it when the agent completed, with
-         *         what its output key holds now as its output, like the answer to the question that it left
+         * @return the last invocation of the given agent as the scope recorded it when the agent completed. The
+         *         output of one that left a question is what its output key holds now, which is the answer
          */
         private AgentInvocation completedInvocation(AgentExecutor agent) {
             AgentInvocation recorded = null;
@@ -1086,10 +1120,11 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                     recorded = invocation;
                 }
             }
+            Object output = recorded == null ? DelayedResponse.PENDING : recorded.output();
             String outputKey = agent.outputKey();
-            Object output = outputKey == null || outputKey.isBlank()
-                    ? (recorded == null ? null : recorded.output())
-                    : agenticScope.state().get(outputKey);
+            if (DelayedResponse.PENDING.equals(output) && outputKey != null && !outputKey.isBlank()) {
+                output = agenticScope.state().get(outputKey);
+            }
             return new AgentInvocation(
                     agent.type(),
                     agent.name(),
@@ -1232,6 +1267,9 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                     execState.put(RESULT_KEY, PersistedDecisionAnswers.toPersisted(action.result()));
                 }
             } else {
+                if (!plannerOnHold) {
+                    plannerState = snapshot(planner.executionState());
+                }
                 execState.putAll(plannerState);
                 // once its action completed and the planner chose another one, or suspended by itself, a resumed
                 // planner returns a new action, whose agents all have to run, also the ones that the completed action
@@ -1355,7 +1393,6 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                             new PlanningContext(agenticScope, agentInvocation, PlannerBasedInvocationHandler.this));
                     agentsInFlight--;
                     completedAgentIds.add(agentInvocation.agentId());
-                    plannerState = new HashMap<>(planner.executionState());
                     if (!subagentSuspended) {
                         // otherwise the suspension stays, whatever the agents still running make the planner choose,
                         // and also when the human answered in the meantime

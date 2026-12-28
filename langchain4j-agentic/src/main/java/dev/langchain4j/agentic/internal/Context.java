@@ -174,7 +174,7 @@ public class Context {
         /**
          * The context of the given agents, summarized by what the given function returns when the summary is needed:
          * a model, or the summarizer itself. The last summary is kept and returned again for as long as the context
-         * and what summarizes it are the same. The request of an agent is transformed at each round of its tool loop,
+         * and what summarizes it are the same, unless it is blank. The request of an agent is transformed at each round of its tool loop,
          * so an agent calling tools would otherwise have the same conversation summarized once for each of them.
          */
         private static <M> Function<AgenticScope, String> summarizedContext(
@@ -194,7 +194,9 @@ public class Context {
                             summarizedBy,
                             conversation,
                             summarizerFactory.apply(summarizedBy).summarize(conversation));
-                    last.set(summary);
+                    if (summary.text() != null && !summary.text().isBlank()) {
+                        last.set(summary);
+                    }
                 }
                 return summary.text();
             };

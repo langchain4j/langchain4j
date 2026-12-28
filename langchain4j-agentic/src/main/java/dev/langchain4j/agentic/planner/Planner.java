@@ -41,6 +41,9 @@ public interface Planner {
      * {@link #firstAction(PlanningContext)} is called, the planner produces the correct resume action.
      * <p>
      * Planners that keep no state of their own, like the parallel one, can use the default empty implementation.
+     * <p>
+     * The maps, lists and sets in the returned state are copied when it is read, so they can be the ones that the
+     * planner works with. Any other mutable value has to be copied by the planner.
      *
      * @return a map of state entries to persist, or an empty map if no state needs saving
      */
@@ -86,17 +89,17 @@ public interface Planner {
      * Determines the next action to execute based on the result of the previous agent invocation.
      * <p>
      * An agent can leave in the scope a response that suspends the agentic system until somebody completes it with
-     * {@link AgenticScope#completePendingResponse(String, Object) completePendingResponse}, like the question of a human-in-the-loop step that is not answered yet. Reading such
-     * a response from the scope, with one of its {@code readState} methods, throws an
-     * {@link AgenticSystemSuspendedException} instead
-     * of waiting for the answer, also inside a condition given by the user of the planner, like the exit condition
+     * {@link AgenticScope#completePendingResponse(String, Object) completePendingResponse}, like the question of a
+     * human-in-the-loop step that is not answered yet. Reading such a response from the scope, with one of its
+     * {@code readState} methods, throws an {@link AgenticSystemSuspendedException} instead of waiting for the answer, also inside a condition given by the user of the planner, like the exit condition
      * of a loop or the goal of a goal oriented pattern.
      * A planner that evaluates such a condition, or that reads the state itself to decide, can let that exception
-     * out of this method. The agentic system is suspended, with the planner in the state it had when it returned
-     * the action calling the agent that just completed, whatever it changed since. When the system is resumed, the
-     * new planner returns that action again from {@link #firstAction(PlanningContext)}: the agents that had
-     * completed are not invoked again, and the planner is told of them with this method, where it decides with the
-     * answer.
+     * out of this method. The agentic system is suspended, with the planner in the state it had after
+     * the last call of this method that returned, or of {@link #firstAction(PlanningContext)} when none did,
+     * whatever it changed since. When the system is resumed, the new planner has to return the action calling the
+     * agent that just completed again from {@link #firstAction(PlanningContext)}: the agents of that action that had
+     * completed are not invoked again, and this method is called for each of them that the planner could not be told
+     * of, so that it decides with the answer.
      * <p>
      * A planner whose {@link #firstAction(PlanningContext)} would not return that action again, like one that
      * chooses its agents from what the scope holds, catches the exception instead: it takes note of the agent that
