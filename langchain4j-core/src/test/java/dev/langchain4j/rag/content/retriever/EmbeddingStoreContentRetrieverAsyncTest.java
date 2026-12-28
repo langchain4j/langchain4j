@@ -8,31 +8,33 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.spy;
 
 import dev.langchain4j.data.embedding.Embedding;
-import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.data.segment.TextSegment;
+import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.internal.AsyncNotSupported;
 import dev.langchain4j.internal.CurrentInvocation;
 import dev.langchain4j.invocation.InvocationContext;
-import dev.langchain4j.test.mock.MockEmbeddingModel;
-import dev.langchain4j.rag.query.Metadata;
-import java.util.UUID;
-import java.util.concurrent.atomic.AtomicReference;
-import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.model.embedding.EmbeddingModel;
 import dev.langchain4j.model.embedding.request.EmbeddingRequest;
 import dev.langchain4j.model.embedding.response.EmbeddingResponse;
 import dev.langchain4j.model.output.Response;
 import dev.langchain4j.rag.content.Content;
+import dev.langchain4j.rag.query.Metadata;
 import dev.langchain4j.rag.query.Query;
 import dev.langchain4j.store.embedding.EmbeddingMatch;
 import dev.langchain4j.store.embedding.EmbeddingSearchRequest;
 import dev.langchain4j.store.embedding.EmbeddingSearchResult;
 import dev.langchain4j.store.embedding.EmbeddingStore;
+import dev.langchain4j.test.mock.MockEmbeddingModel;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class EmbeddingStoreContentRetrieverAsyncTest {
 
@@ -129,8 +131,7 @@ class EmbeddingStoreContentRetrieverAsyncTest {
         AtomicInteger nativeSearchAsyncCalls = new AtomicInteger();
         FakeEmbeddingStore store = new FakeEmbeddingStore() {
             @Override
-            public CompletableFuture<EmbeddingSearchResult<TextSegment>> searchAsync(
-                    EmbeddingSearchRequest request) {
+            public CompletableFuture<EmbeddingSearchResult<TextSegment>> searchAsync(EmbeddingSearchRequest request) {
                 nativeSearchAsyncCalls.incrementAndGet();
                 return java.util.concurrent.CompletableFuture.completedFuture(search(request));
             }
@@ -148,14 +149,28 @@ class EmbeddingStoreContentRetrieverAsyncTest {
     }
 
     @Test
+    void retrieveAsync_cancellation_aborts_the_in_flight_embedding() {
+        PendingEmbeddingModel model = new PendingEmbeddingModel();
+        EmbeddingStoreContentRetriever retriever = EmbeddingStoreContentRetriever.builder()
+                .embeddingModel(model)
+                .embeddingStore(new FakeEmbeddingStore())
+                .build();
+
+        CompletableFuture<List<Content>> future = retriever.retrieveAsync(Query.from("hello"));
+        assertThat(future).isNotDone();
+        future.cancel(true);
+
+        assertThat(model.pending).isCancelled();
+    }
+
+    @Test
     void retrieveAsync_cancellation_aborts_the_in_flight_search() {
         // async model (embed completes instantly) + a store whose search never completes, exposed to assert cancel
         CompletableFuture<EmbeddingSearchResult<TextSegment>> pendingSearch =
                 new java.util.concurrent.CompletableFuture<>();
         FakeEmbeddingStore store = new FakeEmbeddingStore() {
             @Override
-            public CompletableFuture<EmbeddingSearchResult<TextSegment>> searchAsync(
-                    EmbeddingSearchRequest request) {
+            public CompletableFuture<EmbeddingSearchResult<TextSegment>> searchAsync(EmbeddingSearchRequest request) {
                 return pendingSearch;
             }
         };
@@ -174,6 +189,54 @@ class EmbeddingStoreContentRetrieverAsyncTest {
 
         // cancelling the retriever aborts the in-flight vector-store search
         assertThat(pendingSearch).isCancelled();
+    }
+
+    @Test
+    void retrieveAsync_should_restore_the_invocation_of_the_query_for_native_calls() {
+        UUID invocationId = UUID.randomUUID();
+        Metadata metadata = Metadata.builder()
+                .chatMessage(UserMessage.from("hello"))
+                .invocationContext(
+                        InvocationContext.builder().invocationId(invocationId).build())
+                .build();
+
+        assertSearchInvocation(Query.from("hello", metadata), invocationId);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void retrieveAsync_should_not_inherit_the_invocation_of_the_thread_completing_the_embedding(boolean inInvocation) {
+        UUID invocationId = inInvocation ? UUID.randomUUID() : null;
+        CurrentInvocation.runWithIdOrWithout(
+                invocationId, () -> assertSearchInvocation(Query.from("hello"), invocationId));
+    }
+
+    private static void assertSearchInvocation(Query query, UUID expectedId) {
+        PendingEmbeddingModel model = new PendingEmbeddingModel();
+        AtomicReference<UUID> seenBySearch = new AtomicReference<>();
+        FakeEmbeddingStore store = new FakeEmbeddingStore() {
+            @Override
+            public CompletableFuture<EmbeddingSearchResult<TextSegment>> searchAsync(EmbeddingSearchRequest request) {
+                seenBySearch.set(CurrentInvocation.invocationId());
+                return CompletableFuture.completedFuture(search(request));
+            }
+        };
+        var retriever = EmbeddingStoreContentRetriever.builder()
+                .embeddingModel(model)
+                .embeddingStore(store)
+                .build();
+
+        var result = retriever.retrieveAsync(query);
+        assertThat(result).isNotDone();
+        UUID otherId = UUID.randomUUID();
+        CurrentInvocation.runWithIdOrWithout(otherId, () -> {
+            model.pending.complete(
+                    model.doEmbed(EmbeddingRequest.builder().input("hello").build()));
+            assertThat(CurrentInvocation.invocationId()).isEqualTo(otherId);
+        });
+
+        assertThat(result).succeedsWithin(5, SECONDS);
+        assertThat(seenBySearch.get()).isEqualTo(expectedId);
     }
 
     @Test
@@ -207,8 +270,18 @@ class EmbeddingStoreContentRetrieverAsyncTest {
     static class FakeEmbeddingModel implements EmbeddingModel {
         @Override
         public Response<List<Embedding>> embedAll(List<TextSegment> textSegments) {
-            return Response.from(
-                    textSegments.stream().map(s -> Embedding.from(new float[] {1f, 0f, 0f})).toList());
+            return Response.from(textSegments.stream()
+                    .map(s -> Embedding.from(new float[] {1f, 0f, 0f}))
+                    .toList());
+        }
+    }
+
+    private static class PendingEmbeddingModel extends FakeEmbeddingModel {
+        final CompletableFuture<EmbeddingResponse> pending = new CompletableFuture<>();
+
+        @Override
+        public CompletableFuture<EmbeddingResponse> doEmbedAsync(EmbeddingRequest request) {
+            return pending;
         }
     }
 

@@ -1,5 +1,8 @@
 package dev.langchain4j.store.embedding;
 
+import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
+import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
+import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.Utils.copy;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.store.embedding.EmbeddingStoreListenerUtils.onError;
@@ -18,6 +21,8 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 
 @Internal
@@ -43,13 +48,12 @@ final class ListeningEmbeddingStore<Embedded> implements EmbeddingStore<Embedded
     @Override
     public String add(Embedding embedding) {
         Map<Object, Object> attributes = new ConcurrentHashMap<>();
-        EmbeddingStoreRequestContext.Add<Embedded> requestContext =
-                EmbeddingStoreRequestContext.Add.<Embedded>builder()
-                        .embeddingStore(this)
-                        .attributes(attributes)
-                        .embedding(embedding)
-                        .invocationId(CurrentInvocation.invocationId())
-                        .build();
+        EmbeddingStoreRequestContext.Add<Embedded> requestContext = EmbeddingStoreRequestContext.Add.<Embedded>builder()
+                .embeddingStore(this)
+                .attributes(attributes)
+                .embedding(embedding)
+                .invocationId(CurrentInvocation.invocationId())
+                .build();
         onRequest(requestContext, listeners);
         try {
             String id = delegate.add(embedding);
@@ -70,14 +74,13 @@ final class ListeningEmbeddingStore<Embedded> implements EmbeddingStore<Embedded
     @Override
     public void add(String id, Embedding embedding) {
         Map<Object, Object> attributes = new ConcurrentHashMap<>();
-        EmbeddingStoreRequestContext.Add<Embedded> requestContext =
-                EmbeddingStoreRequestContext.Add.<Embedded>builder()
-                        .embeddingStore(this)
-                        .attributes(attributes)
-                        .id(id)
-                        .embedding(embedding)
-                        .invocationId(CurrentInvocation.invocationId())
-                        .build();
+        EmbeddingStoreRequestContext.Add<Embedded> requestContext = EmbeddingStoreRequestContext.Add.<Embedded>builder()
+                .embeddingStore(this)
+                .attributes(attributes)
+                .id(id)
+                .embedding(embedding)
+                .invocationId(CurrentInvocation.invocationId())
+                .build();
         onRequest(requestContext, listeners);
         try {
             delegate.add(id, embedding);
@@ -97,14 +100,13 @@ final class ListeningEmbeddingStore<Embedded> implements EmbeddingStore<Embedded
     @Override
     public String add(Embedding embedding, Embedded embedded) {
         Map<Object, Object> attributes = new ConcurrentHashMap<>();
-        EmbeddingStoreRequestContext.Add<Embedded> requestContext =
-                EmbeddingStoreRequestContext.Add.<Embedded>builder()
-                        .embeddingStore(this)
-                        .attributes(attributes)
-                        .embedding(embedding)
-                        .embedded(embedded)
-                        .invocationId(CurrentInvocation.invocationId())
-                        .build();
+        EmbeddingStoreRequestContext.Add<Embedded> requestContext = EmbeddingStoreRequestContext.Add.<Embedded>builder()
+                .embeddingStore(this)
+                .attributes(attributes)
+                .embedding(embedding)
+                .embedded(embedded)
+                .invocationId(CurrentInvocation.invocationId())
+                .build();
         onRequest(requestContext, listeners);
         try {
             String id = delegate.add(embedding, embedded);
@@ -307,33 +309,62 @@ final class ListeningEmbeddingStore<Embedded> implements EmbeddingStore<Embedded
 
     @Override
     public EmbeddingSearchResult<Embedded> search(EmbeddingSearchRequest request) {
-        Map<Object, Object> attributes = new ConcurrentHashMap<>();
-        EmbeddingStoreRequestContext.Search<Embedded> requestContext =
-                EmbeddingStoreRequestContext.Search.<Embedded>builder()
-                        .embeddingStore(this)
-                        .attributes(attributes)
-                        .searchRequest(request)
-                        .invocationId(CurrentInvocation.invocationId())
-                        .build();
-        onRequest(requestContext, listeners);
+        EmbeddingStoreRequestContext.Search<Embedded> context = searchContext(request);
+        onRequest(context, listeners);
         try {
             EmbeddingSearchResult<Embedded> result = delegate.search(request);
-            EmbeddingStoreResponseContext.Search<Embedded> responseContext =
-                    EmbeddingStoreResponseContext.Search.<Embedded>builder()
-                            .requestContext(requestContext)
-                            .attributes(attributes)
-                            .searchResult(result)
-                            .build();
-            onResponse(responseContext, listeners);
+            onSearchResponse(context, result);
             return result;
         } catch (Exception error) {
-            onError(errorContext(error, requestContext, attributes), listeners);
+            onError(errorContext(error, context, context.attributes()), listeners);
             throw error;
         }
     }
 
+    @Override
+    public CompletableFuture<EmbeddingSearchResult<Embedded>> searchAsync(EmbeddingSearchRequest request) {
+        return failOnThrow(() -> {
+            EmbeddingStoreRequestContext.Search<Embedded> context = searchContext(request);
+            onRequest(context, listeners);
+            CompletableFuture<EmbeddingSearchResult<Embedded>> inFlight =
+                    failOnThrow(delegate, "searchAsync(EmbeddingSearchRequest)", () -> delegate.searchAsync(request));
+            CompletableFuture<EmbeddingSearchResult<Embedded>> result = inFlight.whenComplete((response, error) -> {
+                if (error == null) {
+                    onSearchResponse(context, response);
+                } else {
+                    Throwable cause = unwrapCompletionException(error);
+                    if (!(cause instanceof CancellationException)) {
+                        onError(errorContext(cause, context, context.attributes()), listeners);
+                    }
+                }
+            });
+            propagateCancellation(result, inFlight);
+            return result;
+        });
+    }
+
+    private EmbeddingStoreRequestContext.Search<Embedded> searchContext(EmbeddingSearchRequest request) {
+        return EmbeddingStoreRequestContext.Search.<Embedded>builder()
+                .embeddingStore(this)
+                .attributes(new ConcurrentHashMap<>())
+                .searchRequest(request)
+                .invocationId(CurrentInvocation.invocationId())
+                .build();
+    }
+
+    private void onSearchResponse(
+            EmbeddingStoreRequestContext.Search<Embedded> context, EmbeddingSearchResult<Embedded> result) {
+        onResponse(
+                EmbeddingStoreResponseContext.Search.<Embedded>builder()
+                        .requestContext(context)
+                        .attributes(context.attributes())
+                        .searchResult(result)
+                        .build(),
+                listeners);
+    }
+
     private static <E> EmbeddingStoreErrorContext<E> errorContext(
-            Exception error, EmbeddingStoreRequestContext<E> requestContext, Map<Object, Object> attributes) {
+            Throwable error, EmbeddingStoreRequestContext<E> requestContext, Map<Object, Object> attributes) {
         return EmbeddingStoreErrorContext.<E>builder()
                 .error(error)
                 .requestContext(requestContext)

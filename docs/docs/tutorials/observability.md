@@ -765,6 +765,10 @@ EmbeddingStore<TextSegment> observedStore = embeddingStore.addListener(new MyEmb
 // Use observedStore as usual, e.g. in EmbeddingStoreIngestor / EmbeddingStoreContentRetriever
 ```
 
+For `searchAsync(...)`, the example above measures the time from `onRequest()`, just before calling the store,
+to `onResponse()`, after the store's future completes successfully. This includes time spent in the store's
+queue. Reading the completed future later does not increase the measured duration.
+
 ### ContentRetriever listener
 
 Implement `ContentRetrieverListener`:
@@ -882,18 +886,18 @@ model name that was requested. `DecisionScoringModel` has the model name reporte
 ### How listeners work
 
 - Listeners are specified as a `List` and are called in the order of iteration.
-- Listeners are called synchronously and in the same thread.
-- For the asynchronous calls of an `EmbeddingModel` or a `ScoringModel` (`embedAsync(...)`, `scoreAsync(...)`),
-  `onResponse()` and `onError()` are called
-  on the thread that completes the call, which can be an I/O thread: do not block in them, for example hand slow work
-  such as writing to a database over to another thread.
+- For synchronous calls, listeners run on the calling thread.
+- For `embedAsync(...)`, `searchAsync(...)` and `scoreAsync(...)`, `onRequest()` runs on the calling thread.
+  `onResponse()` and `onError()` can run on the I/O thread that completes the call. Keep these callbacks
+  non-blocking and hand slow work such as writing to a database over to another thread.
 - `onRequest()` is called right before executing the underlying operation.
 - `onResponse()` is called once after successful completion.
 - `onError()` is called once if an exception is thrown by the underlying operation.
-- When you cancel the future of an asynchronous `EmbeddingModel` or `ScoringModel` call, neither `onResponse()` nor
-  `onError()` is called.
-- When an `EmbeddingModel` or a `ScoringModel` has no asynchronous implementation, its asynchronous call fails with an
-  `AsyncNotSupportedException`, which is passed to `onError()`. Listeners that count errors may want to leave it out.
+- When you cancel the future of an asynchronous `EmbeddingModel`, `EmbeddingStore` or `ScoringModel` call,
+  neither `onResponse()` nor `onError()` is called.
+- When an `EmbeddingModel`, `EmbeddingStore` or `ScoringModel` has no asynchronous implementation, its asynchronous
+  call fails with an `AsyncNotSupportedException`, which is passed to `onError()`. Listeners that count errors may
+  want to leave it out.
   A RAG component built with `offloadBlocking(true)` then runs the synchronous call on another thread, and the
   listeners observe it as a separate call. Without `offloadBlocking(true)`, the RAG call fails with an
   `UnsupportedFeatureException`.

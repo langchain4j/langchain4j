@@ -6,9 +6,9 @@ import static org.assertj.core.api.Assertions.assertThatNoException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.data.MapEntry.entry;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -18,6 +18,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 import dev.langchain4j.data.embedding.Embedding;
+import dev.langchain4j.data.message.ImageContent;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.exception.AsyncNotSupportedException;
 import dev.langchain4j.internal.AsyncNotSupported;
@@ -25,10 +26,10 @@ import dev.langchain4j.model.embedding.listener.EmbeddingModelErrorContext;
 import dev.langchain4j.model.embedding.listener.EmbeddingModelListener;
 import dev.langchain4j.model.embedding.listener.EmbeddingModelRequestContext;
 import dev.langchain4j.model.embedding.listener.EmbeddingModelResponseContext;
-import dev.langchain4j.test.mock.MockEmbeddingModel;
 import dev.langchain4j.model.embedding.request.EmbeddingRequest;
 import dev.langchain4j.model.embedding.response.EmbeddingResponse;
 import dev.langchain4j.model.output.Response;
+import dev.langchain4j.test.mock.MockEmbeddingModel;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -216,6 +217,121 @@ class EmbeddingModelListenerTest {
     }
 
     @Test
+    void addListener_should_observe_embedAsync_before_dispatch_and_after_completion() {
+        // given
+        EmbeddingRequest request = EmbeddingRequest.builder().input("hello").build();
+        CompletableFuture<EmbeddingResponse> pending = new CompletableFuture<>();
+        EmbeddingModel delegate = spy(EmbeddingModel.class);
+        doReturn(pending).when(delegate).embedAsync(request);
+        EmbeddingModelListener listener = mock(EmbeddingModelListener.class);
+        EmbeddingModel model = delegate.addListener(listener);
+
+        // when
+        CompletableFuture<EmbeddingResponse> future = model.embedAsync(request);
+
+        // then
+        assertThat(future).isNotDone();
+        ArgumentCaptor<EmbeddingModelRequestContext> start = ArgumentCaptor.captor();
+        InOrder order = inOrder(listener, delegate);
+        order.verify(listener).onRequest(start.capture());
+        order.verify(delegate).embedAsync(request);
+        verifyNoMoreInteractions(listener);
+        assertThat(start.getValue().embeddingRequest()).isSameAs(request);
+        assertThat(start.getValue().textSegments()).containsExactly(TextSegment.from("hello"));
+
+        // when
+        EmbeddingResponse response = EmbeddingResponse.builder()
+                .embeddings(List.of(Embedding.from(List.of(1f, 2f))))
+                .build();
+        pending.complete(response);
+
+        // then
+        assertThat(future).isCompletedWithValue(response);
+        ArgumentCaptor<EmbeddingModelResponseContext> end = ArgumentCaptor.captor();
+        order.verify(listener).onResponse(end.capture());
+        verifyNoMoreInteractions(listener);
+        assertThat(end.getValue().embeddingResponse()).isSameAs(response);
+        assertThat(end.getValue().attributes()).isSameAs(start.getValue().attributes());
+        assertThat(end.getValue().response().content()).isEqualTo(response.embeddings());
+    }
+
+    @Test
+    void addListener_should_preserve_listeners_configured_on_the_model() {
+        EmbeddingModelListener configured = mock(EmbeddingModelListener.class);
+        EmbeddingModelListener added = mock(EmbeddingModelListener.class);
+        EmbeddingModel model =
+                MockEmbeddingModel.thatEmbeds(1f, 2f).withListeners(configured).addListener(added);
+
+        var future = model.embedAsync(EmbeddingRequest.builder().input("hello").build());
+
+        assertThat(future).succeedsWithin(5, SECONDS);
+        InOrder order = inOrder(added, configured);
+        order.verify(added).onRequest(any());
+        order.verify(configured).onRequest(any());
+        order.verify(configured).onResponse(any());
+        order.verify(added).onResponse(any());
+        verifyNoMoreInteractions(added, configured);
+    }
+
+    @Test
+    void addListener_should_forward_image_only_requests_to_embedAsync() {
+        EmbeddingRequest request = EmbeddingRequest.builder()
+                .input(ImageContent.from("https://example.com/cat.png"))
+                .build();
+        EmbeddingResponse response = EmbeddingResponse.builder()
+                .embeddings(List.of(Embedding.from(List.of(1f, 2f))))
+                .build();
+        EmbeddingModel delegate = spy(EmbeddingModel.class);
+        doReturn(CompletableFuture.completedFuture(response)).when(delegate).embedAsync(request);
+        EmbeddingModelListener listener = mock(EmbeddingModelListener.class);
+
+        var future = delegate.addListener(listener).embedAsync(request);
+
+        assertThat(future).isCompletedWithValue(response);
+        ArgumentCaptor<EmbeddingModelRequestContext> start = ArgumentCaptor.captor();
+        verify(listener).onRequest(start.capture());
+        assertThat(start.getValue().embeddingRequest()).isSameAs(request);
+        assertThat(start.getValue().textSegments()).isEmpty();
+        verify(listener).onResponse(any());
+    }
+
+    @Test
+    void addListener_should_propagate_cancellation_to_the_underlying_model() {
+        EmbeddingRequest request = EmbeddingRequest.builder().input("hello").build();
+        CompletableFuture<EmbeddingResponse> pending = new CompletableFuture<>();
+        EmbeddingModel delegate = spy(EmbeddingModel.class);
+        doReturn(pending).when(delegate).embedAsync(request);
+        EmbeddingModelListener listener = mock(EmbeddingModelListener.class);
+
+        var future = delegate.addListener(listener).embedAsync(request);
+        future.cancel(true);
+
+        assertThat(pending).isCancelled();
+        verify(listener).onRequest(any());
+        verifyNoMoreInteractions(listener);
+    }
+
+    @Test
+    void addListener_should_report_a_null_future_from_embedAsync_as_a_failure() {
+        EmbeddingModel delegate = spy(EmbeddingModel.class);
+        doReturn(null).when(delegate).embedAsync(any());
+        EmbeddingModelListener listener = mock(EmbeddingModelListener.class);
+
+        var future = delegate.addListener(listener)
+                .embedAsync(EmbeddingRequest.builder().input("hi").build());
+
+        assertThat(future)
+                .failsWithin(5, SECONDS)
+                .withThrowableThat()
+                .havingCause()
+                .isInstanceOf(IllegalStateException.class)
+                .withMessageContaining("embedAsync(EmbeddingRequest) returned null");
+        verify(listener).onRequest(any());
+        verify(listener).onError(any());
+        verifyNoMoreInteractions(listener);
+    }
+
+    @Test
     void embedAsync_should_not_report_cancellation_to_listeners() {
         // given: a model whose async call never completes, so we can cancel it while in flight
         CompletableFuture<EmbeddingResponse> pending = new CompletableFuture<>();
@@ -251,7 +367,8 @@ class EmbeddingModelListenerTest {
     void embedAsync_should_notify_listeners_on_request_and_error_when_not_supported() {
         // given
         EmbeddingModelListener listener = spy(new SuccessfulListener());
-        EmbeddingModel model = withoutAsyncSupport(MockEmbeddingModel.thatEmbeds(1f, 2f, 3f).withListeners(listener));
+        EmbeddingModel model =
+                withoutAsyncSupport(MockEmbeddingModel.thatEmbeds(1f, 2f, 3f).withListeners(listener));
 
         // when
         CompletableFuture<EmbeddingResponse> future =
@@ -395,14 +512,12 @@ class EmbeddingModelListenerTest {
             @Override
             public java.util.Set<dev.langchain4j.data.message.ContentType> supportedContentTypes() {
                 return java.util.Set.of(
-                        dev.langchain4j.data.message.ContentType.TEXT,
-                        dev.langchain4j.data.message.ContentType.IMAGE);
+                        dev.langchain4j.data.message.ContentType.TEXT, dev.langchain4j.data.message.ContentType.IMAGE);
             }
 
             @Override
             public java.util.Set<dev.langchain4j.model.embedding.request.EmbeddingParameter<?>> supportedParameters() {
-                return java.util.Set.of(
-                        dev.langchain4j.model.embedding.request.EmbeddingRequestParameters.DIMENSIONS);
+                return java.util.Set.of(dev.langchain4j.model.embedding.request.EmbeddingRequestParameters.DIMENSIONS);
             }
 
             @Override
@@ -426,8 +541,7 @@ class EmbeddingModelListenerTest {
         // the wrapper must report the delegate's capabilities, not the interface defaults
         assertThat(wrapper.supportedContentTypes())
                 .containsExactlyInAnyOrder(
-                        dev.langchain4j.data.message.ContentType.TEXT,
-                        dev.langchain4j.data.message.ContentType.IMAGE);
+                        dev.langchain4j.data.message.ContentType.TEXT, dev.langchain4j.data.message.ContentType.IMAGE);
         assertThat(wrapper.supportedParameters())
                 .containsExactly(dev.langchain4j.model.embedding.request.EmbeddingRequestParameters.DIMENSIONS);
         assertThat(wrapper.provider()).isEqualTo(dev.langchain4j.model.ModelProvider.COHERE);
@@ -448,7 +562,11 @@ class EmbeddingModelListenerTest {
                 model.embedAsync(EmbeddingRequest.builder().input("hi").build());
 
         // then
-        assertThat(future).failsWithin(5, SECONDS).withThrowableThat().havingCause().isSameAs(error);
+        assertThat(future)
+                .failsWithin(5, SECONDS)
+                .withThrowableThat()
+                .havingCause()
+                .isSameAs(error);
         ArgumentCaptor<EmbeddingModelErrorContext> errorContext =
                 ArgumentCaptor.forClass(EmbeddingModelErrorContext.class);
         InOrder inOrder = inOrder(listener);
@@ -471,7 +589,11 @@ class EmbeddingModelListenerTest {
                 model.embedAsync(EmbeddingRequest.builder().input("hi").build());
 
         // then
-        assertThat(future).failsWithin(5, SECONDS).withThrowableThat().havingCause().isSameAs(error);
+        assertThat(future)
+                .failsWithin(5, SECONDS)
+                .withThrowableThat()
+                .havingCause()
+                .isSameAs(error);
         verify(model, never()).doEmbedAsync(any());
     }
 
