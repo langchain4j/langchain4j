@@ -1,6 +1,7 @@
 package dev.langchain4j.model.jina.internal.client;
 
 import static dev.langchain4j.http.client.HttpMethod.POST;
+import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.Utils.ensureTrailingForwardSlash;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
@@ -13,12 +14,17 @@ import dev.langchain4j.http.client.HttpClientBuilderLoader;
 import dev.langchain4j.http.client.HttpRequest;
 import dev.langchain4j.http.client.SuccessfulHttpResponse;
 import dev.langchain4j.http.client.log.LoggingHttpClient;
+import dev.langchain4j.model.jina.internal.api.JinaDecisionRequest;
+import dev.langchain4j.model.jina.internal.api.JinaDecisionResponse;
 import dev.langchain4j.model.jina.internal.api.JinaEmbeddingRequest;
 import dev.langchain4j.model.jina.internal.api.JinaEmbeddingResponse;
 import dev.langchain4j.model.jina.internal.api.JinaMultimodalEmbeddingRequest;
 import dev.langchain4j.model.jina.internal.api.JinaRerankingRequest;
 import dev.langchain4j.model.jina.internal.api.JinaRerankingResponse;
 import java.time.Duration;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 
 public class JinaClient {
@@ -26,6 +32,7 @@ public class JinaClient {
     private final HttpClient httpClient;
     private final String baseUrl;
     private final String authorizationHeader;
+    private final Supplier<Map<String, String>> customHeadersSupplier;
 
     JinaClient(JinaClientBuilder builder) {
         HttpClientBuilder httpClientBuilder =
@@ -45,6 +52,7 @@ public class JinaClient {
 
         this.baseUrl = ensureTrailingForwardSlash(builder.baseUrl);
         this.authorizationHeader = "Bearer " + ensureNotBlank(builder.apiKey, "apiKey");
+        this.customHeadersSupplier = getOrDefault(builder.customHeadersSupplier, () -> Map::of);
     }
 
     public static JinaClientBuilder builder() {
@@ -63,18 +71,43 @@ public class JinaClient {
         return post("rerank", request, JinaRerankingResponse.class);
     }
 
+    public JinaDecisionResponse decide(JinaDecisionRequest request) {
+        return parseDecisionResponse(httpClient.execute(toHttpRequest("decisions", request)));
+    }
+
+    public CompletableFuture<JinaDecisionResponse> decideAsync(JinaDecisionRequest request) {
+        CompletableFuture<SuccessfulHttpResponse> httpFuture =
+                httpClient.executeAsync(toHttpRequest("decisions", request));
+        CompletableFuture<JinaDecisionResponse> result = httpFuture.thenApply(JinaClient::parseDecisionResponse);
+        propagateCancellation(result, httpFuture);
+        return result;
+    }
+
+    private static JinaDecisionResponse parseDecisionResponse(SuccessfulHttpResponse httpResponse) {
+        JinaDecisionResponse response = fromJson(httpResponse.body(), JinaDecisionResponse.class);
+        if (response != null) {
+            response.rawHttpResponse = httpResponse;
+        }
+        return response;
+    }
+
     private <T> T post(String path, Object request, Class<T> responseType) {
-        HttpRequest httpRequest = HttpRequest.builder()
+        SuccessfulHttpResponse response = httpClient.execute(toHttpRequest(path, request));
+        return fromJson(response.body(), responseType);
+    }
+
+    private HttpRequest toHttpRequest(String path, Object request) {
+        HttpRequest.Builder builder = HttpRequest.builder()
                 .method(POST)
                 .url(baseUrl + path)
                 .addHeader("Content-Type", "application/json")
                 .addHeader("Authorization", authorizationHeader)
-                .body(toJson(request))
-                .build();
-
-        SuccessfulHttpResponse response = httpClient.execute(httpRequest);
-
-        return fromJson(response.body(), responseType);
+                .body(toJson(request));
+        Map<String, String> customHeaders = customHeadersSupplier.get();
+        if (customHeaders != null) {
+            customHeaders.forEach(builder::addHeader);
+        }
+        return builder.build();
     }
 
     public static class JinaClientBuilder {
@@ -85,6 +118,7 @@ public class JinaClient {
         private boolean logResponses;
         private Logger logger;
         private HttpClientBuilder httpClientBuilder;
+        private Supplier<Map<String, String>> customHeadersSupplier;
 
         JinaClientBuilder() {}
 
@@ -120,6 +154,11 @@ public class JinaClient {
 
         public JinaClientBuilder httpClientBuilder(HttpClientBuilder httpClientBuilder) {
             this.httpClientBuilder = httpClientBuilder;
+            return this;
+        }
+
+        public JinaClientBuilder customHeaders(Supplier<Map<String, String>> customHeadersSupplier) {
+            this.customHeadersSupplier = customHeadersSupplier;
             return this;
         }
 

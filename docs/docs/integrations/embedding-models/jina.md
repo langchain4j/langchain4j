@@ -21,6 +21,9 @@ https://jina.ai/
 
 - `JinaEmbeddingModel`
 
+The `langchain4j-jina` module also provides `JinaScoringModel` (see [Jina reranking](/integrations/scoring-reranking-models/jina-ai))
+and `JinaDecisionModel` (see [Jina decision model](/integrations/decision-models/jina)).
+
 ## Capabilities
 
 - **Multimodal** (`jina-clip-v2`, `jina-embeddings-v4` — auto-detected from the model name): embeds text and

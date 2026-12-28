@@ -34,8 +34,7 @@ import org.slf4j.Logger;
  * <p>
  * Other servers that implement the same API (for example OpenRouter, or self-hosted open models) can be used by
  * setting {@link TypeSafeDecisionModelBuilder#baseUrl(String)} and, if they serve it at another path,
- * {@link TypeSafeDecisionModelBuilder#apiPath(String)}. For example, the Jina API serves the same API with the base
- * URL {@code https://api.jina.ai} and the API path {@code v1/decisions}.
+ * {@link TypeSafeDecisionModelBuilder#apiPath(String)}.
  * <pre>{@code
  * DecisionModel model = TypeSafeDecisionModel.builder()
  *         .apiKey(System.getenv("TYPESAFE_API_KEY"))

@@ -1,21 +1,15 @@
-package dev.langchain4j.model.typesafe;
+package dev.langchain4j.model.jina;
 
 import dev.langchain4j.model.decision.DecisionModel;
 import dev.langchain4j.model.decision.common.AbstractDecisionModelIT;
 import dev.langchain4j.model.decision.listener.DecisionModelListener;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
-/**
- * Runs the common decision model tests against the Jina API, which serves the System One API at
- * {@code POST /v1/decisions}.
- */
 @EnabledIfEnvironmentVariable(named = "JINA_API_KEY", matches = ".+")
-class TypeSafeDecisionModelJinaIT extends AbstractDecisionModelIT {
+class JinaDecisionModelIT extends AbstractDecisionModelIT {
 
-    static TypeSafeDecisionModel.TypeSafeDecisionModelBuilder jina() {
-        return TypeSafeDecisionModel.builder()
-                .baseUrl("https://api.jina.ai")
-                .apiPath("v1/decisions")
+    static JinaDecisionModel.JinaDecisionModelBuilder jina() {
+        return JinaDecisionModel.builder()
                 .apiKey(System.getenv("JINA_API_KEY"))
                 .modelName("jina-decision-v1");
     }
