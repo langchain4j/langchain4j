@@ -22,7 +22,11 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.WebSocket;
 import java.time.Duration;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -52,6 +56,8 @@ public class WebSocketMcpTransport implements McpTransport {
     private volatile HttpClient httpClient;
     private final Executor executor;
     private final AtomicReference<CompletableFuture<WebSocket>> webSocketRef = new AtomicReference<>();
+    private final Object sendLock = new Object();
+    private final Map<WebSocket, SendQueue> sendQueues = new IdentityHashMap<>();
     private volatile boolean closed = false;
     private volatile Runnable actionOnFailure;
 
@@ -235,13 +241,17 @@ public class WebSocketMcpTransport implements McpTransport {
         if (current != null) {
             // Not sendClose(): a server that does not answer would keep the connection open, and a late answer
             // would reach the close callback, which would then forget the connection of the next start().
-            current.thenAccept(WebSocket::abort);
+            current.thenAccept(ws -> {
+                failQueuedSends(ws, new IllegalStateException("Transport stopped"));
+                ws.abort();
+            });
         }
     }
 
     @Override
     public void close() throws IOException {
         this.closed = true;
+        failAllQueuedSends(new IllegalStateException("Transport is closed"));
         closeWebSocket(webSocketRef.get());
         // The httpClient.close() method only exists on JDK 21+, so invoke it only if we can.
         // Replace this with a normal method call when switching the base to JDK 21+.
@@ -289,23 +299,177 @@ public class WebSocketMcpTransport implements McpTransport {
         try {
             String messageJson = McpJson.serialize(context.message());
             WebSocket wsToUse = webSocket.orElseGet(() -> getWebSocket());
-            if (logRequests) {
-                trafficLog.info("> " + messageJson);
-            }
-            synchronized (wsToUse) {
-                wsToUse.sendText(messageJson, true).whenComplete((ws, error) -> {
-                    if (error != null) {
-                        future.completeExceptionally(error);
-                    } else if (id == null) {
-                        // for operations without an ID, consider them done immediately after the message was sent
-                        future.complete(null);
-                    }
-                });
-            }
+            enqueueSend(wsToUse, messageJson, id, future);
         } catch (Exception e) {
             future.completeExceptionally(e);
         }
         return future;
+    }
+
+    private void enqueueSend(WebSocket wsToUse, String messageJson, Long id, CompletableFuture<String> future) {
+        SendQueue sendQueue;
+        synchronized (sendLock) {
+            if (closed) {
+                sendQueue = null;
+            } else {
+                sendQueue = sendQueues.computeIfAbsent(wsToUse, ignored -> new SendQueue());
+                if (sendQueue.terminated) {
+                    sendQueue = null;
+                } else {
+                    sendQueue.queue.addLast(new PendingSend(messageJson, id, future));
+                    if (sendQueue.sending) {
+                        return;
+                    }
+                    sendQueue.sending = true;
+                }
+            }
+        }
+        if (sendQueue == null) {
+            future.completeExceptionally(
+                    new IllegalStateException(closed ? "Transport is closed" : "Transport stopped"));
+            return;
+        }
+        drainSendQueue(wsToUse, sendQueue);
+    }
+
+    private void drainSendQueue(WebSocket wsToUse, SendQueue sendQueue) {
+        List<Runnable> deferredCompletions = null;
+        while (true) {
+            PendingSend next;
+            boolean terminated;
+            synchronized (sendLock) {
+                terminated = closed || sendQueue.terminated;
+                next = sendQueue.queue.pollFirst();
+                if (next == null) {
+                    sendQueue.sending = false;
+                    sendQueues.remove(wsToUse, sendQueue);
+                    break;
+                }
+            }
+
+            if (next.future.isDone()) {
+                continue;
+            }
+
+            if (terminated) {
+                IllegalStateException failure =
+                        new IllegalStateException(closed ? "Transport is closed" : "Transport stopped");
+                deferredCompletions = defer(deferredCompletions, () -> next.future.completeExceptionally(failure));
+                continue;
+            }
+
+            AtomicBoolean inLoop = new AtomicBoolean(true);
+            CompletableFuture<WebSocket> sendFuture;
+            try {
+                if (logRequests) {
+                    trafficLog.info("> " + next.messageJson);
+                }
+                sendFuture = wsToUse.sendText(next.messageJson, true);
+                if (sendFuture == null) {
+                    NullPointerException failure = new NullPointerException("WebSocket.sendText returned null");
+                    deferredCompletions = defer(deferredCompletions, () -> next.future.completeExceptionally(failure));
+                    continue;
+                }
+            } catch (Throwable t) {
+                deferredCompletions = defer(deferredCompletions, () -> next.future.completeExceptionally(t));
+                continue;
+            }
+
+            AtomicReference<Throwable> syncError = new AtomicReference<>();
+            sendFuture.whenComplete((ws, error) -> {
+                if (inLoop.compareAndSet(true, false)) {
+                    syncError.set(error);
+                    return;
+                }
+                // Advance the queue before running caller callbacks so a reentrant send inside a callback
+                // never deadlocks waiting for this callback to return.
+                try {
+                    drainSendQueue(wsToUse, sendQueue);
+                } finally {
+                    completeSendFuture(next, error);
+                }
+            });
+
+            if (inLoop.compareAndSet(true, false)) {
+                // sendText is still in flight; its whenComplete callback will resume draining
+                break;
+            }
+            // sendText completed synchronously; defer caller callback until the queue advances
+            Throwable error = syncError.get();
+            if (error != null || next.id == null) {
+                deferredCompletions = defer(deferredCompletions, () -> completeSendFuture(next, error));
+            }
+        }
+
+        if (deferredCompletions != null) {
+            for (Runnable completion : deferredCompletions) {
+                completion.run();
+            }
+        }
+    }
+
+    private void failQueuedSends(WebSocket ws, Throwable reason) {
+        List<PendingSend> drained;
+        synchronized (sendLock) {
+            SendQueue sendQueue = sendQueues.remove(ws);
+            if (sendQueue == null) {
+                return;
+            }
+            sendQueue.terminated = true;
+            drained = new ArrayList<>(sendQueue.queue);
+            sendQueue.queue.clear();
+        }
+        for (PendingSend pending : drained) {
+            pending.future.completeExceptionally(reason);
+        }
+    }
+
+    private void failAllQueuedSends(Throwable reason) {
+        List<PendingSend> drained = new ArrayList<>();
+        synchronized (sendLock) {
+            for (SendQueue sendQueue : sendQueues.values()) {
+                sendQueue.terminated = true;
+                drained.addAll(sendQueue.queue);
+                sendQueue.queue.clear();
+            }
+            sendQueues.clear();
+        }
+        for (PendingSend pending : drained) {
+            pending.future.completeExceptionally(reason);
+        }
+    }
+
+    private static List<Runnable> defer(List<Runnable> list, Runnable action) {
+        List<Runnable> target = list != null ? list : new ArrayList<>(2);
+        target.add(action);
+        return target;
+    }
+
+    private static void completeSendFuture(PendingSend pending, Throwable error) {
+        if (error != null) {
+            pending.future.completeExceptionally(error);
+        } else if (pending.id == null) {
+            // for operations without an ID, consider them done immediately after the message was sent
+            pending.future.complete(null);
+        }
+    }
+
+    private static final class PendingSend {
+        final String messageJson;
+        final Long id;
+        final CompletableFuture<String> future;
+
+        PendingSend(String messageJson, Long id, CompletableFuture<String> future) {
+            this.messageJson = messageJson;
+            this.id = id;
+            this.future = future;
+        }
+    }
+
+    private static final class SendQueue {
+        final ArrayDeque<PendingSend> queue = new ArrayDeque<>();
+        boolean sending = false;
+        boolean terminated = false;
     }
 
     /**
