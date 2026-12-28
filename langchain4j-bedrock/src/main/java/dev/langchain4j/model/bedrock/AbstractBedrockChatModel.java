@@ -69,6 +69,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.core.SdkBytes;
 import software.amazon.awssdk.core.document.Document;
+import software.amazon.awssdk.core.internal.http.loader.DefaultSdkAsyncHttpClientBuilder;
+import software.amazon.awssdk.core.internal.http.loader.DefaultSdkHttpClientBuilder;
+import software.amazon.awssdk.http.SdkHttpClient;
+import software.amazon.awssdk.http.SdkHttpConfigurationOption;
+import software.amazon.awssdk.http.async.SdkAsyncHttpClient;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.bedrockruntime.model.AnyToolChoice;
 import software.amazon.awssdk.services.bedrockruntime.model.CachePointBlock;
@@ -110,6 +115,7 @@ import software.amazon.awssdk.services.bedrockruntime.model.ToolInputSchema;
 import software.amazon.awssdk.services.bedrockruntime.model.ToolResultBlock;
 import software.amazon.awssdk.services.bedrockruntime.model.ToolResultContentBlock;
 import software.amazon.awssdk.services.bedrockruntime.model.ToolUseBlock;
+import software.amazon.awssdk.utils.AttributeMap;
 
 @Internal
 abstract class AbstractBedrockChatModel {
@@ -199,6 +205,27 @@ abstract class AbstractBedrockChatModel {
                 .guardrailConfiguration(bedrockParameters.bedrockGuardrailConfiguration())
                 .serviceTier(bedrockParameters.serviceTier())
                 .requestMetadata(bedrockParameters.requestMetadata())
+                .build();
+    }
+
+    /**
+     * Creates the HTTP client that the AWS SDK selects by default, waiting for a response as long as the configured timeout.
+     * Otherwise, the HTTP client gives up after 30 seconds and the SDK sends the request again.
+     */
+    SdkHttpClient createHttpClient(AttributeMap defaults) {
+        return new DefaultSdkHttpClientBuilder().buildWithDefaults(withReadTimeout(defaults));
+    }
+
+    /**
+     * Same as {@link #createHttpClient(AttributeMap)}, for the asynchronous client.
+     */
+    SdkAsyncHttpClient createAsyncHttpClient(AttributeMap defaults) {
+        return new DefaultSdkAsyncHttpClientBuilder().buildWithDefaults(withReadTimeout(defaults));
+    }
+
+    private AttributeMap withReadTimeout(AttributeMap defaults) {
+        return defaults.toBuilder()
+                .put(SdkHttpConfigurationOption.READ_TIMEOUT, timeout)
                 .build();
     }
 
@@ -386,7 +413,8 @@ abstract class AbstractBedrockChatModel {
                 }
             }
             if (renamedBlocks != null) {
-                messages.set(i, messages.get(i).toBuilder().content(renamedBlocks).build());
+                messages.set(
+                        i, messages.get(i).toBuilder().content(renamedBlocks).build());
             }
         }
         return messages;
