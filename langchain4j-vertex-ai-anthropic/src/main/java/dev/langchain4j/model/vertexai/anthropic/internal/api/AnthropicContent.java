@@ -21,6 +21,10 @@ public class AnthropicContent {
     public String toolUseId;
 
     public String content;
+
+    @JsonProperty("is_error")
+    public Boolean isError;
+
     public AnthropicCacheControl cacheControl;
 
     public AnthropicContent() {}
@@ -61,6 +65,16 @@ public class AnthropicContent {
         content.type = "tool_result";
         content.toolUseId = toolUseId;
         content.content = text;
+        return content;
+    }
+
+    /**
+     * @param isError {@code true} when the tool failed, so that Claude knows the result is an error message;
+     *                {@code null} or {@code false} to leave {@code is_error} out
+     */
+    public static AnthropicContent toolResult(String toolUseId, String text, Boolean isError) {
+        AnthropicContent content = toolResult(toolUseId, text);
+        content.isError = Boolean.TRUE.equals(isError) ? true : null;
         return content;
     }
 }
