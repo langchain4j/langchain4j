@@ -29,6 +29,9 @@ It comes with two main classes:
 - [`ElasticsearchContentRetriever`](#elasticsearchcontentretriever): an implementation of the `ContentRetriever`
   interface that uses Elasticsearch to retrieve relevant documents based on vector similarity search.
 
+The module also contains `ElasticsearchDecisionModel`, a decision model that uses the `decision` task of the
+Elasticsearch inference API, see [Elasticsearch decision model](/integrations/decision-models/elasticsearch).
+
 Both classes need an [Elasticsearch Client](https://www.elastic.co/docs/reference/elasticsearch/clients/java) to 
 connect to the Elasticsearch server.
 

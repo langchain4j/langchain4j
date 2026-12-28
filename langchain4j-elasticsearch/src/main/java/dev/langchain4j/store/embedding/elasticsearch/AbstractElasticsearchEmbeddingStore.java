@@ -9,7 +9,7 @@ import static java.util.Collections.singletonList;
 import static java.util.stream.Collectors.toList;
 
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
-import co.elastic.clients.elasticsearch._types.BulkIndexByScrollFailure;
+import co.elastic.clients.elasticsearch._types.BulkByPaginatedSearchFailure;
 import co.elastic.clients.elasticsearch._types.ElasticsearchException;
 import co.elastic.clients.elasticsearch._types.ErrorCause;
 import co.elastic.clients.elasticsearch._types.Refresh;
@@ -406,8 +406,8 @@ public abstract class AbstractElasticsearchEmbeddingStore implements EmbeddingSt
             DeleteByQueryResponse response =
                     client.deleteByQuery(delete -> delete.index(indexName).query(query));
             if (!response.failures().isEmpty()) {
-                for (BulkIndexByScrollFailure item : response.failures()) {
-                    throwIfError(item.cause());
+                for (BulkByPaginatedSearchFailure failure : response.failures()) {
+                    throwIfError(failure.isBulk() ? failure.bulk().cause() : failure.search().reason());
                 }
             }
         } catch (IOException e) {
