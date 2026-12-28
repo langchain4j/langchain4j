@@ -243,6 +243,33 @@ String answer = assistant.chat("How to do Easy RAG with LangChain4j?");
 ```
 
 
+### Empty retrieval in streaming AI Services
+
+For a method returning `TokenStream` directly, you can choose what happens when a retriever
+returns no content. For example, a support assistant can return a fixed reply when it finds
+no matching documentation:
+
+```java
+interface Assistant {
+    TokenStream chat(String question);
+}
+
+Assistant assistant = AiServices.builder(Assistant.class)
+    .streamingChatModel(streamingChatModel)
+    .contentRetriever(contentRetriever)
+    .emptyRetrievalPolicy(EmptyRetrievalPolicy.SKIP_GENERATION)
+    .emptyRetrievalResponse("I couldn't find an answer in the documentation.")
+    .build();
+```
+
+With `SKIP_GENERATION`, starting the stream delivers the reply through `onCompleteResponse`
+without calling the streaming model or emitting partial responses. The response reports zero
+input and output tokens for generation. Retrieval itself may still incur costs.
+
+The default, `CONTINUE`, preserves the existing behavior. Alternatively, `INFORM_AND_CONTINUE`
+appends an instruction asking the model to disclose the lack of results and answer from general knowledge.
+The policy has no effect when retrieval is not configured or when it returns content.
+
 ## Core RAG APIs
 LangChain4j offers a rich set of APIs to make it easy for you to build custom RAG pipelines,
 ranging from simple ones to advanced ones.
