@@ -24,7 +24,7 @@ From 15.2 Infinispan Server and above, metadata filtering is supported.
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-infinispan</artifactId>
-    <version>1.25.0-beta35</version>
+    <version>1.25.1-beta35</version>
 </dependency>
 ```
 
@@ -140,7 +140,7 @@ For Spring Boot 3:
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-infinispan-spring-boot-starter</artifactId>
-    <version>1.25.0-beta35</version>
+    <version>1.25.1-beta35</version>
 </dependency>
 ```
 
@@ -150,7 +150,7 @@ For Spring Boot 4:
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-infinispan-spring-boot4-starter</artifactId>
-    <version>1.25.0-beta35</version>
+    <version>1.25.1-beta35</version>
 </dependency>
 ```
 

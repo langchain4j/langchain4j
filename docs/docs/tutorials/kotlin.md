@@ -14,7 +14,7 @@ Add `langchain4j-kotlin` module to your project dependencies:
  <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-kotlin</artifactId>
-    <version>1.25.0-beta35</version>
+    <version>1.25.1-beta35</version>
 </dependency>
 ```
 

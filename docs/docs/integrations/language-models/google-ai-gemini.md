@@ -45,7 +45,7 @@ To answer yes/no, choice and scale questions with probabilities, see the
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-google-ai-gemini</artifactId>
-    <version>1.25.0</version>
+    <version>1.25.1</version>
 </dependency>
 ```
 

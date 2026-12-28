@@ -63,8 +63,9 @@ public class TypeSafeDecisionRequestParameters extends DefaultDecisionRequestPar
 
     @Override
     public String toString() {
+        // the values of the custom parameters are left out on purpose: they can contain personal data
         return "TypeSafeDecisionRequestParameters{modelName=" + modelName() + ", customParameters="
-                + customParameters + '}';
+                + customParameters.keySet() + '}';
     }
 
     public static Builder builder() {

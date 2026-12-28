@@ -79,7 +79,7 @@ We also recommend adding the LangChain4j BOM:
         <dependency>
             <groupId>dev.langchain4j</groupId>
             <artifactId>langchain4j-bom</artifactId>
-            <version>1.25.0</version>
+            <version>1.25.1</version>
             <type>pom</type>
             <scope>import</scope>
         </dependency>

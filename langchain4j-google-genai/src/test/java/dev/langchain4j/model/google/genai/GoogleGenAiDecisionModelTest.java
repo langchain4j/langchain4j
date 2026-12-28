@@ -1467,4 +1467,13 @@ class GoogleGenAiDecisionModelTest {
             super(DecisionRequestParameters.builder());
         }
     }
+
+    @Test
+    void should_leave_custom_parameter_values_out_of_to_string() {
+        GoogleGenAiDecisionRequestParameters parameters = GoogleGenAiDecisionRequestParameters.builder()
+                .customParameters(Map.of("input", "Patient John Doe"))
+                .build();
+
+        assertThat(parameters.toString()).contains("input").doesNotContain("John Doe");
+    }
 }

@@ -1,5 +1,7 @@
 package dev.langchain4j.agentic.workflow.impl;
 
+import static dev.langchain4j.agentic.internal.AgentUtil.hasSuspendedResponses;
+
 import dev.langchain4j.agentic.internal.AgentExecutor;
 import dev.langchain4j.agentic.internal.MapperAgentInvoker;
 import dev.langchain4j.agentic.planner.Action;
@@ -8,6 +10,8 @@ import dev.langchain4j.agentic.planner.AgenticSystemTopology;
 import dev.langchain4j.agentic.planner.InitPlanningContext;
 import dev.langchain4j.agentic.planner.Planner;
 import dev.langchain4j.agentic.planner.PlanningContext;
+import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
 import java.lang.reflect.Array;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -22,13 +26,17 @@ public class ParallelMapperPlanner implements Planner {
     private final Class<?> arrayClass;
 
     private AgentExecutor subagent;
+    private String mapperName;
     private String mapperAgentId;
     private String outputKey;
     private List<String> instanceOutputKeys;
     private int itemCount;
     private final AtomicInteger completedCount = new AtomicInteger();
+    // how many items the call that this planner resumes was mapping, when some of its instances had completed
+    private Integer resumedItemCount;
 
     private static final String COMPLETED_INSTANCES_KEY = "completedInstances";
+    private static final String ITEMS_KEY = "items";
 
     public ParallelMapperPlanner(String itemsProvider, boolean isArrayResult, Class<? extends Object[]> arrayclass) {
         this(itemsProvider, isArrayResult ? arrayclass : null);
@@ -48,6 +56,7 @@ public class ParallelMapperPlanner implements Planner {
     @Override
     public void init(InitPlanningContext initPlanningContext) {
         this.subagent = (AgentExecutor) initPlanningContext.subagents().get(0);
+        this.mapperName = initPlanningContext.plannerAgent().name();
         this.mapperAgentId = initPlanningContext.plannerAgent().agentId();
         this.outputKey = initPlanningContext.plannerAgent().outputKey();
     }
@@ -60,6 +69,13 @@ public class ParallelMapperPlanner implements Planner {
         }
 
         List<?> items = collectItems(collectionObj);
+        if (resumedItemCount != null && resumedItemCount != items.size()) {
+            // the results of the instances that completed belong to the items of that call, by their position
+            throw new IllegalStateException("The parallel mapper '" + mapperName + "' cannot go on with "
+                    + items.size() + " items from where its call was interrupted or suspended: that call was"
+                    + " mapping " + resumedItemCount + " items, and the results of the ones it had mapped are kept"
+                    + " by their position. This call fails, and the next one maps its items from the first one.");
+        }
 
         if (items.isEmpty()) {
             return doneWithResults(planningContext, List.of());
@@ -77,6 +93,10 @@ public class ParallelMapperPlanner implements Planner {
         this.instanceOutputKeys =
                 instances.stream().map(AgentInstance::outputKey).toList();
 
+        if (completedCount.get() >= itemCount) {
+            // resumed once all the instances had completed, while the result of one of them was still awaited
+            return collectResults(planningContext);
+        }
         return call(instances);
     }
 
@@ -104,32 +124,53 @@ public class ParallelMapperPlanner implements Planner {
 
     @Override
     public Action nextAction(PlanningContext planningContext) {
-        if (completedCount.incrementAndGet() >= itemCount) {
-            List<Object> results = new ArrayList<>(itemCount);
-            for (int i = 0; i < itemCount; i++) {
-                String instanceOutputKey = instanceOutputKeys.get(i);
-                results.add(planningContext.agenticScope().readState(instanceOutputKey));
-                planningContext.agenticScope().writeState(instanceOutputKey, null);
-            }
-            return doneWithResults(planningContext, results);
+        return completedCount.incrementAndGet() >= itemCount ? collectResults(planningContext) : done();
+    }
+
+    /**
+     * Collects the results of the instances, which all completed. The result of an instance can be a response that
+     * is still to be completed, like the question of a human-in-the-loop step that is not answered yet: the mapper
+     * then suspends, and collects the results when it is resumed, once the answers are there. The results are left
+     * in the scope until they have all been read, so that none of them is lost when one is still awaited.
+     */
+    private Action collectResults(PlanningContext planningContext) {
+        AgenticScope agenticScope = planningContext.agenticScope();
+        if (hasSuspendedResponses(agenticScope)) {
+            return suspend();
         }
-        return done();
+        List<Object> results = new ArrayList<>(itemCount);
+        try {
+            for (String instanceOutputKey : instanceOutputKeys) {
+                results.add(agenticScope.readState(instanceOutputKey));
+            }
+        } catch (AgenticSystemSuspendedException e) {
+            // an instance running asynchronously left its question while its result was read
+            return suspend();
+        }
+        instanceOutputKeys.forEach(instanceOutputKey -> agenticScope.writeState(instanceOutputKey, null));
+        return doneWithResults(planningContext, results);
     }
 
     /**
      * The number of instances that completed, without which a resumed planner, which is only notified of the
-     * instances that had not completed yet, would never count up to the number of items and build its result.
+     * instances that had not completed yet, would never count up to the number of items and build its result. When
+     * they all completed, the planner was waiting for the result of one of them, and collects them when resumed.
+     * The number of items goes with it: the results are paired with the items by position, so the call that
+     * resumes the mapper cannot be given another number of them.
      */
     @Override
     public Map<String, Object> executionState() {
         int completed = completedCount.get();
-        return completed == 0 ? Map.of() : Map.of(COMPLETED_INSTANCES_KEY, completed);
+        return completed == 0 ? Map.of() : Map.of(COMPLETED_INSTANCES_KEY, completed, ITEMS_KEY, itemCount);
     }
 
     @Override
     public void restoreExecutionState(Map<String, Object> state) {
         if (state.get(COMPLETED_INSTANCES_KEY) instanceof Number completed) {
             completedCount.set(completed.intValue());
+        }
+        if (state.get(ITEMS_KEY) instanceof Number items) {
+            resumedItemCount = items.intValue();
         }
     }
 

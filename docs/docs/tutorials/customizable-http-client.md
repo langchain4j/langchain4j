@@ -55,7 +55,7 @@ OkHttp and Apache follow them. To choose, call `followRedirects(...)` on the bui
 
 ```java
 OkHttpClientBuilder okHttpClientBuilder = OkHttpClient.builder()
-        .followRedirects(false); // return 3xx responses instead of following them
+        .followRedirects(false); // a 3xx response then fails with an HttpException
 ```
 
 When a client follows a redirect, the request to the new location can carry the headers you added

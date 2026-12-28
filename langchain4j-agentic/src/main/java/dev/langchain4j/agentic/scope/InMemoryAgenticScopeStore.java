@@ -229,7 +229,7 @@ public class InMemoryAgenticScopeStore implements AgenticScopeCheckpointStore {
             Event event = checkpoint.checkpoint().event();
             return switch (event) {
                 case AGENT_COMPLETED, AGENT_SKIPPED, ASYNC_COMPLETED -> 0;
-                case CREATED, SUSPENDED, CALL_ENDED, CALL_FAILED, ROLLED_BACK, FORKED -> 1;
+                case CREATED, SUSPENDED, RESPONSE_COMPLETED, CALL_ENDED, CALL_FAILED, ROLLED_BACK, FORKED -> 1;
                 case NAMED -> 2;
             };
         }

@@ -30,12 +30,12 @@ Add the dependencies (Java 17 or newer):
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j</artifactId>
-    <version>1.25.0</version>
+    <version>1.25.1</version>
 </dependency>
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai</artifactId>
-    <version>1.25.0</version>
+    <version>1.25.1</version>
 </dependency>
 ```
 
@@ -160,7 +160,7 @@ Projects maintained by a foundation or a well-known company that use LangChain4j
   starters. Community integrations have their own `langchain4j-community-bom`. The
   [Get Started guide](https://docs.langchain4j.dev/get-started) shows how. With Quarkus, use the LangChain4j version
   that the Quarkus platform brings.
-- Modules with a `-beta` version (for example `1.25.0-beta35`) and APIs marked `@Experimental` can still change in a
+- Modules with a `-beta` version (for example `1.25.1-beta35`) and APIs marked `@Experimental` can still change in a
   future release.
 - [Stability and versioning](https://docs.langchain4j.dev/stability-and-versioning) explains what stable, `-beta` and
   `@Experimental` mean, how breaking changes and deprecations are handled, and which older versions get fixes.

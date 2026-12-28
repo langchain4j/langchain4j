@@ -13,6 +13,7 @@ import dev.langchain4j.agentic.planner.Planner;
 import dev.langchain4j.agentic.planner.PlanningContext;
 import dev.langchain4j.agentic.scope.AgentInvocation;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.observability.api.listener.AiServiceResponseReceivedListener;
 import dev.langchain4j.service.AiServices;
@@ -81,7 +82,14 @@ public class P2PPlanner implements Planner {
         if (resumed) {
             // the variables were extracted from the request before the interruption, and the agents that have to
             // run are the ones restored from the saved state
-            return terminated(planningContext.agenticScope()) ? done() : nextCallAction(planningContext);
+            boolean terminated;
+            try {
+                terminated = terminated(planningContext.agenticScope());
+            } catch (AgenticSystemSuspendedException e) {
+                // the exit condition read a response that is still to be completed
+                return suspend();
+            }
+            return terminated ? done() : nextCallAction(planningContext);
         }
         if (planningContext.agenticScope().hasState(P2P_REQUEST_KEY)) {
             String request = planningContext.agenticScope().readState(P2P_REQUEST_KEY, "");
@@ -103,8 +111,16 @@ public class P2PPlanner implements Planner {
     public Action nextAction(PlanningContext planningContext) {
         boolean suspended = hasSuspendedResponses(planningContext.agenticScope());
         // the exit condition can depend on the answer, so it is tested when the system is resumed
-        if (!suspended && terminated(planningContext.agenticScope())) {
-            return done();
+        if (!suspended) {
+            try {
+                if (terminated(planningContext.agenticScope())) {
+                    return done();
+                }
+            } catch (AgenticSystemSuspendedException e) {
+                // the exit condition read a response that was not in the scope when it was checked above, like the
+                // question that a peer running in parallel leaves when it completes
+                suspended = true;
+            }
         }
 
         AgentInvocation lastInvocation = planningContext.previousAgentInvocation();

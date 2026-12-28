@@ -16,7 +16,7 @@ Ollama image generation is experimental. The Ollama API and LangChain4j integrat
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-ollama</artifactId>
-    <version>1.25.0</version>
+    <version>1.25.1</version>
 </dependency>
 ```
 
