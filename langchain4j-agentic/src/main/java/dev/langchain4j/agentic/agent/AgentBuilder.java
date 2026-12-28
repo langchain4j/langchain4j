@@ -1055,6 +1055,9 @@ public class AgentBuilder<T, B extends AgentBuilder<T, ?>> {
 
     /**
      * Sets the handler invoked when a tool execution throws an exception.
+     * <p>
+     * A tool that reads from the {@link AgenticScope} a response that is still to be completed, like the answer of
+     * a human, suspends the agentic system: this handler, like the default one, is not invoked for it.
      *
      * @param toolExecutionErrorHandler the tool execution error handler
      * @return {@code this}

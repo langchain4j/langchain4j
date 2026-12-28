@@ -154,6 +154,10 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
     private boolean isActive(AgentCondition condition, DefaultAgenticScope agenticScope) {
         try {
             return condition.test(agenticScope);
+        } catch (AgenticSystemSuspendedException e) {
+            // the condition read a response that is still to be completed: the agent is not invoked, and its
+            // condition is tested again when the system is resumed
+            throw e;
         } catch (RuntimeException e) {
             AgentInvocationException failure =
                     new AgentInvocationException("Activation condition of agent '" + name() + "' failed", e);
@@ -281,6 +285,7 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
             } catch (AgentInvocationException e) {
                 throw e;
             } catch (Exception e) {
+                AgentUtil.rethrowSuspension(e);
                 AgentInvocationException failure =
                         new AgentInvocationException("Failed to consume TokenStream of agent '" + name() + "'", e);
                 agentError(agentInvoker.listener(), agenticScope, agentInvoker, args.namedArgs(), failure);

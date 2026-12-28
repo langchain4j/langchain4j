@@ -1,6 +1,7 @@
 package dev.langchain4j.agentic.declarative;
 
 import static dev.langchain4j.agentic.internal.AgentUtil.getAnnotatedMethodOnClass;
+import static dev.langchain4j.agentic.internal.AgentUtil.rethrowSuspension;
 import static dev.langchain4j.agentic.internal.AgentUtil.validateAgentClass;
 
 import dev.langchain4j.Internal;
@@ -339,6 +340,7 @@ public class DeclarativeUtil {
         try {
             return (T) method.invoke(null, args);
         } catch (IllegalAccessException | InvocationTargetException e) {
+            rethrowSuspension(e);
             throw new RuntimeException(e);
         }
     }
@@ -600,6 +602,7 @@ public class DeclarativeUtil {
                         .positionalArgs();
                 return (T) functionMethod.invoke(helper.target(), args);
             } catch (Exception e) {
+                rethrowSuspension(e);
                 throw new RuntimeException("Error invoking method: " + functionMethod.getName(), e);
             }
         };
