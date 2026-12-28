@@ -20,6 +20,43 @@ class UserMessageTest implements WithAssertions {
     }
 
     @Test
+    void builder_can_add_content_after_immutable_contents() {
+        Content one = TextContent.from("one");
+        Content two = TextContent.from("two");
+
+        UserMessage message =
+                UserMessage.builder().contents(List.of(one)).addContent(two).build();
+
+        assertThat(message.contents()).containsExactly(one, two);
+    }
+
+    @Test
+    void builder_does_not_modify_the_source_list_when_adding_content() {
+        Content one = TextContent.from("one");
+        Content two = TextContent.from("two");
+        List<Content> contents = new ArrayList<>(List.of(one));
+
+        UserMessage message =
+                UserMessage.builder().contents(contents).addContent(two).build();
+
+        assertThat(contents).containsExactly(one);
+        assertThat(message.contents()).containsExactly(one, two);
+    }
+
+    @Test
+    void builder_rejects_null_or_empty_contents_on_build() {
+        UserMessage.Builder withNull = UserMessage.builder().contents(null);
+        UserMessage.Builder withEmpty = UserMessage.builder().contents(List.of());
+
+        assertThatIllegalArgumentException()
+                .isThrownBy(withNull::build)
+                .withMessage("contents cannot be null or empty");
+        assertThatIllegalArgumentException()
+                .isThrownBy(withEmpty::build)
+                .withMessage("contents cannot be null or empty");
+    }
+
+    @Test
     void accessors() {
         UserMessage m = new UserMessage("name", "text");
         assertThat(m.type()).isEqualTo(ChatMessageType.USER);
