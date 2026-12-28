@@ -23,6 +23,7 @@
     </licenses>
 
     <properties>
+        <automaticModuleNameSource>dev.langchain4j.integrationtests.classmetadataprovider.spring</automaticModuleNameSource>
         <spring-boot.version>4.1.2</spring-boot.version>
         <!-- the logback-classic of LangChain4j's parent must match the logback-core of Spring Boot 4.1.2 -->
         <logback.version>1.5.38</logback.version>

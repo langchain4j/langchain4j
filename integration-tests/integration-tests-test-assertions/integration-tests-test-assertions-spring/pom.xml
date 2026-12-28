@@ -23,6 +23,7 @@
     </licenses>
 
     <properties>
+        <automaticModuleNameSource>dev.langchain4j.integrationtests.testassertions.spring</automaticModuleNameSource>
         <excludedTestGroups>reactor</excludedTestGroups>
         <!-- like spring-boot-starter-parent, so that tool parameters keep their names -->
         <maven.compiler.parameters>true</maven.compiler.parameters>
@@ -79,6 +80,18 @@
         </dependency>
     </dependencies>
 
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <excludedGroups>${excludedTestGroups}</excludedGroups>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+
     <profiles>
         <!--
             AI Service methods that return a Flux or a Mono need langchain4j-reactor, which is released separately from
@@ -89,7 +102,7 @@
         <profile>
             <id>test-assertions-frameworks</id>
             <properties>
-                <excludedTestGroups></excludedTestGroups>
+                <excludedTestGroups/>
             </properties>
             <dependencies>
                 <dependency>
@@ -107,17 +120,5 @@
             </dependencies>
         </profile>
     </profiles>
-
-    <build>
-        <plugins>
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-surefire-plugin</artifactId>
-                <configuration>
-                    <excludedGroups>${excludedTestGroups}</excludedGroups>
-                </configuration>
-            </plugin>
-        </plugins>
-    </build>
 
 </project>
