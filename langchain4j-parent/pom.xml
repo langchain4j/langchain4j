@@ -660,6 +660,11 @@
                                         <code>java.field.enumConstantOrderChanged</code>
                                         <justification>Enum constant order is not part of our API contract; callers must not rely on ordinal()</justification>
                                     </item>
+                                    <item>
+                                        <code>java.annotation.removed</code>
+                                        <annotationType>dev.langchain4j.Experimental</annotationType>
+                                        <justification>Removing @Experimental makes an API stable, which breaks no caller</justification>
+                                    </item>
                                 </differences>
                             </revapi.differences>
                         </analysisConfiguration>
