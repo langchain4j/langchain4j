@@ -10,7 +10,10 @@ import static java.util.stream.Collectors.toList;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
+import com.google.gson.Strictness;
 import com.google.gson.reflect.TypeToken;
 import dev.langchain4j.data.document.Metadata;
 import dev.langchain4j.data.embedding.Embedding;
@@ -33,8 +36,10 @@ import java.util.Map;
 
 class Mapper {
 
-    private static final Gson GSON =
-            new GsonBuilder().setObjectToNumberStrategy(LONG_OR_DOUBLE).create();
+    private static final Gson GSON = new GsonBuilder()
+            .setObjectToNumberStrategy(LONG_OR_DOUBLE)
+            .setStrictness(Strictness.STRICT)
+            .create();
 
     private static final Type MAP_TYPE = new TypeToken<Map<String, Object>>() {}.getType();
 
@@ -114,11 +119,22 @@ class Mapper {
             return null;
         }
 
-        if (!rowRecord.getFieldValues().containsKey(fieldDefinition.getMetadataFieldName())) {
+        String metadataField = fieldDefinition.getMetadataFieldName();
+        Object value = rowRecord.getFieldValues().get(metadataField);
+        if (value == null) {
             return TextSegment.from(text);
         }
 
-        JsonObject metadata = (JsonObject) rowRecord.get(fieldDefinition.getMetadataFieldName());
+        if (value instanceof String json) {
+            try {
+                value = GSON.fromJson(json, JsonElement.class);
+            } catch (JsonParseException e) {
+                throw new IllegalArgumentException("Invalid JSON object in field " + metadataField, e);
+            }
+        }
+        if (!(value instanceof JsonObject metadata)) {
+            throw new IllegalArgumentException("Expected a JSON object in field " + metadataField);
+        }
         return TextSegment.from(text, toMetadata(metadata));
     }
 
