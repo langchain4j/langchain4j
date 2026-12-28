@@ -24,7 +24,7 @@ Each module is either **stable** or **beta**, and its version tells you which:
 - A beta module has the same version with a `-beta` suffix (for example `1.25.1-beta35`).
   The two are released together: `1.25.1-beta35` goes with LangChain4j `1.25.1`.
 
-To keep the versions of all modules in line, import the `langchain4j-bom`, as shown in [Get Started](/get-started):
+To keep the versions of all modules in line, import the `langchain4j-bom`, as shown in [Get Started](get-started.md):
 it always contains matching versions of all modules, stable and beta.
 
 LangChain4j needs Java 17 or newer.
@@ -74,7 +74,7 @@ Beta modules and experimental APIs can change without being deprecated first.
 
 - Pull requests are compiled and unit-tested on Java 17 (the version LangChain4j is compiled for), on every newer
   LTS release, and on the latest Java release. The unit tests of the modules that support
-  [Jackson 3](/tutorials/jackson-3) also run with Jackson 3 instead of the default Jackson 2.
+  [Jackson 3](tutorials/jackson-3.md) also run with Jackson 3 instead of the default Jackson 2.
 - Every night, the integration tests run against real services, such as the APIs of the model providers. Each night
   uses another of the Java versions above, and every other night uses Jackson 3.
 - Before each release, the integration tests run on every one of these Java versions.

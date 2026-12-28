@@ -10,10 +10,10 @@ This is the documentation for the `Azure OpenAI` integration, that uses the Azur
 
 LangChain4j provides 3 different integrations with OpenAI for generating images, and this is #3 :
 
-- [OpenAI](/integrations/language-models/open-ai) uses a custom Java implementation of the OpenAI REST API, that works best with Quarkus (as it uses the Quarkus REST client) and Spring (as it uses Spring's RestClient).
+- [OpenAI](../language-models/open-ai.md) uses a custom Java implementation of the OpenAI REST API, that works best with Quarkus (as it uses the Quarkus REST client) and Spring (as it uses Spring's RestClient).
 
-- [OpenAI Official SDK](/integrations/language-models/open-ai-official) uses the official OpenAI Java SDK.
-- [Azure OpenAI](/integrations/language-models/azure-open-ai) uses the Azure SDK from Microsoft, and works best if you are using the Microsoft Java stack, including advanced Azure authentication mechanisms.
+- [OpenAI Official SDK](../language-models/open-ai-official.md) uses the official OpenAI Java SDK.
+- [Azure OpenAI](../language-models/azure-open-ai.md) uses the Azure SDK from Microsoft, and works best if you are using the Microsoft Java stack, including advanced Azure authentication mechanisms.
 
 :::
 
@@ -42,7 +42,7 @@ that can be used for various image processing tasks.
 
 :::note
 This starter requires **Spring Boot 4**. On **Spring Boot 3**, use `langchain4j-azure-open-ai-spring-boot-starter` instead.
-See [Spring Boot Integration](/tutorials/spring-boot-integration#supported-versions) for details.
+See [Spring Boot Integration](../../tutorials/spring-boot-integration.md#supported-versions) for details.
 :::
 
 

@@ -4,7 +4,7 @@ sidebar_position: 22
 # GPULlama3.java
 
 :::note
-`langchain4j-gpu-llama3` is deprecated. GPULlama3.java has been succeeded by [jitLLM](/integrations/language-models/jitllm):
+`langchain4j-gpu-llama3` is deprecated. GPULlama3.java has been succeeded by [jitLLM](jitllm.md):
 use `langchain4j-jitllm` instead.
 :::
 

@@ -100,6 +100,13 @@ public class ApacheHttpClient implements HttpClient {
                 syncHttpClientBuilder.disableRedirectHandling();
                 asyncHttpClientBuilder.disableRedirectHandling();
             }
+        } else {
+            if (!syncBuilderProvidedByUser) {
+                syncHttpClientBuilder.disableRedirectHandling();
+            }
+            if (!asyncBuilderProvidedByUser) {
+                asyncHttpClientBuilder.disableRedirectHandling();
+            }
         }
 
         RequestConfig requestConfig = requestConfigBuilder.build();

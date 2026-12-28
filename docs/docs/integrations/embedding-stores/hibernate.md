@@ -275,7 +275,7 @@ or
 MetadataFilterBuilder.metadataKey("author.id").isEqualTo(2L)
 ```
 
-A filter value must be one of the [supported comparison value types](/tutorials/rag#filter).
+A filter value must be one of the [supported comparison value types](../../tutorials/rag.md#filter).
 An enum or date/time attribute can be filtered by the value itself, or by its text form,
 which the store converts to the type of the attribute:
 the name of an enum constant, or the ISO-8601 text of a `LocalDate` or an `Instant`.

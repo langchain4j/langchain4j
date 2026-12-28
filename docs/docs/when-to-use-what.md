@@ -19,16 +19,16 @@ or customized.
 
 | You want to... | Use | Start with |
 |---|---|---|
-| Chat with a model, extract data into Java objects, let the model call your methods | An AI Service | [AI Services](/tutorials/ai-services) |
-| Answer questions from your own documents | RAG with an AI Service | [RAG](/tutorials/rag) |
-| Run several steps, each with its own instructions, in an order your code defines | An agentic workflow | [Workflows](/tutorials/agents#workflow-patterns) |
-| Let a model decide which agent to call next | A supervisor agent | [Supervisor](/tutorials/agents#pure-agentic-ai) |
-| Control every message and request yourself | The low-level `ChatModel` API | [Chat and Language Models](/tutorials/chat-and-language-models) |
+| Chat with a model, extract data into Java objects, let the model call your methods | An AI Service | [AI Services](tutorials/ai-services.md) |
+| Answer questions from your own documents | RAG with an AI Service | [RAG](tutorials/rag.md) |
+| Run several steps, each with its own instructions, in an order your code defines | An agentic workflow | [Workflows](tutorials/agents.md#workflow-patterns) |
+| Let a model decide which agent to call next | A supervisor agent | [Supervisor](tutorials/agents.md#pure-agentic-ai) |
+| Control every message and request yourself | The low-level `ChatModel` API | [Chat and Language Models](tutorials/chat-and-language-models.md) |
 | Use LangChain4j in Quarkus, Spring Boot, Helidon, Micronaut or Jakarta EE | The integration for your framework | [Frameworks](#plain-java-or-a-framework-integration) |
 
 ## AI Services: start here
 
-An [AI Service](/tutorials/ai-services) is a Java interface that LangChain4j implements for you.
+An [AI Service](tutorials/ai-services.md) is a Java interface that LangChain4j implements for you.
 You declare what you need, and LangChain4j sends the request to the model and turns the answer into the return type
 of your method:
 
@@ -47,9 +47,9 @@ Assistant assistant = AiServices.builder(Assistant.class)
 ```
 
 Here `OrderTools` is a class with methods annotated with `@Tool`, as in
-[Get Started](/get-started#4-give-the-model-a-tool).
-The same interface can get [tools](/tutorials/tools), [chat memory](/tutorials/chat-memory),
-[RAG](/tutorials/rag), [guardrails](/tutorials/guardrails) and [structured outputs](/tutorials/structured-outputs)
+[Get Started](get-started.md#4-give-the-model-a-tool).
+The same interface can get [tools](tutorials/tools.md), [chat memory](tutorials/chat-memory.md),
+[RAG](tutorials/rag.md), [guardrails](tutorials/guardrails.md) and [structured outputs](tutorials/structured-outputs.md)
 (methods that return your own classes and records).
 An AI Service with tools is already a simple agent: the model decides which tools to call, in a loop, until it can
 answer.
@@ -73,13 +73,13 @@ There are two main styles, and you can nest one in the other:
 - A **supervisor** agent asks a model which agent to call next, until the request is done. It handles requests whose
   steps cannot be known in advance, but it makes more model calls and is harder to predict and test.
 
-See [AI Agents in Java](/tutorials/ai-agents-in-java) for an overview, and
-[Agents and Agentic AI](/tutorials/agents) for the full guide.
+See [AI Agents in Java](tutorials/ai-agents-in-java.md) for an overview, and
+[Agents and Agentic AI](tutorials/agents.md) for the full guide.
 
 ## The low-level API: full control
 
-Below AI Services are the building blocks: [`ChatModel`](/tutorials/chat-and-language-models),
-messages such as `SystemMessage` and `UserMessage`, [`ChatMemory`](/tutorials/chat-memory),
+Below AI Services are the building blocks: [`ChatModel`](tutorials/chat-and-language-models.md),
+messages such as `SystemMessage` and `UserMessage`, [`ChatMemory`](tutorials/chat-memory.md),
 tool specifications, embedding models and stores. You combine them yourself:
 
 ```java
@@ -107,32 +107,32 @@ LangChain4j works in plain Java: you create the models and AI Services with buil
 site. If your application uses a framework, its integration creates the models from your configuration and makes
 AI Services available for injection:
 
-- **Quarkus**: the [Quarkus LangChain4j extension](/tutorials/quarkus-integration).
-- **Spring Boot**: the [Spring Boot starters](/tutorials/spring-boot-integration).
-- **Helidon**: the [Helidon integration](/tutorials/helidon-integration).
-- **Micronaut**: the [Micronaut integration](/tutorials/micronaut-integration).
-- **Jakarta EE**: the [CDI integration](/integrations/frameworks/cdi).
+- **Quarkus**: the [Quarkus LangChain4j extension](tutorials/quarkus-integration.md).
+- **Spring Boot**: the [Spring Boot starters](tutorials/spring-boot-integration.md).
+- **Helidon**: the [Helidon integration](tutorials/helidon-integration.md).
+- **Micronaut**: the [Micronaut integration](tutorials/micronaut-integration.md).
+- **Jakarta EE**: the [CDI integration](integrations/frameworks/cdi.md).
 
 The concepts are the same everywhere (AI Services, tools, chat memory, RAG, agents), so what you learn on this site
 applies. Use the integration of the framework you already have; without a framework, use plain Java.
 
 ## RAG: Easy RAG or a custom pipeline
 
-To answer questions from your own documents, LangChain4j offers [RAG](/tutorials/rag)
+To answer questions from your own documents, LangChain4j offers [RAG](tutorials/rag.md)
 (retrieval-augmented generation) at several levels:
 
-- **[Easy RAG](/tutorials/rag#easy-rag)**: point it to your documents, and it chooses how to parse and split them,
+- **[Easy RAG](tutorials/rag.md#easy-rag)**: point it to your documents, and it chooses how to parse and split them,
   with an embedding model that runs inside your JVM. Good for a first try or a prototype.
-- **[A custom pipeline](/tutorials/rag#core-rag-apis)**: you choose how documents are loaded and split, the
-  embedding model and the [embedding store](/integrations/embedding-stores/), for example a database that you
+- **[A custom pipeline](tutorials/rag.md#core-rag-apis)**: you choose how documents are loaded and split, the
+  embedding model and the [embedding store](integrations/embedding-stores/index.md), for example a database that you
   already run.
-- **[Advanced RAG](/tutorials/rag#advanced-rag)**: add query transformation, routing between several sources,
+- **[Advanced RAG](tutorials/rag.md#advanced-rag)**: add query transformation, routing between several sources,
   and re-ranking when the answers need to get better.
 
 You can start with Easy RAG and replace its parts one by one when you need to.
 
 ## Next steps
 
-- [Get Started](/get-started): build your first AI Service with a tool and chat memory.
-- [AI Services](/tutorials/ai-services): everything an AI Service can do.
-- [AI Agents in Java](/tutorials/ai-agents-in-java): an overview of agents in LangChain4j.
+- [Get Started](get-started.md): build your first AI Service with a tool and chat memory.
+- [AI Services](tutorials/ai-services.md): everything an AI Service can do.
+- [AI Agents in Java](tutorials/ai-agents-in-java.md): an overview of agents in LangChain4j.

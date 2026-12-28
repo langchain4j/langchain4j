@@ -40,7 +40,7 @@ interfaces: `searchAsync` on `InfinispanEmbeddingStore`, and `getMessagesAsync`,
 `deleteMessagesAsync` on `InfinispanChatMemoryStore`. They use the asynchronous API of the Infinispan Hot Rod
 client, so you can use them in asynchronous and reactive AI Services and RAG without blocking a thread.
 The returned futures complete on the I/O threads of the Hot Rod client, so do not block in code that you chain to them.
-See [Non-blocking and Reactive](/tutorials/non-blocking).
+See [Non-blocking and Reactive](../../tutorials/non-blocking.md).
 
 ### InfinispanChatMemoryStore
 

@@ -21,6 +21,9 @@ https://jina.ai/
 
 - `JinaEmbeddingModel`
 
+The `langchain4j-jina` module also provides `JinaScoringModel` (see [Jina reranking](../scoring-reranking-models/jina-ai.md))
+and `JinaDecisionModel` (see [Jina decision model](../decision-models/jina.md)).
+
 ## Capabilities
 
 - **Multimodal** (`jina-clip-v2`, `jina-embeddings-v4` — auto-detected from the model name): embeds text and
@@ -33,7 +36,7 @@ https://jina.ai/
   `jina-clip-v2`) reject the parameter instead of silently ignoring it.
 - **Listeners**: configure via `JinaEmbeddingModel.builder().listeners(...)`.
 
-See [Embedding Model](/tutorials/rag#embedding-model) for the request/response API and multimodal usage.
+See [Embedding Model](../../tutorials/rag.md#embedding-model) for the request/response API and multimodal usage.
 
 ## Examples
 

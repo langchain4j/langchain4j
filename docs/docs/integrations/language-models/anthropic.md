@@ -199,7 +199,7 @@ AnthropicBatchChatModel model = AnthropicBatchChatModel.builder()
 
 ## Tools
 
-Anthropic supports [tools](/tutorials/tools) in both streaming and non-streaming mode.
+Anthropic supports [tools](../../tutorials/tools.md) in both streaming and non-streaming mode.
 
 Anthropic documentation on tools can be found [here](https://docs.anthropic.com/en/docs/agents-and-tools/tool-use/overview).
 
@@ -474,7 +474,7 @@ Assistant assistant = AiServices.builder(Assistant.class)
 assistant.chat("What was the average max temperature in Munich in the last 5 days?");
 ```
 
-Check [Tool Search Tool](/integrations/language-models/anthropic#tool-search-tool) section
+Check [Tool Search Tool](anthropic.md#tool-search-tool) section
 to see an example of specifying tool `metadata` in the low-level `ToolSpecification` API.
 
 ### Tool Use Examples
@@ -539,7 +539,7 @@ Assistant assistant = AiServices.builder(Assistant.class)
 assistant.chat("What is the weather in Munich in Fahrenheit?");
 ```
 
-Check [Tool Search Tool](/integrations/language-models/anthropic#tool-search-tool) section
+Check [Tool Search Tool](anthropic.md#tool-search-tool) section
 to see an example of specifying tool `metadata` in the low-level `ToolSpecification` API.
 
 ## Caching
@@ -604,8 +604,8 @@ ChatModel model = AnthropicChatModel.builder()
 
 When `cacheAutomatically` is enabled, Anthropic places the cache breakpoint on the last block of each request and
 moves it forward as the conversation grows, so that each request reads everything sent before it from the cache.
-No message needs to be marked for caching by hand, which also makes it work for [AI Services](/tutorials/ai-services)
-and [agents](/tutorials/agents), where messages are created by LangChain4j.
+No message needs to be marked for caching by hand, which also makes it work for [AI Services](../../tutorials/ai-services.md)
+and [agents](../../tutorials/agents.md), where messages are created by LangChain4j.
 
 It only pays off when each request starts with everything the previous request sent
 (see [which options to use](#caching)). Otherwise, each request pays the cache write price for the whole prompt and
@@ -1004,7 +1004,7 @@ Import Spring Boot starter for Anthropic:
 
 :::note
 This starter requires **Spring Boot 4**. On **Spring Boot 3**, use `langchain4j-anthropic-spring-boot-starter` instead.
-See [Spring Boot Integration](/tutorials/spring-boot-integration#supported-versions) for details.
+See [Spring Boot Integration](../../tutorials/spring-boot-integration.md#supported-versions) for details.
 :::
 
 Configure `AnthropicChatModel` bean:
