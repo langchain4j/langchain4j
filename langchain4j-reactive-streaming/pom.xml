@@ -9,6 +9,7 @@
     </parent>
 
     <artifactId>langchain4j-reactive-streaming</artifactId>
+    <version>1.26.0-SNAPSHOT</version>
     <name>LangChain4j :: Reactive Streaming</name>
     <description>
         Shared reactive-streaming infrastructure for streaming chat model providers: the handler-to-Publisher bridge

@@ -19,8 +19,8 @@ each integration. All modules are released together. Their versions have the for
 
 Each module is either **stable** or **beta**, and its version tells you which:
 
-- A stable module has a plain version. `langchain4j-core`, `langchain4j` and several LLM provider integrations,
-  such as `langchain4j-open-ai` and `langchain4j-anthropic`, are stable.
+- A stable module has a plain version. `langchain4j-core`, `langchain4j`, several LLM provider integrations,
+  such as `langchain4j-open-ai` and `langchain4j-anthropic`, and some document loaders and parsers are stable.
 - A beta module has the same version with a `-beta` suffix (for example `1.25.1-beta35`).
   The two are released together: `1.25.1-beta35` goes with LangChain4j `1.25.1`.
 

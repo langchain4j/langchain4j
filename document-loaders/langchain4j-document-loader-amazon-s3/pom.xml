@@ -10,6 +10,7 @@
     </parent>
 
     <artifactId>langchain4j-document-loader-amazon-s3</artifactId>
+    <version>1.26.0-SNAPSHOT</version>
     <name>LangChain4j :: Document Loader :: Amazon S3</name>
 
     <properties>
