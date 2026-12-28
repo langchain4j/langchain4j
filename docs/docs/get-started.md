@@ -1,7 +1,7 @@
 ---
 sidebar_position: 5
-stableVersion: 1.25.0
-betaVersion: 1.25.0-beta35
+stableVersion: 1.25.1
+betaVersion: 1.25.1-beta35
 communityVersion: 1.25.0-beta35
 description: Add LangChain4j to a Java project, chat with a model, and build your first AI Service with a tool and chat memory.
 ---
@@ -43,12 +43,12 @@ The `langchain4j` dependency adds the high-level [AI Services](/tutorials/ai-ser
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai</artifactId>
-    <version>1.25.0</version>
+    <version>1.25.1</version>
 </dependency>
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j</artifactId>
-    <version>1.25.0</version>
+    <version>1.25.1</version>
 </dependency>
 ```
 
@@ -56,8 +56,8 @@ The `langchain4j` dependency adds the high-level [AI Services](/tutorials/ai-ser
 <TabItem value="gradle" label="Gradle">
 
 ```groovy
-implementation 'dev.langchain4j:langchain4j-open-ai:1.25.0'
-implementation 'dev.langchain4j:langchain4j:1.25.0'
+implementation 'dev.langchain4j:langchain4j-open-ai:1.25.1'
+implementation 'dev.langchain4j:langchain4j:1.25.1'
 ```
 
 </TabItem>
@@ -75,7 +75,7 @@ For Maven:
         <dependency>
             <groupId>dev.langchain4j</groupId>
             <artifactId>langchain4j-bom</artifactId>
-            <version>1.25.0</version>
+            <version>1.25.1</version>
             <type>pom</type>
             <scope>import</scope>
         </dependency>
@@ -93,7 +93,7 @@ For Maven:
 For Gradle:
 
 ```groovy
-implementation platform('dev.langchain4j:langchain4j-bom:1.25.0')
+implementation platform('dev.langchain4j:langchain4j-bom:1.25.1')
 implementation 'dev.langchain4j:langchain4j-open-ai'
 ```
 
@@ -104,8 +104,8 @@ Community integrations (artifacts named `langchain4j-community-*`) have their ow
 :::
 
 :::note
-While the `langchain4j-bom` version is `1.25.0`,
-many of the modules still have version `1.25.0-beta35`,
+While the `langchain4j-bom` version is `1.25.1`,
+many of the modules still have version `1.25.1-beta35`,
 so there might be some breaking changes for these modules in the future.
 See [Stability and Versioning](/stability-and-versioning).
 :::
@@ -310,7 +310,7 @@ To run a model on your own machine, install [Ollama](https://ollama.com/), downl
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-ollama</artifactId>
-    <version>1.25.0</version>
+    <version>1.25.1</version>
 </dependency>
 ```
 
@@ -318,7 +318,7 @@ To run a model on your own machine, install [Ollama](https://ollama.com/), downl
 <TabItem value="gradle" label="Gradle">
 
 ```groovy
-implementation 'dev.langchain4j:langchain4j-ollama:1.25.0'
+implementation 'dev.langchain4j:langchain4j-ollama:1.25.1'
 ```
 
 </TabItem>
