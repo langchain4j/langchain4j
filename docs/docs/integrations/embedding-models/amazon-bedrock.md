@@ -70,6 +70,30 @@ EmbeddingResponse response = model.embed(EmbeddingRequest.builder()
 Titan requires **base64** image data (a URL is not supported). Listeners can be configured via
 `.listeners(...)`. See [Embedding Model](/tutorials/rag#embedding-model) for the request/response API.
 
+## Asynchronous Titan embeddings
+
+Starting with LangChain4j 1.26.0, the experimental `embedAsync` API supports Titan Text V1,
+Text V2 and Multimodal Embeddings.
+Titan sends one request per input in order. Cancelling the future stops the rest of the batch
+and attempts to cancel the current AWS SDK request.
+
+```java
+BedrockTitanEmbeddingModel model = BedrockTitanEmbeddingModel.builder()
+        .model("amazon.titan-embed-text-v2:0")
+        .region(Region.US_EAST_1)
+        .build();
+
+CompletableFuture<EmbeddingResponse> response = model.embedAsync(
+        EmbeddingRequest.builder().inputs("first", "second").build());
+```
+
+By default, the model creates one `BedrockRuntimeAsyncClient` on first use with the configured region and credentials.
+Client setup and credential resolution can block. To initialize the client ahead of time, call `model.getAsyncClient()`.
+Close it after all requests have finished, for example at application shutdown.
+
+If you supply a custom synchronous client via `.client(...)`, also supply `.asyncClient(...)` for async calls.
+This keeps the SDK from silently switching credentials or endpoints. You manage the lifetime of clients you supply.
+
 ## Examples
 
 - [BedrockEmbeddingIT](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-bedrock/src/test/java/dev/langchain4j/model/bedrock/BedrockEmbeddingIT.java)
