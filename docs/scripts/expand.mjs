@@ -9,6 +9,11 @@
 // - `{{version <line>}}` is replaced with the version of that line in `docs/release.json`.
 // - `{{since [<line>] <version>}}` becomes "Since <version>" when `docs/release.json` shows that version as released,
 //   and "Not released yet" otherwise. Without a line, a `-betaN` version means `beta`, any other version `core`.
+// - A fenced block with the info string `dependency` lists one artifact per line (`[<group>:]<artifact> [scope=test]`,
+//   group `dev.langchain4j` by default) and becomes Maven, Gradle (Groovy) and Gradle (Kotlin) tabs. The version comes
+//   from `docs/release.json`: `community` for `langchain4j-community-*`, `spring` for other Spring Boot starters
+//   (`*-spring-boot-starter`, `*-spring-boot4-starter`), and
+//   `core` or `beta` for the other artifacts, depending on the version property `langchain4j-bom/pom.xml` gives them.
 // - Absolute links to docs pages (`](/tutorials/...)`, `](https://docs.langchain4j.dev/tutorials/...)`) are
 //   rejected: they leave the version the reader is in.
 //
@@ -28,6 +33,7 @@ export const DOCS_PATHS = {
     src: path.join(DOCS_ROOT, 'docs'),
     out: path.join(DOCS_ROOT, '.generated', 'next'),
     release: path.join(DOCS_ROOT, 'release.json'),
+    bom: path.join(DOCS_ROOT, '..', 'langchain4j-bom', 'pom.xml'),
 };
 
 const PAGE_EXTENSIONS = new Set(['.md', '.mdx']);
@@ -51,13 +57,22 @@ const SNIPPET_ATTRIBUTE = /\bsnippet="([^"]*)"/;
 const TOKEN = /\{\{\s*(since|version)\s+([^}\s][^}]*)\}\}/g;
 const TOKEN_START = /\{\{\s*(since|version)\s+[^}\s]/;
 const TAG = /^\s*\/\/\s*(tag|end)::([A-Za-z0-9_.-]+)\[\]\s*$/;
+const DEFAULT_GROUP = 'dev.langchain4j';
+const SPRING_BOOT_STARTER = /-spring-boot\d*-starter$/;
+const COORDINATE = /^(?:([A-Za-z0-9_.-]+):)?([A-Za-z0-9_.-]+)$/;
+const BOM_LINES = { '${langchain4j.stable.version}': 'core', '${langchain4j.beta.version}': 'beta' };
+const TABS_IMPORTS = [
+    { name: 'Tabs', pattern: /^import\s+Tabs\s+from\s+['"]@theme\/Tabs['"]/m, line: "import Tabs from '@theme/Tabs';" },
+    { name: 'TabItem', pattern: /^import\s+TabItem\s+from\s+['"]@theme\/TabItem['"]/m, line: "import TabItem from '@theme/TabItem';" },
+];
 
 /**
  * Expands one page. Returns the expanded text and the problems found (`<pagePath>:<line>: <message>`).
  * `context` holds `pagePath` (used in messages), `root` (the docs root), `release` (the parsed release record),
- * `modules` (the Maven module folders that may hold snippets, relative to `root`) and an optional `cache`.
+ * `modules` (the Maven module folders that may hold snippets, relative to `root`), `bom` (the path of
+ * `langchain4j-bom/pom.xml`, read only when the page has a dependency block) and an optional `cache`.
  */
-export function expandPage(text, { pagePath, root, release, modules, cache = new Map() }) {
+export function expandPage(text, { pagePath, root, release, modules, bom, cache = new Map() }) {
     const problems = [];
     const report = (lineIndex, message) => problems.push(`${pagePath}:${lineIndex + 1}: ${message}`);
     // Each line keeps its own line ending; pasted code lines take the ending of the line that opens their block.
@@ -70,6 +85,7 @@ export function expandPage(text, { pagePath, root, release, modules, cache = new
         checkLinks(line, lineIndex, report);
         return replaceTokens(line, lineIndex, release, report);
     };
+    let hasDependencies = false;
 
     for (let i = 0; i < lines.length; i++) {
         const open = FENCE_OPEN.exec(lines[i]);
@@ -83,6 +99,14 @@ export function expandPage(text, { pagePath, root, release, modules, cache = new
             report(i, 'code block is not closed');
             lines.slice(i).forEach((line, offset) => emit(line, i + offset));
             break;
+        }
+        if (info.trim() === 'dependency') {
+            hasDependencies = true;
+            const dependencies = readDependencies(lines, i, closeIndex, { release, bom, cache }, report);
+            const tabLines = dependencyTabs(dependencies ?? [], fence);
+            tabLines.forEach((tabLine, index) => emit(tabLine === '' ? '' : indent + tabLine, index === tabLines.length - 1 ? closeIndex : i));
+            i = closeIndex;
+            continue;
         }
         const snippet = SNIPPET_ATTRIBUTE.exec(info);
         if (!snippet) {
@@ -105,7 +129,137 @@ export function expandPage(text, { pagePath, root, release, modules, cache = new
         emit(`${indent}${fence}`, closeIndex);
         i = closeIndex;
     }
+    if (hasDependencies) {
+        addTabsImports(output, lines, endings, text);
+    }
     return { text: output.join(''), problems };
+}
+
+/** Reads the artifacts of the dependency block between `openIndex` and `closeIndex`, with the version of each. */
+function readDependencies(lines, openIndex, closeIndex, { release, bom, cache }, report) {
+    const dependencies = [];
+    let valid = true;
+    for (let j = openIndex + 1; j < closeIndex; j++) {
+        if (lines[j].trim() === '') {
+            continue;
+        }
+        const [coordinate, ...options] = lines[j].trim().split(/\s+/);
+        const match = COORDINATE.exec(coordinate);
+        if (!match) {
+            report(j, `dependency "${coordinate}": expected [<group>:]<artifact>, for example langchain4j-open-ai`);
+            valid = false;
+            continue;
+        }
+        const [, group = DEFAULT_GROUP, artifact] = match;
+        let scope;
+        for (const option of options) {
+            if (option === 'scope=test' && scope === undefined) {
+                scope = 'test';
+            } else {
+                report(j, `dependency ${artifact}: unknown option "${option}" (the only option is scope=test)`);
+                valid = false;
+            }
+        }
+        if (dependencies.some(dependency => dependency.group === group && dependency.artifact === artifact)) {
+            report(j, `dependency ${artifact} is listed twice`);
+            valid = false;
+            continue;
+        }
+        const releaseLine = group === DEFAULT_GROUP ? releaseLineOf(artifact, bom, cache, message => report(j, message)) : undefined;
+        if (releaseLine === undefined) {
+            if (group !== DEFAULT_GROUP) {
+                report(j, `dependency ${group}:${artifact}: only ${DEFAULT_GROUP} artifacts have a version in release.json`);
+            }
+            valid = false;
+            continue;
+        }
+        dependencies.push({ group, artifact, scope, version: release.versions[releaseLine] });
+    }
+    if (dependencies.length === 0 && valid) {
+        report(openIndex, 'a dependency block needs at least one artifact, for example langchain4j-open-ai');
+    }
+    return valid ? dependencies : undefined;
+}
+
+function releaseLineOf(artifact, bom, cache, report) {
+    if (artifact.startsWith('langchain4j-community-')) {
+        return 'community';
+    }
+    if (SPRING_BOOT_STARTER.test(artifact)) {
+        return 'spring';
+    }
+    const bomLines = bomReleaseLines(bom, cache);
+    if (bomLines instanceof Error) {
+        report(`dependency ${artifact}: cannot read the BOM (${bomLines.message})`);
+        return undefined;
+    }
+    if (!bomLines.has(artifact)) {
+        report(`dependency ${artifact}: not in langchain4j-bom/pom.xml, and not a community artifact or a Spring Boot starter`);
+        return undefined;
+    }
+    return bomLines.get(artifact);
+}
+
+/** Maps each dev.langchain4j artifact of the BOM to its release line. Returns an Error when the BOM cannot be read. */
+function bomReleaseLines(bom, cache) {
+    const key = `bom:${bom}`;
+    if (!cache.has(key)) {
+        try {
+            const xml = fs.readFileSync(bom, 'utf8').replace(/<!--[\s\S]*?-->/g, '');
+            const lines = new Map();
+            for (const [, dependency] of xml.matchAll(/<dependency>([\s\S]*?)<\/dependency>/g)) {
+                const value = element => new RegExp(`<${element}>\\s*([^<]*?)\\s*</${element}>`).exec(dependency)?.[1];
+                const releaseLine = BOM_LINES[value('version')];
+                if (value('groupId') === DEFAULT_GROUP && releaseLine) {
+                    lines.set(value('artifactId'), releaseLine);
+                }
+            }
+            cache.set(key, lines);
+        } catch (error) {
+            cache.set(key, error);
+        }
+    }
+    return cache.get(key);
+}
+
+/** The Markdown and MDX lines of the build tool tabs, without indentation. */
+function dependencyTabs(dependencies, fence) {
+    const gradle = dependency => `${dependency.scope === 'test' ? 'testImplementation' : 'implementation'}`;
+    const coordinates = dependency => `${dependency.group}:${dependency.artifact}:${dependency.version}`;
+    const tab = (value, label, language, code) => [
+        `<TabItem value="${value}" label="${label}"${value === 'maven' ? ' default' : ''}>`,
+        '',
+        `${fence}${language}`,
+        ...code,
+        fence,
+        '',
+        '</TabItem>',
+    ];
+    return [
+        '<Tabs groupId="build-tool">',
+        ...tab('maven', 'Maven', 'xml', dependencies.flatMap(dependency => [
+            '<dependency>',
+            `    <groupId>${dependency.group}</groupId>`,
+            `    <artifactId>${dependency.artifact}</artifactId>`,
+            `    <version>${dependency.version}</version>`,
+            ...(dependency.scope ? [`    <scope>${dependency.scope}</scope>`] : []),
+            '</dependency>',
+        ])),
+        ...tab('gradleGroovy', 'Gradle (Groovy)', 'groovy', dependencies.map(dependency => `${gradle(dependency)} '${coordinates(dependency)}'`)),
+        ...tab('gradleKotlin', 'Gradle (Kotlin)', 'kotlin', dependencies.map(dependency => `${gradle(dependency)}("${coordinates(dependency)}")`)),
+        '</Tabs>',
+    ];
+}
+
+/** Adds the imports of the tab components after the front matter, unless the page already has them. */
+function addTabsImports(output, lines, endings, text) {
+    const missing = TABS_IMPORTS.filter(entry => !entry.pattern.test(text));
+    if (missing.length === 0) {
+        return;
+    }
+    const newline = endings[0] ?? '\n';
+    const frontMatterEnd = lines[0].trimEnd() === '---' ? lines.findIndex((line, index) => index > 0 && line.trimEnd() === '---') : -1;
+    output.splice(frontMatterEnd + 1, 0, ...missing.map(entry => entry.line + newline), newline);
 }
 
 function findClosingFence(lines, start, fence) {
@@ -323,7 +477,7 @@ const isInside = (folder, parent) => {
  * and files that are no longer in `src` are deleted. A page with a problem keeps its previous output.
  * Returns the problems found; when the release record has problems, nothing is written.
  */
-export function expandTree({ root, src, out, release, releasePath = 'release.json' }) {
+export function expandTree({ root, src, out, release, releasePath = 'release.json', bom = path.join(root, '..', 'langchain4j-bom', 'pom.xml') }) {
     [root, src, out] = [root, src, out].map(folder => path.resolve(folder));
     if (isInside(out, src) || isInside(src, out) || isInside(root, out) || !isInside(out, root)) {
         throw new Error(`refusing to write into ${out}: the output folder must be outside ${src} and inside ${root}, not ${root} itself`);
@@ -332,7 +486,7 @@ export function expandTree({ root, src, out, release, releasePath = 'release.jso
     if (releaseProblems.length > 0) {
         return releaseProblems;
     }
-    const context = { root, release, modules: snippetModules(root), cache: new Map() };
+    const context = { root, release, modules: snippetModules(root), bom, cache: new Map() };
     const problems = [];
     const wanted = new Map();
     const kept = new Set();
@@ -412,7 +566,7 @@ export function watchDocs(paths = DOCS_PATHS) {
         clearTimeout(timer);
         timer = setTimeout(() => expandDocs(paths), 200);
     };
-    const watched = [paths.src, paths.release, ...[...snippetModules(paths.root)].map(module => path.join(paths.root, module))];
+    const watched = [paths.src, paths.release, paths.bom, ...[...snippetModules(paths.root)].map(module => path.join(paths.root, module))];
     const watchers = watched.filter(target => fs.existsSync(target)).map(target => {
         const watcher = fs.watch(target, { recursive: fs.statSync(target).isDirectory() }, rerun);
         watcher.on('error', error => console.error(`Stopped watching ${target}: ${error.message}`));

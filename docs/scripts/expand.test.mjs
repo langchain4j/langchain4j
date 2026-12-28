@@ -47,11 +47,26 @@ const JAVA = [
 ].join('\n');
 
 const JAVA_FILE = 'snippets/core/src/main/java/dev/langchain4j/docs/snippets/core/FirstCall.java';
-const FILES = { 'pom.xml': pom('snippets/core'), 'snippets/core/pom.xml': pom(), [JAVA_FILE]: JAVA };
+const BOM = `<project>
+    <properties><langchain4j.beta.version>1.26.0-beta36-SNAPSHOT</langchain4j.beta.version></properties>
+    <dependencyManagement><dependencies>
+        <dependency><groupId>dev.langchain4j</groupId><artifactId>langchain4j-open-ai</artifactId><version>\${langchain4j.stable.version}</version></dependency>
+        <dependency>
+            <groupId>dev.langchain4j</groupId>
+            <artifactId>langchain4j-easy-rag</artifactId>
+            <version>\${langchain4j.beta.version}</version>
+        </dependency>
+        <!-- <dependency><groupId>dev.langchain4j</groupId><artifactId>langchain4j-commented-out</artifactId><version>\${langchain4j.beta.version}</version></dependency> -->
+        <dependency><groupId>org.example</groupId><artifactId>langchain4j-foreign</artifactId><version>\${langchain4j.beta.version}</version></dependency>
+        <dependency><groupId>dev.langchain4j</groupId><artifactId>langchain4j-fixed</artifactId><version>1.0.0</version></dependency>
+    </dependencies></dependencyManagement>
+</project>`;
+
+const FILES = { 'pom.xml': pom('snippets/core'), 'snippets/core/pom.xml': pom(), [JAVA_FILE]: JAVA, 'bom.xml': BOM };
 
 function expandWith(text, files = FILES) {
     const root = docsRoot(files);
-    return expandPage(text, { pagePath: 'docs/page.md', root, release: RELEASE, modules: snippetModules(root) });
+    return expandPage(text, { pagePath: 'docs/page.md', root, release: RELEASE, modules: snippetModules(root), bom: path.join(root, 'bom.xml') });
 }
 
 function expand(text, files) {
@@ -204,6 +219,120 @@ test('reports wrong tokens once each', () => {
         assert.equal(problems.length, 1, `${page}: ${problems.join('\n')}`);
         assert.match(problems[0], message, page);
     }
+});
+
+const IMPORTS = "import Tabs from '@theme/Tabs';\nimport TabItem from '@theme/TabItem';\n\n";
+
+test('renders a dependency block as Maven, Gradle (Groovy) and Gradle (Kotlin) tabs', () => {
+    assert.equal(expand('Add:\n\n```dependency\nlangchain4j-open-ai\nlangchain4j-easy-rag scope=test\n```\n'), IMPORTS + [
+        'Add:',
+        '',
+        '<Tabs groupId="build-tool">',
+        '<TabItem value="maven" label="Maven" default>',
+        '',
+        '```xml',
+        '<dependency>',
+        '    <groupId>dev.langchain4j</groupId>',
+        '    <artifactId>langchain4j-open-ai</artifactId>',
+        '    <version>1.26.0</version>',
+        '</dependency>',
+        '<dependency>',
+        '    <groupId>dev.langchain4j</groupId>',
+        '    <artifactId>langchain4j-easy-rag</artifactId>',
+        '    <version>1.26.0-beta36</version>',
+        '    <scope>test</scope>',
+        '</dependency>',
+        '```',
+        '',
+        '</TabItem>',
+        '<TabItem value="gradleGroovy" label="Gradle (Groovy)">',
+        '',
+        '```groovy',
+        "implementation 'dev.langchain4j:langchain4j-open-ai:1.26.0'",
+        "testImplementation 'dev.langchain4j:langchain4j-easy-rag:1.26.0-beta36'",
+        '```',
+        '',
+        '</TabItem>',
+        '<TabItem value="gradleKotlin" label="Gradle (Kotlin)">',
+        '',
+        '```kotlin',
+        'implementation("dev.langchain4j:langchain4j-open-ai:1.26.0")',
+        'testImplementation("dev.langchain4j:langchain4j-easy-rag:1.26.0-beta36")',
+        '```',
+        '',
+        '</TabItem>',
+        '</Tabs>',
+        '',
+    ].join('\n'));
+});
+
+test('takes the version of community artifacts and Spring Boot starters from their own lines', () => {
+    const output = expand('```dependency\nlangchain4j-community-redis\ndev.langchain4j:langchain4j-open-ai-spring-boot-starter\nlangchain4j-community-redis-spring-boot-starter\n```\n');
+    assert.match(output, /implementation 'dev\.langchain4j:langchain4j-community-redis:1\.25\.0-beta35'/);
+    assert.match(output, /implementation 'dev\.langchain4j:langchain4j-open-ai-spring-boot-starter:1\.24\.0-beta34'/);
+    assert.match(output, /implementation 'dev\.langchain4j:langchain4j-community-redis-spring-boot-starter:1\.25\.0-beta35'/);
+    assert.match(expand('```dependency\nlangchain4j-open-ai-spring-boot4-starter\n```\n'), /implementation 'dev\.langchain4j:langchain4j-open-ai-spring-boot4-starter:1\.24\.0-beta34'/);
+});
+
+test('adds the tab imports after the front matter, once, and only the missing ones', () => {
+    const block = '```dependency\nlangchain4j-open-ai\n```\n';
+    const frontMatter = '---\ntitle: Page\n---\n\n# Page\n\n';
+    assert.ok(expand(frontMatter + block + '\n' + block).startsWith('---\ntitle: Page\n---\n' + IMPORTS + '\n# Page\n'));
+    assert.equal(expand(frontMatter + block + '\n' + block).match(/import Tabs /g).length, 1);
+    const withTabs = "---\ntitle: Page\n---\n\nimport Tabs from '@theme/Tabs';\n\n" + block;
+    const output = expand(withTabs);
+    assert.equal(output.match(/import Tabs /g).length, 1);
+    assert.ok(output.startsWith("---\ntitle: Page\n---\nimport TabItem from '@theme/TabItem';\n\n\nimport Tabs from '@theme/Tabs';"));
+    assert.ok(!expand('No dependencies here.\n').includes('import'));
+});
+
+test('keeps the indentation, the fence and the CRLF line endings of a dependency block', () => {
+    const output = expand('1. Add:\r\n\r\n   ~~~~dependency  \r\n   langchain4j-open-ai\r\n   ~~~~\r\n');
+    assert.ok(!/[^\r]\n/.test(output), 'every line ends with CRLF');
+    assert.match(output, /\r\n   <Tabs groupId="build-tool">\r\n/);
+    assert.match(output, /\r\n   ~~~~groovy\r\n   implementation 'dev\.langchain4j:langchain4j-open-ai:1\.26\.0'\r\n   ~~~~\r\n/);
+    assert.match(output, /\r\n\r\n   <\/TabItem>\r\n/);
+    assert.ok(expand('```dependency\nlangchain4j-open-ai\n```\r\nAfter.\n').endsWith('</TabItem>\n</Tabs>\r\nAfter.\n'), 'the closing line keeps its own ending');
+});
+
+test('leaves a dependency block inside a longer fence and other info strings alone', () => {
+    const nested = '````markdown\n```dependency\nlangchain4j-open-ai\n```\n````\n';
+    assert.equal(expand(nested), nested);
+    const other = '```dependency-tree\nlangchain4j-open-ai\n```\n';
+    assert.equal(expand(other), other);
+});
+
+test('reports wrong dependency blocks at the line of the problem', () => {
+    assert.deepEqual(problemsOf('```dependency\n\n```\n'), ['docs/page.md:1: a dependency block needs at least one artifact, for example langchain4j-open-ai']);
+    assert.deepEqual(problemsOf([
+        '```dependency',
+        'langchain4j-open-ai scope=compile',
+        'langchain4j:open-ai:1.0.0',
+        'langchain4j-unknown',
+        'org.example:langchain4j-foreign',
+        'langchain4j-fixed',
+        'langchain4j-easy-rag',
+        'langchain4j-easy-rag scope=test',
+        'langchain4j-commented-out',
+        '```',
+        '',
+    ].join('\n')), [
+        'docs/page.md:2: dependency langchain4j-open-ai: unknown option "scope=compile" (the only option is scope=test)',
+        'docs/page.md:3: dependency "langchain4j:open-ai:1.0.0": expected [<group>:]<artifact>, for example langchain4j-open-ai',
+        'docs/page.md:4: dependency langchain4j-unknown: not in langchain4j-bom/pom.xml, and not a community artifact or a Spring Boot starter',
+        'docs/page.md:5: dependency org.example:langchain4j-foreign: only dev.langchain4j artifacts have a version in release.json',
+        'docs/page.md:6: dependency langchain4j-fixed: not in langchain4j-bom/pom.xml, and not a community artifact or a Spring Boot starter',
+        'docs/page.md:8: dependency langchain4j-easy-rag is listed twice',
+        'docs/page.md:9: dependency langchain4j-commented-out: not in langchain4j-bom/pom.xml, and not a community artifact or a Spring Boot starter',
+    ]);
+});
+
+test('reports a BOM that cannot be read', () => {
+    const files = { ...FILES };
+    delete files['bom.xml'];
+    const problems = problemsOf('```dependency\nlangchain4j-open-ai\n```\n', files);
+    assert.equal(problems.length, 1);
+    assert.match(problems[0], /^docs\/page\.md:2: dependency langchain4j-open-ai: cannot read the BOM \(ENOENT/);
 });
 
 test('rejects absolute links to docs pages in every link form', () => {

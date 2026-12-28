@@ -93,6 +93,27 @@ such as `/img/...` and `/apidocs/...`.
 - `{{since 1.27.0}}` becomes "Since 1.27.0" once 1.27.0 is released, and "Not released yet" before that. A `-betaN`
   version means the `beta` line; for the other lines, name the line: `{{since community 1.27.0-beta37}}`.
 
+**Dependencies.** To show which artifacts to add, write a `dependency` code block with one artifact per line:
+
+````markdown
+```dependency
+langchain4j-open-ai
+langchain4j-test scope=test
+```
+````
+
+It becomes three tabs, Maven, Gradle (Groovy) and Gradle (Kotlin), with the version of each artifact from
+`release.json`:
+
+- `langchain4j-community-*` artifacts get the `community` version;
+- Spring Boot starters (`*-spring-boot-starter`, `*-spring-boot4-starter`) get the `spring` version;
+- every other artifact must be in `langchain4j-bom/pom.xml`, and gets the `core` or the `beta` version, the same as
+  in the BOM.
+
+Only `dev.langchain4j` artifacts can be listed; show other libraries in a normal code block. The only option is
+`scope=test`. An artifact that is in none of these places fails the build. The page does not need to import the tab
+components: they are imported for you.
+
 ### Blog
 
 Blog posts are Markdown files in `blog`, published under `/blog`, with an RSS and an Atom feed. Each post has:
