@@ -10,6 +10,7 @@
     </parent>
 
     <artifactId>langchain4j-document-parser-apache-pdfbox</artifactId>
+    <version>1.26.0-SNAPSHOT</version>
     <name>LangChain4j :: Document Parser :: Apache PDFBox</name>
 
     <dependencies>
