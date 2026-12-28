@@ -1023,6 +1023,33 @@ and transform `Where did he live?` into `Where did John Doe live?`.
 This is useful because LLM can rephrase and reformulate `Query` in various ways,
 which will help to retrieve more relevant content.
 
+By default, query expansion uses only the current question. For a follow-up like
+`Where did he live?`, include `{{chatMemory}}` in a custom prompt to resolve the reference
+and generate several standalone queries in one model call.
+
+```java
+QueryTransformer transformer = ExpandingQueryTransformer.builder()
+    .chatModel(chatModel)
+    .n(2)
+    .promptTemplate(PromptTemplate.from("""
+        Use the conversation to resolve references in the question.
+        Generate {{n}} standalone search queries with the same meaning.
+        Return one query per line without numbering or extra text.
+
+        Conversation:
+        {{chatMemory}}
+
+        Question: {{query}}
+        """))
+    .build();
+```
+
+For the conversation above, the model might return `Where did John Doe live?` and
+`Which places did John Doe call home?`. The transformer formats the conversation
+like `CompressingQueryTransformer`, omitting system messages, tool calls and tool results.
+Each user message in the history must contain a single text item.
+If the query has no chat history, `{{chatMemory}}` expands to an empty string.
+
 ### Content
 `Content` represents the content relevant to the user `Query`.
 Currently, it is limited to text content (i.e., `TextSegment`),
