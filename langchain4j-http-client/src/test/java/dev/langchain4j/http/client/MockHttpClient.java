@@ -10,6 +10,10 @@ import dev.langchain4j.http.client.sse.HttpStreamingEvent;
 import dev.langchain4j.http.client.sse.ServerSentEvent;
 import dev.langchain4j.http.client.sse.ServerSentEventListener;
 import dev.langchain4j.http.client.sse.ServerSentEventParser;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.SequenceInputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -31,6 +35,8 @@ public class MockHttpClient implements HttpClient, AutoCloseable {
     private final SuccessfulHttpResponse response;
     private final List<ServerSentEvent> events;
     private RuntimeException failure;
+    private String bodyBeforeConnectionLoss;
+    private IOException connectionLoss;
     private boolean neverResponds;
     private final List<CompletableFuture<SuccessfulHttpResponse>> pendingResponses =
             Collections.synchronizedList(new ArrayList<>());
@@ -105,6 +111,20 @@ public class MockHttpClient implements HttpClient, AutoCloseable {
         requests.add(request);
         if (scriptedStreaming) {
             throw new IllegalStateException("This client only supports stream(request, parser)");
+        }
+
+        if (connectionLoss != null) {
+            listener.onOpen(SuccessfulHttpResponse.builder().statusCode(200).build());
+            InputStream lostConnection = new InputStream() {
+                @Override
+                public int read() throws IOException {
+                    throw connectionLoss;
+                }
+            };
+            InputStream body = new ByteArrayInputStream(bodyBeforeConnectionLoss.getBytes(StandardCharsets.UTF_8));
+            parser.parse(new SequenceInputStream(body, lostConnection), listener);
+            listener.onClose();
+            return;
         }
 
         listener.onOpen(response);
@@ -196,6 +216,19 @@ public class MockHttpClient implements HttpClient, AutoCloseable {
     public static MockHttpClient thatAlwaysFails(RuntimeException failure) {
         MockHttpClient client = new MockHttpClient();
         client.failure = ensureNotNull(failure, "failure");
+        return client;
+    }
+
+    /**
+     * Creates a client whose {@link #execute(HttpRequest, ServerSentEventParser, ServerSentEventListener)} passes the
+     * given raw server-sent events body through the parser and then fails with the given exception, as when the
+     * connection is lost. Like the JDK, OkHttp and Apache clients, it calls {@code onClose()} after the parser
+     * returns, so after the parser has reported the exception with {@code onError()}.
+     */
+    public static MockHttpClient thatLosesConnectionAfter(String body, IOException connectionLoss) {
+        MockHttpClient client = new MockHttpClient();
+        client.bodyBeforeConnectionLoss = ensureNotNull(body, "body");
+        client.connectionLoss = ensureNotNull(connectionLoss, "connectionLoss");
         return client;
     }
 

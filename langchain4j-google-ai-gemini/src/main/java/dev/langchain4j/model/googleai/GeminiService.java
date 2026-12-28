@@ -299,9 +299,7 @@ class GeminiService {
             @Override
             public void onClose() {
                 if (failed) {
-                    // the HTTP client calls onClose() also after a failure during the stream (e.g. a lost
-                    // connection), which was already reported with onError(): the response is incomplete
-                    return;
+                    return; // onError() was already called, e.g. for a lost connection: the response is incomplete
                 }
                 if (streamingHandle == null || !streamingHandle.isCancelled()) {
                     ChatResponse completeResponse = responseBuilder.build();

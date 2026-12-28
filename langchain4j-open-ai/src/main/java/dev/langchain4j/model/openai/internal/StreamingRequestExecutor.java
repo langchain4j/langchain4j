@@ -12,6 +12,7 @@ import dev.langchain4j.http.client.sse.ServerSentEvent;
 import dev.langchain4j.http.client.sse.ServerSentEventContext;
 import dev.langchain4j.http.client.sse.ServerSentEventListener;
 import dev.langchain4j.model.chat.response.StreamingHandle;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 class StreamingRequestExecutor<Response> {
@@ -106,7 +107,7 @@ class StreamingRequestExecutor<Response> {
             volatile SuccessfulHttpResponse response;
             volatile StreamingHandle streamingHandle;
             volatile boolean eventReceived;
-            volatile boolean failed;
+            final AtomicBoolean failed = new AtomicBoolean();
 
             @Override
             public void onOpen(SuccessfulHttpResponse response) {
@@ -120,6 +121,9 @@ class StreamingRequestExecutor<Response> {
 
             @Override
             public void onEvent(ServerSentEvent event, ServerSentEventContext context) {
+                if (failed.get()) {
+                    return;
+                }
                 if (streamingHandle == null) {
                     streamingHandle = toStreamingHandle(context.parsingHandle());
                 }
@@ -128,32 +132,37 @@ class StreamingRequestExecutor<Response> {
                 if ("[DONE]".equals(event.data())) {
                     return;
                 }
+                if ("error".equals(event.event())) {
+                    fail(new RuntimeException(event.data()));
+                    return;
+                }
+
+                Response parsedResponse;
                 try {
-                    if ("error".equals(event.event())) {
-                        fail(new RuntimeException(event.data()));
-                        return;
-                    }
-                    Response parsedResponse = Json.fromJson(event.data(), responseClass);
-                    if (parsedResponse != null) {
-                        ParsedAndRawResponse parsedAndRawResponse = ParsedAndRawResponse.builder()
-                                .parsedResponse(parsedResponse)
-                                .rawHttpResponse(response)
-                                .rawServerSentEvent(event)
-                                .streamingHandle(streamingHandle)
-                                .build();
-                        partialResponseHandler.accept(parsedAndRawResponse); // do not handle exception, fail-fast
-                    }
+                    parsedResponse = Json.fromJson(event.data(), responseClass);
                 } catch (Exception e) {
                     fail(e);
+                    return;
+                }
+                if (parsedResponse != null) {
+                    ParsedAndRawResponse parsedAndRawResponse = ParsedAndRawResponse.builder()
+                            .parsedResponse(parsedResponse)
+                            .rawHttpResponse(response)
+                            .rawServerSentEvent(event)
+                            .streamingHandle(streamingHandle)
+                            .build();
+                    try {
+                        partialResponseHandler.accept(parsedAndRawResponse);
+                    } catch (Exception e) {
+                        errorHandler.accept(e); // an exception thrown by a user callback does not end the stream
+                    }
                 }
             }
 
             @Override
             public void onClose() {
-                if (failed) {
-                    // the HTTP client calls onClose() also after a failure during the stream (e.g. a lost
-                    // connection), which was already reported with onError(): the response is incomplete
-                    return;
+                if (failed.get()) {
+                    return; // onError() was already called, e.g. for a lost connection: the response is incomplete
                 }
                 if (!eventReceived) {
                     errorHandler.accept(new InternalServerException(NO_CHOICES_ERROR_MESSAGE));
@@ -168,8 +177,9 @@ class StreamingRequestExecutor<Response> {
             }
 
             private void fail(Throwable t) {
-                failed = true;
-                errorHandler.accept(t);
+                if (failed.compareAndSet(false, true)) {
+                    errorHandler.accept(t);
+                }
             }
         };
 
