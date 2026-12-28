@@ -1803,6 +1803,8 @@ AgentInvocation{agentName='credit', arguments={user=Georgios, amount=115.0}}
 AgentInvocation{agentName='done', arguments={response=The transfer of 100 EUR from Mario's account to Georgios' account has been completed. Mario's balance is 885.0 USD, and Georgios' balance is 1115.0 USD. The conversion rate was 1.15 EUR to USD.}}
 ```
 
+When an invocation contains a null argument and the agentic scope already contains a value for that argument, the supervisor retains the existing value. This allows subagents to consume results written into the shared scope even when the planning model emits null for those arguments.
+
 The last invocation is a special one that signals the supervisor believes the task has been completed, and returns as a response a summary of all the operations performed.
 
 In many cases, like this one, this summary is the final response that should be returned to the user, but not always. Suppose that you use the `SupervisorAgent` instead of a plain sequence workflow to create a story and edit it according to a given style and audience as in the very first example. In this case the user will be interested only in the final story, and not in a summary of the intermediate steps taken to create it.
