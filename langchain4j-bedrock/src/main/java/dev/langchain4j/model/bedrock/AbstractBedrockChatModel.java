@@ -1266,6 +1266,10 @@ abstract class AbstractBedrockChatModel {
         if (parameters.presencePenalty() != null) {
             throw new UnsupportedFeatureException(String.format(errorTemplate, "'presencePenalty' parameter"));
         }
+        if (parameters.toolChoice() == ToolChoice.NONE) {
+            // the Converse API has no tool choice that stops the model from calling the tools it is given
+            throw new UnsupportedFeatureException(String.format(errorTemplate, "ToolChoice.NONE"));
+        }
     }
 
     /**
