@@ -31,6 +31,8 @@ jobs:
       # Checks links and anchors (onBrokenLinks and onBrokenAnchors in docs/docusaurus.config.js decide whether they fail the build).
       # Javadoc is not needed: the documentation links to it with absolute URLs.
       - run: cd docs && npm ci --ignore-scripts
+      - name: Test the scripts that prepare the pages
+        run: cd docs && npm run test:scripts
       - run: cd docs && npm run build
 
       - name: Check the documentation files for coding agents
