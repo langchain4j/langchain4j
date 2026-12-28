@@ -11,6 +11,7 @@ import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import dev.langchain4j.service.IllegalConfigurationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -140,9 +141,7 @@ public class Context {
         public static Summarizer withChatModelProvider(
                 AgenticScope agenticScope, Function<AgenticScope, ChatModel> chatModelProvider, String... agentNames) {
             return new Summarizer(
-                    agenticScope,
-                    modelBasedSummarizer(agenticScope, chatModelProvider, Context::createSummarizer, "chat model"),
-                    agentNames);
+                    agenticScope, providedModel(chatModelProvider, "chat model"), Context::createSummarizer, agentNames);
         }
 
         /**
@@ -155,33 +154,63 @@ public class Context {
                 String... agentNames) {
             return new Summarizer(
                     agenticScope,
-                    modelBasedSummarizer(
-                            agenticScope,
-                            streamingChatModelProvider,
-                            Context::createStreamingSummarizer,
-                            "streaming chat model"),
+                    providedModel(streamingChatModelProvider, "streaming chat model"),
+                    Context::createStreamingSummarizer,
                     agentNames);
         }
 
         private Summarizer(AgenticScope agenticScope, ContextSummarizer summarizer, String... agentNames) {
-            super(agenticScope, c -> {
-                String context = c.contextAsConversation(agentNames);
-                return context.isBlank() ? context : summarizer.summarize(context);
-            });
+            this(agenticScope, scope -> summarizer, Function.identity(), agentNames);
         }
 
-        private static <M> ContextSummarizer modelBasedSummarizer(
+        private <M> Summarizer(
                 AgenticScope agenticScope,
-                Function<AgenticScope, M> modelProvider,
+                Function<AgenticScope, M> model,
                 Function<M, ContextSummarizer> summarizerFactory,
-                String modelType) {
-            return conversation -> {
+                String... agentNames) {
+            super(agenticScope, summarizedContext(model, summarizerFactory, agentNames));
+        }
+
+        /**
+         * The context of the given agents, summarized by what the given function returns when the summary is needed:
+         * a model, or the summarizer itself. The last summary is kept and returned again for as long as the context
+         * and what summarizes it are the same. The request of an agent is transformed at each round of its tool loop,
+         * so an agent calling tools would otherwise have the same conversation summarized once for each of them.
+         */
+        private static <M> Function<AgenticScope, String> summarizedContext(
+                Function<AgenticScope, M> model, Function<M, ContextSummarizer> summarizerFactory, String... agentNames) {
+            AtomicReference<Summary> last = new AtomicReference<>();
+            return agenticScope -> {
+                String conversation = agenticScope.contextAsConversation(agentNames);
+                if (conversation.isBlank()) {
+                    return conversation;
+                }
+                M summarizedBy = model.apply(agenticScope);
+                Summary summary = last.get();
+                if (summary == null
+                        || summary.summarizedBy() != summarizedBy
+                        || !summary.conversation().equals(conversation)) {
+                    summary = new Summary(
+                            summarizedBy,
+                            conversation,
+                            summarizerFactory.apply(summarizedBy).summarize(conversation));
+                    last.set(summary);
+                }
+                return summary.text();
+            };
+        }
+
+        private record Summary(Object summarizedBy, String conversation, String text) {}
+
+        private static <M> Function<AgenticScope, M> providedModel(
+                Function<AgenticScope, M> modelProvider, String modelType) {
+            return agenticScope -> {
                 M model = modelProvider.apply(agenticScope);
                 if (model == null) {
                     throw new IllegalConfigurationException(
                             "The " + modelType + " provider returned null while summarizing agentic context.");
                 }
-                return summarizerFactory.apply(model).summarize(conversation);
+                return model;
             };
         }
     }

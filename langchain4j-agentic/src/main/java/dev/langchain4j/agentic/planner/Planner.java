@@ -91,12 +91,19 @@ public interface Planner {
      * {@link AgenticSystemSuspendedException} instead
      * of waiting for the answer, also inside a condition given by the user of the planner, like the exit condition
      * of a loop or the goal of a goal oriented pattern.
-     * A planner that evaluates such a condition, or that reads the state itself to decide, catches that exception
-     * and returns {@link #suspend()}, with its own state as it was before the evaluation, and evaluates the
-     * condition again once it is resumed and the answer is there. A planner that lets the exception out of this
-     * method is suspended too, in the state that it then returns from {@link #executionState()}, so the agent that
-     * just completed can be invoked again when it is resumed. A planner that reads nothing of the state to decide
-     * has nothing to do: the execution loop suspends the agentic system by itself before it invokes another agent.
+     * A planner that evaluates such a condition, or that reads the state itself to decide, can let that exception
+     * out of this method. The agentic system is suspended, with the planner in the state it had when it returned
+     * the action calling the agent that just completed, whatever it changed since. When the system is resumed, the
+     * new planner returns that action again from {@link #firstAction(PlanningContext)}: the agents that had
+     * completed are not invoked again, and the planner is told of them with this method, where it decides with the
+     * answer.
+     * <p>
+     * A planner whose {@link #firstAction(PlanningContext)} would not return that action again, like one that
+     * chooses its agents from what the scope holds, catches the exception instead: it takes note of the agent that
+     * completed, returns {@link #suspend()}, and decides in the {@link #firstAction(PlanningContext)} of the
+     * planner that is resumed, from the state that it then returns from {@link #executionState()}. A planner that
+     * reads nothing of the state to decide has nothing to do: the execution loop suspends the agentic system by
+     * itself before it invokes another agent.
      *
      * @param planningContext the current planning context, including the previous agent's result
      * @return the next action to execute
@@ -170,11 +177,13 @@ public interface Planner {
      * Returns an action signaling that the agentic system should suspend.
      * The execution loop will checkpoint the scope state and release the calling thread.
      * <p>
-     * This is what a planner returns from {@link #nextAction(PlanningContext)} when it cannot decide yet, because
-     * the scope holds a response that is still to be completed, like the answer of a human, and its decision
-     * depends on a condition that can read it. The agentic system is resumed by the next call of its root agent: a
-     * new planner is given the state that this one returned from {@link #executionState()}, which has to tell that
-     * it was waiting, and is asked for its {@link #firstAction(PlanningContext)}, where it decides with the answer.
+     * This is what a planner returns from {@link #nextAction(PlanningContext)} when it has taken note of the agent
+     * that completed and cannot decide yet, because the scope holds a response that is still to be completed, like
+     * the answer of a human, and its decision depends on a condition that can read it. The agentic system is
+     * resumed by the next call of its root agent: a new planner is given the state that this one returned from
+     * {@link #executionState()}, which has to tell that it was waiting, and is asked for its
+     * {@link #firstAction(PlanningContext)}, where it decides with the answer. A planner that is told again of the
+     * agent that completed when it is resumed, see {@link #nextAction(PlanningContext)}, does not need it.
      *
      * @return a suspend action
      */

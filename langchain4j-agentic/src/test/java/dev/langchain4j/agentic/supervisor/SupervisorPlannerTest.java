@@ -25,8 +25,6 @@ class SupervisorPlannerTest {
                         SupervisorContextStrategy.SUMMARIZATION,
                         SupervisorResponseStrategy.SUMMARY,
                         null,
-                        "output",
-                        null,
                         null,
                         new AtomicBoolean(),
                         () -> "supervisor"))
@@ -41,8 +39,6 @@ class SupervisorPlannerTest {
                 5,
                 SupervisorContextStrategy.CHAT_MEMORY,
                 SupervisorResponseStrategy.SUMMARY,
-                null,
-                "output",
                 null,
                 null,
                 new AtomicBoolean(),

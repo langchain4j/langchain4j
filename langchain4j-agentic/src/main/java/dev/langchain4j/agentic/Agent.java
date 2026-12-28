@@ -194,7 +194,8 @@ public @interface Agent {
      * Names of other agents participating in the definition of the context of this agent.
      * Their outputs are summarized by an additional, blocking call to this agent's model, made before the agent's
      * own request. If the agent uses a {@code StreamingChatModel}, the summary is fully generated before the agent
-     * starts streaming its response.
+     * starts streaming its response. It is generated again only when those outputs changed: an agent that calls
+     * tools, whose request is sent again after each of them, reuses the summary it has.
      *
      * @return array of names of other agents participating in the definition of the context of this agent.
      */

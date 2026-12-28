@@ -42,6 +42,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -855,6 +856,78 @@ class HumanStepResumeTest {
     }
 
     /** Invokes its agent and records the input of each invocation that it is told of. */
+    /**
+     * A planner that reads the answers to choose what comes next, and lets out the suspension thrown by reading one
+     * that is still awaited.
+     */
+    private static class AnswersPlanner implements Planner {
+
+        private final List<String> answerKeys;
+        private List<AgentInstance> agents;
+
+        AnswersPlanner(String... answerKeys) {
+            this.answerKeys = List.of(answerKeys);
+        }
+
+        @Override
+        public void init(InitPlanningContext initPlanningContext) {
+            agents = initPlanningContext.subagents();
+        }
+
+        @Override
+        public Action firstAction(PlanningContext planningContext) {
+            return call(agents);
+        }
+
+        @Override
+        public Action nextAction(PlanningContext planningContext) {
+            AgenticScope scope = planningContext.agenticScope();
+            return done(answerKeys.stream()
+                    .map(key -> String.valueOf(scope.readState(key)))
+                    .collect(Collectors.joining(" and ")));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void planner_letting_the_suspension_out_is_told_of_its_agent_again_when_resumed(boolean restarted) {
+        assertThat(run(
+                        () -> AgenticServices.plannerBuilder(Workflow.class)
+                                .subAgents(human())
+                                .planner(() -> new AnswersPlanner("answer"))
+                                .agenticScopeStore(store)
+                                .build(),
+                        restarted,
+                        "yes"))
+                .isEqualTo("yes");
+        // the agent that had completed is not invoked again: the planner is told of it again, with the answer
+        assertThat(invoked).containsExactly("ask", "yes");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void planner_letting_the_suspension_out_is_told_of_its_parallel_agents_again_when_resumed(boolean restarted) {
+        Supplier<Workflow> system = () -> AgenticServices.plannerBuilder(Workflow.class)
+                .subAgents(human("first", "first question"), human("second", "second question"))
+                .planner(() -> new AnswersPlanner("first", "second"))
+                .agenticScopeStore(store)
+                .build();
+        Workflow workflow = system.get();
+        assertThatThrownBy(() -> workflow.run(MEMORY_ID, "in")).isInstanceOf(AgenticSystemSuspendedException.class);
+
+        Workflow resumed = restarted ? system.get() : workflow;
+        AgenticScope scope = resumed.getAgenticScope(MEMORY_ID);
+        assertThat(scope.pendingResponseIds()).containsExactlyInAnyOrder("first question", "second question");
+        scope.completePendingResponse("first question", "yes");
+
+        // one answer is still awaited: the planner is not asked, and nobody is invoked
+        assertThatThrownBy(() -> resumed.run(MEMORY_ID, "in")).isInstanceOf(AgenticSystemSuspendedException.class);
+        scope.completePendingResponse("second question", "no");
+
+        assertThat(resumed.run(MEMORY_ID, "in")).isEqualTo("yes and no");
+        assertThat(invoked).containsExactlyInAnyOrder("ask first question", "ask second question");
+    }
+
     private static class InputPlanner implements Planner {
 
         private final List<Map<String, Object>> inputs;
