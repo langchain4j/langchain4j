@@ -1693,9 +1693,11 @@ class AgenticScopeRollbackTest {
                         AgentInvocation previous = planningContext.previousAgentInvocation();
                         if (previous != null && "late".equals(previous.agentName())) {
                             try {
-                                called.await(10, SECONDS);
+                                assertThat(called.await(10, SECONDS))
+                                        .as("call of the agent over before the scope tracks it")
+                                        .isTrue();
                             } catch (InterruptedException e) {
-                                Thread.currentThread().interrupt();
+                                throw new IllegalStateException(e);
                             }
                         }
                         return super.nextAction(planningContext);
@@ -1707,7 +1709,6 @@ class AgenticScopeRollbackTest {
 
         assertThat(workflow.get().run(MEMORY_ID, "in")).isEqualTo("a(in)");
 
-        assertThat(called.getCount()).isZero();
         assertThat(refusal.get())
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("Cannot call the root agent on the AgenticScope '" + MEMORY_ID + "'")
