@@ -637,8 +637,9 @@ List<Content> takePhoto() {
 
 :::note
 Not all LLM providers support multimodal tool results.
-Providers that currently support images in tool results include Anthropic, Amazon Bedrock, and Google AI Gemini.
-Other providers will throw an `UnsupportedFeatureException` if a tool returns non-text content.
+Integrations that currently support images in tool results include Anthropic, Amazon Bedrock, Google AI Gemini,
+Google GenAI, and OpenAI with the Responses API (not with the Chat Completions API).
+Other integrations typically throw an `UnsupportedFeatureException` if a tool returns non-text content.
 :::
 
 ### AI services as tools for other AI services
@@ -1104,8 +1105,8 @@ List<ToolExecution> toolExecutions = result.toolExecutions();
 
 ToolExecution toolExecution = toolExecutions.get(0);
 ToolExecutionRequest request = toolExecution.request();
-String result = toolExecution.result(); // tool execution result as text
 List<Content> resultContents = toolExecution.resultContents(); // tool execution result as content list (may include images)
+String resultText = toolExecution.result(); // tool execution result as text, fails if the result is not a single text
 Object resultObject = toolExecution.resultObject(); // actual value returned by the tool
 Map<String, Object> attributes = toolExecution.attributes(); // attributes of the tool execution result, see below
 ```
@@ -1129,16 +1130,28 @@ tokenStream
 
 ### Tool Result Attributes
 
-A tool execution result can carry attributes: a `Map<String, Object>` that is **not** sent to the LLM.
+A tool execution result can carry attributes: a `Map<String, Object>` that is **not** part of the content sent to the LLM.
+(Some model integrations read the attributes they document, for example to configure prompt caching.)
 Attributes are useful for data that only your application needs, for example the ID of a record
 that the tool has created, or a widget that your UI should render.
 
 Attributes can be set by a custom `ToolExecutor`:
 ```java
-ToolExecutor toolExecutor = (toolExecutionRequest, context) -> ToolExecutionResult.builder()
-        .resultText("Sunny, 22 degrees") // sent to the LLM
-        .attributes(Map.of("widget", weatherWidget)) // not sent to the LLM
-        .build();
+ToolExecutor toolExecutor = new ToolExecutor() {
+
+    @Override
+    public ToolExecutionResult executeWithContext(ToolExecutionRequest request, InvocationContext context) {
+        return ToolExecutionResult.builder()
+                .resultText("Sunny, 22 degrees") // sent to the LLM
+                .attributes(Map.of("widget", weatherWidget)) // not sent to the LLM
+                .build();
+    }
+
+    @Override
+    public String execute(ToolExecutionRequest request, Object memoryId) {
+        return "Sunny, 22 degrees"; // not called by AI Services when executeWithContext is overridden
+    }
+};
 ```
 For [MCP](mcp.md) tools, they originate from the `_meta` field of the tool call response.
 For those, the tool provider needs to be configured with
