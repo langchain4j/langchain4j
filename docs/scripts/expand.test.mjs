@@ -94,7 +94,7 @@ const FIXTURE_MODEL = {
         notes: { supportsStopSequencesParameter: 'the tested model has none, other models | do' },
     },
 };
-const SAME_NAME = qualifiedName => ({ ...FIXTURE_MODEL, name: 'SameName', qualifiedName, experimental: false, options: [], capabilities: null });
+const SAME_NAME = (qualifiedName, since = null) => ({ ...FIXTURE_MODEL, name: 'SameName', qualifiedName, since, experimental: false, options: [], capabilities: null });
 const REFERENCE = {
     '.generated/reference/index.json': JSON.stringify({
         classes: {
@@ -112,7 +112,7 @@ const REFERENCE = {
         artifactId: 'langchain4j-fixture',
         releaseLine: 'beta',
         stability: 'beta',
-        classes: [SAME_NAME('dev.langchain4j.model.a.SameName'), SAME_NAME('dev.langchain4j.model.b.SameName'), FIXTURE_MODEL],
+        classes: [SAME_NAME('dev.langchain4j.model.a.SameName', '1.27.0'), SAME_NAME('dev.langchain4j.model.b.SameName', '1.26.0-beta36'), FIXTURE_MODEL],
     }),
 };
 
@@ -438,12 +438,17 @@ test('renders several classes of one reference block, by simple or full name, an
     assert.equal(output, [
         ...FIXTURE_TABLES,
         '',
-        '**`SameName` builder options** (`langchain4j-fixture`, beta)',
+        '**`SameName` builder options** (`langchain4j-fixture`, beta, Since 1.26.0-beta36)',
         '',
         '| Option | Type | Default | Description |',
         '| --- | --- | --- | --- |',
         '',
     ].join('\n'));
+});
+
+test('says on the class line whether the class is released', () => {
+    assert.match(expand('```reference\ndev.langchain4j.model.a.SameName\n```\n'),
+        /^\*\*`SameName` builder options\*\* \(`langchain4j-fixture`, beta, Not released yet\)\n/);
 });
 
 test('keeps the indentation and the CRLF line endings of a reference block', () => {

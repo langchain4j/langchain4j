@@ -381,6 +381,9 @@ function classTables(type, release) {
     if (type.deprecated) {
         status.push('deprecated');
     }
+    if (type.since) {
+        status.push(sinceText(type.since, type.module, release));
+    }
     const output = [
         `**\`${type.name}\` builder options** (${status.join(', ')})`,
         '',
