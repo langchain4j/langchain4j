@@ -159,6 +159,10 @@ class ContractTestsTest {
                 package dev.langchain4j.store.embedding;
 
                 public abstract class EmbeddingStoreWithoutMetadataIT {
+
+                    protected abstract EmbeddingStore<TextSegment> embeddingStore();
+
+                    protected abstract EmbeddingModel embeddingModel();
                 }
                 """);
         write(coreTests, "dev/langchain4j/store/embedding/EmbeddingStoreWithFilteringIT.java", """
@@ -303,11 +307,31 @@ class ContractTestsTest {
         write(fixtureTests, "dev/langchain4j/store/fixture/FixtureEmbeddingStoreIT.java", """
                 package dev.langchain4j.store.fixture;
 
+                import dev.langchain4j.model.other.OtherChatModel;
                 import dev.langchain4j.store.embedding.EmbeddingStoreWithFilteringIT;
 
                 class FixtureEmbeddingStoreIT extends EmbeddingStoreWithFilteringIT {
 
-                    FixtureEmbeddingStore store = FixtureEmbeddingStore.containerBuilder().build();
+                    FixtureEmbeddingStore store;
+
+                    @BeforeEach
+                    void createStore() {
+                        store = FixtureEmbeddingStore.containerBuilder().build();
+                    }
+
+                    @Override
+                    protected EmbeddingStore<TextSegment> embeddingStore() {
+                        return store;
+                    }
+
+                    @Override
+                    protected EmbeddingModel embeddingModel() {
+                        return OtherChatModel.builder().build(); // not the object under test: does not count
+                    }
+
+                    private Object otherModel() {
+                        return new OtherChatModel(); // used only next to the store: does not count
+                    }
 
                     @Override
                     protected boolean supportsContains() {

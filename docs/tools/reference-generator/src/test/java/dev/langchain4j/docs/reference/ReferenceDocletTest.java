@@ -248,10 +248,14 @@ class ReferenceDocletTest {
         write(coreTests, "dev/langchain4j/model/chat/common/AbstractChatModelIT.java", """
                 package dev.langchain4j.model.chat.common;
 
+                import dev.langchain4j.model.chat.ChatModel;
+                import java.util.List;
                 import org.junit.jupiter.api.Test;
                 import org.junit.jupiter.api.condition.EnabledIf;
 
                 public abstract class AbstractChatModelIT {
+
+                    protected abstract List<ChatModel> models();
 
                     @Test
                     @EnabledIf("supportsTools")
@@ -284,11 +288,18 @@ class ReferenceDocletTest {
         write(folder.resolve("fixture/src/test/java"), "dev/langchain4j/model/fixture/FixtureChatModelIT.java", """
                 package dev.langchain4j.model.fixture;
 
+                import dev.langchain4j.model.chat.ChatModel;
                 import dev.langchain4j.model.chat.common.AbstractChatModelIT;
+                import java.util.List;
 
                 class FixtureChatModelIT extends AbstractChatModelIT {
 
                     FixtureChatModel model = FixtureChatModel.builder().build();
+
+                    @Override
+                    protected List<ChatModel> models() {
+                        return List.of(model);
+                    }
 
                     @Override
                     protected boolean supportsChatAsync() {

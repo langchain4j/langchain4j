@@ -23,6 +23,7 @@ import com.sun.source.tree.ReturnTree;
 import com.sun.source.tree.StatementTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.UnaryTree;
+import com.sun.source.tree.VariableTree;
 import com.sun.source.util.JavacTask;
 import com.sun.source.util.TreeScanner;
 import java.io.IOException;
@@ -76,9 +77,11 @@ import javax.tools.ToolProvider;
  *     {@code false} in the contract, which only means that its test does not run.</li>
  * </ul>
  *
- * <p>The classes a test is about are the reference classes it builds with {@code X.builder()} or {@code new X(...)}
- * anywhere in its body, in the bodies of its own superclasses, and in the static methods of other test classes that
- * these bodies call.
+ * <p>The classes a test is about are the reference classes that its subject methods build with {@code X.builder()}
+ * or {@code new X(...)}: the methods of the contract that give the object under test, such as {@code models()} or
+ * {@code embeddingStore()}, as the test class and its own superclasses implement them, with the methods and fields they
+ * use and the static methods of other test classes they call. A class that a test builds only for something else, such
+ * as a content retriever next to the store under test, does not count.
  */
 final class ContractTests {
 
@@ -387,16 +390,17 @@ final class ContractTests {
             }
         }
 
+        String contractInterface = CONTRACTS.get(contract.qualifiedName());
+        List<TestClass> ownChain = chain.stream().filter(type -> !contractClasses.contains(type)).toList();
         Set<String> builtTypes = new TreeSet<>();
-        for (TestClass type : chain) {
-            if (!contractClasses.contains(type)) {
-                builtTypes.addAll(builtTypes(type));
-            }
+        Set<String> visited = new HashSet<>();
+        for (String subject : subjectMethods(contractClasses, contractInterface)) {
+            collectCalledMethod(ownChain, subject, builtTypes, visited);
         }
         return new Test(
                 test.qualifiedName(),
                 test.root(),
-                CONTRACTS.get(contract.qualifiedName()),
+                contractInterface,
                 builtTypes,
                 capabilities,
                 unknown,
@@ -716,27 +720,156 @@ final class ContractTests {
     }
 
     /**
-     * The reference classes that {@code type} builds with {@code X.builder()} (or another static {@code X.*Builder()}
-     * method) or {@code new X(...)}, also in the static methods of other test classes that it calls, such as
-     * {@code TestUtils.store()}, and in the methods these call in their own class.
+     * The methods of the contract that give the object under test: those that return the contract interface, or a
+     * type variable of the contract or a list of it, such as {@code models()}, {@code createModelWith(...)} or
+     * {@code embeddingStore()}.
      */
-    private Set<String> builtTypes(TestClass type) {
-        Set<String> built = new TreeSet<>();
-        collectBuiltTypes(type, type.tree(), built, new HashSet<>());
-        return built;
+    private static Set<String> subjectMethods(Set<TestClass> contractClasses, String contractInterface) {
+        Set<String> subjects = new TreeSet<>();
+        Pattern interfaceName = Pattern.compile("\\b" + contractInterface + "\\b");
+        for (TestClass type : contractClasses) {
+            Set<String> typeVariables = type.tree().getTypeParameters().stream()
+                    .map(parameter -> parameter.getName().toString())
+                    .collect(Collectors.toSet());
+            for (MethodTree method : methods(type)) {
+                if (method.getReturnType() == null || method.getModifiers().getFlags().contains(Modifier.STATIC)) {
+                    continue;
+                }
+                String returned = method.getReturnType().toString();
+                boolean typeVariable = typeVariables.stream()
+                        .anyMatch(name -> returned.equals(name) || returned.matches("(?:java\\.util\\.)?List<" + name + ">"));
+                if (typeVariable || interfaceName.matcher(returned).find()) {
+                    subjects.add(method.getName().toString());
+                }
+            }
+        }
+        return subjects;
     }
 
-    private void collectBuiltTypes(TestClass type, Tree tree, Set<String> built, Set<String> visited) {
+    /**
+     * Collects the reference classes that the methods named {@code name} build, in the first class of {@code scope}
+     * that declares such a method (all its overloads).
+     */
+    private void collectCalledMethod(List<TestClass> scope, String name, Set<String> built, Set<String> visited) {
+        for (TestClass type : scope) {
+            List<MethodTree> declared = methods(type).stream()
+                    .filter(method -> method.getName().contentEquals(name))
+                    .toList();
+            if (!declared.isEmpty()) {
+                if (visited.add(type.qualifiedName() + "#" + name)) {
+                    declared.forEach(method -> collectBuiltTypes(scope, type, method, method, built, visited));
+                }
+                return;
+            }
+        }
+    }
+
+    /**
+     * Collects the reference classes that the field {@code name} of the first class of {@code scope} that declares it
+     * holds: built in its initializer or in an assignment to it in one of these classes.
+     */
+    private void collectField(List<TestClass> scope, String name, Set<String> built, Set<String> visited) {
+        for (TestClass type : scope) {
+            Optional<VariableTree> field = type.tree().getMembers().stream()
+                    .filter(VariableTree.class::isInstance)
+                    .map(VariableTree.class::cast)
+                    .filter(variable -> variable.getName().contentEquals(name))
+                    .findFirst();
+            if (field.isEmpty()) {
+                continue;
+            }
+            if (!visited.add(type.qualifiedName() + "." + name)) {
+                return;
+            }
+            if (field.get().getInitializer() != null) {
+                collectBuiltTypes(scope, type, field.get().getInitializer(), null, built, visited);
+            }
+            for (TestClass owner : scope) {
+                for (Tree member : owner.tree().getMembers()) {
+                    collectAssignments(scope, owner, member, name, built, visited);
+                }
+            }
+            return;
+        }
+    }
+
+    /**
+     * Collects the reference classes assigned to {@code name} in {@code member}: a field, or a local variable of
+     * {@code member} when {@code member} is the method that declares it. A local variable that is assigned is followed
+     * in the same method, as in {@code store = storeBuiltHere;}.
+     */
+    private void collectAssignments(
+            List<TestClass> scope, TestClass owner, Tree member, String name, Set<String> built, Set<String> visited) {
+        new TreeScanner<Void, Void>() {
+            @Override
+            public Void visitAssignment(AssignmentTree assignment, Void unused) {
+                if (isField(assignment.getVariable(), name)) {
+                    collectBuiltTypes(scope, owner, assignment.getExpression(), member, built, visited);
+                }
+                return super.visitAssignment(assignment, unused);
+            }
+        }.scan(member, null);
+    }
+
+    private void collectLocal(
+            List<TestClass> scope, TestClass type, Tree method, String name, Set<String> built, Set<String> visited) {
+        if (!visited.add(System.identityHashCode(method) + ":" + name)) {
+            return;
+        }
+        new TreeScanner<Void, Void>() {
+            @Override
+            public Void visitVariable(VariableTree variable, Void unused) {
+                if (variable.getName().contentEquals(name) && variable.getInitializer() != null) {
+                    collectBuiltTypes(scope, type, variable.getInitializer(), method, built, visited);
+                }
+                return super.visitVariable(variable, unused);
+            }
+        }.scan(method, null);
+        collectAssignments(scope, type, method, name, built, visited);
+    }
+
+    private static boolean declaresLocal(Tree method, String name) {
+        boolean[] found = {false};
+        new TreeScanner<Void, Void>() {
+            @Override
+            public Void visitVariable(VariableTree variable, Void unused) {
+                found[0] |= variable.getName().contentEquals(name);
+                return super.visitVariable(variable, unused);
+            }
+        }.scan(method, null);
+        return found[0];
+    }
+
+    private static boolean isField(ExpressionTree variable, String name) {
+        if (variable instanceof IdentifierTree identifier) {
+            return identifier.getName().contentEquals(name);
+        }
+        return variable instanceof MemberSelectTree member
+                && member.getExpression() instanceof IdentifierTree owner
+                && owner.getName().contentEquals("this")
+                && member.getIdentifier().contentEquals(name);
+    }
+
+    /**
+     * Collects the reference classes that {@code tree} (code of {@code type}) builds with {@code X.builder()} (or
+     * another static {@code X.*Builder()} method) or {@code new X(...)}, following the methods and fields of
+     * {@code scope} it uses, the local variables of {@code method} (the member {@code tree} is in, or {@code null}
+     * for a field initializer), and the static methods of other test classes it calls, such as
+     * {@code TestUtils.store()}.
+     */
+    private void collectBuiltTypes(
+            List<TestClass> scope, TestClass type, Tree tree, Tree method, Set<String> built, Set<String> visited) {
         new TreeScanner<Void, Void>() {
             @Override
             public Void visitMethodInvocation(MethodInvocationTree invocation, Void unused) {
-                if (invocation.getMethodSelect() instanceof IdentifierTree identifier) {
-                    String method = identifier.getName().toString();
-                    methods(type).stream()
-                            .filter(candidate -> candidate.getName().contentEquals(method))
-                            .filter(candidate -> visited.add(type.qualifiedName() + "#" + method))
-                            .forEach(candidate -> collectBuiltTypes(type, candidate, built, visited));
-                } else if (invocation.getMethodSelect() instanceof MemberSelectTree member
+                ExpressionTree select = invocation.getMethodSelect();
+                if (select instanceof IdentifierTree identifier) {
+                    collectCalledMethod(scope, identifier.getName().toString(), built, visited);
+                } else if (select instanceof MemberSelectTree member
+                        && member.getExpression() instanceof IdentifierTree self
+                        && (self.getName().contentEquals("this") || self.getName().contentEquals("super"))) {
+                    collectCalledMethod(scope, member.getIdentifier().toString(), built, visited);
+                } else if (select instanceof MemberSelectTree member
                         && (member.getExpression() instanceof IdentifierTree
                                 || member.getExpression() instanceof MemberSelectTree)) {
                     String owner = member.getExpression().toString();
@@ -751,10 +884,30 @@ final class ContractTests {
                                 .filter(candidate -> candidate.getName().contentEquals(method))
                                 .filter(candidate -> candidate.getModifiers().getFlags().contains(Modifier.STATIC))
                                 .filter(candidate -> visited.add(helper.qualifiedName() + "#" + method))
-                                .forEach(candidate -> collectBuiltTypes(helper, candidate, built, visited)));
+                                .forEach(candidate -> collectBuiltTypes(List.of(helper), helper, candidate, candidate, built, visited)));
                     }
                 }
                 return super.visitMethodInvocation(invocation, unused);
+            }
+
+            @Override
+            public Void visitIdentifier(IdentifierTree identifier, Void unused) {
+                String name = identifier.getName().toString();
+                if (method != null && declaresLocal(method, name)) {
+                    collectLocal(scope, type, method, name, built, visited);
+                } else {
+                    collectField(scope, name, built, visited);
+                }
+                return null;
+            }
+
+            @Override
+            public Void visitMemberSelect(MemberSelectTree member, Void unused) {
+                if (member.getExpression() instanceof IdentifierTree self && self.getName().contentEquals("this")) {
+                    collectField(scope, member.getIdentifier().toString(), built, visited);
+                    return null;
+                }
+                return super.visitMemberSelect(member, unused);
             }
 
             @Override
