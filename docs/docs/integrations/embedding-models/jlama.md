@@ -3,6 +3,15 @@ sidebar_position: 10
 ---
 
 # Jlama
+
+:::warning Deprecated
+[Jlama](https://github.com/tjake/Jlama) has had no release since January 2025.
+The `langchain4j-jlama` module is deprecated and will be removed in a future release, not before July 2027.
+
+Use another embedding model instead, for example an [in-process (ONNX)](1-in-process.md) embedding model,
+which runs inside the JVM, or [Ollama](ollama.md).
+:::
+
 [Jlama Project](https://github.com/tjake/Jlama)
 
 ### Project setup
