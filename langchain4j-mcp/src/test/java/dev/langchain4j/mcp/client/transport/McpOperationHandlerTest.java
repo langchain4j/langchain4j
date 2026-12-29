@@ -18,6 +18,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
@@ -295,15 +296,52 @@ class McpOperationHandlerTest {
         assertThatCode(() -> handler.onMessage(notification)).doesNotThrowAnyException();
     }
 
-    @Test
-    void completesExpectedResponseWithoutGivenPendingOperations() throws Exception {
+    @ParameterizedTest
+    @CsvSource({"18446744073709551617, 1", "1.9, 1", "1e30, 9223372036854775807", "1e400, 9223372036854775807"})
+    void ignoresResponseWhoseIdWouldLosePrecision(String invalidId, long requestId) {
         McpOperationHandler handler = McpOperationHandler.builder()
                 .transport(Mockito.mock(McpTransport.class))
                 .build();
         CompletableFuture<String> response = new CompletableFuture<>();
-        handler.expectResponse(5L, response);
+        handler.expectResponse(requestId, response);
 
-        String json = "{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{}}";
+        handler.onMessage("{\"jsonrpc\":\"2.0\",\"id\":" + invalidId + ",\"result\":{}}");
+
+        assertThat(response).isNotDone();
+        String validResponse = "{\"jsonrpc\":\"2.0\",\"id\":" + requestId + ",\"result\":{}}";
+        handler.onMessage(validResponse);
+        assertThat(response).isCompletedWithValue(validResponse);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"18446744073709551617", "1.9"})
+    void ignoresCancellationWhoseRequestIdWouldLosePrecision(String invalidId) {
+        AtomicReference<Long> cancelledId = new AtomicReference<>();
+        McpOperationHandler handler = McpOperationHandler.builder()
+                .transport(Mockito.mock(McpTransport.class))
+                .onServerCancelled((id, reason) -> cancelledId.set(id))
+                .build();
+        CompletableFuture<String> response = new CompletableFuture<>();
+        handler.expectResponse(1L, response);
+
+        handler.onMessage("""
+                {"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":%s}}
+                """.formatted(invalidId));
+
+        assertThat(response).isNotDone();
+        assertThat(cancelledId.get()).isNull();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"5, 5", "5.0, 5", "\" 5 \", 5", "-9223372036854775808.0, -9223372036854775808"})
+    void completesExpectedResponseWithoutGivenPendingOperations(String id, long requestId) throws Exception {
+        McpOperationHandler handler = McpOperationHandler.builder()
+                .transport(Mockito.mock(McpTransport.class))
+                .build();
+        CompletableFuture<String> response = new CompletableFuture<>();
+        handler.expectResponse(requestId, response);
+
+        String json = "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":{}}";
         handler.onMessage(json);
 
         assertThat(response.get(1, TimeUnit.SECONDS)).isEqualTo(json);

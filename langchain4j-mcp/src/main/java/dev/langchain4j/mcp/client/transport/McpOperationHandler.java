@@ -12,6 +12,8 @@ import dev.langchain4j.mcp.client.progress.McpProgressNotification;
 import dev.langchain4j.mcp.protocol.McpPingResponse;
 import dev.langchain4j.mcp.protocol.McpRootsListResponse;
 import dev.langchain4j.mcp.protocol.McpServerMethod;
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CancellationException;
@@ -275,19 +277,28 @@ public class McpOperationHandler {
     }
 
     /**
-     * JSON-RPC allows an id to be a number or a string, and Jackson coerced both, so both are
-     * accepted here too.
+     * JSON-RPC ids can be numbers or strings. A lossy conversion could match a different request.
      */
     private static Long toLong(Object value) {
-        if (value instanceof Number) {
+        if (value instanceof Byte || value instanceof Short || value instanceof Integer || value instanceof Long) {
             return ((Number) value).longValue();
         }
-        if (value instanceof String) {
-            try {
-                return Long.parseLong(((String) value).trim());
-            } catch (NumberFormatException e) {
-                return null;
+        try {
+            if (value instanceof BigInteger integer) {
+                return integer.longValueExact();
             }
+            if (value instanceof BigDecimal decimal) {
+                return decimal.longValueExact();
+            }
+            if (value instanceof Float || value instanceof Double) {
+                // Preserve the exact binary value because BigDecimal.valueOf can round large integers.
+                return new BigDecimal(((Number) value).doubleValue()).longValueExact();
+            }
+            if (value instanceof String id) {
+                return Long.parseLong(id.trim());
+            }
+        } catch (ArithmeticException | NumberFormatException e) {
+            return null;
         }
         return null;
     }
