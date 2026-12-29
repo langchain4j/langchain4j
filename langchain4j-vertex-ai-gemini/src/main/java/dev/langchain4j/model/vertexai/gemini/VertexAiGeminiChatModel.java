@@ -26,7 +26,6 @@ import com.google.cloud.vertexai.api.ToolConfig;
 import com.google.cloud.vertexai.generativeai.GenerativeModel;
 import com.google.cloud.vertexai.generativeai.ResponseHandler;
 import com.google.common.annotations.VisibleForTesting;
-import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
@@ -504,15 +503,7 @@ public class VertexAiGeminiChatModel implements ChatModel, Closeable {
                 .map(Part::getFunctionCall)
                 .toList();
 
-        final AiMessage aiMessage;
-
-        if (!functionCalls.isEmpty()) {
-            List<ToolExecutionRequest> toolExecutionRequests = FunctionCallHelper.fromFunctionCalls(functionCalls);
-
-            aiMessage = AiMessage.from(toolExecutionRequests);
-        } else {
-            aiMessage = AiMessage.from(ResponseHandler.getText(response));
-        }
+        final AiMessage aiMessage = FunctionCallHelper.toAiMessage(ResponseHandler.getText(response), functionCalls);
         return Response.from(
                 aiMessage,
                 TokenUsageMapper.map(response.getUsageMetadata()),

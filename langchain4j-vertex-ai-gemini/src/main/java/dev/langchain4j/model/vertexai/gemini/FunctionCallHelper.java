@@ -10,6 +10,7 @@ import com.google.protobuf.Value;
 import com.google.protobuf.util.JsonFormat;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.data.message.AiMessage;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -35,6 +36,17 @@ class FunctionCallHelper {
         fnCallBuilder.setArgs(argsStruct);
 
         return fnCallBuilder.build();
+    }
+
+    static AiMessage toAiMessage(String text, List<FunctionCall> functionCalls) {
+        if (functionCalls.isEmpty()) {
+            return AiMessage.from(text);
+        }
+        List<ToolExecutionRequest> toolExecutionRequests = fromFunctionCalls(functionCalls);
+        if (text == null || text.isEmpty()) {
+            return AiMessage.from(toolExecutionRequests);
+        }
+        return AiMessage.from(text, toolExecutionRequests);
     }
 
     static List<ToolExecutionRequest> fromFunctionCalls(List<FunctionCall> functionCalls) {
