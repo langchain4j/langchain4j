@@ -16,6 +16,7 @@ import dev.langchain4j.guardrail.config.ToolOutputGuardrailsConfig;
 import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.guardrail.TestToolGuardrailServiceBuilderFactory.RecordingBuilder;
 import dev.langchain4j.service.guardrail.TestToolGuardrailServiceBuilderFactory.RecordingService;
+import dev.langchain4j.spi.classloading.ClassInstanceFactory;
 import dev.langchain4j.test.mock.MockChatModel;
 import java.util.Map;
 import org.assertj.core.api.InstanceOfAssertFactories;
@@ -44,7 +45,7 @@ class ToolGuardrailServiceBuilderFactoryTest {
         }
     }
 
-    static class Accepting implements ToolOutputGuardrail {
+    public static class Accepting implements ToolOutputGuardrail {
         @Override
         public ToolOutputGuardrailResult validate(ToolOutputGuardrailRequest request) {
             return success();
@@ -101,5 +102,24 @@ class ToolGuardrailServiceBuilderFactoryTest {
     void the_factory_receives_the_ai_service_class() {
         assertThat(ToolGuardrailService.builder(SpiAssistant.class)).isInstanceOf(RecordingBuilder.class);
         assertThat(ToolGuardrailService.builder(OtherAssistant.class)).isNotInstanceOf(RecordingBuilder.class);
+    }
+
+    @Test
+    void a_builder_that_does_not_support_the_guardrail_class_instance_factory_ignores_it() {
+        var failing = new ClassInstanceFactory() {
+            @Override
+            public <T> T getInstanceOfClass(Class<T> clazz) {
+                throw new AssertionError("must not be called");
+            }
+        };
+
+        var assistant = AiServices.builder(SpiAssistant.class)
+                .chatModel(MockChatModel.thatResponds("hi"))
+                .tools(new WeatherTools())
+                .toolOutputGuardrailClasses(Accepting.class)
+                .guardrailClassInstanceFactory(failing)
+                .build();
+
+        assertThat(assistant.chat("hello")).isEqualTo("hi");
     }
 }

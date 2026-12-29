@@ -14,6 +14,7 @@ import dev.langchain4j.internal.ArgumentsRewriteNoteTemplates;
 import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.DefaultToolExecutor;
 import dev.langchain4j.service.tool.ToolProvider;
+import dev.langchain4j.spi.classloading.ClassInstanceFactory;
 import dev.langchain4j.spi.classloading.ClassMetadataProviderFactory;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
@@ -32,6 +33,7 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -63,6 +65,7 @@ final class ToolGuardrailChainResolver {
 
     private static final Logger log = LoggerFactory.getLogger(ToolGuardrailChainResolver.class);
 
+    private final ClassInstanceFactory classInstanceFactory;
     private final List<GuardrailEntry<ToolInputGuardrail>> globalInputGuardrails;
     private final List<GuardrailEntry<ToolOutputGuardrail>> globalOutputGuardrails;
     private final ToolInputGuardrailsConfig inputConfig;
@@ -87,6 +90,27 @@ final class ToolGuardrailChainResolver {
             ToolInputGuardrailsConfig inputConfig,
             ToolOutputGuardrailsConfig outputConfig,
             ClassMetadataProviderFactory<Object> classMetadataProviderFactory) {
+        this(
+                globalInputGuardrails,
+                globalOutputGuardrails,
+                inputConfig,
+                outputConfig,
+                classMetadataProviderFactory,
+                null);
+    }
+
+    /**
+     * Same as the other constructor, with the factory that creates the guardrails of the annotations.
+     * {@code null} means the default.
+     */
+    ToolGuardrailChainResolver(
+            List<GuardrailEntry<ToolInputGuardrail>> globalInputGuardrails,
+            List<GuardrailEntry<ToolOutputGuardrail>> globalOutputGuardrails,
+            ToolInputGuardrailsConfig inputConfig,
+            ToolOutputGuardrailsConfig outputConfig,
+            ClassMetadataProviderFactory<Object> classMetadataProviderFactory,
+            @Nullable ClassInstanceFactory classInstanceFactory) {
+        this.classInstanceFactory = classInstanceFactory;
         this.globalInputGuardrails = copy(globalInputGuardrails);
         this.globalOutputGuardrails = copy(globalOutputGuardrails);
         this.inputConfig = inputConfig;
@@ -261,7 +285,8 @@ final class ToolGuardrailChainResolver {
                 site -> annotations(toolClass, method, annotationType, stage).stream()
                         .flatMap(annotation -> Stream.of(guardrailClasses.apply(annotation)))
                         .map(guardrailClass -> GuardrailEntry.fromClass(
-                                guardrailClass, GuardrailBuilderSettings.instantiate(guardrailClass)))
+                                guardrailClass,
+                                GuardrailBuilderSettings.instantiate(guardrailClass, this.classInstanceFactory)))
                         .toList());
     }
 

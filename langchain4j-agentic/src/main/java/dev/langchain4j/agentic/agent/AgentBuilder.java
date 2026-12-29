@@ -64,6 +64,7 @@ import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutor;
 import dev.langchain4j.service.tool.ToolProvider;
 import dev.langchain4j.service.tool.search.ToolSearchStrategy;
+import dev.langchain4j.spi.classloading.ClassInstanceFactory;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
@@ -77,6 +78,7 @@ import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
+import org.jspecify.annotations.Nullable;
 
 public class AgentBuilder<T, B extends AgentBuilder<T, ?>> {
 
@@ -126,6 +128,7 @@ public class AgentBuilder<T, B extends AgentBuilder<T, ?>> {
     private BiFunction<String, InvocationContext, String> systemMessageTransformer;
     private Function<Object, String> userMessageProvider;
 
+    private ClassInstanceFactory guardrailClassInstanceFactory;
     private InputGuardrailsConfig inputGuardrailsConfig;
     private OutputGuardrailsConfig outputGuardrailsConfig;
     private Class<? extends InputGuardrail>[] inputGuardrailClasses;
@@ -351,6 +354,9 @@ public class AgentBuilder<T, B extends AgentBuilder<T, ?>> {
     }
 
     private void setupGuardrails(AiServices<T> aiServices) {
+        if (guardrailClassInstanceFactory != null) {
+            aiServices.guardrailClassInstanceFactory(guardrailClassInstanceFactory);
+        }
         if (inputGuardrailsConfig != null) {
             aiServices.inputGuardrailsConfig(inputGuardrailsConfig);
         }
@@ -631,6 +637,20 @@ public class AgentBuilder<T, B extends AgentBuilder<T, ?>> {
      */
     public B retrievalAugmentor(RetrievalAugmentor retrievalAugmentor) {
         this.retrievalAugmentor = retrievalAugmentor;
+        return (B) this;
+    }
+
+    /**
+     * Sets the factory that creates the guardrails that are declared by class, in annotations or on this builder.
+     * If it is not set, the {@link ClassInstanceFactory} found by the {@link java.util.ServiceLoader} is used,
+     * or the default constructor if there is none.
+     *
+     * @param classInstanceFactory the factory. {@code null} means the default. The factory must not return {@code null}.
+     * @return {@code this}
+     * @since 1.26.0
+     */
+    public B guardrailClassInstanceFactory(@Nullable ClassInstanceFactory classInstanceFactory) {
+        this.guardrailClassInstanceFactory = classInstanceFactory;
         return (B) this;
     }
 

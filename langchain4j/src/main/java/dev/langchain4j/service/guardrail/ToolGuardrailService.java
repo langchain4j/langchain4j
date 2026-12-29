@@ -503,6 +503,20 @@ public interface ToolGuardrailService {
      */
     @Experimental
     interface Builder {
+        /**
+         * Sets the factory that creates the guardrails that are declared by class.
+         * If it is not set, the {@link ClassInstanceFactory} found by the {@link java.util.ServiceLoader} is used,
+         * or the default constructor if there is none.
+         * <p>
+         * The default implementation ignores the factory: a custom builder must override this method to support it.
+         *
+         * @param classInstanceFactory the factory. {@code null} means the default. The factory must not return {@code null}.
+         * @return this builder
+         * @since 1.26.0
+         */
+        default Builder classInstanceFactory(@Nullable ClassInstanceFactory classInstanceFactory) {
+            return this;
+        }
 
         /**
          * Configures the input guardrails of every tool.
