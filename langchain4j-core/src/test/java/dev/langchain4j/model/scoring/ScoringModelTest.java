@@ -1,23 +1,29 @@
 package dev.langchain4j.model.scoring;
 
-import dev.langchain4j.data.segment.TextSegment;
-import dev.langchain4j.exception.AsyncNotSupportedException;
-import dev.langchain4j.model.output.Response;
-import dev.langchain4j.model.scoring.request.ScoringRequest;
-import dev.langchain4j.model.scoring.request.ScoringRequestParameters;
-import dev.langchain4j.model.scoring.response.ScoringResponse;
-import org.junit.jupiter.api.Test;
-
-import java.util.List;
-import java.util.concurrent.CompletableFuture;
-
 import static java.util.Collections.singletonList;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import dev.langchain4j.data.segment.TextSegment;
+import dev.langchain4j.exception.AsyncNotSupportedException;
+import dev.langchain4j.model.output.FinishReason;
+import dev.langchain4j.model.output.Response;
+import dev.langchain4j.model.output.TokenUsage;
+import dev.langchain4j.model.scoring.request.ScoringRequest;
+import dev.langchain4j.model.scoring.request.ScoringRequestParameters;
+import dev.langchain4j.model.scoring.response.ScoringResponse;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import org.junit.jupiter.api.Test;
+
 class ScoringModelTest {
 
     private static final double SCORE = 0.7;
+    private static final TokenUsage TOKEN_USAGE = new TokenUsage(10, 2);
+    private static final Map<String, Object> METADATA = Map.of("trace", "abc");
+    private static final ScoringModel MODEL_WITH_METADATA =
+            (segments, query) -> Response.from(singletonList(SCORE), TOKEN_USAGE, FinishReason.STOP, METADATA);
 
     static class TestScoringModel implements ScoringModel {
 
@@ -58,6 +64,24 @@ class ScoringModelTest {
     }
 
     @Test
+    void should_preserve_response_metadata_when_scoring_text() {
+        Response<Double> response = MODEL_WITH_METADATA.score("text", "query");
+
+        assertThat(response.tokenUsage()).isEqualTo(TOKEN_USAGE);
+        assertThat(response.finishReason()).isEqualTo(FinishReason.STOP);
+        assertThat(response.metadata()).isEqualTo(METADATA);
+    }
+
+    @Test
+    void should_preserve_response_metadata_when_scoring_text_segment() {
+        Response<Double> response = MODEL_WITH_METADATA.score(TextSegment.from("text"), "query");
+
+        assertThat(response.tokenUsage()).isEqualTo(TOKEN_USAGE);
+        assertThat(response.finishReason()).isEqualTo(FinishReason.STOP);
+        assertThat(response.metadata()).isEqualTo(METADATA);
+    }
+
+    @Test
     void scoreAsync_applies_default_parameters_and_dispatches_to_doScoreAsync() throws Exception {
 
         // given: a model whose doScoreAsync echoes back the (defaults-applied) request
@@ -77,7 +101,9 @@ class ScoringModelTest {
 
             @Override
             public ScoringRequestParameters defaultRequestParameters() {
-                return ScoringRequestParameters.builder().modelName("default-model").build();
+                return ScoringRequestParameters.builder()
+                        .modelName("default-model")
+                        .build();
             }
         };
 
