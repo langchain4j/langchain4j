@@ -144,8 +144,11 @@ public final class ScaleQuestion implements Question {
          * @since 1.22.0
          */
         public Builder level(String label, String description) {
-            levels.add(ensureNotBlank(label, "level"));
-            levelDescriptions.add(ensureNotBlank(description, "description of level '%s'".formatted(label)));
+            String validatedLabel = ensureNotBlank(label, "level");
+            String validatedDescription =
+                    ensureNotBlank(description, "description of level '%s'".formatted(validatedLabel));
+            levels.add(validatedLabel);
+            levelDescriptions.add(validatedDescription);
             return this;
         }
 
