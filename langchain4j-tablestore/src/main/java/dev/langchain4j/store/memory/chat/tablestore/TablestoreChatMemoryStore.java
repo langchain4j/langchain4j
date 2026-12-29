@@ -267,6 +267,9 @@ public class TablestoreChatMemoryStore implements ChatMemoryStore {
         }
     }
 
+    /**
+     * Builds a {@link TablestoreChatMemoryStore}. Create it with {@link TablestoreChatMemoryStore#builder()}.
+     */
     public static class Builder {
 
         private SyncClient client;
@@ -336,6 +339,7 @@ public class TablestoreChatMemoryStore implements ChatMemoryStore {
          * Creates the chat memory store. Call {@link TablestoreChatMemoryStore#init()} on it before the first use.
          *
          * @return the chat memory store
+         * @throws IllegalArgumentException if {@code client} is missing
          */
         public TablestoreChatMemoryStore build() {
             return new TablestoreChatMemoryStore(this);

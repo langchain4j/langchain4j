@@ -71,4 +71,36 @@ class AstraDbEmbeddingStoreTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("'itemsPerChunk' should be in between 1 and 20");
     }
+
+    @Test
+    void builder_should_validate_the_lower_bound_of_items_per_chunk() {
+        assertThat(AstraDbEmbeddingStore.builder()
+                        .astraDBCollection(collection)
+                        .itemsPerChunk(1)
+                        .build()
+                        .itemsPerChunk())
+                .isEqualTo(1);
+        assertThatThrownBy(() -> AstraDbEmbeddingStore.builder()
+                        .astraDBCollection(collection)
+                        .itemsPerChunk(0)
+                        .build())
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("'itemsPerChunk' should be in between 1 and 20");
+    }
+
+    @Test
+    void builder_should_validate_the_lower_bound_of_concurrent_threads() {
+        assertThat(AstraDbEmbeddingStore.builder()
+                        .astraDBCollection(collection)
+                        .concurrentThreads(1)
+                        .build()
+                        .concurrentThreads())
+                .isEqualTo(1);
+        assertThatThrownBy(() -> AstraDbEmbeddingStore.builder()
+                        .astraDBCollection(collection)
+                        .concurrentThreads(0)
+                        .build())
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("'concurrentThreads' should be at least 1");
+    }
 }

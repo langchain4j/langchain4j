@@ -273,6 +273,10 @@ public class AstraDbEmbeddingStore implements EmbeddingStore<TextSegment> {
         return this.concurrentThreads;
     }
 
+    /**
+     * Builder for {@link AstraDbEmbeddingStore}. Create it with {@link AstraDbEmbeddingStore#builder()}.
+     * Only {@link #astraDBCollection(AstraDBCollection)} is required; every other value has a default.
+     */
     public static class Builder {
 
         private AstraDBCollection astraDBCollection;
@@ -319,6 +323,8 @@ public class AstraDbEmbeddingStore implements EmbeddingStore<TextSegment> {
          * Creates the embedding store.
          *
          * @return the embedding store
+         * @throws IllegalArgumentException if the collection is missing, if {@code itemsPerChunk} is not between
+         *                                  1 and 20, or if {@code concurrentThreads} is less than 1
          */
         public AstraDbEmbeddingStore build() {
             return new AstraDbEmbeddingStore(this);

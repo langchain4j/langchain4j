@@ -80,7 +80,7 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
  * <pre>{@code
  * TablestoreEmbeddingStore embeddingStore = TablestoreEmbeddingStore.builder()
  *         .client(syncClient)
- *         .vectorDimension(384)
+ *         .dimension(384)
  *         .build();
  * embeddingStore.init();
  * }</pre>
@@ -146,14 +146,14 @@ public class TablestoreEmbeddingStore implements EmbeddingStore<TextSegment> {
                 getOrDefault(builder.pkName, DEFAULT_TABLE_PK_NAME),
                 getOrDefault(builder.textField, DEFAULT_TEXT_FIELD_NAME),
                 getOrDefault(builder.embeddingField, DEFAULT_VECTOR_FIELD_NAME),
-                ValidationUtils.ensureNotNull(builder.vectorDimension, "vectorDimension"),
+                ValidationUtils.ensureGreaterThanZero(ValidationUtils.ensureNotNull(builder.dimension, "dimension"), "dimension"),
                 getOrDefault(builder.vectorMetricType, DEFAULT_VECTOR_METRIC_TYPE),
                 getOrDefault(builder.metadataSchemaList, Collections.emptyList()));
     }
 
     /**
      * Creates a builder for a {@link TablestoreEmbeddingStore}.
-     * {@link Builder#client(SyncClient)} and {@link Builder#vectorDimension(Integer)} are required.
+     * {@link Builder#client(SyncClient)} and {@link Builder#dimension(Integer)} are required.
      *
      * @return a new builder
      */
@@ -555,6 +555,9 @@ public class TablestoreEmbeddingStore implements EmbeddingStore<TextSegment> {
         return metadata;
     }
 
+    /**
+     * Builds a {@link TablestoreEmbeddingStore}. Create it with {@link TablestoreEmbeddingStore#builder()}.
+     */
     public static class Builder {
 
         private SyncClient client;
@@ -563,7 +566,7 @@ public class TablestoreEmbeddingStore implements EmbeddingStore<TextSegment> {
         private String pkName;
         private String textField;
         private String embeddingField;
-        private Integer vectorDimension;
+        private Integer dimension;
         private VectorMetricType vectorMetricType;
         private List<FieldSchema> metadataSchemaList;
 
@@ -581,12 +584,15 @@ public class TablestoreEmbeddingStore implements EmbeddingStore<TextSegment> {
         /**
          * Sets the number of dimensions of the embeddings, for example 384 for {@code all-MiniLM-L6-v2}.
          * It must match the embedding model you use. Required.
+         * <p>
+         * It takes effect when {@link TablestoreEmbeddingStore#init()} creates the search index.
+         * An existing search index keeps its settings.
          *
-         * @param vectorDimension the number of dimensions
+         * @param dimension the number of dimensions
          * @return this builder
          */
-        public Builder vectorDimension(Integer vectorDimension) {
-            this.vectorDimension = vectorDimension;
+        public Builder dimension(Integer dimension) {
+            this.dimension = dimension;
             return this;
         }
 
@@ -604,6 +610,7 @@ public class TablestoreEmbeddingStore implements EmbeddingStore<TextSegment> {
 
         /**
          * Sets the name of the search index used for the similarity search.
+         * {@link TablestoreEmbeddingStore#init()} creates the index if it does not exist yet.
          * Default: {@code langchain4j_embedding_ots_index_v1}.
          *
          * @param searchIndexName the search index name, or {@code null} for the default
@@ -649,6 +656,9 @@ public class TablestoreEmbeddingStore implements EmbeddingStore<TextSegment> {
 
         /**
          * Sets how the similarity of two vectors is measured. Default: {@link VectorMetricType#COSINE}.
+         * <p>
+         * It takes effect when {@link TablestoreEmbeddingStore#init()} creates the search index.
+         * An existing search index keeps its settings.
          *
          * @param vectorMetricType the metric, or {@code null} for the default
          * @return this builder
@@ -661,7 +671,11 @@ public class TablestoreEmbeddingStore implements EmbeddingStore<TextSegment> {
         /**
          * Sets the metadata fields that the search index includes, so that searches can filter by them.
          * Their names must differ from {@code textField} and {@code embeddingField}.
-         * Default: no metadata fields.
+         * Default: no metadata fields are indexed.
+         * <p>
+         * All metadata entries of a text segment are stored, whether they are listed here or not.
+         * The list takes effect when {@link TablestoreEmbeddingStore#init()} creates the search index.
+         * An existing search index keeps its settings.
          *
          * @param metadataSchemaList the metadata fields, or {@code null} for the default
          * @return this builder
@@ -675,6 +689,9 @@ public class TablestoreEmbeddingStore implements EmbeddingStore<TextSegment> {
          * Creates the embedding store. Call {@link TablestoreEmbeddingStore#init()} on it before the first use.
          *
          * @return the embedding store
+         * @throws IllegalArgumentException if {@code client} or {@code dimension} is missing, a name is blank,
+         *                                  {@code dimension} is not positive, or a metadata field has the name
+         *                                  of {@code textField} or {@code embeddingField}
          */
         public TablestoreEmbeddingStore build() {
             return new TablestoreEmbeddingStore(this);

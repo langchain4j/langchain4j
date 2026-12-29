@@ -1,9 +1,12 @@
 package dev.langchain4j.model.scoring.onnx;
 
+import static dev.langchain4j.internal.Utils.copy;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 
 import ai.onnxruntime.OrtSession;
+import dev.langchain4j.model.scoring.listener.ScoringModelListener;
+import java.util.List;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -32,20 +35,27 @@ public class OnnxScoringModel extends AbstractInProcessScoringModel {
     private static final boolean DEFAULT_NORMALIZE = false;
 
     private final OnnxScoringBertCrossEncoder onnxBertBiEncoder;
+    private final List<ScoringModelListener> listeners;
 
     public OnnxScoringModel(String pathToModel, String pathToTokenizer) {
         this.onnxBertBiEncoder = loadFromFileSystem(
                 pathToModel, newDefaultSessionOptions(), pathToTokenizer, DEFAULT_MODEL_MAX_LENGTH, DEFAULT_NORMALIZE);
+
+        this.listeners = List.of();
     }
 
     public OnnxScoringModel(String pathToModel, OrtSession.SessionOptions options, String pathToTokenizer) {
         this.onnxBertBiEncoder =
                 loadFromFileSystem(pathToModel, options, pathToTokenizer, DEFAULT_MODEL_MAX_LENGTH, DEFAULT_NORMALIZE);
+
+        this.listeners = List.of();
     }
 
     public OnnxScoringModel(String pathToModel, String pathToTokenizer, int modelMaxLength) {
         this.onnxBertBiEncoder = loadFromFileSystem(
                 pathToModel, newDefaultSessionOptions(), pathToTokenizer, modelMaxLength, DEFAULT_NORMALIZE);
+
+        this.listeners = List.of();
     }
 
     public OnnxScoringModel(
@@ -55,15 +65,20 @@ public class OnnxScoringModel extends AbstractInProcessScoringModel {
             int modelMaxLength,
             boolean normalize) {
         this.onnxBertBiEncoder = loadFromFileSystem(pathToModel, options, pathToTokenizer, modelMaxLength, normalize);
+
+        this.listeners = List.of();
     }
 
     private OnnxScoringModel(Builder builder) {
-        this(
-                ensureNotBlank(builder.pathToModel, "pathToModel"),
-                getOrDefault(builder.sessionOptions, OnnxScoringModel::newDefaultSessionOptions),
-                ensureNotBlank(builder.pathToTokenizer, "pathToTokenizer"),
+        String pathToModel = ensureNotBlank(builder.pathToModel, "pathToModel");
+        String pathToTokenizer = ensureNotBlank(builder.pathToTokenizer, "pathToTokenizer");
+        this.onnxBertBiEncoder = loadFromFileSystem(
+                pathToModel,
+                builder.takeSessionOptions(),
+                pathToTokenizer,
                 getOrDefault(builder.modelMaxLength, DEFAULT_MODEL_MAX_LENGTH),
                 getOrDefault(builder.normalize, DEFAULT_NORMALIZE));
+        this.listeners = copy(builder.listeners);
     }
 
     /**
@@ -78,6 +93,11 @@ public class OnnxScoringModel extends AbstractInProcessScoringModel {
 
     protected OnnxScoringBertCrossEncoder model() {
         return this.onnxBertBiEncoder;
+    }
+
+    @Override
+    public List<ScoringModelListener> listeners() {
+        return listeners;
     }
 
     private static OrtSession.SessionOptions newDefaultSessionOptions() {
@@ -99,13 +119,18 @@ public class OnnxScoringModel extends AbstractInProcessScoringModel {
                 cause);
     }
 
+    /**
+     * Builds an {@link OnnxScoringModel}. Create it with {@link OnnxScoringModel#builder()}.
+     */
     public static class Builder {
 
         private String pathToModel;
         private OrtSession.SessionOptions sessionOptions;
+        private OrtSession.SessionOptions closedSessionOptions;
         private String pathToTokenizer;
         private Integer modelMaxLength;
         private Boolean normalize;
+        private List<ScoringModelListener> listeners;
 
         /**
          * Sets the path to the model file in the ONNX format. Required.
@@ -132,6 +157,9 @@ public class OnnxScoringModel extends AbstractInProcessScoringModel {
         /**
          * Sets the ONNX Runtime session options, for example to run the model on a GPU or to limit the number of
          * threads. Default: {@code new OrtSession.SessionOptions()}.
+         * <p>
+         * The model takes ownership of the options: {@link #build()} closes them after loading the model.
+         * To build another model, pass new session options.
          *
          * @param sessionOptions the session options, or {@code null} for the default
          * @return this builder
@@ -142,7 +170,9 @@ public class OnnxScoringModel extends AbstractInProcessScoringModel {
         }
 
         /**
-         * Sets the maximum input length of the model, in tokens. Longer input is truncated.
+         * Sets the maximum input length of the model, in tokens.
+         * The tokenizer truncates the query and the passage together to this value minus 2 tokens,
+         * so the default of 510 gives a limit of 508 tokens.
          * The value the model supports is {@code model_max_length} in its {@code tokenizer_config.json}.
          * Default: 510.
          *
@@ -167,12 +197,50 @@ public class OnnxScoringModel extends AbstractInProcessScoringModel {
         }
 
         /**
+         * Sets the {@link ScoringModelListener}s notified before each scoring request, after each response and on
+         * each error.
+         *
+         * @param listeners the listeners, or {@code null} for none
+         * @return this builder
+         */
+        public Builder listeners(@Nullable List<ScoringModelListener> listeners) {
+            this.listeners = listeners;
+            return this;
+        }
+
+        /**
+         * Sets the {@link ScoringModelListener}s notified before each scoring request, after each response and on
+         * each error.
+         *
+         * @param listeners the listeners
+         * @return this builder
+         */
+        public Builder listeners(ScoringModelListener... listeners) {
+            return listeners(List.of(listeners));
+        }
+
+        /**
          * Loads the model and the tokenizer.
          *
          * @return the scoring model
+         * @throws IllegalArgumentException if {@code pathToModel} or {@code pathToTokenizer} is missing
+         * @throws IllegalStateException if the session options were already used (and closed) by an earlier
+         *                               {@code build()}
          */
         public OnnxScoringModel build() {
             return new OnnxScoringModel(this);
+        }
+
+        private OrtSession.SessionOptions takeSessionOptions() {
+            if (sessionOptions == null) {
+                return newDefaultSessionOptions();
+            }
+            if (sessionOptions == closedSessionOptions) {
+                throw new IllegalStateException("The SessionOptions were closed by the first build(). "
+                        + "Pass new SessionOptions with sessionOptions(...) to build another model.");
+            }
+            closedSessionOptions = sessionOptions;
+            return sessionOptions;
         }
     }
 }

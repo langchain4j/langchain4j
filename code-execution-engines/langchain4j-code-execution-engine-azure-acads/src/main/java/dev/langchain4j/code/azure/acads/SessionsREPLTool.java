@@ -13,12 +13,14 @@ import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.code.CodeExecutionEngine;
 import dev.langchain4j.http.client.HttpClient;
 import dev.langchain4j.http.client.HttpClientBuilder;
+import dev.langchain4j.http.client.HttpClientBuilderLoader;
 import dev.langchain4j.http.client.HttpMethod;
 import dev.langchain4j.http.client.HttpRequest;
 import dev.langchain4j.http.client.SuccessfulHttpResponse;
 import dev.langchain4j.internal.Json;
 import dev.langchain4j.internal.ProviderJson;
 import dev.langchain4j.internal.ProviderJsonSpec;
+import dev.langchain4j.internal.Utils;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
@@ -198,10 +200,11 @@ public class SessionsREPLTool implements CodeExecutionEngine {
     private SessionsREPLTool(Builder builder) {
         this(
                 ensureNotBlank(builder.poolManagementEndpoint, "poolManagementEndpoint"),
-                getOrDefault(builder.sessionId, () -> UUID.randomUUID().toString()),
+                getOrDefault(builder.sessionId, Utils::randomUUID),
                 getOrDefault(builder.sanitizeInput, DEFAULT_SANITIZE_INPUT),
                 getOrDefault(builder.credential, () -> new DefaultAzureCredentialBuilder().build()),
-                getOrDefault(builder.httpClientBuilder, () -> loadHttpClientBuilder()).build());
+                getOrDefault(builder.httpClientBuilder, HttpClientBuilderLoader::loadHttpClientBuilder)
+                        .build());
     }
 
     private SessionsREPLTool(
@@ -604,6 +607,10 @@ public class SessionsREPLTool implements CodeExecutionEngine {
         }
     }
 
+    /**
+     * Builder for {@link SessionsREPLTool}. Create it with {@link SessionsREPLTool#builder()}.
+     * Only {@link #poolManagementEndpoint(String)} is required; every other value has a default.
+     */
     public static class Builder {
 
         private String poolManagementEndpoint;
@@ -638,8 +645,15 @@ public class SessionsREPLTool implements CodeExecutionEngine {
         }
 
         /**
-         * Sets whether the code is cleaned up before it runs: leading and trailing whitespace, backticks and a
-         * leading {@code python} keyword are removed, as models often wrap code in Markdown. Default: {@code true}.
+         * Sets whether the code is cleaned up before it runs, as models often wrap code in a Markdown code block.
+         * The cleanup removes:
+         * <ul>
+         *     <li>at the start: all whitespace and backticks, then the text {@code python} in any letter case
+         *     (also when it is the start of a longer word), then the whitespace after it</li>
+         *     <li>at the end: all whitespace and backticks</li>
+         * </ul>
+         * This is formatting cleanup only, not a security control: it does not check or restrict what the code does.
+         * Default: {@code true}.
          *
          * @param sanitizeInput {@code true} to clean up the code, or {@code null} for the default
          * @return this builder
@@ -679,6 +693,7 @@ public class SessionsREPLTool implements CodeExecutionEngine {
          * Creates the tool.
          *
          * @return the tool
+         * @throws IllegalArgumentException if the pool management endpoint is missing or blank
          */
         public SessionsREPLTool build() {
             return new SessionsREPLTool(this);
