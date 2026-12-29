@@ -27,6 +27,7 @@ import dev.langchain4j.rag.query.Query;
 import dev.langchain4j.rag.query.router.DefaultQueryRouter;
 import dev.langchain4j.rag.query.transformer.DefaultQueryTransformer;
 import dev.langchain4j.rag.query.transformer.QueryTransformer;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
@@ -85,6 +86,38 @@ class DefaultRetrievalAugmentorAsyncTest {
         assertThat(((UserMessage) async.chatMessage()).singleText())
                 .isEqualTo(((UserMessage) sync.chatMessage()).singleText());
         assertThat(async.contents()).containsExactlyElementsOf(sync.contents());
+    }
+
+    @Test
+    void augmentAsync_should_not_lose_an_in_flight_retrieval_when_a_query_is_repeated() throws Exception {
+        Query sameTextWithContext = Query.from("first", request().metadata());
+        QueryTransformer transformer = new DefaultQueryTransformer() {
+            @Override
+            public Collection<Query> transform(Query query) {
+                return List.of(Query.from("first"), sameTextWithContext, Query.from("first"));
+            }
+        };
+        List<Query> calls = new ArrayList<>();
+        CompletableFuture<List<Content>> first = new CompletableFuture<>();
+        ContentRetriever retriever = new FixedRetriever() {
+            @Override
+            public CompletableFuture<List<Content>> retrieveAsync(Query query) {
+                calls.add(query);
+                return calls.size() == 1 ? first : CompletableFuture.completedFuture(List.of(Content.from("other")));
+            }
+        };
+        RetrievalAugmentor augmentor = DefaultRetrievalAugmentor.builder()
+                .queryTransformer(transformer)
+                .queryRouter(new DefaultQueryRouter(retriever))
+                .build();
+
+        CompletableFuture<AugmentationResult> result = augmentor.augmentAsync(request());
+
+        assertThat(result.isDone()).isFalse();
+        assertThat(calls).containsExactly(Query.from("first"), sameTextWithContext);
+        first.complete(List.of(Content.from("original result")));
+        assertThat(result.get(5, SECONDS).contents())
+                .containsExactly(Content.from("original result"), Content.from("other"));
     }
 
     @Test
