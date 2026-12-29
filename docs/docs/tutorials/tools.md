@@ -1029,6 +1029,22 @@ If a tool calls another AI Service, the `InvocationContext` of that inner invoca
 returns the `invocationId` of the calling invocation from `parentInvocationId()`,
 see [Linking nested invocations](observability.md#linking-nested-invocations).
 
+#### Using the original question in a tool
+
+For a question like "Which trains run after midnight?", the model might pass only "trains" to a
+`search(String query)` tool. Annotating `query` with `@UserMessage` on the tool method does not
+inject the question. To keep the time constraint, let the model decide **when** to search and
+read the question from `InvocationContext` inside the tool.
+
+```java snippet="snippets/core/SearchTools.java#search"
+```
+
+Here the model supplies no search arguments. Since 1.21.0, `originalUserMessage()` returns the
+message after the AI Service renders its prompt template, before retrieval augmentation or input
+guardrails. If the search must respect changes made by guardrails, use `context.userMessage()`
+for the message sent to the model. This example assumes a single text input. For multimodal
+messages, inspect `contents()` instead of calling `singleText()`.
+
 ### `@ToolMemoryId`
 If your AI Service method has a parameter annotated with `@MemoryId`,
 you can also annotate a parameter of a `@Tool` method with `@ToolMemoryId`:
