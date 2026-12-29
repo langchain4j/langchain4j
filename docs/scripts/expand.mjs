@@ -66,7 +66,8 @@ const DEFAULT_GROUP = 'dev.langchain4j';
 const SPRING_BOOT_STARTER = /-spring-boot\d*-starter$/;
 const COORDINATE = /^(?:([A-Za-z0-9_.-]+):)?([A-Za-z0-9_.-]+)$/;
 const CLASS_NAME = /^[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)*$/;
-const NOT_DOCUMENTED = '*not documented*';
+const DEFAULT_LEGEND = 'An empty *Default* means that the code has no fixed default for this option. The value may '
+    + 'then come from other settings or from the provider: see the description.';
 const CAPABILITY_VALUES = { true: '✅ Yes', false: '❌ No', varies: 'Varies by model or configuration', 'not-tested': 'Not tested' };
 const CAPABILITY_LEGEND = 'These results come from the integration tests of LangChain4j and apply to the models and '
     + 'configurations that these tests use. *Not tested* means that no active contract test checks it.';
@@ -387,6 +388,9 @@ function classTables(type, release) {
         '| --- | --- | --- | --- |',
         ...type.options.map(option => `| ${code(option.name)} | ${optionTypes(option)} | ${optionDefault(option)} | ${optionDescription(option, type.module, release)} |`),
     ];
+    if (type.options.some(option => !hasDefault(option))) {
+        output.push('', DEFAULT_LEGEND);
+    }
     if (type.capabilities && Object.keys(type.capabilities.values).length > 0) {
         const notes = type.capabilities.notes ?? {};
         output.push(
@@ -415,11 +419,12 @@ function optionTypes(option) {
     return [...new Set(signatures)].join(' or ');
 }
 
+function hasDefault(option) {
+    return option.default !== null && option.default !== undefined;
+}
+
 function optionDefault(option) {
-    if (option.default === null || option.default === undefined) {
-        return NOT_DOCUMENTED;
-    }
-    return code(JSON.stringify(option.default));
+    return hasDefault(option) ? code(JSON.stringify(option.default)) : '';
 }
 
 function optionDescription(option, module, release) {

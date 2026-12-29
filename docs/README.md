@@ -189,7 +189,7 @@ runs it with the expansion in every pull request, so a renamed class or option f
 - **Options:** the public methods of the builder (and of its superclasses) that return the builder. Overloads are one
   row.
 - **Defaults:** read from the code when the class sets the field with `getOrDefault(builder.<option>, <value>)` and
-  the value is a literal or a constant. Any other default shows "not documented": the generator never guesses.
+  the value is a literal or a constant. Any other default leaves the cell empty, and one line under the table explains what an empty cell means: the generator never guesses.
   A default the code does not show can be written in `reference/<artifactId>.json`:
 
   ```json

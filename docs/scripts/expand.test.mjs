@@ -403,11 +403,14 @@ const FIXTURE_TABLES = [
     '| --- | --- | --- | --- |',
     '| `baseUrl` | `String` | `"https://fixture.example.com"` | Sets the base URL. |',
     '| `maxRetries` | `Integer` | `3` | Since 1.26.0. |',
-    '| `modelName` | `String` or `FixtureModelName` | *not documented* | Sets the model. |',
-    '| `oldOption` | `Boolean` | *not documented* | **Deprecated.** Not released yet. |',
+    '| `modelName` | `String` or `FixtureModelName` |  | Sets the model. |',
+    '| `oldOption` | `Boolean` |  | **Deprecated.** Not released yet. |',
     '| `sendThinking` | `Boolean` or (`Boolean`, `String`) | `false` | *Experimental.* |',
     '| `template` | `Map<String, List<String>>` | `` "a `b` \\| c" `` | '
         + 'Uses \\{\\{it\\}\\} in &lt;b&gt;a&lt;/b&gt; \\| \\*b\\* \\[c\\] &amp; d\\_e, see 1.26.0-beta36. Since next. |',
+    '',
+    'An empty *Default* means that the code has no fixed default for this option. The value may then come from other '
+        + 'settings or from the provider: see the description.',
     '',
     '**`FixtureChatModel` contract test results (tested models)** (from the contract tests `FixtureChatModelIT`, `FixtureChatModelSmallIT`)',
     '',
