@@ -365,42 +365,10 @@ class InternalAzureOpenAiHelper {
     }
 
     private static BinaryData toOpenAiParameters(JsonObjectSchema toolParameters) {
-        Parameters parameters = new Parameters();
         if (toolParameters == null) {
             return BinaryData.fromObject(NO_PARAMETER_DATA);
         }
-        parameters.setProperties(toMap(toolParameters.properties()));
-        parameters.setRequired(toolParameters.required());
-        return BinaryData.fromObject(parameters);
-    }
-
-    private static class Parameters {
-
-        private final String type = "object";
-
-        private Map<String, Map<String, Object>> properties = new HashMap<>();
-
-        private List<String> required = new ArrayList<>();
-
-        public String getType() {
-            return this.type;
-        }
-
-        public Map<String, Map<String, Object>> getProperties() {
-            return properties;
-        }
-
-        public void setProperties(Map<String, Map<String, Object>> properties) {
-            this.properties = properties;
-        }
-
-        public List<String> getRequired() {
-            return required;
-        }
-
-        public void setRequired(List<String> required) {
-            this.required = required;
-        }
+        return BinaryData.fromObject(toMap(toolParameters));
     }
 
     static AiMessage aiMessageFrom(ChatResponseMessage chatResponseMessage) {

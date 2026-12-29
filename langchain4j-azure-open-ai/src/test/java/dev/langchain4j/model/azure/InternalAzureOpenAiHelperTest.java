@@ -31,12 +31,15 @@ import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ImageContent;
 import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
+import dev.langchain4j.model.chat.request.json.JsonReferenceSchema;
 import dev.langchain4j.model.output.FinishReason;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
@@ -166,6 +169,50 @@ class InternalAzureOpenAiHelperTest {
                         .getFunction()
                         .getName())
                 .isEqualTo(toolSpecifications.iterator().next().name());
+    }
+
+    @Test
+    void toToolDefinitionsShouldPreserveRecursiveParameterSchema() {
+        JsonReferenceSchema nodeRef =
+                JsonReferenceSchema.builder().reference("Node").build();
+        JsonObjectSchema node = JsonObjectSchema.builder()
+                .addStringProperty("name")
+                .addProperty("child", nodeRef)
+                .build();
+        JsonObjectSchema parameters = JsonObjectSchema.builder()
+                .addProperty("root", nodeRef)
+                .definitions(Map.of("Node", node))
+                .required("root")
+                .build();
+        ToolSpecification tool =
+                ToolSpecification.builder().name("visit").parameters(parameters).build();
+
+        List<ChatCompletionsToolDefinition> tools = InternalAzureOpenAiHelper.toToolDefinitions(List.of(tool));
+
+        ChatCompletionsFunctionToolDefinition definition = (ChatCompletionsFunctionToolDefinition) tools.get(0);
+        Map<?, ?> actualParameters = definition.getFunction().getParameters().toObject(Map.class);
+        Map<String, String> expectedRef = Map.of("$ref", "#/$defs/Node");
+        Map<String, Object> expectedNode = Map.of(
+                "type", "object",
+                "properties", Map.of("name", Map.of("type", "string"), "child", expectedRef),
+                "required", List.of());
+        assertThat(actualParameters)
+                .isEqualTo(Map.of(
+                        "type", "object",
+                        "properties", Map.of("root", expectedRef),
+                        "required", List.of("root"),
+                        "$defs", Map.of("Node", expectedNode)));
+    }
+
+    @Test
+    void toToolDefinitionsShouldPreserveEmptyObjectForToolsWithoutParameters() {
+        ToolSpecification tool = ToolSpecification.builder().name("ping").build();
+
+        List<ChatCompletionsToolDefinition> tools = InternalAzureOpenAiHelper.toToolDefinitions(List.of(tool));
+
+        ChatCompletionsFunctionToolDefinition definition = (ChatCompletionsFunctionToolDefinition) tools.get(0);
+        Map<?, ?> actualParameters = definition.getFunction().getParameters().toObject(Map.class);
+        assertThat(actualParameters).isEqualTo(Map.of("type", "object", "properties", Map.of()));
     }
 
     @Test
