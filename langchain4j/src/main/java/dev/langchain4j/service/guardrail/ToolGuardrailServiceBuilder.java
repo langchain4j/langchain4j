@@ -62,11 +62,11 @@ final class ToolGuardrailServiceBuilder implements Builder {
     @Override
     public ToolGuardrailService build() {
         return new DefaultToolGuardrailService(new ToolGuardrailChainResolver(
-                        globalGuardrails(this.input),
-                        globalGuardrails(this.output),
-                        this.input.config().orElse(null),
-                        this.output.config().orElse(null),
-                        ClassMetadataProvider.getClassMetadataProviderFactory()));
+                globalGuardrails(this.input),
+                globalGuardrails(this.output),
+                this.input.config().orElse(null),
+                this.output.config().orElse(null),
+                ClassMetadataProvider.getClassMetadataProviderFactory()));
     }
 
     /**

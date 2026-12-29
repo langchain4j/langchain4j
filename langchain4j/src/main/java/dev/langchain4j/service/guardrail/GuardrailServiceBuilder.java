@@ -139,13 +139,11 @@ final class GuardrailServiceBuilder implements Builder {
     }
 
     private InputGuardrailExecutor defaultInputExecutor() {
-        return newInputExecutor(
-                this.input.config().orElse(null), this.input.resolveGuardrails());
+        return newInputExecutor(this.input.config().orElse(null), this.input.resolveGuardrails());
     }
 
     private OutputGuardrailExecutor defaultOutputExecutor() {
-        return newOutputExecutor(
-                this.output.config().orElse(null), this.output.resolveGuardrails());
+        return newOutputExecutor(this.output.config().orElse(null), this.output.resolveGuardrails());
     }
 
     /**

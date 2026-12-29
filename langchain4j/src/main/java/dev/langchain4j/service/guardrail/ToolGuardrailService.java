@@ -7,7 +7,11 @@ import dev.langchain4j.Experimental;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSource;
 import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.exception.ToolArgumentsException;
+import dev.langchain4j.guardrail.Guardrail;
+import dev.langchain4j.guardrail.GuardrailRequest;
 import dev.langchain4j.guardrail.GuardrailRequestParams;
+import dev.langchain4j.guardrail.InputGuardrailRequest;
 import dev.langchain4j.guardrail.ToolInputGuardrail;
 import dev.langchain4j.guardrail.ToolInputGuardrailException;
 import dev.langchain4j.guardrail.ToolInputGuardrailRequest;
@@ -21,18 +25,13 @@ import dev.langchain4j.guardrail.config.ToolOutputGuardrailsConfig;
 import dev.langchain4j.service.guardrail.spi.ToolGuardrailServiceBuilderFactory;
 import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.ToolExecutionResult;
-import java.util.List;
-import java.util.Optional;
-import java.util.ServiceLoader;
-import java.util.concurrent.CompletableFuture;
-import java.util.function.Function;
-import dev.langchain4j.exception.ToolArgumentsException;
-import dev.langchain4j.guardrail.Guardrail;
-import dev.langchain4j.guardrail.GuardrailRequest;
-import dev.langchain4j.guardrail.InputGuardrailRequest;
 import dev.langchain4j.service.tool.ToolProvider;
 import dev.langchain4j.spi.classloading.ClassInstanceFactory;
 import dev.langchain4j.spi.classloading.ClassMetadataProviderFactory;
+import java.util.List;
+import java.util.ServiceLoader;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Function;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -396,7 +395,6 @@ public interface ToolGuardrailService {
         }
     }
 
-
     /**
      * Non-blocking counterpart of {@link #executeGuardrails(ToolKey, ToolExecutionRequest, GuardrailRequestParams,
      * Function)}, with the same rules, for the asynchronous ({@code CompletableFuture}) and reactive
@@ -446,7 +444,6 @@ public interface ToolGuardrailService {
             return ToolGuardrailSteps.guardAsync(this, key, request, requestParams, tool);
         });
     }
-
 
     /**
      * Creates a builder of {@link ToolGuardrailService}. If a {@link ToolGuardrailServiceBuilderFactory} is found by
@@ -532,7 +529,8 @@ public interface ToolGuardrailService {
          * @param <I> The type of the input guardrails
          * @return This builder.
          */
-        <I extends ToolInputGuardrail> Builder inputGuardrailClasses(@Nullable List<Class<? extends I>> guardrailClasses);
+        <I extends ToolInputGuardrail> Builder inputGuardrailClasses(
+                @Nullable List<Class<? extends I>> guardrailClasses);
 
         /**
          * Sets the classes of the input guardrails that apply to every tool, replacing the ones set before.
@@ -553,7 +551,8 @@ public interface ToolGuardrailService {
          * @param <O> The type of the output guardrails
          * @return This builder.
          */
-        <O extends ToolOutputGuardrail> Builder outputGuardrailClasses(@Nullable List<Class<? extends O>> guardrailClasses);
+        <O extends ToolOutputGuardrail> Builder outputGuardrailClasses(
+                @Nullable List<Class<? extends O>> guardrailClasses);
 
         /**
          * Sets the classes of the output guardrails that apply to every tool, replacing the ones set before.
@@ -563,8 +562,7 @@ public interface ToolGuardrailService {
          * @return This builder.
          */
         @SuppressWarnings("unchecked")
-        default <O extends ToolOutputGuardrail> Builder outputGuardrailClasses(
-                Class<? extends O>... guardrailClasses) {
+        default <O extends ToolOutputGuardrail> Builder outputGuardrailClasses(Class<? extends O>... guardrailClasses) {
             return outputGuardrailClasses((guardrailClasses != null) ? List.of(guardrailClasses) : null);
         }
 
