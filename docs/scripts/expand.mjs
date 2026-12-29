@@ -434,7 +434,7 @@ function optionDescription(option, module, release) {
     const signatures = option.signatures;
     const parts = [];
     if (signatures.every(signature => signature.deprecated)) {
-        parts.push('**Deprecated.**');
+        parts.push('**Deprecated.**', ...new Set(signatures.map(signature => signature.deprecatedText).filter(Boolean).map(escapeMarkdown)));
     }
     if (signatures.some(signature => signature.experimental)) {
         parts.push('*Experimental.*');

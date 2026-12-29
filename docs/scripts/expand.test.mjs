@@ -76,7 +76,7 @@ const FIXTURE_MODEL = {
         { name: 'baseUrl', default: 'https://fixture.example.com', defaultSource: 'code', signatures: [signature(['String'], { description: 'Sets the base URL.' })] },
         { name: 'maxRetries', default: 3, defaultSource: 'override', signatures: [signature(['Integer'], { since: '1.26.0' })] },
         { name: 'modelName', default: null, defaultSource: null, signatures: [signature(['String'], { description: 'Sets the model.' }), signature(['FixtureModelName'], { description: 'Sets the model.' })] },
-        { name: 'oldOption', default: null, defaultSource: null, signatures: [signature(['Boolean'], { deprecated: true, since: '1.27.0' })] },
+        { name: 'oldOption', default: null, defaultSource: null, signatures: [signature(['Boolean'], { deprecated: true, deprecatedText: 'Use newOption(Boolean) instead.', since: '1.27.0' })] },
         { name: 'sendThinking', default: false, defaultSource: 'code', signatures: [signature(['Boolean']), signature(['Boolean', 'String'], { experimental: true })] },
         { name: 'template', default: 'a `b` | c', defaultSource: 'code', signatures: [signature(['Map<String, List<String>>'], { description: 'Uses {{it}} in <b>a</b> | *b* [c] & d_e, see 1.26.0-beta36.', since: 'next' })] },
     ],
@@ -404,7 +404,7 @@ const FIXTURE_TABLES = [
     '| `baseUrl` | `String` | `"https://fixture.example.com"` | Sets the base URL. |',
     '| `maxRetries` | `Integer` | `3` | Since 1.26.0. |',
     '| `modelName` | `String` or `FixtureModelName` |  | Sets the model. |',
-    '| `oldOption` | `Boolean` |  | **Deprecated.** Not released yet. |',
+    '| `oldOption` | `Boolean` |  | **Deprecated.** Use newOption(Boolean) instead. Not released yet. |',
     '| `sendThinking` | `Boolean` or (`Boolean`, `String`) | `false` | *Experimental.* |',
     '| `template` | `Map<String, List<String>>` | `` "a `b` \\| c" `` | '
         + 'Uses \\{\\{it\\}\\} in &lt;b&gt;a&lt;/b&gt; \\| \\*b\\* \\[c\\] &amp; d\\_e, see 1.26.0-beta36. Since next. |',

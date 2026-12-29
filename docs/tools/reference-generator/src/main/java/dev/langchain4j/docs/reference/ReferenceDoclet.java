@@ -3,6 +3,7 @@ package dev.langchain4j.docs.reference;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 import com.sun.source.doctree.DocCommentTree;
+import com.sun.source.doctree.DeprecatedTree;
 import com.sun.source.doctree.DocTree;
 import com.sun.source.doctree.SinceTree;
 import com.sun.source.tree.CompilationUnitTree;
@@ -38,6 +39,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Function;
 import java.util.stream.Stream;
 import javax.lang.model.SourceVersion;
 import javax.lang.model.element.Element;
@@ -433,13 +435,17 @@ public class ReferenceDoclet implements Doclet {
         boolean hasSince = false;
         for (ExecutableElement method : methods) {
             Map<String, Object> signature = new LinkedHashMap<>();
-            Optional<String> description = firstSentence(method).or(() -> inheritedFirstSentence(method));
+            Optional<String> description = firstSentence(method).or(() -> inherited(method, this::firstSentence));
             Optional<String> since = since(method);
+            boolean deprecated = environment.getElementUtils().isDeprecated(method);
             signature.put("parameters", parameterTypes(method));
             signature.put("description", description.orElse(""));
             signature.put("since", since.orElse(null));
             signature.put("experimental", isExperimental(method));
-            signature.put("deprecated", environment.getElementUtils().isDeprecated(method));
+            signature.put("deprecated", deprecated);
+            signature.put("deprecatedText", deprecated
+                    ? deprecatedText(method).or(() -> inherited(method, this::deprecatedText)).orElse(null)
+                    : null);
             signatures.add(signature);
             hasDescription |= description.isPresent();
             hasSince |= since.isPresent();
@@ -504,7 +510,8 @@ public class ReferenceDoclet implements Doclet {
         return type.replaceAll("\\b(?:[a-z_][a-z0-9_]*\\.)+(?=[A-Za-z_])", "").replaceAll(",(?! )", ", ");
     }
 
-    private Optional<String> inheritedFirstSentence(ExecutableElement method) {
+    /** The first value that {@code text} gives for a method of a superclass that {@code method} overrides. */
+    private Optional<String> inherited(ExecutableElement method, Function<Element, Optional<String>> text) {
         Element owner = method.getEnclosingElement();
         if (!(owner instanceof TypeElement type)) {
             return Optional.empty();
@@ -514,9 +521,9 @@ public class ReferenceDoclet implements Doclet {
                 current = superclass(current).orElse(null)) {
             for (ExecutableElement candidate : ElementFilter.methodsIn(current.getEnclosedElements())) {
                 if (environment.getElementUtils().overrides(method, candidate, type)) {
-                    Optional<String> sentence = firstSentence(candidate);
-                    if (sentence.isPresent()) {
-                        return sentence;
+                    Optional<String> found = text.apply(candidate);
+                    if (found.isPresent()) {
+                        return found;
                     }
                 }
             }
@@ -534,13 +541,23 @@ public class ReferenceDoclet implements Doclet {
     }
 
     private Optional<String> since(Element element) {
+        return blockTag(element, DocTree.Kind.SINCE, tag -> ((SinceTree) tag).getBody());
+    }
+
+    /** The text of the {@code @deprecated} tag, which usually names the replacement. */
+    private Optional<String> deprecatedText(Element element) {
+        return blockTag(element, DocTree.Kind.DEPRECATED, tag -> ((DeprecatedTree) tag).getBody());
+    }
+
+    private Optional<String> blockTag(
+            Element element, DocTree.Kind kind, Function<DocTree, List<? extends DocTree>> body) {
         DocCommentTree comment = docTrees.getDocCommentTree(element);
         if (comment == null) {
             return Optional.empty();
         }
         return comment.getBlockTags().stream()
-                .filter(tag -> tag.getKind() == DocTree.Kind.SINCE)
-                .map(tag -> JavadocText.render(((SinceTree) tag).getBody()))
+                .filter(tag -> tag.getKind() == kind)
+                .map(tag -> JavadocText.render(body.apply(tag)))
                 .filter(text -> !text.isEmpty())
                 .findFirst();
     }

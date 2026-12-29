@@ -427,10 +427,12 @@ class ReferenceDocletTest {
     void reads_since_deprecated_and_experimental_of_each_option() {
         assertThat(signatures("oldOption").get(0))
                 .containsEntry("deprecated", true)
+                .containsEntry("deprecatedText", "use modelName(String) instead")
                 .containsEntry("experimental", false)
                 .containsEntry("since", null);
         assertThat(signatures("newOption").get(0))
                 .containsEntry("deprecated", false)
+                .containsEntry("deprecatedText", null)
                 .containsEntry("experimental", true)
                 .containsEntry("since", "1.25.0");
         assertThat(result.statistics()).contains(entry("options with @since", 2L));
