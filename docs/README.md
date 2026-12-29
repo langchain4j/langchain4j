@@ -171,24 +171,28 @@ OpenAiChatModel
 ````
 
 It becomes a table with every option of `OpenAiChatModel.builder()`: its name, its type, its default and the first
-sentence of its Javadoc, marked "Deprecated", "Experimental" or "Since <version>" where the code says so. When contract tests cover the
-class, a second table shows the contract test results: what these tests check, and "Not tested" for the rest. Write the full name (`dev.langchain4j.model.openai.OpenAiChatModel`)
+sentence of its Javadoc, marked "Deprecated", "Experimental" or "Since <version>" where the code says so. When the
+generator finds contract tests of the class (see [Reference tables](#reference-tables)), a second table shows the
+contract test results: what these tests check, and "Not tested" for the rest. No second table does not always mean
+that the class has no contract tests. Write the full name (`dev.langchain4j.model.openai.OpenAiChatModel`)
 when two classes have the same simple name; the build says when that is needed. A class that is not in the reference
 data fails the build.
 
 ### Reference tables
 
 `npm run reference` runs the generator in `tools/reference-generator`. It reads the `src/main/java` folder of every
-module in `langchain4j-bom` with the JDK's Javadoc tool, without building anything, and writes one JSON file per
-module plus `index.json` to `.generated/reference` (not committed). CI runs it before every docs build, and Java CI
-runs it with the expansion in every pull request, so a renamed class or option fails there.
+module in `langchain4j-bom` with the JDK's Javadoc tool, without building these modules, and writes one JSON file
+per module that has at least one class of the reference plus `index.json` to `.generated/reference` (not committed).
+CI runs it before every docs build, and Java CI runs it with the expansion in every pull request. So a renamed class
+fails there when a `reference` block or a file in `reference/` names it, and a renamed option fails when a file in
+`reference/` names it.
 
 - **Classes:** public classes that implement an integration interface (`ChatModel`, `EmbeddingModel`,
   `EmbeddingStore`, `ContentRetriever`, `WebSearchEngine`, `DocumentParser`, `ModelCatalog`, `TokenCountEstimator`
   and others, listed in `ReferenceDoclet.INTEGRATION_INTERFACES`) and have a `public static builder()` method without
   parameters.
-- **Options:** the public methods of the builder (and of its superclasses) that return the builder. Overloads are one
-  row.
+- **Options:** the public methods of the builder (and of its superclasses) that return the builder, except `self()`.
+  Overloads are one row; a status that only some overloads have names them.
 - **Defaults:** read from the code when the class sets the field with `getOrDefault(builder.<option>, <value>)` and
   the value is a literal or a constant. Any other default leaves the cell empty, and one line under the table explains what an empty cell means: the generator never guesses.
   A default the code does not show can be written in `reference/<artifactId>.json`:
@@ -213,8 +217,11 @@ runs it with the expansion in every pull request, so a renamed class or option f
 - **Contract test results:** read from the `src/test/java` folders, from the contract tests of `langchain4j-core`
   (`AbstractChatModelIT`, `AbstractStreamingChatModelIT`, `AbstractEmbeddingModelIT`, `AbstractDecisionModelIT`,
   `EmbeddingStoreWithFilteringIT` and the other `EmbeddingStore*IT`). Each `supportsX()` method of the contract is a
-  capability, and its value is what the test of the class returns. The tests of the class's own module count, found
-  by the `X.builder()` or `new X(...)` calls in them. A value is shown only when a test checks it:
+  capability, and its value is what the test of the class returns. The tests of the class's own module count. The
+  class of a test is found by the `X.builder()` or `new X(...)` calls in the methods that give the object under test
+  (for example `models()` or `embeddingStore()`), also through fields, local variables and other classes of the
+  module that these methods call. A class that a test builds in another way (for example in a test fixture that
+  the generator does not follow) gets no contract test table. A value is shown only when a test checks it:
   - a value that the test class (or its own superclass in the same module) sets counts when at least one test of the
     contract that is guarded by it still runs: named in its `@EnabledIf` or `@DisabledIf`, or called in its body;
   - a value inherited from the contract counts only when a test that runs for this class checks that value. For
