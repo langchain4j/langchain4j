@@ -119,7 +119,8 @@ jobs:
           echo "::notice title=This run::JDK ${java_versions// /, }, integration tests on $jackson, $weekly"
 
           echo "Discovering Maven modules..."
-          modules=$(find . -type f -name pom.xml -exec dirname {} \; | sort | uniq | sed 's|^\./||' | grep -v '^$' | grep -v '^.$')
+          # docs/ is left out: its modules are only in the docs profile, and main.yaml already compiles them
+          modules=$(find . -type f -name pom.xml -not -path './docs/*' -exec dirname {} \; | sort | uniq | sed 's|^\./||' | grep -v '^$' | grep -v '^.$')
           echo "Detected modules:"
           echo "$modules"
 
