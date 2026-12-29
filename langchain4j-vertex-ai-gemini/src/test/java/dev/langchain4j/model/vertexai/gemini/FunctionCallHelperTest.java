@@ -8,6 +8,7 @@ import com.google.cloud.vertexai.api.FunctionDeclaration;
 import com.google.cloud.vertexai.api.Schema;
 import com.google.cloud.vertexai.api.Tool;
 import com.google.cloud.vertexai.api.Type;
+import com.google.gson.JsonParser;
 import com.google.protobuf.ListValue;
 import com.google.protobuf.NullValue;
 import com.google.protobuf.Struct;
@@ -172,6 +173,46 @@ class FunctionCallHelperTest {
 
         // then
         assertThat(newExecutionRequest).isEqualTo(sameExecutionRequest);
+    }
+
+    @Test
+    void should_preserve_explicit_null_function_argument() {
+        // given
+        Value nullValue = Value.newBuilder().setNullValue(NullValue.NULL_VALUE).build();
+        FunctionCall functionCall = FunctionCall.newBuilder()
+                .setName("update")
+                .setArgs(Struct.newBuilder().putFields("nickname", nullValue))
+                .build();
+
+        // when
+        ToolExecutionRequest request = FunctionCallHelper.fromFunctionCall(0, functionCall);
+
+        // then
+        assertThat(request.arguments()).isEqualTo("{\"nickname\":null}");
+        assertThat(FunctionCallHelper.fromToolExecutionRequest(request)).isEqualTo(functionCall);
+    }
+
+    @Test
+    void should_preserve_null_and_non_null_function_arguments_in_objects_and_arrays() {
+        // given
+        String arguments = """
+                {
+                  "profile": {"nickname": null, "name": "Paris"},
+                  "items": [false, null, {"label": null, "price": 1.25}]
+                }
+                """;
+        ToolExecutionRequest request = ToolExecutionRequest.builder()
+                .name("update")
+                .id("0")
+                .arguments(arguments)
+                .build();
+        FunctionCall functionCall = FunctionCallHelper.fromToolExecutionRequest(request);
+
+        // when
+        ToolExecutionRequest sameRequest = FunctionCallHelper.fromFunctionCall(0, functionCall);
+
+        // then
+        assertThat(JsonParser.parseString(sameRequest.arguments())).isEqualTo(JsonParser.parseString(arguments));
     }
 
     @Test
