@@ -6,14 +6,19 @@ import com.sun.source.doctree.DocCommentTree;
 import com.sun.source.doctree.DeprecatedTree;
 import com.sun.source.doctree.DocTree;
 import com.sun.source.doctree.SinceTree;
+import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompilationUnitTree;
+import com.sun.source.tree.CompoundAssignmentTree;
+import com.sun.source.tree.ExpressionStatementTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.LiteralTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
+import com.sun.source.tree.NewClassTree;
+import com.sun.source.tree.PrimitiveTypeTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.ParenthesizedTree;
@@ -40,6 +45,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -367,7 +373,7 @@ public class ReferenceDoclet implements Doclet {
             return Optional.empty();
         }
         TypeElement builder = (TypeElement) ((DeclaredType) builderType).asElement();
-        Map<String, DefaultValue> defaults = readDefaults(type);
+        Map<String, DefaultValue> defaults = readDefaults(type, builder);
 
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("name", type.getSimpleName().toString());
@@ -568,12 +574,15 @@ public class ReferenceDoclet implements Doclet {
         Map<String, Object> option = new LinkedHashMap<>();
         option.put("name", name);
         if (defaultValue != null && defaultValue.isKnown()) {
-            option.put("default", defaultValue.value());
+            Object value = defaultValue.value();
+            option.put("default", value instanceof JavaExpression expression ? expression.text() : value);
             option.put("defaultSource", "code");
+            option.put("defaultExpression", value instanceof JavaExpression);
             count("options with a default from the code", 1);
         } else {
             option.put("default", null);
             option.put("defaultSource", null);
+            option.put("defaultExpression", false);
             if (defaultValue != null && defaultValue.isConflicting()) {
                 count("options with several different defaults in the code", 1);
             }
@@ -713,13 +722,37 @@ public class ReferenceDoclet implements Doclet {
     }
 
     /**
-     * Reads {@code getOrDefault(builder.<field>, <default>)} in the source files of the class and of its
-     * superclasses. A default counts only when it is a literal or a compile-time constant, and the same everywhere
-     * for that field. The Javadoc tool drops method bodies, so the files are parsed again here.
+     * A default that is Java code rather than a JSON value, as {@code Duration.ofSeconds(60)} or
+     * {@code SearchMode.VECTOR}.
      */
-    private Map<String, DefaultValue> readDefaults(TypeElement type) {
+    private record JavaExpression(String text) {}
+
+    /**
+     * Reads the defaults of the options, by the name of the builder field. A default counts only when it is the same
+     * everywhere for that field and is a literal, a constant, an enum constant, {@code Duration.ofX(<number>)} or a
+     * {@code static final} field set to one of these. The Javadoc tool drops method bodies, so the files are parsed
+     * again here. A default is read from:
+     *
+     * <ul>
+     *   <li>{@code getOrDefault(builder.<field>, <default>)} in the class and its superclasses, also with a fallback
+     *       to the default request parameters first: {@code getOrDefault(builder.<field>,
+     *       getOrDefault(parameters.<getter>(), <default>))};
+     *   <li>{@code getOrDefault(<parameter>, <default>)} in the constructor that {@code build()} calls with the
+     *       builder fields as arguments, as in {@code new X(this.a, this.b)};
+     *   <li>a private {@code boolean} builder field without an initializer that only its own setter sets: {@code
+     *       false}.
+     * </ul>
+     */
+    private Map<String, DefaultValue> readDefaults(TypeElement type, TypeElement builder) {
         Map<String, Map<String, Object>> constants = new HashMap<>();
         Set<String> computed = new HashSet<>();
+        BiConsumer<String, Optional<Object>> add = (field, value) -> {
+            if (value.isPresent()) {
+                constants.computeIfAbsent(field, key -> new TreeMap<>()).putIfAbsent(defaultKey(value.get()), value.get());
+            } else {
+                computed.add(field);
+            }
+        };
         Map<Path, TypeElement> files = new LinkedHashMap<>();
         for (TypeElement current = type; current != null; current = superclass(current).orElse(null)) {
             TypeElement owner = current;
@@ -732,20 +765,15 @@ public class ReferenceDoclet implements Doclet {
                 @Override
                 public Void visitMethodInvocation(MethodInvocationTree invocation, Void unused) {
                     if (isGetOrDefault(invocation) && invocation.getArguments().size() == 2) {
-                        builderField(invocation.getArguments().get(0)).ifPresent(field -> {
-                            Optional<Object> value = resolver.value(invocation.getArguments().get(1));
-                            if (value.isPresent()) {
-                                constants.computeIfAbsent(field, key -> new TreeMap<>())
-                                        .putIfAbsent(Json.write(value.get()), value.get());
-                            } else {
-                                computed.add(field);
-                            }
-                        });
+                        builderField(invocation.getArguments().get(0))
+                                .ifPresent(field -> add.accept(field, resolver.value(fallback(invocation))));
                     }
                     return super.visitMethodInvocation(invocation, unused);
                 }
             }.scan(unit, null);
         }
+        readConstructorDefaults(type, builder, add);
+        readPrimitiveBooleanDefaults(builder, add);
         Map<String, DefaultValue> defaults = new HashMap<>();
         Set<String> fields = new HashSet<>(constants.keySet());
         fields.addAll(computed);
@@ -753,6 +781,230 @@ public class ReferenceDoclet implements Doclet {
             defaults.put(field, new DefaultValue(constants.getOrDefault(field, Map.of()), computed.contains(field)));
         }
         return defaults;
+    }
+
+    private static String defaultKey(Object value) {
+        return value instanceof JavaExpression expression ? "code " + expression.text() : Json.write(value);
+    }
+
+    /**
+     * The default of {@code getOrDefault(builder.x, <default>)}: the second argument, or the last one of {@code
+     * getOrDefault(builder.x, getOrDefault(parameters.y(), <default>))}, where the default request parameters come
+     * first.
+     */
+    private static ExpressionTree fallback(MethodInvocationTree invocation) {
+        ExpressionTree fallback = invocation.getArguments().get(1);
+        if (fallback instanceof MethodInvocationTree inner
+                && isGetOrDefault(inner)
+                && inner.getArguments().size() == 2
+                && inner.getArguments().get(0) instanceof MethodInvocationTree getter
+                && getter.getArguments().isEmpty()
+                && getter.getMethodSelect() instanceof MemberSelectTree member
+                && member.getExpression() instanceof IdentifierTree receiver
+                && (receiver.getName().contentEquals("parameters")
+                        || receiver.getName().toString().endsWith("Parameters"))) {
+            return inner.getArguments().get(1);
+        }
+        return fallback;
+    }
+
+    /**
+     * Reads {@code getOrDefault(<parameter>, <default>)} in the constructor that {@code build()} calls as {@code new
+     * X(a, this.b, ...)}, where each argument that is a builder field gives the option of the parameter at its
+     * position. Nothing is read when the call or the constructor is not clear: several {@code new X(...)} calls,
+     * several constructors with that many parameters, or a constructor that calls {@code this(...)}. A parameter that
+     * the constructor sets in another way has no default.
+     */
+    private void readConstructorDefaults(TypeElement type, TypeElement builder, BiConsumer<String, Optional<Object>> add) {
+        Optional<ClassTree> builderTree = sourceFile(builder).flatMap(file -> classTree(parse(file), builder));
+        Optional<Path> typeFile = sourceFile(type);
+        Optional<ClassTree> typeTree = typeFile.flatMap(file -> classTree(parse(file), type));
+        if (builderTree.isEmpty() || typeTree.isEmpty()) {
+            return;
+        }
+        Set<String> builderFields = new HashSet<>();
+        for (TypeElement current = builder; current != null; current = superclass(current).orElse(null)) {
+            ElementFilter.fieldsIn(current.getEnclosedElements()).stream()
+                    .filter(field -> !field.getModifiers().contains(Modifier.STATIC))
+                    .forEach(field -> builderFields.add(field.getSimpleName().toString()));
+        }
+        List<NewClassTree> calls = new ArrayList<>();
+        Set<String> locals = new HashSet<>();
+        builderTree.get().getMembers().stream()
+                .filter(member -> member instanceof MethodTree method
+                        && method.getName().contentEquals("build")
+                        && method.getParameters().isEmpty()
+                        && method.getBody() != null)
+                .forEach(build -> new TreeScanner<Void, Void>() {
+                    @Override
+                    public Void visitNewClass(NewClassTree call, Void unused) {
+                        String created = call.getIdentifier().toString().replaceAll("<.*", "");
+                        if (created.equals(type.getSimpleName().toString())
+                                || created.endsWith("." + type.getSimpleName())) {
+                            calls.add(call);
+                        }
+                        return super.visitNewClass(call, unused);
+                    }
+
+                    @Override
+                    public Void visitVariable(VariableTree variable, Void unused) {
+                        locals.add(variable.getName().toString());
+                        return super.visitVariable(variable, unused);
+                    }
+                }.scan(build, null));
+        if (calls.size() != 1) {
+            return;
+        }
+        List<? extends ExpressionTree> arguments = calls.get(0).getArguments();
+        List<MethodTree> constructors = typeTree.get().getMembers().stream()
+                .filter(member -> member instanceof MethodTree method
+                        && method.getName().contentEquals("<init>")
+                        && method.getParameters().size() == arguments.size())
+                .map(MethodTree.class::cast)
+                .toList();
+        if (constructors.size() != 1 || constructors.get(0).getBody() == null || callsThis(constructors.get(0))) {
+            return;
+        }
+        MethodTree constructor = constructors.get(0);
+        Map<String, String> fieldsByParameter = new HashMap<>();
+        for (int i = 0; i < arguments.size(); i++) {
+            ExpressionTree argument = arguments.get(i);
+            String field = argument instanceof IdentifierTree identifier
+                            && !locals.contains(identifier.getName().toString())
+                    ? identifier.getName().toString()
+                    : argument instanceof MemberSelectTree member
+                                    && member.getExpression() instanceof IdentifierTree owner
+                                    && owner.getName().contentEquals("this")
+                            ? member.getIdentifier().toString()
+                            : null;
+            if (field != null && builderFields.contains(field)) {
+                fieldsByParameter.put(constructor.getParameters().get(i).getName().toString(), field);
+            }
+        }
+        ConstantResolver resolver = new ConstantResolver(parse(typeFile.get()), type);
+        new TreeScanner<Void, Void>() {
+            @Override
+            public Void visitMethodInvocation(MethodInvocationTree invocation, Void unused) {
+                if (isGetOrDefault(invocation)
+                        && invocation.getArguments().size() == 2
+                        && invocation.getArguments().get(0) instanceof IdentifierTree parameter
+                        && fieldsByParameter.containsKey(parameter.getName().toString())) {
+                    add.accept(fieldsByParameter.get(parameter.getName().toString()),
+                            resolver.value(fallback(invocation)));
+                }
+                return super.visitMethodInvocation(invocation, unused);
+            }
+
+            @Override
+            public Void visitAssignment(AssignmentTree assignment, Void unused) {
+                if (assignment.getVariable() instanceof IdentifierTree parameter
+                        && fieldsByParameter.containsKey(parameter.getName().toString())
+                        && !(assignment.getExpression() instanceof MethodInvocationTree invocation
+                                && isGetOrDefault(invocation)
+                                && invocation.getArguments().get(0) instanceof IdentifierTree same
+                                && same.getName().contentEquals(parameter.getName()))) {
+                    add.accept(fieldsByParameter.get(parameter.getName().toString()), Optional.empty());
+                }
+                return super.visitAssignment(assignment, unused);
+            }
+        }.scan(constructor.getBody(), null);
+    }
+
+    private static boolean callsThis(MethodTree constructor) {
+        return constructor.getBody().getStatements().stream()
+                .anyMatch(statement -> statement instanceof ExpressionStatementTree expression
+                        && expression.getExpression() instanceof MethodInvocationTree invocation
+                        && invocation.getMethodSelect() instanceof IdentifierTree name
+                        && name.getName().contentEquals("this"));
+    }
+
+    /**
+     * Reads the private {@code boolean} fields of the builder and of its superclasses that have no initializer and
+     * that only their own setter sets, as in {@code this.logRequests = logRequests}: their default is {@code false}.
+     */
+    private void readPrimitiveBooleanDefaults(TypeElement builder, BiConsumer<String, Optional<Object>> add) {
+        for (TypeElement current = builder; current != null; current = superclass(current).orElse(null)) {
+            TypeElement declaring = current;
+            Optional<ClassTree> tree = sourceFile(declaring).flatMap(file -> classTree(parse(file), declaring));
+            if (tree.isEmpty()) {
+                continue;
+            }
+            Set<String> fields = new HashSet<>();
+            for (Tree member : tree.get().getMembers()) {
+                if (member instanceof VariableTree field
+                        && field.getInitializer() == null
+                        && field.getType() instanceof PrimitiveTypeTree primitive
+                        && primitive.getPrimitiveTypeKind() == TypeKind.BOOLEAN
+                        && field.getModifiers().getFlags().contains(Modifier.PRIVATE)
+                        && !field.getModifiers().getFlags().contains(Modifier.STATIC)) {
+                    fields.add(field.getName().toString());
+                }
+            }
+            Set<String> setElsewhere = new HashSet<>();
+            new TreeScanner<Void, MethodTree>() {
+                @Override
+                public Void visitMethod(MethodTree method, MethodTree unused) {
+                    return super.visitMethod(method, method);
+                }
+
+                @Override
+                public Void visitAssignment(AssignmentTree assignment, MethodTree method) {
+                    fieldName(assignment.getVariable()).filter(fields::contains).ifPresent(field -> {
+                        boolean ownSetter = method != null
+                                && method.getName().contentEquals(field)
+                                && method.getParameters().size() == 1
+                                && assignment.getExpression() instanceof IdentifierTree value
+                                && value.getName().contentEquals(method.getParameters().get(0).getName());
+                        if (!ownSetter) {
+                            setElsewhere.add(field);
+                        }
+                    });
+                    return super.visitAssignment(assignment, method);
+                }
+
+                @Override
+                public Void visitCompoundAssignment(CompoundAssignmentTree assignment, MethodTree method) {
+                    fieldName(assignment.getVariable()).ifPresent(setElsewhere::add);
+                    return super.visitCompoundAssignment(assignment, method);
+                }
+            }.scan(tree.get(), null);
+            fields.stream()
+                    .filter(field -> !setElsewhere.contains(field))
+                    .forEach(field -> add.accept(field, Optional.of(false)));
+        }
+    }
+
+    /** {@code x} or {@code this.x}. */
+    private static Optional<String> fieldName(ExpressionTree variable) {
+        if (variable instanceof IdentifierTree identifier) {
+            return Optional.of(identifier.getName().toString());
+        }
+        if (variable instanceof MemberSelectTree member
+                && member.getExpression() instanceof IdentifierTree owner
+                && owner.getName().contentEquals("this")) {
+            return Optional.of(member.getIdentifier().toString());
+        }
+        return Optional.empty();
+    }
+
+    /** The declaration of {@code type} in {@code unit}, also when it is a nested class. */
+    private Optional<ClassTree> classTree(CompilationUnitTree unit, TypeElement type) {
+        String packageName = environment.getElementUtils().getPackageOf(type).getQualifiedName().toString();
+        String name = type.getQualifiedName().toString().substring(packageName.isEmpty() ? 0 : packageName.length() + 1);
+        List<? extends Tree> members = unit.getTypeDecls();
+        ClassTree found = null;
+        for (String part : name.split("\\.")) {
+            found = members.stream()
+                    .filter(member -> member instanceof ClassTree candidate && candidate.getSimpleName().contentEquals(part))
+                    .map(ClassTree.class::cast)
+                    .findFirst()
+                    .orElse(null);
+            if (found == null) {
+                return Optional.empty();
+            }
+            members = found.getMembers();
+        }
+        return Optional.ofNullable(found);
     }
 
     private CompilationUnitTree parse(Path file) {
@@ -793,11 +1045,16 @@ public class ReferenceDoclet implements Doclet {
     }
 
     /**
-     * Finds the value of a literal or of a compile-time constant in one source file. A constant is found by its name
-     * in the class (and its superclasses), in a static import, or as {@code Type.NAME} with a type of the same
-     * package, an import, or a nested type.
+     * Finds the value of a default in one source file: a literal, a compile-time constant, an enum constant, {@code
+     * Boolean.TRUE} or {@code Boolean.FALSE}, {@code Duration.ofX(<number>)}, or a {@code static final} field that
+     * its source sets to one of these. A field is found by its name in the class (and its superclasses), in a static
+     * import, or as {@code Type.NAME} with a type of the same package, an import, a nested type or a full name.
      */
     private final class ConstantResolver {
+
+        private static final Set<String> DURATION_FACTORIES =
+                Set.of("ofNanos", "ofMillis", "ofSeconds", "ofMinutes", "ofHours", "ofDays");
+        private static final String DURATION = "java.time.Duration";
 
         private final CompilationUnitTree unit;
         private final TypeElement type;
@@ -808,44 +1065,131 @@ public class ReferenceDoclet implements Doclet {
         }
 
         Optional<Object> value(ExpressionTree tree) {
+            return value(tree, new HashSet<>());
+        }
+
+        private Optional<Object> value(ExpressionTree tree, Set<String> visiting) {
             if (tree instanceof ParenthesizedTree parenthesized) {
-                return value(parenthesized.getExpression());
+                return value(parenthesized.getExpression(), visiting);
             }
             if (tree instanceof LiteralTree literal) {
                 return Optional.ofNullable(literal.getValue());
             }
             if (tree instanceof UnaryTree unary
                     && unary.getKind() == Tree.Kind.UNARY_MINUS
-                    && value(unary.getExpression()).orElse(null) instanceof Number number) {
+                    && value(unary.getExpression(), visiting).orElse(null) instanceof Number number) {
                 return Optional.of(negate(number));
             }
             if (tree instanceof IdentifierTree identifier) {
                 String name = identifier.getName().toString();
                 for (TypeElement current = type; current != null; current = superclass(current).orElse(null)) {
-                    Optional<Object> constant = constant(current, name);
-                    if (constant.isPresent()) {
-                        return constant;
+                    Optional<VariableElement> field = field(current, name);
+                    if (field.isPresent()) {
+                        return fieldValue(field.get(), visiting);
                     }
                 }
-                return staticImport(name).flatMap(owner -> constant(owner, name));
+                return staticImport(name).flatMap(field -> fieldValue(field, visiting));
             }
-            if (tree instanceof MemberSelectTree member && member.getExpression() instanceof IdentifierTree owner) {
-                return typeNamed(owner.getName().toString())
-                        .flatMap(found -> constant(found, member.getIdentifier().toString()));
+            if (tree instanceof MemberSelectTree member) {
+                return typeOf(member.getExpression())
+                        .flatMap(owner -> field(owner, member.getIdentifier().toString()))
+                        .flatMap(field -> fieldValue(field, visiting));
+            }
+            if (tree instanceof MethodInvocationTree invocation) {
+                return duration(invocation, visiting);
             }
             return Optional.empty();
         }
 
-        private Optional<TypeElement> staticImport(String name) {
+        private Optional<Object> fieldValue(VariableElement field, Set<String> visiting) {
+            TypeElement owner = (TypeElement) field.getEnclosingElement();
+            String name = field.getSimpleName().toString();
+            if (field.getConstantValue() != null) {
+                return Optional.of(field.getConstantValue());
+            }
+            if (field.getKind() == ElementKind.ENUM_CONSTANT) {
+                return Optional.of(new JavaExpression(nameInPackage(owner) + "." + name));
+            }
+            if (owner.getQualifiedName().contentEquals("java.lang.Boolean") && Set.of("TRUE", "FALSE").contains(name)) {
+                return Optional.of(name.equals("TRUE"));
+            }
+            if (!field.getModifiers().containsAll(Set.of(Modifier.STATIC, Modifier.FINAL))
+                    || !visiting.add(owner.getQualifiedName() + "#" + name)) {
+                return Optional.empty();
+            }
+            return sourceFile(owner).flatMap(file -> {
+                CompilationUnitTree ownerUnit = parse(file);
+                return classTree(ownerUnit, owner).flatMap(tree -> tree.getMembers().stream()
+                        .filter(member -> member instanceof VariableTree variable
+                                && variable.getName().contentEquals(name)
+                                && variable.getInitializer() != null)
+                        .map(member -> ((VariableTree) member).getInitializer())
+                        .findFirst()
+                        .flatMap(initializer -> new ConstantResolver(ownerUnit, owner).value(initializer, visiting)));
+            });
+        }
+
+        /** {@code Duration.ofSeconds(60)}, also with a static import or a constant as the number. */
+        private Optional<Object> duration(MethodInvocationTree invocation, Set<String> visiting) {
+            ExpressionTree select = invocation.getMethodSelect();
+            String method;
+            boolean isDuration;
+            if (select instanceof MemberSelectTree member) {
+                method = member.getIdentifier().toString();
+                isDuration = typeOf(member.getExpression())
+                        .filter(found -> found.getQualifiedName().contentEquals(DURATION))
+                        .isPresent();
+            } else if (select instanceof IdentifierTree identifier) {
+                method = identifier.getName().toString();
+                isDuration = isStaticallyImported(method, DURATION);
+            } else {
+                return Optional.empty();
+            }
+            if (!isDuration || !DURATION_FACTORIES.contains(method) || invocation.getArguments().size() != 1) {
+                return Optional.empty();
+            }
+            return value(invocation.getArguments().get(0), visiting)
+                    .filter(amount -> amount instanceof Integer || amount instanceof Long)
+                    .map(amount -> new JavaExpression("Duration." + method + "(" + amount + ")"));
+        }
+
+        private boolean isStaticallyImported(String name, String owner) {
+            return unit.getImports().stream()
+                    .anyMatch(importTree -> importTree.isStatic()
+                            && importTree.getQualifiedIdentifier() instanceof MemberSelectTree member
+                            && member.getExpression().toString().equals(owner)
+                            && (member.getIdentifier().contentEquals(name) || member.getIdentifier().contentEquals("*")));
+        }
+
+        private Optional<VariableElement> staticImport(String name) {
             for (ImportTree importTree : unit.getImports()) {
                 if (importTree.isStatic()
                         && importTree.getQualifiedIdentifier() instanceof MemberSelectTree member
                         && (member.getIdentifier().contentEquals(name) || member.getIdentifier().contentEquals("*"))) {
-                    Optional<TypeElement> owner = typeElement(member.getExpression().toString());
-                    if (owner.isPresent() && constant(owner.get(), name).isPresent()) {
-                        return owner;
+                    Optional<VariableElement> field =
+                            typeElement(member.getExpression().toString()).flatMap(owner -> field(owner, name));
+                    if (field.isPresent()) {
+                        return field;
                     }
                 }
+            }
+            return Optional.empty();
+        }
+
+        /** The type that {@code expression} names: a simple name (see {@link #typeNamed}), a nested type or a full name. */
+        private Optional<TypeElement> typeOf(ExpressionTree expression) {
+            if (expression instanceof IdentifierTree identifier) {
+                return typeNamed(identifier.getName().toString());
+            }
+            if (expression instanceof MemberSelectTree member) {
+                Optional<TypeElement> qualified = typeElement(member.toString());
+                if (qualified.isPresent()) {
+                    return qualified;
+                }
+                return typeOf(member.getExpression()).flatMap(outer -> ElementFilter.typesIn(outer.getEnclosedElements())
+                        .stream()
+                        .filter(nested -> nested.getSimpleName().contentEquals(member.getIdentifier()))
+                        .findFirst());
             }
             return Optional.empty();
         }
@@ -866,18 +1210,24 @@ public class ReferenceDoclet implements Doclet {
                 }
             }
             String packageName = unit.getPackageName() == null ? "" : unit.getPackageName() + ".";
-            return typeElement(packageName + simpleName);
+            Optional<TypeElement> samePackage = typeElement(packageName + simpleName);
+            return samePackage.isPresent() ? samePackage : typeElement("java.lang." + simpleName);
         }
 
         private Optional<TypeElement> typeElement(String qualifiedName) {
             return Optional.ofNullable(environment.getElementUtils().getTypeElement(qualifiedName));
         }
 
-        private Optional<Object> constant(TypeElement owner, String name) {
+        private static Optional<VariableElement> field(TypeElement owner, String name) {
             return ElementFilter.fieldsIn(owner.getEnclosedElements()).stream()
                     .filter(field -> field.getSimpleName().contentEquals(name))
-                    .findFirst()
-                    .map(VariableElement::getConstantValue);
+                    .findFirst();
+        }
+
+        /** {@code SearchMode} or {@code Outer.Inner}: the name of the type without its package. */
+        private String nameInPackage(TypeElement owner) {
+            String packageName = environment.getElementUtils().getPackageOf(owner).getQualifiedName().toString();
+            return owner.getQualifiedName().toString().substring(packageName.isEmpty() ? 0 : packageName.length() + 1);
         }
     }
 
@@ -1002,6 +1352,7 @@ public class ReferenceDoclet implements Doclet {
                     }
                     option.get().put("default", values.get("default"));
                     option.get().put("defaultSource", "override");
+                    option.get().put("defaultExpression", false);
                     count("options with a default from an override", 1);
                 }
                 if (values.containsKey("description")) {

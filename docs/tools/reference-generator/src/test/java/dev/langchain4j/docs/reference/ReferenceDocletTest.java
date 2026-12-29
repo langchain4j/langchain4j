@@ -29,6 +29,7 @@ class ReferenceDocletTest {
     private static Path fixture;
     private static Result result;
     private static Map<String, Object> json;
+    private static Map<String, Object> patterns;
 
     @BeforeAll
     static void generateFixture() throws IOException {
@@ -443,11 +444,15 @@ class ReferenceDocletTest {
         assertThat(option("temperature")).containsEntry("default", new BigDecimal("-0.5"));
         assertThat(option("baseUrl")).containsEntry("default", "https://fixture.example.com");
 
-        assertThat(option("timeout")).containsEntry("default", null).containsEntry("defaultSource", null);
+        assertThat(option("maxRetries")).containsEntry("defaultExpression", false);
+        assertThat(option("timeout"))
+                .containsEntry("default", "Duration.ofSeconds(5)")
+                .containsEntry("defaultSource", "code")
+                .containsEntry("defaultExpression", true);
         assertThat(option("topK")).containsEntry("default", null);
         assertThat(option("seed")).containsEntry("default", null);
         assertThat(result.statistics())
-                .contains(entry("options with a default from the code", 4L))
+                .contains(entry("options with a default from the code", 5L))
                 .contains(entry("options with several different defaults in the code", 1L));
     }
 
@@ -550,7 +555,7 @@ class ReferenceDocletTest {
                   "classes": {
                     "FixtureChatModel": {
                       "options": {
-                        "timeout": {"default": "PT15S", "description": "How long to wait for the provider."}
+                        "seed": {"default": 42, "description": "The seed of the random numbers."}
                       }
                     }
                   }
@@ -560,12 +565,15 @@ class ReferenceDocletTest {
         Result withOverride = generate(output, overrides);
 
         assertThat(withOverride.problems()).isEmpty();
-        Map<String, Object> timeout = option(parse(output.resolve(ARTIFACT + ".json")), "timeout");
-        assertThat(timeout).containsEntry("default", "PT15S").containsEntry("defaultSource", "override");
-        assertThat((List<?>) timeout.get("signatures"))
+        Map<String, Object> seed = option(parse(output.resolve(ARTIFACT + ".json")), "seed");
+        assertThat(seed)
+                .containsEntry("default", 42L)
+                .containsEntry("defaultSource", "override")
+                .containsEntry("defaultExpression", false);
+        assertThat((List<?>) seed.get("signatures"))
                 .singleElement()
                 .asInstanceOf(InstanceOfAssertFactories.MAP)
-                .containsEntry("description", "How long to wait for the provider.");
+                .containsEntry("description", "The seed of the random numbers.");
     }
 
     @Test
@@ -643,6 +651,202 @@ class ReferenceDocletTest {
                 .asString()
                 .endsWith("class FixtureChatModel: option maxRetry does not exist");
         assertThat(output.resolve(ARTIFACT + ".json")).doesNotExist();
+    }
+
+    @Test
+    void reads_durations_enum_constants_static_final_fields_and_fallbacks_to_the_request_parameters()
+            throws IOException {
+        Map<String, Map<String, Object>> options = patternOptions("PatternChatModel");
+
+        assertThat(options.get("connectTimeout"))
+                .containsEntry("default", "Duration.ofSeconds(10)")
+                .containsEntry("defaultExpression", true);
+        assertThat(options.get("readTimeout")).containsEntry("default", "Duration.ofMinutes(2)");
+        assertThat(options.get("size")).containsEntry("default", "PatternSize.SMALL");
+        assertThat(options.get("format")).containsEntry("default", "PatternChatModel.Format.TEXT");
+        assertThat(options.get("strict")).containsEntry("default", true).containsEntry("defaultExpression", false);
+        assertThat(options.get("maxTokens")).containsEntry("default", 1024L);
+
+        assertThat(options.get("topP")).containsEntry("default", null); // falls back to another option
+        assertThat(options.get("pollInterval")).containsEntry("default", null); // computed static final field
+        assertThat(options.get("retryDelay")).containsEntry("default", null); // not a number of Duration.ofX
+    }
+
+    @Test
+    void reads_defaults_from_the_constructor_that_build_calls_and_from_boolean_builder_fields() throws IOException {
+        Map<String, Map<String, Object>> options = patternOptions("LegacyChatModel");
+
+        assertThat(options.get("host")).containsEntry("default", "localhost");
+        assertThat(options.get("port")).containsEntry("default", 6334L);
+        assertThat(options.get("offloadBlocking")).containsEntry("default", false);
+
+        assertThat(options.get("timeout")).containsEntry("default", null); // the constructor also sets it otherwise
+        assertThat(options.get("name")).containsEntry("default", null); // build() passes a local variable
+        assertThat(options.get("verbose")).containsEntry("default", null); // set outside its setter
+        assertThat(options.get("dimension")).containsEntry("default", null); // an int, not a boolean
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Map<String, Object>> patternOptions(String className) throws IOException {
+        if (patterns == null) {
+            patterns = writePatternFixture();
+        }
+        Map<String, Object> type = ((List<Map<String, Object>>) patterns.get("classes")).stream()
+                .filter(entry -> className.equals(entry.get("name")))
+                .findFirst()
+                .orElseThrow();
+        Map<String, Map<String, Object>> options = new HashMap<>();
+        ((List<Map<String, Object>>) type.get("options"))
+                .forEach(option -> options.put(option.get("name").toString(), option));
+        return options;
+    }
+
+    private static Map<String, Object> writePatternFixture() throws IOException {
+        Path sources = folder.resolve("patterns/src/main/java");
+        write(sources, "dev/langchain4j/model/patterns/PatternSize.java", """
+                package dev.langchain4j.model.patterns;
+
+                public enum PatternSize {
+                    SMALL,
+                    LARGE
+                }
+                """);
+        write(sources, "dev/langchain4j/model/patterns/PatternDefaults.java", """
+                package dev.langchain4j.model.patterns;
+
+                import java.time.Duration;
+
+                class PatternDefaults {
+                    static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(TEN);
+                    static final int TEN = 10;
+                }
+                """);
+        write(sources, "dev/langchain4j/model/patterns/PatternChatModel.java", """
+                package dev.langchain4j.model.patterns;
+
+                import static dev.langchain4j.internal.Utils.getOrDefault;
+                import static java.time.Duration.ofMinutes;
+
+                import dev.langchain4j.model.chat.ChatModel;
+                import java.time.Duration;
+
+                public class PatternChatModel implements ChatModel {
+
+                    private static final int MINUTES = 2;
+                    private static final Duration POLL_INTERVAL = Duration.ofSeconds(compute());
+
+                    public PatternChatModel(Builder builder) {
+                        Duration connectTimeout = getOrDefault(builder.connectTimeout, PatternDefaults.CONNECT_TIMEOUT);
+                        Duration readTimeout = getOrDefault(builder.readTimeout, ofMinutes(MINUTES));
+                        PatternSize size = getOrDefault(builder.size, PatternSize.SMALL);
+                        Format format = getOrDefault(builder.format, Format.TEXT);
+                        Boolean strict = getOrDefault(builder.strict, Boolean.TRUE);
+                        Integer maxTokens = getOrDefault(builder.maxTokens, getOrDefault(commonParameters.maxOutputTokens(), 1024));
+                        Double topP = getOrDefault(builder.topP, getOrDefault(builder.other(), 0.9));
+                        Duration pollInterval = getOrDefault(builder.pollInterval, POLL_INTERVAL);
+                        Duration retryDelay = getOrDefault(builder.retryDelay, Duration.ofSeconds(1.5));
+                    }
+
+                    private static long compute() {
+                        return 3;
+                    }
+
+                    public static Builder builder() {
+                        return new Builder();
+                    }
+
+                    public enum Format {
+                        TEXT,
+                        JSON
+                    }
+
+                    public static class Builder {
+                        Duration connectTimeout;
+                        Duration readTimeout;
+                        PatternSize size;
+                        Format format;
+                        Boolean strict;
+                        Integer maxTokens;
+                        Double topP;
+                        Duration pollInterval;
+                        Duration retryDelay;
+
+                        public Builder connectTimeout(Duration connectTimeout) { return this; }
+                        public Builder readTimeout(Duration readTimeout) { return this; }
+                        public Builder size(PatternSize size) { return this; }
+                        public Builder format(Format format) { return this; }
+                        public Builder strict(Boolean strict) { return this; }
+                        public Builder maxTokens(Integer maxTokens) { return this; }
+                        public Builder topP(Double topP) { return this; }
+                        public Builder pollInterval(Duration pollInterval) { return this; }
+                        public Builder retryDelay(Duration retryDelay) { return this; }
+
+                        public PatternChatModel build() {
+                            return new PatternChatModel(this);
+                        }
+                    }
+                }
+                """);
+        write(sources, "dev/langchain4j/model/patterns/LegacyChatModel.java", """
+                package dev.langchain4j.model.patterns;
+
+                import static dev.langchain4j.internal.Utils.getOrDefault;
+
+                import dev.langchain4j.model.chat.ChatModel;
+                import java.time.Duration;
+
+                public class LegacyChatModel implements ChatModel {
+
+                    public LegacyChatModel(String host, Integer port, Duration timeout, String name, boolean offloadBlocking,
+                            boolean verbose, int dimension) {
+                        String actualHost = getOrDefault(host, "localhost");
+                        port = getOrDefault(port, 6334);
+                        timeout = timeout == null ? Duration.ofSeconds(1) : timeout;
+                        Duration actualTimeout = getOrDefault(timeout, Duration.ofSeconds(2));
+                        String actualName = getOrDefault(name, "legacy");
+                    }
+
+                    public LegacyChatModel(String host) {
+                        this(host, null, null, null, false, false, 0);
+                    }
+
+                    public static Builder builder() {
+                        return new Builder();
+                    }
+
+                    public static class Builder {
+                        private String host;
+                        private Integer port;
+                        private Duration timeout;
+                        private String name;
+                        private boolean offloadBlocking;
+                        private boolean verbose;
+                        private int dimension;
+
+                        public Builder host(String host) { this.host = host; return this; }
+                        public Builder port(Integer port) { this.port = port; return this; }
+                        public Builder timeout(Duration timeout) { this.timeout = timeout; return this; }
+                        public Builder name(String name) { this.name = name; return this; }
+                        public Builder offloadBlocking(boolean offloadBlocking) { this.offloadBlocking = offloadBlocking; return this; }
+                        public Builder verbose(boolean verbose) { this.verbose = verbose; return this; }
+                        public Builder debug() { verbose = true; return this; }
+                        public Builder dimension(int dimension) { this.dimension = dimension; return this; }
+
+                        public LegacyChatModel build() {
+                            String name = this.name == null ? null : this.name.trim();
+                            return new LegacyChatModel(this.host, port, timeout, name, offloadBlocking, verbose, dimension);
+                        }
+                    }
+                }
+                """);
+        Path output = folder.resolve("output-patterns");
+        Result generated = ReferenceGenerator.generate(
+                List.of(new Module(sources, "dev.langchain4j", "langchain4j-patterns", "beta")),
+                List.of(core),
+                output,
+                folder.resolve("overrides-patterns"));
+        assertThat(generated.problems()).isEmpty();
+        return parse(output.resolve("langchain4j-patterns.json"));
     }
 
     @Test

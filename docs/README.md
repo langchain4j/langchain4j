@@ -193,8 +193,17 @@ fails there when a `reference` block or a file in `reference/` names it, and a r
   parameters.
 - **Options:** the public methods of the builder (and of its superclasses) that return the builder, except `self()`.
   Overloads are one row; a status that only some overloads have names them.
-- **Defaults:** read from the code when the class sets the field with `getOrDefault(builder.<option>, <value>)` and
-  the value is a literal or a constant. Any other default leaves the cell empty, and one line under the table explains what an empty cell means: the generator never guesses.
+- **Defaults:** read from the code when the value is a literal, a constant, an enum constant,
+  `Duration.ofSeconds(<number>)` (and the other `Duration.ofX` methods) or a `static final` field set to one of these,
+  and the class sets the option in one of these ways:
+  - `getOrDefault(builder.<option>, <value>)`, also `getOrDefault(builder.<option>,
+    getOrDefault(parameters.<getter>(), <value>))`, where the default request parameters come first;
+  - `getOrDefault(<parameter>, <value>)` in the constructor that `build()` calls with the builder fields, as in
+    `new X(this.a, this.b)`;
+  - a private `boolean` builder field without an initializer that only its setter sets: the default is `false`.
+
+  Any other default leaves the cell empty, and one line under the table explains what an empty cell means: the
+  generator never guesses.
   A default the code does not show can be written in `reference/<artifactId>.json`:
 
   ```json

@@ -458,8 +458,12 @@ function hasDefault(option) {
     return option.default !== null && option.default !== undefined;
 }
 
+/** The default as Java code: `"text"`, `3`, `false`, or an expression such as `Duration.ofSeconds(60)`. */
 function optionDefault(option) {
-    return hasDefault(option) ? code(JSON.stringify(option.default)) : '';
+    if (!hasDefault(option)) {
+        return '';
+    }
+    return code(option.defaultExpression === true ? String(option.default) : JSON.stringify(option.default));
 }
 
 /**
