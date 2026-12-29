@@ -239,6 +239,101 @@ class JsonSchemaElementUtilsTest {
     }
 
     @Test
+    void toMap_strict_object_with_optional_and_required_enum() throws JsonProcessingException {
+
+        // given
+        JsonSchemaElement schema = JsonObjectSchema.builder()
+                .addEnumProperty("status", List.of("ACTIVE", "INACTIVE"))
+                .addEnumProperty("role", List.of("ADMIN", "USER"))
+                .required("status")
+                .build();
+
+        // when
+        Map<String, Object> map = toMap(schema, true);
+
+        // then
+        assertThat(new ObjectMapper().writeValueAsString(map)).isEqualToIgnoringWhitespace("""
+                {
+                   "type":"object",
+                   "properties":{
+                      "status":{
+                         "type":"string",
+                         "enum":["ACTIVE", "INACTIVE"]
+                      },
+                      "role":{
+                         "type":["string", "null"],
+                         "enum":["ADMIN", "USER", null]
+                      }
+                   },
+                   "required":[
+                      "status", "role"
+                   ],
+                   "additionalProperties": false
+                }
+                """);
+    }
+
+    @Test
+    void toMap_strict_optional_enum_should_include_null() {
+
+        // given
+        JsonEnumSchema schema = JsonEnumSchema.builder().enumValues("A", "B").build();
+
+        // when
+        Map<String, Object> strictOptional = toMap(schema, true, false);
+        Map<String, Object> strictRequired = toMap(schema, true, true);
+        Map<String, Object> nonStrictOptional = toMap(schema, false, false);
+
+        // then
+        assertThat((String[]) strictOptional.get("type")).containsExactly("string", "null");
+        assertThat(strictOptional).containsEntry("enum", Arrays.asList("A", "B", null));
+        assertThat(schema.enumValues()).containsExactly("A", "B");
+
+        assertThat(strictRequired).containsEntry("type", "string").containsEntry("enum", List.of("A", "B"));
+        assertThat(nonStrictOptional).containsEntry("type", "string").containsEntry("enum", List.of("A", "B"));
+    }
+
+    @Test
+    void toMap_strict_optional_enum_already_containing_null_should_not_duplicate_null() {
+
+        // given
+        JsonEnumSchema schema = JsonEnumSchema.builder()
+                .enumValues(Arrays.asList("A", "B", null))
+                .build();
+
+        // when
+        Map<String, Object> map = toMap(schema, true, false);
+
+        // then
+        assertThat((String[]) map.get("type")).containsExactly("string", "null");
+        assertThat(map).containsEntry("enum", Arrays.asList("A", "B", null));
+    }
+
+    @Test
+    void toMap_strict_optional_enum_with_explicit_enum_type_should_remain_non_nullable() {
+
+        // given
+        JsonEnumSchema enumSchema =
+                JsonEnumSchema.builder().enumValues("A", "B").build();
+        JsonObjectSchema objectSchema = JsonObjectSchema.builder()
+                .addProperty("optionalEnum", enumSchema)
+                .build();
+
+        // when
+        Map<String, Object> directMap = toMap(enumSchema, true, false, "string");
+        Map<String, Object> objectMap = toMap(objectSchema, true, true, "string");
+
+        // then
+        assertThat(directMap).containsEntry("type", "string").containsEntry("enum", List.of("A", "B"));
+
+        @SuppressWarnings("unchecked")
+        Map<String, Map<String, Object>> properties = (Map<String, Map<String, Object>>) objectMap.get("properties");
+        assertThat(properties.get("optionalEnum"))
+                .containsEntry("type", "string")
+                .containsEntry("enum", List.of("A", "B"));
+    }
+
+    @Test
     void nativeSchemaToMap() throws JsonProcessingException {
         ObjectMapper mapper = new ObjectMapper();
         String rawJsonSchema = """
