@@ -521,7 +521,7 @@ public class ReferenceDoclet implements Doclet {
         if (comment == null) {
             return Optional.empty();
         }
-        String text = JavadocText.render(comment.getFirstSentence());
+        String text = JavadocText.firstSentence(comment);
         return text.isEmpty() ? Optional.empty() : Optional.of(text);
     }
 

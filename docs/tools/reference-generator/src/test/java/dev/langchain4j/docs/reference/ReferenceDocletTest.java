@@ -145,6 +145,10 @@ class ReferenceDocletTest {
                             return this;
                         }
 
+                        /**
+                         * Sets the top K (e.g. 5, i.e. a small number) used by
+                         * {@link dev.langchain4j.model.chat.ChatModel}. Not in the first sentence.
+                         */
                         public Builder topK(Integer topK) {
                             return this;
                         }
@@ -371,6 +375,8 @@ class ReferenceDocletTest {
     void reads_the_first_sentence_as_plain_text() {
         assertThat(signatures("maxRetries").get(0)).containsEntry("description", "The number of retries, see the docs.");
         assertThat(signatures("timeout").get(0)).containsEntry("description", "");
+        assertThat(signatures("topK").get(0))
+                .containsEntry("description", "Sets the top K (e.g. 5, i.e. a small number) used by ChatModel.");
     }
 
     @Test
