@@ -4,12 +4,15 @@
 
 - [Prerequisites](#prerequisites)
 - [Installation](#installation)
+- [Reference tables](#reference-tables)
 
 This is built using [Docusaurus](https://docusaurus.io/), a modern static docs/website generator.
 
 ### Prerequisites
 
 - [Node.JS](https://nodejs.org/en/download) (20+)
+- Java 17 or later, only for pages with a `reference` block (see [Writing pages](#writing-pages)). Maven comes with
+  the repository (`mvnw`).
 
 If Node.js is managed by Node Version Manager (nvm), run:
 ```shell
@@ -51,6 +54,10 @@ The page sources are in `docs`. Before Docusaurus reads them, `npm run start` an
 `scripts/expand.mjs`, which writes the finished pages to `.generated/next`: it pastes code snippets, fills in versions
 and checks links (see [Writing pages](#writing-pages)). Always edit the files in `docs`: `.generated` is not committed,
 and every run overwrites it. Run the expansion alone with `npm run expand`, and its tests with `npm run test:scripts`.
+
+The tables of `reference` blocks come from `.generated/reference`, which `npm run reference` writes from the Java
+sources of the repository (see [Reference tables](#reference-tables)). Run it once before `npm run start` or
+`npm run build`, and again after a builder or a contract test changes.
 
 If the expansion finds a problem, it prints it as `file:line: message` and the build fails. `npm run start` keeps
 running and shows the last good version of that page until you fix it.
@@ -153,6 +160,71 @@ checks the tag out without converting them, but if your git changes line endings
 folders with `git -c core.autocrlf=false add`, so that the copy keeps the line endings of each page.
 
 A fix made directly in `versioned_docs` is overwritten by the next snapshot, so make the same fix in `docs` too.
+
+**Reference tables.** To show the builder options of an integration class, write a `reference` code block with one
+class per line:
+
+````markdown
+```reference
+OpenAiChatModel
+```
+````
+
+It becomes a table with every option of `OpenAiChatModel.builder()`: its name, its type, its default and the first
+sentence of its Javadoc, marked "Deprecated", "Experimental" or "Since <version>" where the code says so. When contract tests cover the
+class, a second table shows its capabilities. Write the full name (`dev.langchain4j.model.openai.OpenAiChatModel`)
+when two classes have the same simple name; the build says when that is needed. A class that is not in the reference
+data fails the build.
+
+### Reference tables
+
+`npm run reference` runs the generator in `tools/reference-generator`. It reads the `src/main/java` folder of every
+module in `langchain4j-bom` with the JDK's Javadoc tool, without building anything, and writes one JSON file per
+module plus `index.json` to `.generated/reference` (not committed). CI runs it before every docs build, and Java CI
+runs it with the expansion in every pull request, so a renamed class or option fails there.
+
+- **Classes:** public classes that implement an integration interface (`ChatModel`, `EmbeddingModel`,
+  `EmbeddingStore`, `ContentRetriever`, `WebSearchEngine` and others) and have a `public static builder()` method
+  without parameters.
+- **Options:** the public methods of the builder (and of its superclasses) that return the builder. Overloads are one
+  row.
+- **Defaults:** read from the code when the class sets the field with `getOrDefault(builder.<option>, <value>)` and
+  the value is a literal or a constant. Any other default shows "not documented": the generator never guesses.
+  A default the code does not show can be written in `reference/<artifactId>.json`:
+
+  ```json
+  {
+    "classes": {
+      "OpenAiChatModel": {
+        "options": {
+          "timeout": {
+            "default": "15 seconds to connect, 60 seconds to read",
+            "description": "Sets the connect and read timeouts of each HTTP request."
+          }
+        }
+      }
+    }
+  }
+  ```
+
+  `description` replaces the Javadoc sentence. The run fails when this file names a class or an option that does not
+  exist, or sets a default that the code already gives.
+- **Capabilities:** read from the `src/test/java` folders, from the contract tests of `langchain4j-core`
+  (`AbstractChatModelIT`, `AbstractStreamingChatModelIT`, `AbstractEmbeddingModelIT`, `AbstractDecisionModelIT`,
+  `EmbeddingStoreWithFilteringIT` and the other `EmbeddingStore*IT`). Each `supportsX()` method of the contract is a capability, and its value is
+  what the test of the class returns: a test that the contract tests cannot run for a provider overrides it with
+  `return false;`. The tests of the class's own module count, found by the `X.builder()` or `new X(...)` calls in
+  them. When two tests of a class disagree (for example two models), the value is "Varies by model or
+  configuration". A value that is not a plain `true`, `false` or a combination of other capabilities is not shown.
+
+To see what was read, run the generator with `--verbose`:
+
+```bash
+./mvnw -q -Pdocs -pl docs/tools/reference-generator compile exec:java -Dexec.args="--repository . --output docs/.generated/reference --overrides docs/reference --verbose"
+```
+
+It also lists the classes without a `builder()` method, the builders it could not read, and the contract tests that
+were skipped or that build no class of their own module.
 
 ### Blog
 
