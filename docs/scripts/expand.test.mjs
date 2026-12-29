@@ -117,6 +117,13 @@ const REFERENCE = {
     }),
 };
 
+/** The fixture files with `type` as the only class of the fixture module (or next to the fixture model). */
+function withClass(type, keepFixtureModel = true) {
+    const module = JSON.parse(REFERENCE['.generated/reference/langchain4j-fixture.json']);
+    module.classes = keepFixtureModel ? [type, ...module.classes.filter(entry => entry.qualifiedName !== type.qualifiedName)] : [type];
+    return { ...FILES, '.generated/reference/langchain4j-fixture.json': JSON.stringify(module) };
+}
+
 const FILES = { 'pom.xml': pom('snippets/core'), 'snippets/core/pom.xml': pom(), [JAVA_FILE]: JAVA, 'bom.xml': BOM, ...REFERENCE };
 
 function expandWith(text, files = FILES) {
@@ -461,15 +468,22 @@ test('keeps the indentation and the CRLF line endings of a reference block', () 
     assert.match(output, /\r\n\r\n   \| Capability \| Result \|\r\n/);
     assert.match(output, /\r\n   \| Image input \| Not tested \|\r\n/);
     assert.match(output, /other models \\\| do \|\r\n\r\n   These results come from/);
-    assert.ok(output.endsWith(' *Not tested* means that no active contract test checks it.\r\nAfter.\n'));
+    assert.ok(output.endsWith(' *Not tested* means that no active contract test checks it.\r\n\r\nAfter.\n'));
     assert.ok(!/[^\r]\n[^]*After/.test(output), 'every line of the block ends with CRLF');
-    assert.ok(expand('```reference\nFixtureChatModel\n```\r\nAfter.\n').endsWith('contract test checks it.\r\nAfter.\n'),
+    assert.ok(expand('```reference\nFixtureChatModel\n```\r\nAfter.\n').endsWith('contract test checks it.\n\r\nAfter.\n'),
         'the closing line keeps its own ending');
 });
 
-test('leaves a reference block inside a longer fence alone', () => {
+test('adds a blank line after the tables when the next line has text, so that it is not read as a table row', () => {
+    assert.ok(expand('```reference\nFixtureChatModel\n```\nAfter.\n').endsWith('contract test checks it.\n\nAfter.\n'));
+    assert.ok(expand('```reference\nFixtureChatModel\n```\n\nAfter.\n').endsWith('contract test checks it.\n\nAfter.\n'));
+    assert.ok(expand('```reference\nFixtureChatModel\n```').endsWith('contract test checks it.'));
+});
+
+test('leaves a reference block inside a longer fence alone, and renders a real block after it', () => {
     const nested = '````markdown\n```reference\nFixtureChatModel\n```\n````\n';
     assert.equal(expand(nested), nested);
+    assert.equal(expand(`${nested}\n\u0060\u0060\u0060reference\nFixtureChatModel\n\u0060\u0060\u0060\n`), [nested, ...FIXTURE_TABLES, ''].join('\n'));
 });
 
 test('reports wrong reference blocks at the line of the problem', () => {
@@ -483,6 +497,30 @@ test('reports wrong reference blocks at the line of the problem', () => {
         `docs/page.md:8: reference dev.langchain4j.model.c.SameName: ${notInData}`,
     ]);
     assert.deepEqual(problemsOf('```reference\n\n```\n'), ['docs/page.md:1: a reference block needs at least one class, for example OpenAiChatModel']);
+});
+
+test('leaves out the contract test table when no capability has a value', () => {
+    const files = withClass({ ...FIXTURE_MODEL, capabilities: { tests: ['FixtureChatModelIT'], values: {} } });
+    const output = expand('```reference\nFixtureChatModel\n```\n', files);
+    assert.ok(output.includes('**`FixtureChatModel` builder options**'));
+    assert.ok(!output.includes('contract test results'));
+});
+
+test('reports broken reference data at the line of the class, and never throws', () => {
+    const page = '```reference\nFixtureChatModel\n```\n';
+    const broken = { ...FILES, '.generated/reference/langchain4j-fixture.json': '{ broken' };
+    assert.match(problemsOf(page, broken)[0], /^docs\/page\.md:2: reference FixtureChatModel: cannot read .*langchain4j-fixture\.json: .*; run `npm run reference` again$/);
+    const missing = { ...FILES };
+    delete missing['.generated/reference/langchain4j-fixture.json'];
+    assert.match(problemsOf(page, missing)[0], /^docs\/page\.md:2: reference FixtureChatModel: cannot read .*langchain4j-fixture\.json: it does not exist; /);
+    assert.match(problemsOf(page, { ...FILES, '.generated/reference/langchain4j-fixture.json': '{}' })[0],
+        /langchain4j-fixture\.json has no "classes" list; run `npm run reference` again$/);
+    assert.deepEqual(problemsOf(page, withClass(SAME_NAME('dev.langchain4j.model.a.SameName'), false)), [
+        'docs/page.md:2: reference FixtureChatModel: langchain4j-fixture.json does not have dev.langchain4j.model.fixture.FixtureChatModel, '
+            + 'which index.json lists; run `npm run reference` again',
+    ]);
+    assert.match(problemsOf(page, { ...FILES, '.generated/reference/index.json': '{}' })[0],
+        /^docs\/page\.md:1: .*index\.json has no "classes" and "simpleNames" objects; run `npm run reference` again$/);
 });
 
 test('reports missing reference data and says how to make it', () => {

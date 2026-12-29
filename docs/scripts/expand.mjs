@@ -150,6 +150,9 @@ export function expandPage(text, { pagePath, root, release, modules, bom, refere
         }
         if (info.trim() === 'reference') {
             const tableLines = referenceTables(lines, i, closeIndex, { release, reference, cache }, report);
+            if (tableLines.length > 0 && (lines[closeIndex + 1] ?? '').trim() !== '') {
+                tableLines.push(''); // without it, Markdown reads the next line as a row of the table
+            }
             tableLines.forEach((tableLine, index) => emit(tableLine === '' ? '' : indent + tableLine, index === tableLines.length - 1 ? closeIndex : i));
             i = closeIndex;
             continue;
@@ -340,7 +343,10 @@ function readReference(reference, cache) {
         const indexFile = path.join(reference ?? '', 'index.json');
         let data;
         try {
-            data = { index: JSON.parse(fs.readFileSync(indexFile, 'utf8')) };
+            const index = JSON.parse(fs.readFileSync(indexFile, 'utf8'));
+            data = isObject(index?.classes) && isObject(index?.simpleNames)
+                ? { index }
+                : { problem: `${indexFile} has no "classes" and "simpleNames" objects; run \`npm run reference\` again` };
         } catch (error) {
             data = { problem: `cannot read the reference data (${error.code === 'ENOENT' ? `${indexFile} does not exist` : error.message}); `
                 + 'run `npm run reference` first (it needs Java 17 or later)' };
@@ -366,11 +372,35 @@ function findClass(name, { index }, reference, cache, report) {
     const artifact = index.classes[qualifiedNames[0]];
     const key = `reference:${artifact}`;
     if (!cache.has(key)) {
-        cache.set(key, JSON.parse(fs.readFileSync(path.join(reference, `${artifact}.json`), 'utf8')));
+        cache.set(key, readArtifact(path.join(reference, `${artifact}.json`)));
     }
     const module = cache.get(key);
-    const type = module.classes.find(entry => entry.qualifiedName === qualifiedNames[0]);
+    if (module.problem) {
+        report(module.problem);
+        return undefined;
+    }
+    const type = module.classes.find(entry => entry?.qualifiedName === qualifiedNames[0]);
+    if (!type) {
+        report(`${artifact}.json does not have ${qualifiedNames[0]}, which index.json lists; run \`npm run reference\` again`);
+        return undefined;
+    }
     return { ...type, module };
+}
+
+function readArtifact(file) {
+    try {
+        const module = JSON.parse(fs.readFileSync(file, 'utf8'));
+        return Array.isArray(module?.classes)
+            ? module
+            : { problem: `${file} has no "classes" list; run \`npm run reference\` again` };
+    } catch (error) {
+        return { problem: `cannot read ${error.code === 'ENOENT' ? `${file}: it does not exist` : `${file}: ${error.message}`}; `
+            + 'run `npm run reference` again' };
+    }
+}
+
+function isObject(value) {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function classTables(type, release) {
