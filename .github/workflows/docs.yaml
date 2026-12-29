@@ -7,6 +7,9 @@ on:
     paths:
       - 'docs/**'
       - '.github/workflows/docs.yaml'
+  # The reference tables and the API docs come from the Java sources, which change without a docs/** push
+  schedule:
+    - cron: '17 3 * * *'
   repository_dispatch:
     types: [ trigger-docs-build-and-deploy ]
   workflow_dispatch:
