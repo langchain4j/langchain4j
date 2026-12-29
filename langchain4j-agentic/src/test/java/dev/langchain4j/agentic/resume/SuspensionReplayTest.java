@@ -79,6 +79,24 @@ class SuspensionReplayTest {
                 .build();
     }
 
+    /** Completes once the question is there, so that the planner cannot be told of it before the system is resumed. */
+    private Object agentAfterTheQuestion(String name, String outputKey) {
+        return AgenticServices.nonAiAgentBuilder(scope -> {
+                    awaitQuestion(scope);
+                    invoked.add(name);
+                    return "output of " + name;
+                })
+                .name(name)
+                .outputKey(outputKey)
+                .build();
+    }
+
+    private static void awaitQuestion(AgenticScope scope) {
+        while (!scope.state().containsKey("answer")) {
+            Thread.onSpinWait();
+        }
+    }
+
     /** Calls all its agents, and reads the answer each time it is told of one of them. */
     private static class RecordingPlanner implements Planner {
 
@@ -147,7 +165,11 @@ class SuspensionReplayTest {
     void each_agent_is_reported_once_with_its_own_output(boolean restarted) {
         // the second agent writes the state that the arguments of the call are written to again when it is resumed
         assertThat(suspendAnswerAndResume(
-                        () -> workflow(context -> {}, human("answer"), agent("a", "input"), agent("b", "input")),
+                        () -> workflow(
+                                context -> {},
+                                human("answer"),
+                                agentAfterTheQuestion("a", "input"),
+                                agentAfterTheQuestion("b", "input")),
                         restarted))
                 .isEqualTo("[output of a, output of b, yes]");
         assertThat(invoked).containsExactlyInAnyOrder("ask", "a", "b");
@@ -160,9 +182,7 @@ class SuspensionReplayTest {
         AtomicBoolean first = new AtomicBoolean(true);
         Object same = AgenticServices.nonAiAgentBuilder(scope -> {
                     if (!first.getAndSet(false)) {
-                        while (!scope.state().containsKey("answer")) {
-                            Thread.onSpinWait();
-                        }
+                        awaitQuestion(scope);
                         scope.readState("answer");
                     }
                     invoked.add("same");
@@ -183,7 +203,7 @@ class SuspensionReplayTest {
         List<AgenticScopeCheckpoint> checkpoints = new ArrayList<>();
         List<String> tellings = new ArrayList<>();
         Workflow workflow = AgenticServices.plannerBuilder(Workflow.class)
-                .subAgents(human("answer"), agent("a", "a"), agent("b", "b"))
+                .subAgents(human("answer"), agentAfterTheQuestion("a", "a"), agentAfterTheQuestion("b", "b"))
                 .planner(() -> new RecordingPlanner(context -> {
                     tellings.add(context.previousAgentInvocation().agentName());
                     if (tellings.size() == 2) {
@@ -213,7 +233,7 @@ class SuspensionReplayTest {
                     context.agenticScope().readState("second answer");
                 },
                 human("answer"),
-                agent("a", "a"));
+                agentAfterTheQuestion("a", "a"));
         assertThatThrownBy(() -> suspendAnswerAndResume(system, true))
                 .isInstanceOf(AgenticSystemSuspendedException.class);
 
