@@ -76,6 +76,15 @@ jobs:
           # -Pdocs adds the documentation snippet modules (docs/pom.xml), so their code is compiled here; they are never installed or deployed
           mvn -B -U -DembeddingsSkipDownload -T8C -Pdocs test javadoc:aggregate 2>&1 | tee maven-output.log
 
+      - name: Check the documentation pages against the code
+        # The reference blocks of the pages show the builders of the code, and docs/reference overrides name their
+        # options: a renamed class or option fails here, in the PR that renames it, not in a later docs deployment.
+        # The expansion step uses Node.js built-ins only, so the Node.js of the runner is enough.
+        if: matrix.java_version == 25
+        run: |
+          mvn -B -q -Pdocs -pl docs/tools/reference-generator compile exec:java
+          node docs/scripts/expand.mjs
+
       - name: Save the Maven repository
         # JDK 25 builds every module (jdk21 and jdk25 profiles in pom.xml), so it resolves most of what the other jobs need.
         # Only pushes save: a PR's cache could be used only by that PR, and a 1+ GB entry per PR would evict main's cache.
