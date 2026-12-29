@@ -415,11 +415,13 @@ function classTables(type, release) {
 
 function optionTypes(option) {
     const several = option.signatures.length > 1;
-    const signatures = option.signatures.map(({ parameters }) => {
-        const types = parameters.map(code).join(', ');
-        return parameters.length === 0 ? 'no parameter' : several && parameters.length > 1 ? `(${types})` : types;
-    });
-    return [...new Set(signatures)].join(' or ');
+    return [...new Set(option.signatures.map(signature => signatureTypes(signature, several)))].join(' or ');
+}
+
+/** The parameter types of one overload: `String`, (`Boolean`, `String`) when there are several, or "no parameter". */
+function signatureTypes({ parameters }, inParentheses = true) {
+    const types = parameters.map(code).join(', ');
+    return parameters.length === 0 ? 'no parameter' : inParentheses && parameters.length > 1 ? `(${types})` : types;
 }
 
 function hasDefault(option) {
@@ -430,19 +432,34 @@ function optionDefault(option) {
     return hasDefault(option) ? code(JSON.stringify(option.default)) : '';
 }
 
+/**
+ * The description of an option. A status that all overloads share (deprecated, experimental, since) is said once; a
+ * status of only some overloads names them, as in "*Experimental* for (`Boolean`, `String`)."
+ */
 function optionDescription(option, module, release) {
     const signatures = option.signatures;
+    const several = signatures.length > 1;
+    const forSignature = signature => (several ? ` for ${signatureTypes(signature)}` : '');
     const parts = [];
-    if (signatures.every(signature => signature.deprecated)) {
-        parts.push('**Deprecated.**', ...new Set(signatures.map(signature => signature.deprecatedText).filter(Boolean).map(escapeMarkdown)));
+    const deprecated = signatures.filter(signature => signature.deprecated);
+    if (deprecated.length === signatures.length) {
+        parts.push('**Deprecated.**', ...new Set(deprecated.map(signature => signature.deprecatedText).filter(Boolean).map(escapeMarkdown)));
+    } else {
+        deprecated.forEach(signature => parts.push(`**Deprecated**${forSignature(signature)}${signature.deprecatedText ? `: ${escapeMarkdown(signature.deprecatedText)}` : '.'}`));
     }
-    if (signatures.some(signature => signature.experimental)) {
+    const experimental = signatures.filter(signature => signature.experimental);
+    if (experimental.length === signatures.length) {
         parts.push('*Experimental.*');
+    } else {
+        experimental.forEach(signature => parts.push(`*Experimental*${forSignature(signature)}.`));
     }
     parts.push(...new Set(signatures.map(signature => signature.description).filter(Boolean).map(escapeMarkdown)));
-    const since = [...new Set(signatures.map(signature => signature.since).filter(Boolean))];
-    if (since.length > 0) {
-        parts.push(since.map(version => sinceText(version, module, release)).join(', ') + '.');
+    const since = new Set(signatures.map(signature => signature.since));
+    if (since.size === 1 && signatures[0].since) {
+        parts.push(sinceText(signatures[0].since, module, release) + '.');
+    } else {
+        signatures.filter(signature => signature.since)
+            .forEach(signature => parts.push(`${sinceText(signature.since, module, release)}${forSignature(signature)}.`));
     }
     return parts.join(' ');
 }

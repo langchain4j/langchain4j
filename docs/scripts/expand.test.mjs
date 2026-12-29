@@ -78,6 +78,7 @@ const FIXTURE_MODEL = {
         { name: 'modelName', default: null, defaultSource: null, signatures: [signature(['String'], { description: 'Sets the model.' }), signature(['FixtureModelName'], { description: 'Sets the model.' })] },
         { name: 'oldOption', default: null, defaultSource: null, signatures: [signature(['Boolean'], { deprecated: true, deprecatedText: 'Use newOption(Boolean) instead.', since: '1.27.0' })] },
         { name: 'sendThinking', default: false, defaultSource: 'code', signatures: [signature(['Boolean']), signature(['Boolean', 'String'], { experimental: true })] },
+        { name: 'stop', default: null, defaultSource: null, signatures: [signature(['String...'], { deprecated: true, deprecatedText: 'use stop(List) instead' }), signature(['List<String>'], { since: '1.20.0' })] },
         { name: 'template', default: 'a `b` | c', defaultSource: 'code', signatures: [signature(['Map<String, List<String>>'], { description: 'Uses {{it}} in <b>a</b> | *b* [c] & d_e, see 1.26.0-beta36.', since: 'next' })] },
     ],
     capabilities: {
@@ -405,7 +406,9 @@ const FIXTURE_TABLES = [
     '| `maxRetries` | `Integer` | `3` | Since 1.26.0. |',
     '| `modelName` | `String` or `FixtureModelName` |  | Sets the model. |',
     '| `oldOption` | `Boolean` |  | **Deprecated.** Use newOption(Boolean) instead. Not released yet. |',
-    '| `sendThinking` | `Boolean` or (`Boolean`, `String`) | `false` | *Experimental.* |',
+    '| `sendThinking` | `Boolean` or (`Boolean`, `String`) | `false` | *Experimental* for (`Boolean`, `String`). |',
+    '| `stop` | `String...` or `List<String>` |  | **Deprecated** for `String...`: use stop(List) instead '
+        + 'Since 1.20.0 for `List<String>`. |',
     '| `template` | `Map<String, List<String>>` | `` "a `b` \\| c" `` | '
         + 'Uses \\{\\{it\\}\\} in &lt;b&gt;a&lt;/b&gt; \\| \\*b\\* \\[c\\] &amp; d\\_e, see 1.26.0-beta36. Since next. |',
     '',
