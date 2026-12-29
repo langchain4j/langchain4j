@@ -890,6 +890,28 @@ class DefaultAnthropicClientTest {
             }
         }
 
+        @ParameterizedTest
+        @ValueSource(booleans = {true, false})
+        void shouldEmitEmptyToolArgumentsOnce(boolean withDelta) throws Exception {
+            // given
+            List<ServerSentEvent> events = new ArrayList<>();
+            events.add(createMessageStartEvent());
+            events.add(blockStart(0, "{\"type\":\"tool_use\",\"id\":\"tool_1\",\"name\":\"get_time\",\"input\":{}}"));
+            if (withDelta) {
+                events.add(blockDelta(0, "{\"type\":\"input_json_delta\",\"partial_json\":\"{}\"}"));
+            }
+            events.add(blockStop(0));
+            events.add(createMessageDeltaWithToolUse());
+            events.add(createMessageStopEvent());
+
+            // when
+            stream(events, false);
+
+            // then
+            assertThat(partialToolArguments).containsExactly("{}");
+            assertThat(completeToolArguments).containsExactly("{}");
+        }
+
         @Test
         void shouldTakeToolArgumentsFromBlockStartWhenNoDeltasFollow() throws Exception {
             // given: the complete arguments come in "content_block_start", without "input_json_delta" events
@@ -897,8 +919,10 @@ class DefaultAnthropicClientTest {
                     createMessageStartEvent(),
                     blockStart(0, "{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"sig-1\"}"),
                     blockStop(0),
-                    blockStart(1, "{\"type\":\"tool_use\",\"id\":\"tool_1\",\"name\":\"get_weather\","
-                            + "\"input\":{\"city\":\"Ljubljana\"}}"),
+                    blockStart(
+                            1,
+                            "{\"type\":\"tool_use\",\"id\":\"tool_1\",\"name\":\"get_weather\","
+                                    + "\"input\":{\"city\":\"Ljubljana\"}}"),
                     blockStop(1),
                     createMessageDeltaWithToolUse(),
                     createMessageStopEvent());
@@ -907,8 +931,10 @@ class DefaultAnthropicClientTest {
             AiMessage aiMessage = stream(events, true).aiMessage();
 
             // then
-            assertThat(objectMapper.readTree(aiMessage.toolExecutionRequests().get(0).arguments()))
-                    .isEqualTo(objectMapper.readTree("{\"city\":\"Ljubljana\"}"));
+            String arguments = aiMessage.toolExecutionRequests().get(0).arguments();
+            assertThat(objectMapper.readTree(arguments)).isEqualTo(objectMapper.readTree("{\"city\":\"Ljubljana\"}"));
+            assertThat(partialToolArguments).containsExactly(arguments);
+            assertThat(completeToolArguments).containsExactly(arguments);
             assertThat(objectMapper.readTree(Json.toJson(
                             toAnthropicMessages(List.of(aiMessage), true).get(0).content)))
                     .isEqualTo(objectMapper.readTree("""
@@ -992,21 +1018,27 @@ class DefaultAnthropicClientTest {
                     blockStart(0, "{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}"),
                     blockDelta(0, "{\"type\":\"signature_delta\",\"signature\":\"sig-1\"}"),
                     blockStop(0),
-                    blockStart(1, "{\"type\":\"server_tool_use\",\"id\":\"srvtoolu_1\",\"name\":\"web_search\","
-                            + "\"input\":{},\"caller\":{\"type\":\"direct\"}}"),
+                    blockStart(
+                            1,
+                            "{\"type\":\"server_tool_use\",\"id\":\"srvtoolu_1\",\"name\":\"web_search\","
+                                    + "\"input\":{},\"caller\":{\"type\":\"direct\"}}"),
                     blockDelta(1, "{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"query\\\": \"}"),
                     blockDelta(1, "{\"type\":\"input_json_delta\",\"partial_json\":\"\\\"Ljubljana\\\"}\"}"),
                     blockStop(1),
-                    blockStart(2, "{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"srvtoolu_1\","
-                            + "\"content\":[{\"type\":\"web_search_result\",\"url\":\"https://example.com\","
-                            + "\"encrypted_content\":\"enc-1\",\"page_age\":null}]}"),
+                    blockStart(
+                            2,
+                            "{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"srvtoolu_1\","
+                                    + "\"content\":[{\"type\":\"web_search_result\",\"url\":\"https://example.com\","
+                                    + "\"encrypted_content\":\"enc-1\",\"page_age\":null}]}"),
                     blockStop(2),
                     blockStart(3, "{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}"),
                     blockDelta(3, "{\"type\":\"signature_delta\",\"signature\":\"sig-2\"}"),
                     blockStop(3),
                     blockStart(4, "{\"type\":\"text\",\"text\":\"\",\"citations\":[]}"),
-                    blockDelta(4, "{\"type\":\"citations_delta\",\"citation\":{\"type\":\"web_search_result_location\","
-                            + "\"url\":\"https://example.com\",\"encrypted_index\":\"idx-1\",\"cited_text\":\"298,000\"}}"),
+                    blockDelta(
+                            4,
+                            "{\"type\":\"citations_delta\",\"citation\":{\"type\":\"web_search_result_location\","
+                                    + "\"url\":\"https://example.com\",\"encrypted_index\":\"idx-1\",\"cited_text\":\"298,000\"}}"),
                     blockDelta(4, "{\"type\":\"text_delta\",\"text\":\"About 298,000.\"}"),
                     blockStop(4),
                     createMessageDeltaEvent(),
@@ -1036,6 +1068,8 @@ class DefaultAnthropicClientTest {
         }
 
         private final ObjectMapper objectMapper = new ObjectMapper();
+        private final List<String> partialToolArguments = new ArrayList<>();
+        private final List<String> completeToolArguments = new ArrayList<>();
 
         private static ServerSentEvent blockStart(int index, String contentBlock) {
             return new ServerSentEvent(
@@ -1062,6 +1096,17 @@ class DefaultAnthropicClientTest {
                     createMessageRequest(),
                     new AnthropicCreateMessageOptions(returnThinking),
                     new StreamingChatResponseHandler() {
+                        @Override
+                        public void onPartialToolCall(PartialToolCall partialToolCall) {
+                            partialToolArguments.add(partialToolCall.partialArguments());
+                        }
+
+                        @Override
+                        public void onCompleteToolCall(CompleteToolCall completeToolCall) {
+                            completeToolArguments.add(
+                                    completeToolCall.toolExecutionRequest().arguments());
+                        }
+
                         @Override
                         public void onCompleteResponse(ChatResponse completeResponse) {
                             futureResponse.complete(completeResponse);
