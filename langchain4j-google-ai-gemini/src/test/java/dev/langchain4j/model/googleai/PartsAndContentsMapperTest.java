@@ -18,6 +18,8 @@ import dev.langchain4j.data.message.VideoContent;
 import dev.langchain4j.data.pdf.PdfFile;
 import dev.langchain4j.data.video.Video;
 import dev.langchain4j.model.googleai.GeminiContent.GeminiPart.GeminiBlob;
+import dev.langchain4j.model.googleai.GeminiContent.GeminiPart.GeminiCodeExecutionResult;
+import dev.langchain4j.model.googleai.GeminiContent.GeminiPart.GeminiCodeExecutionResult.GeminiOutcome;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Base64;
@@ -406,6 +408,36 @@ class PartsAndContentsMapperTest {
     }
 
     @Test
+    void fromGPartsToAiMessage_includesFailedCodeExecutionOutput() {
+        // Given
+        GeminiContent.GeminiPart part = GeminiContent.GeminiPart.builder()
+                .codeExecutionResult(new GeminiCodeExecutionResult(GeminiOutcome.OUTCOME_FAILED, "ZeroDivisionError"))
+                .build();
+        List<GeminiContent.GeminiPart> parts = List.of(part);
+
+        // When
+        AiMessage result = PartsAndContentsMapper.fromGPartsToAiMessage(parts, true, null);
+
+        // Then
+        assertThat(result.text()).isEqualTo("Code execution failed: **OUTCOME_FAILED**\nZeroDivisionError");
+    }
+
+    @Test
+    void fromGPartsToAiMessage_handlesFailedCodeExecutionWithNullOutput() {
+        // Given
+        GeminiContent.GeminiPart part = GeminiContent.GeminiPart.builder()
+                .codeExecutionResult(new GeminiCodeExecutionResult(GeminiOutcome.OUTCOME_FAILED, null))
+                .build();
+        List<GeminiContent.GeminiPart> parts = List.of(part);
+
+        // When
+        AiMessage result = PartsAndContentsMapper.fromGPartsToAiMessage(parts, true, null);
+
+        // Then
+        assertThat(result.text()).isEqualTo("Code execution failed: **OUTCOME_FAILED**\n");
+    }
+
+    @Test
     void fromGPartsToAiMessage_ignoresNonImageInlineData() {
         // Given
         GeminiBlob audioBlob = new GeminiBlob("audio/mp3", "base64audiodata");
@@ -432,12 +464,12 @@ class PartsAndContentsMapperTest {
         // When
         List<GeminiContent.GeminiPart> parts = List.of(
                 PartsAndContentsMapper.fromContentToGPart(ImageContent.from(withoutExtension.toUri())),
-                PartsAndContentsMapper.fromContentToGPart(
-                        AudioContent.from(Audio.builder().url(withoutExtension.toUri()).build())),
-                PartsAndContentsMapper.fromContentToGPart(
-                        VideoContent.from(Video.builder().url(withoutExtension.toUri()).build())),
-                PartsAndContentsMapper.fromContentToGPart(
-                        PdfFileContent.from(PdfFile.builder().url(withoutExtension.toUri()).build())),
+                PartsAndContentsMapper.fromContentToGPart(AudioContent.from(
+                        Audio.builder().url(withoutExtension.toUri()).build())),
+                PartsAndContentsMapper.fromContentToGPart(VideoContent.from(
+                        Video.builder().url(withoutExtension.toUri()).build())),
+                PartsAndContentsMapper.fromContentToGPart(PdfFileContent.from(
+                        PdfFile.builder().url(withoutExtension.toUri()).build())),
                 PartsAndContentsMapper.fromContentToGPart(ImageContent.from(withExtension.toUri())));
 
         // Then
@@ -458,8 +490,8 @@ class PartsAndContentsMapperTest {
     @ValueSource(strings = {"https://example.com/photos/cat.png", "http://example.com/photos/cat.png"})
     void fromContentToGPart_passesImageUrlsOnToGemini(String url) {
         // When
-        GeminiContent.GeminiPart part = PartsAndContentsMapper.fromContentToGPart(
-                ImageContent.from(url, ImageContent.DetailLevel.HIGH), true);
+        GeminiContent.GeminiPart part =
+                PartsAndContentsMapper.fromContentToGPart(ImageContent.from(url, ImageContent.DetailLevel.HIGH), true);
 
         // Then
         assertThat(part.inlineData()).isNull();
