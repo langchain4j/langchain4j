@@ -1,0 +1,514 @@
+package dev.langchain4j.docs.reference;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.entry;
+
+import dev.langchain4j.docs.reference.ReferenceGenerator.Module;
+import dev.langchain4j.docs.reference.ReferenceGenerator.Result;
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import org.assertj.core.api.InstanceOfAssertFactories;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class ReferenceDocletTest {
+
+    private static final String ARTIFACT = "langchain4j-fixture";
+
+    @TempDir
+    static Path folder;
+
+    private static Path core;
+    private static Path fixture;
+    private static Result result;
+    private static Map<String, Object> json;
+
+    @BeforeAll
+    static void generateFixture() throws IOException {
+        core = folder.resolve("core/src/main/java");
+        write(core, "dev/langchain4j/model/chat/ChatModel.java", """
+                package dev.langchain4j.model.chat;
+
+                public interface ChatModel {}
+                """);
+        write(core, "dev/langchain4j/Experimental.java", """
+                package dev.langchain4j;
+
+                public @interface Experimental {}
+                """);
+        write(core, "dev/langchain4j/internal/Utils.java", """
+                package dev.langchain4j.internal;
+
+                public class Utils {
+                    public static <T> T getOrDefault(T value, T defaultValue) {
+                        return value != null ? value : defaultValue;
+                    }
+                }
+                """);
+
+        fixture = folder.resolve("fixture/src/main/java");
+        write(fixture, "dev/langchain4j/model/fixture/BaseChatModel.java", """
+                package dev.langchain4j.model.fixture;
+
+                import static dev.langchain4j.internal.Utils.getOrDefault;
+
+                public abstract class BaseChatModel {
+
+                    protected BaseChatModel(BaseBuilder<?> builder) {
+                        Boolean logRequests = getOrDefault(builder.logRequests, false);
+                    }
+
+                    public abstract static class BaseBuilder<B extends BaseBuilder<B>> {
+
+                        Boolean logRequests;
+
+                        /**
+                         * Logs the requests to the provider. Disabled by default.
+                         *
+                         * @since 1.2.0
+                         */
+                        public B logRequests(Boolean logRequests) {
+                            this.logRequests = logRequests;
+                            return (B) this;
+                        }
+                    }
+                }
+                """);
+        write(fixture, "dev/langchain4j/model/fixture/FixtureChatModel.java", """
+                package dev.langchain4j.model.fixture;
+
+                import static dev.langchain4j.internal.Utils.getOrDefault;
+
+                import com.example.missing.Listener;
+                import dev.langchain4j.Experimental;
+                import dev.langchain4j.model.chat.ChatModel;
+                import java.time.Duration;
+                import java.util.List;
+                import java.util.Map;
+
+                /**
+                 * A chat model used by the tests.
+                 *
+                 * @since 1.0.0
+                 */
+                @Experimental
+                public class FixtureChatModel extends BaseChatModel implements ChatModel {
+
+                    static final int DEFAULT_MAX_RETRIES = 3;
+
+                    public FixtureChatModel(Builder builder) {
+                        super(builder);
+                        Integer maxRetries = getOrDefault(builder.maxRetries, DEFAULT_MAX_RETRIES);
+                        Duration timeout = getOrDefault(builder.timeout, Duration.ofSeconds(5));
+                        Double temperature = getOrDefault(builder.temperature, -0.5);
+                        String baseUrl = getOrDefault(builder.baseUrl, FixtureDefaults.BASE_URL);
+                        Integer topK = getOrDefault(builder.topK, 1);
+                        Integer otherTopK = getOrDefault(builder.topK, 2);
+                        Integer notAnOption = getOrDefault(other.seed, 42);
+                    }
+
+                    public static Builder builder() {
+                        return new Builder();
+                    }
+
+                    public static class Builder extends BaseChatModel.BaseBuilder<Builder> {
+
+                        Integer maxRetries;
+                        Duration timeout;
+                        Double temperature;
+                        String baseUrl;
+                        Integer topK;
+
+                        /**
+                         * The number of {@code retries}, see <a href="https://example.com">the docs</a>. Not in the
+                         * first sentence.
+                         */
+                        public Builder maxRetries(Integer maxRetries) {
+                            return this;
+                        }
+
+                        public Builder timeout(Duration timeout) {
+                            return this;
+                        }
+
+                        public Builder temperature(Double temperature) {
+                            return this;
+                        }
+
+                        public Builder baseUrl(String baseUrl) {
+                            return this;
+                        }
+
+                        public Builder topK(Integer topK) {
+                            return this;
+                        }
+
+                        public Builder seed(Integer seed) {
+                            return this;
+                        }
+
+                        /** Sets the model by its name. */
+                        public Builder modelName(String modelName) {
+                            return this;
+                        }
+
+                        /** Sets the model. */
+                        public Builder modelName(FixtureModelName modelName) {
+                            return this;
+                        }
+
+                        public Builder listeners(Listener... listeners) {
+                            return this;
+                        }
+
+                        public Builder customHeaders(Map<String, List<String>> customHeaders) {
+                            return this;
+                        }
+
+                        /**
+                         * Sets the old option.
+                         *
+                         * @deprecated use {@link #modelName(String)} instead
+                         */
+                        @Deprecated
+                        public Builder oldOption(String value) {
+                            return this;
+                        }
+
+                        /**
+                         * Sets the new option.
+                         *
+                         * @since 1.25.0
+                         */
+                        @Experimental
+                        public Builder newOption(Integer value) {
+                            return this;
+                        }
+
+                        public String notAnOption() {
+                            return "";
+                        }
+
+                        public static Builder notAnOptionEither() {
+                            return new Builder();
+                        }
+
+                        @Override
+                        public String toString() {
+                            return "";
+                        }
+
+                        public FixtureChatModel build() {
+                            return new FixtureChatModel(this);
+                        }
+                    }
+                }
+                """);
+        write(fixture, "dev/langchain4j/model/fixture/FixtureDefaults.java", """
+                package dev.langchain4j.model.fixture;
+
+                class FixtureDefaults {
+                    static final String BASE_URL = "https://fixture.example.com";
+                }
+                """);
+        write(fixture, "dev/langchain4j/model/fixture/FixtureModelName.java", """
+                package dev.langchain4j.model.fixture;
+
+                public enum FixtureModelName {
+                    SMALL
+                }
+                """);
+        write(fixture, "dev/langchain4j/model/fixture/NotAModel.java", """
+                package dev.langchain4j.model.fixture;
+
+                public class NotAModel {
+                    public static Builder builder() {
+                        return new Builder();
+                    }
+
+                    public static class Builder {
+                        public Builder name(String name) {
+                            return this;
+                        }
+                    }
+                }
+                """);
+
+        Path output = folder.resolve("output");
+        Files.createDirectories(output);
+        Files.writeString(output.resolve("langchain4j-removed.json"), "{}\n");
+        result = generate(output, folder.resolve("no-overrides"));
+        json = parse(output.resolve(ARTIFACT + ".json"));
+    }
+
+    @Test
+    void writes_one_file_per_artifact_and_deletes_old_files() {
+        assertThat(result.problems()).isEmpty();
+        assertThat(result.success()).isTrue();
+        assertThat(folder.resolve("output")).isDirectoryContaining(path -> path.endsWith(ARTIFACT + ".json"));
+        assertThat(folder.resolve("output").resolve("langchain4j-removed.json")).doesNotExist();
+        assertThat(json)
+                .containsEntry("groupId", "dev.langchain4j")
+                .containsEntry("artifactId", ARTIFACT)
+                .containsEntry("releaseLine", "beta")
+                .containsEntry("stability", "beta");
+    }
+
+    @Test
+    void writes_an_index_to_find_a_class_by_its_simple_or_qualified_name() throws IOException {
+        Map<String, Object> index = parse(folder.resolve("output").resolve("index.json"));
+
+        assertThat(index)
+                .containsEntry("classes", Map.of("dev.langchain4j.model.fixture.FixtureChatModel", ARTIFACT))
+                .containsEntry(
+                        "simpleNames",
+                        Map.of("FixtureChatModel", List.of("dev.langchain4j.model.fixture.FixtureChatModel")));
+    }
+
+    @Test
+    void reads_only_classes_that_implement_an_integration_interface() {
+        assertThat(classes()).extracting(type -> type.get("name")).containsExactly("FixtureChatModel");
+        Map<String, Object> model = model();
+        assertThat(model)
+                .containsEntry("qualifiedName", "dev.langchain4j.model.fixture.FixtureChatModel")
+                .containsEntry("implements", List.of("ChatModel"))
+                .containsEntry("description", "A chat model used by the tests.")
+                .containsEntry("since", "1.0.0")
+                .containsEntry("experimental", true)
+                .containsEntry("deprecated", false)
+                .containsEntry("builder", "FixtureChatModel.Builder");
+    }
+
+    @Test
+    void reads_the_options_of_the_builder_and_of_its_superclasses() {
+        assertThat(options()).extracting(option -> option.get("name")).containsExactly(
+                "baseUrl",
+                "customHeaders",
+                "listeners",
+                "logRequests",
+                "maxRetries",
+                "modelName",
+                "newOption",
+                "oldOption",
+                "seed",
+                "temperature",
+                "timeout",
+                "topK");
+
+        Map<String, Object> signature = signatures("logRequests").get(0);
+        assertThat(signature)
+                .containsEntry("parameters", List.of("Boolean"))
+                .containsEntry("description", "Logs the requests to the provider.")
+                .containsEntry("since", "1.2.0");
+        assertThat(option("logRequests")).containsEntry("default", false).containsEntry("defaultSource", "code");
+    }
+
+    @Test
+    void reads_literal_and_constant_defaults_and_never_guesses_the_others() {
+        assertThat(option("maxRetries")).containsEntry("default", 3L).containsEntry("defaultSource", "code");
+        assertThat(option("temperature")).containsEntry("default", new BigDecimal("-0.5"));
+        assertThat(option("baseUrl")).containsEntry("default", "https://fixture.example.com");
+
+        assertThat(option("timeout")).containsEntry("default", null).containsEntry("defaultSource", null);
+        assertThat(option("topK")).containsEntry("default", null);
+        assertThat(option("seed")).containsEntry("default", null);
+        assertThat(result.statistics())
+                .contains(entry("options with a default from the code", 4L))
+                .contains(entry("options with several different defaults in the code", 1L));
+    }
+
+    @Test
+    void reads_the_first_sentence_as_plain_text() {
+        assertThat(signatures("maxRetries").get(0)).containsEntry("description", "The number of retries, see the docs.");
+        assertThat(signatures("timeout").get(0)).containsEntry("description", "");
+    }
+
+    @Test
+    void reads_since_deprecated_and_experimental_of_each_option() {
+        assertThat(signatures("oldOption").get(0))
+                .containsEntry("deprecated", true)
+                .containsEntry("experimental", false)
+                .containsEntry("since", null);
+        assertThat(signatures("newOption").get(0))
+                .containsEntry("deprecated", false)
+                .containsEntry("experimental", true)
+                .containsEntry("since", "1.25.0");
+        assertThat(result.statistics()).contains(entry("options with @since", 2L));
+    }
+
+    @Test
+    void groups_overloads_and_keeps_the_names_of_types_that_are_not_on_the_class_path() {
+        assertThat(signatures("modelName"))
+                .extracting(signature -> signature.get("parameters"))
+                .containsExactly(List.of("FixtureModelName"), List.of("String"));
+        assertThat(signatures("listeners").get(0)).containsEntry("parameters", List.of("Listener..."));
+        assertThat(signatures("customHeaders").get(0))
+                .containsEntry("parameters", List.of("Map<String, List<String>>"));
+    }
+
+    @Test
+    void writes_the_same_bytes_every_time() throws IOException {
+        Path again = folder.resolve("again");
+        assertThat(generate(again, folder.resolve("no-overrides")).success()).isTrue();
+        assertThat(Files.readString(again.resolve(ARTIFACT + ".json"), UTF_8))
+                .isEqualTo(Files.readString(folder.resolve("output").resolve(ARTIFACT + ".json"), UTF_8));
+    }
+
+    @Test
+    void applies_an_override() throws IOException {
+        Path overrides = folder.resolve("overrides-ok");
+        write(overrides, ARTIFACT + ".json", """
+                {
+                  "classes": {
+                    "FixtureChatModel": {
+                      "options": {
+                        "timeout": {"default": "PT15S", "description": "How long to wait for the provider."}
+                      }
+                    }
+                  }
+                }
+                """);
+        Path output = folder.resolve("output-ok");
+        Result withOverride = generate(output, overrides);
+
+        assertThat(withOverride.problems()).isEmpty();
+        Map<String, Object> timeout = option(parse(output.resolve(ARTIFACT + ".json")), "timeout");
+        assertThat(timeout).containsEntry("default", "PT15S").containsEntry("defaultSource", "override");
+        assertThat((List<?>) timeout.get("signatures"))
+                .singleElement()
+                .asInstanceOf(InstanceOfAssertFactories.MAP)
+                .containsEntry("description", "How long to wait for the provider.");
+    }
+
+    @Test
+    void fails_when_an_override_names_an_option_that_does_not_exist() throws IOException {
+        Path overrides = folder.resolve("overrides-missing");
+        write(overrides, ARTIFACT + ".json", """
+                {"classes": {"FixtureChatModel": {"options": {"maxRetry": {"default": 5}}}}}
+                """);
+        Path output = folder.resolve("output-missing");
+        Result failed = generate(output, overrides);
+
+        assertThat(failed.success()).isFalse();
+        assertThat(failed.problems())
+                .singleElement()
+                .asString()
+                .endsWith("class FixtureChatModel: option maxRetry does not exist");
+        assertThat(output.resolve(ARTIFACT + ".json")).doesNotExist();
+    }
+
+    @Test
+    void fails_when_an_override_replaces_a_default_from_the_code() throws IOException {
+        Path overrides = folder.resolve("overrides-conflict");
+        write(overrides, ARTIFACT + ".json", """
+                {"classes": {"FixtureChatModel": {"options": {"maxRetries": {"default": 5}}}}}
+                """);
+        Result failed = generate(folder.resolve("output-conflict"), overrides);
+
+        assertThat(failed.success()).isFalse();
+        assertThat(failed.problems()).singleElement().asString().endsWith("the code already gives the default 3");
+    }
+
+    @Test
+    void fails_when_an_override_names_a_class_that_does_not_exist() throws IOException {
+        Path overrides = folder.resolve("overrides-class");
+        write(overrides, ARTIFACT + ".json", """
+                {"classes": {"NotAModel": {"options": {"name": {"default": "x"}}}}}
+                """);
+        Result failed = generate(folder.resolve("output-class"), overrides);
+
+        assertThat(failed.success()).isFalse();
+        assertThat(failed.problems())
+                .singleElement()
+                .asString()
+                .endsWith("class NotAModel has no builder in " + ARTIFACT);
+    }
+
+    @Test
+    void reads_the_release_lines_of_the_bom() throws IOException {
+        Path bom = folder.resolve("bom.xml");
+        Files.writeString(bom, """
+                <project>
+                  <dependencyManagement>
+                    <dependencies>
+                      <dependency>
+                        <groupId>dev.langchain4j</groupId>
+                        <artifactId>langchain4j-open-ai</artifactId>
+                        <version>${langchain4j.stable.version}</version>
+                      </dependency>
+                      <!-- <dependency><groupId>dev.langchain4j</groupId><artifactId>commented-out</artifactId>
+                           <version>${langchain4j.beta.version}</version></dependency> -->
+                      <dependency>
+                        <groupId>dev.langchain4j</groupId>
+                        <artifactId>langchain4j-pgvector</artifactId>
+                        <version>${langchain4j.beta.version}</version>
+                      </dependency>
+                      <dependency>
+                        <groupId>com.example</groupId>
+                        <artifactId>other</artifactId>
+                        <version>${langchain4j.beta.version}</version>
+                      </dependency>
+                    </dependencies>
+                  </dependencyManagement>
+                </project>
+                """);
+
+        assertThat(ReferenceGenerator.bomReleaseLines(bom))
+                .containsExactly(entry("langchain4j-open-ai", "core"), entry("langchain4j-pgvector", "beta"));
+    }
+
+    private static Result generate(Path output, Path overrides) throws IOException {
+        return ReferenceGenerator.generate(
+                List.of(new Module(fixture, "dev.langchain4j", ARTIFACT, "beta")), List.of(core), output, overrides);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> classes() {
+        return (List<Map<String, Object>>) json.get("classes");
+    }
+
+    private static Map<String, Object> model() {
+        return classes().get(0);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> options() {
+        return (List<Map<String, Object>>) model().get("options");
+    }
+
+    private static Map<String, Object> option(String name) {
+        return option(json, name);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> option(Map<String, Object> artifact, String name) {
+        List<Map<String, Object>> classes = (List<Map<String, Object>>) artifact.get("classes");
+        return ((List<Map<String, Object>>) classes.get(0).get("options"))
+                .stream()
+                .filter(option -> name.equals(option.get("name")))
+                .findFirst()
+                .orElseThrow();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> signatures(String option) {
+        return (List<Map<String, Object>>) option(option).get("signatures");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> parse(Path file) throws IOException {
+        return (Map<String, Object>) Json.parse(Files.readString(file, UTF_8));
+    }
+
+    private static void write(Path root, String file, String content) throws IOException {
+        Path path = root.resolve(file);
+        Files.createDirectories(path.getParent());
+        Files.writeString(path, content, UTF_8);
+    }
+}

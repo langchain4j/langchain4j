@@ -1,0 +1,837 @@
+package dev.langchain4j.docs.reference;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+import com.sun.source.doctree.DocCommentTree;
+import com.sun.source.doctree.DocTree;
+import com.sun.source.doctree.SinceTree;
+import com.sun.source.tree.CompilationUnitTree;
+import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.IdentifierTree;
+import com.sun.source.tree.LiteralTree;
+import com.sun.source.tree.MemberSelectTree;
+import com.sun.source.tree.MethodInvocationTree;
+import com.sun.source.tree.MethodTree;
+import com.sun.source.tree.VariableTree;
+import com.sun.source.tree.Tree;
+import com.sun.source.tree.ParenthesizedTree;
+import com.sun.source.tree.UnaryTree;
+import com.sun.source.tree.ImportTree;
+import com.sun.source.util.DocTrees;
+import com.sun.source.util.TreePath;
+import com.sun.source.util.JavacTask;
+import com.sun.source.util.TreeScanner;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.stream.Stream;
+import javax.lang.model.SourceVersion;
+import javax.lang.model.element.Element;
+import javax.lang.model.element.ElementKind;
+import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Modifier;
+import javax.lang.model.element.TypeElement;
+import javax.lang.model.element.VariableElement;
+import javax.lang.model.type.DeclaredType;
+import javax.lang.model.type.TypeKind;
+import javax.lang.model.type.TypeMirror;
+import javax.lang.model.util.ElementFilter;
+import jdk.javadoc.doclet.Doclet;
+import jdk.javadoc.doclet.DocletEnvironment;
+import jdk.javadoc.doclet.Reporter;
+import javax.tools.JavaCompiler;
+import javax.tools.StandardJavaFileManager;
+import javax.tools.ToolProvider;
+
+/**
+ * Reads the builders of the integration classes and writes one JSON file per artifact. Started by
+ * {@link ReferenceGenerator}, which passes the modules, the output and overrides folders, and the report file.
+ */
+public class ReferenceDoclet implements Doclet {
+
+    /** The interfaces whose implementations go into the reference. */
+    static final Set<String> INTEGRATION_INTERFACES = Set.of(
+            "dev.langchain4j.code.CodeExecutionEngine",
+            "dev.langchain4j.model.audio.AudioTranscriptionModel",
+            "dev.langchain4j.model.audio.TextToSpeechModel",
+            "dev.langchain4j.model.chat.BatchChatModel",
+            "dev.langchain4j.model.chat.ChatModel",
+            "dev.langchain4j.model.chat.StreamingChatModel",
+            "dev.langchain4j.model.decision.DecisionModel",
+            "dev.langchain4j.model.embedding.BatchEmbeddingModel",
+            "dev.langchain4j.model.embedding.EmbeddingModel",
+            "dev.langchain4j.model.image.BatchImageModel",
+            "dev.langchain4j.model.image.ImageModel",
+            "dev.langchain4j.model.language.LanguageModel",
+            "dev.langchain4j.model.language.StreamingLanguageModel",
+            "dev.langchain4j.model.moderation.ModerationModel",
+            "dev.langchain4j.model.scoring.ScoringModel",
+            "dev.langchain4j.rag.content.retriever.ContentRetriever",
+            "dev.langchain4j.store.embedding.EmbeddingStore",
+            "dev.langchain4j.store.memory.chat.ChatMemoryStore",
+            "dev.langchain4j.web.search.WebSearchEngine");
+
+    private static final String EXPERIMENTAL = "dev.langchain4j.Experimental";
+    static final String INDEX_FILE = "index.json";
+    private static final Set<String> NOT_OPTIONS = Set.of("build", "toString", "equals", "hashCode");
+    private static final Set<String> OVERRIDE_OPTION_KEYS = Set.of("default", "description");
+
+    private record ModuleInfo(Path sources, String groupId, String artifactId, String releaseLine) {}
+
+    private final Map<String, String> optionValues = new HashMap<>();
+    private final List<String> problems = new ArrayList<>();
+    private final Map<String, Integer> statistics = new LinkedHashMap<>();
+    private final List<String> unreadable = new ArrayList<>();
+    private final List<String> withoutBuilder = new ArrayList<>();
+    private final Map<Path, CompilationUnitTree> parsedFiles = new HashMap<>();
+    private final JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
+    private final StandardJavaFileManager fileManager = compiler.getStandardFileManager(null, null, UTF_8);
+    private DocletEnvironment environment;
+    private DocTrees docTrees;
+
+    @Override
+    public void init(Locale locale, Reporter reporter) {}
+
+    @Override
+    public String getName() {
+        return "ReferenceDoclet";
+    }
+
+    @Override
+    public SourceVersion getSupportedSourceVersion() {
+        return SourceVersion.latest();
+    }
+
+    @Override
+    public Set<? extends Option> getSupportedOptions() {
+        Set<Option> options = new LinkedHashSet<>();
+        for (String name : List.of("--modules", "--output", "--overrides", "--report")) {
+            options.add(new Option() {
+                @Override
+                public int getArgumentCount() {
+                    return 1;
+                }
+
+                @Override
+                public String getDescription() {
+                    return name.substring(2);
+                }
+
+                @Override
+                public Kind getKind() {
+                    return Kind.STANDARD;
+                }
+
+                @Override
+                public List<String> getNames() {
+                    return List.of(name);
+                }
+
+                @Override
+                public String getParameters() {
+                    return "<path>";
+                }
+
+                @Override
+                public boolean process(String option, List<String> arguments) {
+                    optionValues.put(option, arguments.get(0));
+                    return true;
+                }
+            });
+        }
+        return options;
+    }
+
+    @Override
+    public boolean run(DocletEnvironment environment) {
+        this.environment = environment;
+        this.docTrees = environment.getDocTrees();
+        for (String counter : List.of(
+                "artifacts",
+                "classes",
+                "options",
+                "options with a default from the code",
+                "options with a default from an override",
+                "options with a Javadoc sentence",
+                "options with @since",
+                "options with several different defaults in the code")) {
+            statistics.put(counter, 0);
+        }
+        try {
+            List<ModuleInfo> modules = readModules(Path.of(optionValues.get("--modules")));
+            Map<ModuleInfo, List<Map<String, Object>>> classesByModule = new LinkedHashMap<>();
+            modules.forEach(module -> classesByModule.put(module, new ArrayList<>()));
+
+            List<TypeElement> types = new ArrayList<>(ElementFilter.typesIn(environment.getIncludedElements()));
+            types.sort(Comparator.comparing(type -> type.getQualifiedName().toString()));
+            for (TypeElement type : types) {
+                Optional<ModuleInfo> module = moduleOf(type, modules);
+                if (module.isPresent() && isIntegrationClass(type)) {
+                    readClass(type).ifPresent(entry -> classesByModule.get(module.get()).add(entry));
+                }
+            }
+
+            Path output = Path.of(optionValues.get("--output"));
+            Path overrides = Path.of(optionValues.get("--overrides"));
+            Map<Path, String> files = new TreeMap<>();
+            for (Map.Entry<ModuleInfo, List<Map<String, Object>>> entry : classesByModule.entrySet()) {
+                ModuleInfo module = entry.getKey();
+                applyOverrides(module, entry.getValue(), overrides);
+                if (entry.getValue().isEmpty()) {
+                    continue;
+                }
+                files.put(output.resolve(module.artifactId() + ".json"), Json.write(moduleJson(module, entry.getValue())));
+            }
+            files.put(output.resolve(INDEX_FILE), Json.write(index(classesByModule)));
+            if (problems.isEmpty()) {
+                writeFiles(output, files);
+            }
+            count("artifacts", files.size() - 1);
+        } catch (RuntimeException | IOException e) {
+            problems.add("the reference doclet failed: " + e);
+        }
+        writeReport();
+        return problems.isEmpty();
+    }
+
+    private static List<ModuleInfo> readModules(Path file) throws IOException {
+        List<ModuleInfo> modules = new ArrayList<>();
+        for (String line : Files.readAllLines(file, UTF_8)) {
+            if (line.isBlank()) {
+                continue;
+            }
+            String[] parts = line.split("\t");
+            modules.add(new ModuleInfo(Path.of(parts[0]), parts[1], parts[2], parts[3]));
+        }
+        return modules;
+    }
+
+    private Optional<ModuleInfo> moduleOf(TypeElement type, List<ModuleInfo> modules) {
+        Optional<Path> file = sourceFile(type);
+        if (file.isEmpty()) {
+            return Optional.empty();
+        }
+        return modules.stream()
+                .filter(module -> file.get().startsWith(module.sources()))
+                .max(Comparator.comparingInt(module -> module.sources().getNameCount()));
+    }
+
+    private Optional<Path> sourceFile(Element element) {
+        TreePath path = docTrees.getPath(element);
+        if (path == null) {
+            return Optional.empty();
+        }
+        return Optional.of(
+                Path.of(path.getCompilationUnit().getSourceFile().toUri()).toAbsolutePath().normalize());
+    }
+
+    private boolean isIntegrationClass(TypeElement type) {
+        Set<Modifier> modifiers = type.getModifiers();
+        return type.getKind() == ElementKind.CLASS
+                && modifiers.contains(Modifier.PUBLIC)
+                && !modifiers.contains(Modifier.ABSTRACT)
+                && (type.getNestingKind().isNested() ? modifiers.contains(Modifier.STATIC) : true)
+                && !integrationInterfaces(type).isEmpty();
+    }
+
+    /** The integration interfaces {@code type} implements, also through superclasses and superinterfaces. */
+    private Set<String> integrationInterfaces(TypeElement type) {
+        Set<String> found = new TreeSet<>();
+        List<TypeMirror> queue = new ArrayList<>(List.of(type.asType()));
+        Set<String> seen = new HashSet<>();
+        while (!queue.isEmpty()) {
+            TypeMirror current = queue.remove(queue.size() - 1);
+            if (current.getKind() != TypeKind.DECLARED) {
+                continue;
+            }
+            TypeElement element = (TypeElement) ((DeclaredType) current).asElement();
+            String name = element.getQualifiedName().toString();
+            if (!seen.add(name)) {
+                continue;
+            }
+            if (INTEGRATION_INTERFACES.contains(name)) {
+                found.add(element.getSimpleName().toString());
+            }
+            queue.addAll(environment.getTypeUtils().directSupertypes(current));
+        }
+        return found;
+    }
+
+    private Optional<Map<String, Object>> readClass(TypeElement type) {
+        Optional<ExecutableElement> builderMethod = ElementFilter.methodsIn(type.getEnclosedElements()).stream()
+                .filter(method -> method.getSimpleName().contentEquals("builder"))
+                .filter(method -> method.getParameters().isEmpty())
+                .filter(method -> method.getModifiers().containsAll(Set.of(Modifier.PUBLIC, Modifier.STATIC)))
+                .findFirst();
+        if (builderMethod.isEmpty()) {
+            List<String> otherBuilders = ElementFilter.methodsIn(type.getEnclosedElements()).stream()
+                    .filter(method -> method.getModifiers().containsAll(Set.of(Modifier.PUBLIC, Modifier.STATIC)))
+                    .filter(method -> method.getSimpleName().toString().toLowerCase(Locale.ROOT).endsWith("builder"))
+                    .map(method -> method.getSimpleName() + "(" + String.join(", ", parameterTypes(method)) + ")")
+                    .sorted()
+                    .toList();
+            if (otherBuilders.isEmpty()) {
+                withoutBuilder.add(type.getQualifiedName().toString());
+            } else {
+                unreadable.add(type.getQualifiedName() + ": no builder() without parameters, only "
+                        + String.join(", ", otherBuilders));
+            }
+            return Optional.empty();
+        }
+        TypeMirror builderType = builderMethod.get().getReturnType();
+        if (builderType.getKind() != TypeKind.DECLARED) {
+            unreadable.add(type.getQualifiedName() + ": builder() returns " + builderType + ", which cannot be read");
+            return Optional.empty();
+        }
+        TypeElement builder = (TypeElement) ((DeclaredType) builderType).asElement();
+        Map<String, DefaultValue> defaults = readDefaults(type);
+
+        Map<String, Object> entry = new LinkedHashMap<>();
+        entry.put("name", type.getSimpleName().toString());
+        entry.put("qualifiedName", type.getQualifiedName().toString());
+        entry.put("implements", new ArrayList<>(integrationInterfaces(type)));
+        entry.put("description", firstSentence(type).orElse(""));
+        entry.put("since", since(type).orElse(null));
+        entry.put("experimental", isExperimental(type));
+        entry.put("deprecated", environment.getElementUtils().isDeprecated(type));
+        entry.put("builder", simpleTypeName(builderType.toString()));
+
+        List<Map<String, Object>> options = new ArrayList<>();
+        readOptions(builder)
+                .forEach((name, methods) ->
+                        options.add(option(name, methods, Optional.ofNullable(defaults.get(name)))));
+        entry.put("options", options);
+        count("classes", 1);
+        return Optional.of(entry);
+    }
+
+    /**
+     * The options of a builder: its public instance methods and those of its superclasses that return the builder (or
+     * a type variable, for generic base builders), grouped by name. A method overridden in a subclass counts once.
+     */
+    private Map<String, List<ExecutableElement>> readOptions(TypeElement builder) {
+        Map<String, List<ExecutableElement>> options = new TreeMap<>();
+        Set<String> signatures = new HashSet<>();
+        Set<String> builderTypes = new HashSet<>();
+        List<TypeElement> chain = new ArrayList<>();
+        for (TypeElement current = builder; current != null; current = superclass(current).orElse(null)) {
+            chain.add(current);
+            builderTypes.add(current.getQualifiedName().toString());
+        }
+        for (TypeElement current : chain) {
+            for (ExecutableElement method : ElementFilter.methodsIn(current.getEnclosedElements())) {
+                Set<Modifier> modifiers = method.getModifiers();
+                if (!modifiers.contains(Modifier.PUBLIC)
+                        || modifiers.contains(Modifier.STATIC)
+                        || NOT_OPTIONS.contains(method.getSimpleName().toString())
+                        || !returnsBuilder(method, builderTypes)) {
+                    continue;
+                }
+                String signature = method.getSimpleName() + parameterTypes(method).toString();
+                if (signatures.add(signature)) {
+                    options.computeIfAbsent(method.getSimpleName().toString(), name -> new ArrayList<>())
+                            .add(method);
+                }
+            }
+        }
+        return options;
+    }
+
+    private Optional<TypeElement> superclass(TypeElement type) {
+        TypeMirror superclass = type.getSuperclass();
+        if (superclass.getKind() != TypeKind.DECLARED) {
+            return Optional.empty();
+        }
+        TypeElement element = (TypeElement) ((DeclaredType) superclass).asElement();
+        String name = element.getQualifiedName().toString();
+        return name.startsWith("java.") ? Optional.empty() : Optional.of(element);
+    }
+
+    private static boolean returnsBuilder(ExecutableElement method, Set<String> builderTypes) {
+        TypeMirror returnType = method.getReturnType();
+        if (returnType.getKind() == TypeKind.TYPEVAR) {
+            return true;
+        }
+        return returnType.getKind() == TypeKind.DECLARED
+                && builderTypes.contains(((TypeElement) ((DeclaredType) returnType).asElement())
+                        .getQualifiedName()
+                        .toString());
+    }
+
+    private Map<String, Object> option(
+            String name, List<ExecutableElement> methods, Optional<DefaultValue> defaultValue) {
+        List<Map<String, Object>> signatures = new ArrayList<>();
+        boolean hasDescription = false;
+        boolean hasSince = false;
+        for (ExecutableElement method : methods) {
+            Map<String, Object> signature = new LinkedHashMap<>();
+            Optional<String> description = firstSentence(method).or(() -> inheritedFirstSentence(method));
+            Optional<String> since = since(method);
+            signature.put("parameters", parameterTypes(method));
+            signature.put("description", description.orElse(""));
+            signature.put("since", since.orElse(null));
+            signature.put("experimental", isExperimental(method));
+            signature.put("deprecated", environment.getElementUtils().isDeprecated(method));
+            signatures.add(signature);
+            hasDescription |= description.isPresent();
+            hasSince |= since.isPresent();
+        }
+        signatures.sort(Comparator.comparing((Map<String, Object> signature) ->
+                        ((List<?>) signature.get("parameters")).size())
+                .thenComparing(signature -> signature.get("parameters").toString()));
+
+        Map<String, Object> option = new LinkedHashMap<>();
+        option.put("name", name);
+        if (defaultValue.filter(DefaultValue::isKnown).isPresent()) {
+            option.put("default", defaultValue.get().value());
+            option.put("defaultSource", "code");
+            count("options with a default from the code", 1);
+        } else {
+            option.put("default", null);
+            option.put("defaultSource", null);
+            if (defaultValue.filter(DefaultValue::isConflicting).isPresent()) {
+                count("options with several different defaults in the code", 1);
+            }
+        }
+        option.put("signatures", signatures);
+        count("options", 1);
+        count("options with a Javadoc sentence", hasDescription ? 1 : 0);
+        count("options with @since", hasSince ? 1 : 0);
+        return option;
+    }
+
+    private List<String> parameterTypes(ExecutableElement method) {
+        List<String> types = new ArrayList<>();
+        List<? extends VariableElement> parameters = method.getParameters();
+        for (int i = 0; i < parameters.size(); i++) {
+            String type = simpleTypeName(typeName(method, i));
+            if (method.isVarArgs() && i == parameters.size() - 1 && type.endsWith("[]")) {
+                type = type.substring(0, type.length() - 2) + "...";
+            }
+            types.add(type);
+        }
+        return types;
+    }
+
+    /**
+     * The type of a parameter. When the type uses a class that is not on the class path, some JDKs print
+     * {@code <any>}: then the type is taken as written in the source.
+     */
+    private String typeName(ExecutableElement method, int index) {
+        String type = method.getParameters().get(index).asType().toString();
+        if (!type.contains("<any>")) {
+            return type;
+        }
+        Tree tree = docTrees.getTree(method);
+        if (tree instanceof MethodTree methodTree) {
+            VariableTree parameter = methodTree.getParameters().get(index);
+            String written = parameter.getType().toString();
+            return written.endsWith("...") ? written.substring(0, written.length() - 3) + "[]" : written;
+        }
+        return type;
+    }
+
+    /** Drops the package prefixes from a type name, also inside type arguments. */
+    static String simpleTypeName(String type) {
+        return type.replaceAll("\\b(?:[a-z_][a-z0-9_]*\\.)+(?=[A-Za-z_])", "").replaceAll(",(?! )", ", ");
+    }
+
+    private Optional<String> inheritedFirstSentence(ExecutableElement method) {
+        Element owner = method.getEnclosingElement();
+        if (!(owner instanceof TypeElement type)) {
+            return Optional.empty();
+        }
+        for (TypeElement current = superclass(type).orElse(null);
+                current != null;
+                current = superclass(current).orElse(null)) {
+            for (ExecutableElement candidate : ElementFilter.methodsIn(current.getEnclosedElements())) {
+                if (environment.getElementUtils().overrides(method, candidate, type)) {
+                    Optional<String> sentence = firstSentence(candidate);
+                    if (sentence.isPresent()) {
+                        return sentence;
+                    }
+                }
+            }
+        }
+        return Optional.empty();
+    }
+
+    private Optional<String> firstSentence(Element element) {
+        DocCommentTree comment = docTrees.getDocCommentTree(element);
+        if (comment == null) {
+            return Optional.empty();
+        }
+        String text = JavadocText.render(comment.getFirstSentence());
+        return text.isEmpty() ? Optional.empty() : Optional.of(text);
+    }
+
+    private Optional<String> since(Element element) {
+        DocCommentTree comment = docTrees.getDocCommentTree(element);
+        if (comment == null) {
+            return Optional.empty();
+        }
+        return comment.getBlockTags().stream()
+                .filter(tag -> tag.getKind() == DocTree.Kind.SINCE)
+                .map(tag -> JavadocText.render(((SinceTree) tag).getBody()))
+                .filter(text -> !text.isEmpty())
+                .findFirst();
+    }
+
+    private static boolean isExperimental(Element element) {
+        return element.getAnnotationMirrors().stream()
+                .anyMatch(annotation -> ((TypeElement) annotation.getAnnotationType().asElement())
+                        .getQualifiedName()
+                        .contentEquals(EXPERIMENTAL));
+    }
+
+    /**
+     * What the code gives as the default of one builder field: the constant values (keyed by their JSON form), and
+     * whether some call computes it instead.
+     */
+    private record DefaultValue(Map<String, Object> constants, boolean computed) {
+
+        boolean isKnown() {
+            return !computed && constants.size() == 1;
+        }
+
+        Object value() {
+            return constants.values().iterator().next();
+        }
+
+        boolean isConflicting() {
+            return constants.size() + (computed ? 1 : 0) > 1;
+        }
+    }
+
+    /**
+     * Reads {@code getOrDefault(builder.<field>, <default>)} in the source files of the class and of its
+     * superclasses. A default counts only when it is a literal or a compile-time constant, and the same everywhere
+     * for that field. The Javadoc tool drops method bodies, so the files are parsed again here.
+     */
+    private Map<String, DefaultValue> readDefaults(TypeElement type) {
+        Map<String, Map<String, Object>> constants = new HashMap<>();
+        Set<String> computed = new HashSet<>();
+        Map<Path, TypeElement> files = new LinkedHashMap<>();
+        for (TypeElement current = type; current != null; current = superclass(current).orElse(null)) {
+            TypeElement owner = current;
+            sourceFile(current).ifPresent(file -> files.putIfAbsent(file, owner));
+        }
+        for (Map.Entry<Path, TypeElement> file : files.entrySet()) {
+            CompilationUnitTree unit = parse(file.getKey());
+            ConstantResolver resolver = new ConstantResolver(unit, file.getValue());
+            new TreeScanner<Void, Void>() {
+                @Override
+                public Void visitMethodInvocation(MethodInvocationTree invocation, Void unused) {
+                    if (isGetOrDefault(invocation) && invocation.getArguments().size() == 2) {
+                        builderField(invocation.getArguments().get(0)).ifPresent(field -> {
+                            Optional<Object> value = resolver.value(invocation.getArguments().get(1));
+                            if (value.isPresent()) {
+                                constants.computeIfAbsent(field, key -> new TreeMap<>())
+                                        .putIfAbsent(Json.write(value.get()), value.get());
+                            } else {
+                                computed.add(field);
+                            }
+                        });
+                    }
+                    return super.visitMethodInvocation(invocation, unused);
+                }
+            }.scan(unit, null);
+        }
+        Map<String, DefaultValue> defaults = new HashMap<>();
+        Set<String> fields = new HashSet<>(constants.keySet());
+        fields.addAll(computed);
+        for (String field : fields) {
+            defaults.put(field, new DefaultValue(constants.getOrDefault(field, Map.of()), computed.contains(field)));
+        }
+        return defaults;
+    }
+
+    private CompilationUnitTree parse(Path file) {
+        return parsedFiles.computeIfAbsent(file, path -> {
+            try {
+                JavacTask task = (JavacTask) compiler.getTask(
+                        null, fileManager, diagnostic -> {}, List.of("-proc:none"), null,
+                        fileManager.getJavaFileObjects(path));
+                return task.parse().iterator().next();
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        });
+    }
+
+    private static boolean isGetOrDefault(MethodInvocationTree invocation) {
+        ExpressionTree select = invocation.getMethodSelect();
+        if (select instanceof IdentifierTree identifier) {
+            return identifier.getName().contentEquals("getOrDefault");
+        }
+        return select instanceof MemberSelectTree member && member.getIdentifier().contentEquals("getOrDefault");
+    }
+
+    private static Optional<String> builderField(ExpressionTree argument) {
+        if (argument instanceof MemberSelectTree member
+                && member.getExpression() instanceof IdentifierTree owner
+                && owner.getName().contentEquals("builder")) {
+            return Optional.of(member.getIdentifier().toString());
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * Finds the value of a literal or of a compile-time constant in one source file. A constant is found by its name
+     * in the class (and its superclasses), in a static import, or as {@code Type.NAME} with a type of the same
+     * package, an import, or a nested type.
+     */
+    private final class ConstantResolver {
+
+        private final CompilationUnitTree unit;
+        private final TypeElement type;
+
+        ConstantResolver(CompilationUnitTree unit, TypeElement type) {
+            this.unit = unit;
+            this.type = type;
+        }
+
+        Optional<Object> value(ExpressionTree tree) {
+            if (tree instanceof ParenthesizedTree parenthesized) {
+                return value(parenthesized.getExpression());
+            }
+            if (tree instanceof LiteralTree literal) {
+                return Optional.ofNullable(literal.getValue());
+            }
+            if (tree instanceof UnaryTree unary
+                    && unary.getKind() == Tree.Kind.UNARY_MINUS
+                    && value(unary.getExpression()).orElse(null) instanceof Number number) {
+                return Optional.of(negate(number));
+            }
+            if (tree instanceof IdentifierTree identifier) {
+                String name = identifier.getName().toString();
+                for (TypeElement current = type; current != null; current = superclass(current).orElse(null)) {
+                    Optional<Object> constant = constant(current, name);
+                    if (constant.isPresent()) {
+                        return constant;
+                    }
+                }
+                return staticImport(name).flatMap(owner -> constant(owner, name));
+            }
+            if (tree instanceof MemberSelectTree member && member.getExpression() instanceof IdentifierTree owner) {
+                return typeNamed(owner.getName().toString())
+                        .flatMap(found -> constant(found, member.getIdentifier().toString()));
+            }
+            return Optional.empty();
+        }
+
+        private Optional<TypeElement> staticImport(String name) {
+            for (ImportTree importTree : unit.getImports()) {
+                if (importTree.isStatic()
+                        && importTree.getQualifiedIdentifier() instanceof MemberSelectTree member
+                        && (member.getIdentifier().contentEquals(name) || member.getIdentifier().contentEquals("*"))) {
+                    Optional<TypeElement> owner = typeElement(member.getExpression().toString());
+                    if (owner.isPresent() && constant(owner.get(), name).isPresent()) {
+                        return owner;
+                    }
+                }
+            }
+            return Optional.empty();
+        }
+
+        private Optional<TypeElement> typeNamed(String simpleName) {
+            if (type.getSimpleName().contentEquals(simpleName)) {
+                return Optional.of(type);
+            }
+            for (TypeElement nested : ElementFilter.typesIn(type.getEnclosedElements())) {
+                if (nested.getSimpleName().contentEquals(simpleName)) {
+                    return Optional.of(nested);
+                }
+            }
+            for (ImportTree importTree : unit.getImports()) {
+                String imported = importTree.getQualifiedIdentifier().toString();
+                if (!importTree.isStatic() && imported.endsWith("." + simpleName)) {
+                    return typeElement(imported);
+                }
+            }
+            String packageName = unit.getPackageName() == null ? "" : unit.getPackageName() + ".";
+            return typeElement(packageName + simpleName);
+        }
+
+        private Optional<TypeElement> typeElement(String qualifiedName) {
+            return Optional.ofNullable(environment.getElementUtils().getTypeElement(qualifiedName));
+        }
+
+        private Optional<Object> constant(TypeElement owner, String name) {
+            return ElementFilter.fieldsIn(owner.getEnclosedElements()).stream()
+                    .filter(field -> field.getSimpleName().contentEquals(name))
+                    .findFirst()
+                    .map(VariableElement::getConstantValue);
+        }
+    }
+
+    private static Object negate(Number number) {
+        if (number instanceof Integer value) {
+            return -value;
+        }
+        if (number instanceof Long value) {
+            return -value;
+        }
+        if (number instanceof Float value) {
+            return -value;
+        }
+        return -number.doubleValue();
+    }
+
+    /**
+     * Where each class is: {@code {"classes": {"<qualified name>": "<artifactId>"}, "simpleNames": {"<simple name>":
+     * ["<qualified name>", ...]}}}. A simple name with more than one qualified name is ambiguous.
+     */
+    private static Map<String, Object> index(Map<ModuleInfo, List<Map<String, Object>>> classesByModule) {
+        Map<String, Object> byQualifiedName = new TreeMap<>();
+        Map<String, List<String>> bySimpleName = new TreeMap<>();
+        classesByModule.forEach((module, classes) -> classes.forEach(type -> {
+            String qualifiedName = type.get("qualifiedName").toString();
+            byQualifiedName.put(qualifiedName, module.artifactId());
+            bySimpleName.computeIfAbsent(type.get("name").toString(), name -> new ArrayList<>())
+                    .add(qualifiedName);
+        }));
+        bySimpleName.values().forEach(names -> names.sort(Comparator.naturalOrder()));
+        Map<String, Object> index = new LinkedHashMap<>();
+        index.put("classes", byQualifiedName);
+        index.put("simpleNames", bySimpleName);
+        return index;
+    }
+
+    private Map<String, Object> moduleJson(ModuleInfo module, List<Map<String, Object>> classes) {
+        Map<String, Object> json = new LinkedHashMap<>();
+        json.put("groupId", module.groupId());
+        json.put("artifactId", module.artifactId());
+        json.put("releaseLine", module.releaseLine());
+        json.put("stability", "core".equals(module.releaseLine()) ? "stable" : "beta");
+        json.put("classes", classes);
+        return json;
+    }
+
+    /**
+     * Applies {@code <overrides>/<artifactId>.json}:
+     * {@code {"classes": {"<class>": {"options": {"<option>": {"default": ..., "description": "..."}}}}}}.
+     * A class may be named by its simple or qualified name. Every name must exist, and an override may not replace a
+     * default that the code gives.
+     */
+    @SuppressWarnings("unchecked")
+    private void applyOverrides(ModuleInfo module, List<Map<String, Object>> classes, Path overridesFolder)
+            throws IOException {
+        Path file = overridesFolder.resolve(module.artifactId() + ".json");
+        if (!Files.exists(file)) {
+            return;
+        }
+        String where = file.toString();
+        Object parsed;
+        try {
+            parsed = Json.parse(Files.readString(file, UTF_8));
+        } catch (IllegalArgumentException e) {
+            problems.add(where + ": not valid JSON: " + e.getMessage());
+            return;
+        }
+        if (!(parsed instanceof Map<?, ?> root) || !root.keySet().equals(Set.of("classes"))
+                || !(root.get("classes") instanceof Map<?, ?> classOverrides)) {
+            problems.add(where + ": expected {\"classes\": {...}}");
+            return;
+        }
+        for (Map.Entry<?, ?> classEntry : classOverrides.entrySet()) {
+            String className = classEntry.getKey().toString();
+            List<Map<String, Object>> matches = classes.stream()
+                    .filter(entry -> className.equals(entry.get("name")) || className.equals(entry.get("qualifiedName")))
+                    .toList();
+            if (matches.size() != 1) {
+                problems.add(where + ": class " + className
+                        + (matches.isEmpty() ? " has no builder in " + module.artifactId() : " is ambiguous, use the qualified name"));
+                continue;
+            }
+            if (!(classEntry.getValue() instanceof Map<?, ?> classOverride)
+                    || !classOverride.keySet().equals(Set.of("options"))
+                    || !(classOverride.get("options") instanceof Map<?, ?> optionOverrides)) {
+                problems.add(where + ": class " + className + ": expected {\"options\": {...}}");
+                continue;
+            }
+            List<Map<String, Object>> options = (List<Map<String, Object>>) matches.get(0).get("options");
+            for (Map.Entry<?, ?> optionEntry : optionOverrides.entrySet()) {
+                String optionName = optionEntry.getKey().toString();
+                Optional<Map<String, Object>> option = options.stream()
+                        .filter(entry -> optionName.equals(entry.get("name")))
+                        .findFirst();
+                if (option.isEmpty()) {
+                    problems.add(where + ": class " + className + ": option " + optionName + " does not exist");
+                    continue;
+                }
+                if (!(optionEntry.getValue() instanceof Map<?, ?> values)
+                        || !OVERRIDE_OPTION_KEYS.containsAll(values.keySet())) {
+                    problems.add(where + ": class " + className + ": option " + optionName
+                            + ": only \"default\" and \"description\" can be set");
+                    continue;
+                }
+                if (values.containsKey("default")) {
+                    if ("code".equals(option.get().get("defaultSource"))) {
+                        problems.add(where + ": class " + className + ": option " + optionName
+                                + ": the code already gives the default " + Json.write(option.get().get("default")).trim());
+                        continue;
+                    }
+                    option.get().put("default", values.get("default"));
+                    option.get().put("defaultSource", "override");
+                    count("options with a default from an override", 1);
+                }
+                if (values.containsKey("description")) {
+                    ((List<Map<String, Object>>) option.get().get("signatures"))
+                            .forEach(signature -> signature.put("description", values.get("description")));
+                }
+            }
+        }
+    }
+
+    /** Writes the files and deletes the JSON files of the output folder that were not written this time. */
+    private static void writeFiles(Path output, Map<Path, String> files) throws IOException {
+        Files.createDirectories(output);
+        try (Stream<Path> existing = Files.list(output)) {
+            for (Path path : existing.filter(path -> path.toString().endsWith(".json")).toList()) {
+                if (!files.containsKey(path)) {
+                    Files.delete(path);
+                }
+            }
+        }
+        for (Map.Entry<Path, String> file : files.entrySet()) {
+            if (!Files.exists(file.getKey()) || !Files.readString(file.getKey(), UTF_8).equals(file.getValue())) {
+                Files.writeString(file.getKey(), file.getValue(), UTF_8);
+            }
+        }
+    }
+
+    private void count(String counter, int amount) {
+        statistics.merge(counter, amount, Integer::sum);
+    }
+
+    private void writeReport() {
+        Map<String, Object> report = new LinkedHashMap<>();
+        Map<String, Object> counts = new LinkedHashMap<>(statistics);
+        counts.put("builders that could not be read", unreadable.size());
+        counts.put("integration classes without a builder() method", withoutBuilder.size());
+        report.put("statistics", counts);
+        report.put("unreadable", unreadable);
+        report.put("withoutBuilder", withoutBuilder);
+        report.put("problems", problems);
+        try {
+            Files.writeString(Path.of(optionValues.get("--report")), Json.write(report), UTF_8);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+}

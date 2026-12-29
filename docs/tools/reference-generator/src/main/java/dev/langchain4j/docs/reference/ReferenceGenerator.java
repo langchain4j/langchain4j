@@ -1,0 +1,264 @@
+package dev.langchain4j.docs.reference;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.StringWriter;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+import javax.tools.Diagnostic;
+import javax.tools.DocumentationTool;
+import javax.tools.JavaFileObject;
+import javax.tools.ToolProvider;
+
+/**
+ * Writes the reference data of the documentation: one JSON file per artifact of {@code langchain4j-bom}, with the
+ * builder options of every model, store, retriever and search engine class in it.
+ *
+ * <pre>
+ * ReferenceGenerator --repository &lt;repository root&gt; --output &lt;folder&gt; --overrides &lt;folder&gt;
+ *                    [--artifacts &lt;artifactId&gt;,&lt;artifactId&gt;...] [--verbose]
+ * </pre>
+ *
+ * With {@code --artifacts}, only those artifacts are read (and the output folder then holds only their files).
+ * {@code --verbose} also lists the integration classes that have no {@code builder()} method.
+ *
+ * The sources are read by the JDK's Javadoc tool with {@link ReferenceDoclet}. Third-party libraries are not on the
+ * class path: their types keep the name written in the source, which is all the reference needs.
+ */
+public final class ReferenceGenerator {
+
+    /** A Maven module whose classes go into the reference. */
+    record Module(Path sources, String groupId, String artifactId, String releaseLine) {}
+
+    /**
+     * The outcome of a run: whether it worked, the problems found (they stop the run), the builders that could not be
+     * read (they do not stop it) and the counts.
+     */
+    record Result(
+            boolean success,
+            List<String> problems,
+            List<String> unreadable,
+            List<String> withoutBuilder,
+            Map<String, Object> statistics) {}
+
+    private static final Pattern DEPENDENCY = Pattern.compile("<dependency>(.*?)</dependency>", Pattern.DOTALL);
+    private static final Map<String, String> BOM_LINES =
+            Map.of("${langchain4j.stable.version}", "core", "${langchain4j.beta.version}", "beta");
+    private static final Set<String> SKIPPED_FOLDERS = Set.of(".git", "target", "node_modules", "docs");
+
+    private ReferenceGenerator() {}
+
+    public static void main(String[] args) throws IOException {
+        Map<String, String> options = parseArguments(args);
+        Path repository = Path.of(options.get("--repository")).toAbsolutePath().normalize();
+        List<Module> modules = findModules(repository);
+        List<Path> extraSources = List.of();
+        if (options.containsKey("--artifacts")) {
+            Set<String> artifacts = Set.of(options.get("--artifacts").split(","));
+            modules = modules.stream()
+                    .filter(module -> artifacts.contains(module.artifactId()))
+                    .toList();
+            extraSources = List.of(repository.resolve("langchain4j-core/src/main/java"));
+        }
+        long start = System.nanoTime();
+        Result result = generate(
+                modules,
+                extraSources,
+                Path.of(options.get("--output")).toAbsolutePath().normalize(),
+                Path.of(options.get("--overrides")).toAbsolutePath().normalize());
+        long seconds = (System.nanoTime() - start) / 1_000_000_000L;
+        result.statistics().forEach((name, value) -> System.out.println(name + ": " + value));
+        System.out.println("modules: " + modules.size() + ", time: " + seconds + " s");
+        result.unreadable().forEach(builder -> System.out.println("not read: " + builder));
+        if (options.containsKey("--verbose")) {
+            result.withoutBuilder().forEach(type -> System.out.println("no builder(): " + type));
+        }
+        result.problems().forEach(System.err::println);
+        if (!result.success()) {
+            throw new IllegalStateException("the reference data was not written, see the problems above");
+        }
+    }
+
+    private static Map<String, String> parseArguments(String[] args) {
+        Map<String, String> options = new LinkedHashMap<>();
+        for (int i = 0; i < args.length; i++) {
+            if (args[i].equals("--verbose")) {
+                options.put(args[i], "true");
+            } else if (i + 1 < args.length) {
+                options.put(args[i], args[++i]);
+            }
+        }
+        for (String required : List.of("--repository", "--output", "--overrides")) {
+            if (!options.containsKey(required)) {
+                throw new IllegalArgumentException(
+                        "usage: ReferenceGenerator --repository <folder> --output <folder> --overrides <folder>"
+                                + " [--artifacts <artifactId>,<artifactId>...] [--verbose]");
+            }
+        }
+        return options;
+    }
+
+    /** The modules of the repository that {@code langchain4j-bom} publishes and that have main sources. */
+    static List<Module> findModules(Path repository) throws IOException {
+        Map<String, String> releaseLines = bomReleaseLines(repository.resolve("langchain4j-bom/pom.xml"));
+        List<Module> modules = new ArrayList<>();
+        try (Stream<Path> poms = Files.walk(repository)
+                .filter(path -> path.getFileName().toString().equals("pom.xml"))
+                .filter(path -> !isSkipped(repository.relativize(path)))) {
+            for (Path pom : poms.sorted().toList()) {
+                Path sources = pom.resolveSibling("src/main/java");
+                Optional<String> artifactId = artifactId(Files.readString(pom, UTF_8));
+                if (artifactId.isPresent() && releaseLines.containsKey(artifactId.get()) && Files.isDirectory(sources)) {
+                    modules.add(new Module(
+                            sources, "dev.langchain4j", artifactId.get(), releaseLines.get(artifactId.get())));
+                }
+            }
+        }
+        modules.sort(Comparator.comparing(Module::artifactId));
+        return modules;
+    }
+
+    private static boolean isSkipped(Path relative) {
+        for (Path part : relative) {
+            if (SKIPPED_FOLDERS.contains(part.toString())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Maps each {@code dev.langchain4j} artifact of the BOM to its release line ({@code core} or {@code beta}). */
+    static Map<String, String> bomReleaseLines(Path bom) throws IOException {
+        String xml = withoutComments(Files.readString(bom, UTF_8));
+        Map<String, String> lines = new LinkedHashMap<>();
+        Matcher dependency = DEPENDENCY.matcher(xml);
+        while (dependency.find()) {
+            String body = dependency.group(1);
+            String line = element(body, "version").map(BOM_LINES::get).orElse("");
+            boolean ours = element(body, "groupId").filter("dev.langchain4j"::equals).isPresent();
+            Optional<String> artifactId = element(body, "artifactId");
+            if (ours && !line.isEmpty() && artifactId.isPresent()) {
+                lines.put(artifactId.get(), line);
+            }
+        }
+        return lines;
+    }
+
+    private static Optional<String> artifactId(String pom) {
+        String xml = withoutComments(pom).replaceAll("(?s)<parent>.*?</parent>", "");
+        return element(xml, "artifactId");
+    }
+
+    private static String withoutComments(String xml) {
+        return xml.replaceAll("(?s)<!--.*?-->", "");
+    }
+
+    private static Optional<String> element(String xml, String name) {
+        Matcher matcher = Pattern.compile("<" + name + ">\\s*([^<]*?)\\s*</" + name + ">").matcher(xml);
+        return matcher.find() ? Optional.of(matcher.group(1)) : Optional.empty();
+    }
+
+    /**
+     * Runs {@link ReferenceDoclet} over the sources of {@code modules}. {@code extraSources} are source folders that
+     * are only read to resolve types (for example the core interfaces), not written to the reference.
+     */
+    static Result generate(List<Module> modules, List<Path> extraSources, Path output, Path overrides)
+            throws IOException {
+        Path work = Files.createTempDirectory("lc4j-reference-");
+        try {
+            Path modulesFile = work.resolve("modules.tsv");
+            Path reportFile = work.resolve("report.json");
+            Files.writeString(
+                    modulesFile,
+                    modules.stream()
+                            .map(module -> String.join(
+                                    "\t",
+                                    module.sources().toAbsolutePath().normalize().toString(),
+                                    module.groupId(),
+                                    module.artifactId(),
+                                    module.releaseLine()))
+                            .collect(Collectors.joining("\n", "", "\n")),
+                    UTF_8);
+            String sourcePath = Stream.concat(modules.stream().map(Module::sources), extraSources.stream())
+                    .map(path -> path.toAbsolutePath().normalize().toString())
+                    .distinct()
+                    .collect(Collectors.joining(File.pathSeparator));
+            List<String> options = List.of(
+                    "--ignore-source-errors",
+                    "-quiet",
+                    "-encoding",
+                    "UTF-8",
+                    "-sourcepath",
+                    sourcePath,
+                    "-subpackages",
+                    "dev.langchain4j",
+                    "--modules",
+                    modulesFile.toString(),
+                    "--output",
+                    output.toString(),
+                    "--overrides",
+                    overrides.toString(),
+                    "--report",
+                    reportFile.toString());
+
+            List<Diagnostic<? extends JavaFileObject>> toolErrors = new ArrayList<>();
+            DocumentationTool tool = ToolProvider.getSystemDocumentationTool();
+            DocumentationTool.DocumentationTask task = tool.getTask(
+                    new StringWriter(),
+                    null,
+                    diagnostic -> {
+                        if (diagnostic.getKind() == Diagnostic.Kind.ERROR && diagnostic.getSource() == null) {
+                            toolErrors.add(diagnostic);
+                        }
+                    },
+                    ReferenceDoclet.class,
+                    options,
+                    null);
+            boolean finished = task.call();
+
+            if (!Files.exists(reportFile)) {
+                List<String> problems = new ArrayList<>();
+                problems.add("the Javadoc tool stopped before the reference doclet ran");
+                toolErrors.forEach(error -> problems.add(error.getMessage(null)));
+                return new Result(false, problems, List.of(), List.of(), Map.of());
+            }
+            @SuppressWarnings("unchecked")
+            Map<String, Object> report = (Map<String, Object>) Json.parse(Files.readString(reportFile, UTF_8));
+            @SuppressWarnings("unchecked")
+            List<String> problems = (List<String>) report.get("problems");
+            @SuppressWarnings("unchecked")
+            List<String> unreadable = (List<String>) report.get("unreadable");
+            @SuppressWarnings("unchecked")
+            List<String> withoutBuilder = (List<String>) report.get("withoutBuilder");
+            @SuppressWarnings("unchecked")
+            Map<String, Object> statistics = (Map<String, Object>) report.get("statistics");
+            return new Result(finished && problems.isEmpty(), problems, unreadable, withoutBuilder, statistics);
+        } finally {
+            deleteRecursively(work);
+        }
+    }
+
+    private static void deleteRecursively(Path folder) {
+        try (Stream<Path> paths = Files.walk(folder)) {
+            for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
+                Files.delete(path);
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+}
