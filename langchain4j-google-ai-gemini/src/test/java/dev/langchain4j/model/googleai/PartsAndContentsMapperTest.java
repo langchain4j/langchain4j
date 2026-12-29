@@ -432,12 +432,12 @@ class PartsAndContentsMapperTest {
         // When
         List<GeminiContent.GeminiPart> parts = List.of(
                 PartsAndContentsMapper.fromContentToGPart(ImageContent.from(withoutExtension.toUri())),
-                PartsAndContentsMapper.fromContentToGPart(
-                        AudioContent.from(Audio.builder().url(withoutExtension.toUri()).build())),
-                PartsAndContentsMapper.fromContentToGPart(
-                        VideoContent.from(Video.builder().url(withoutExtension.toUri()).build())),
-                PartsAndContentsMapper.fromContentToGPart(
-                        PdfFileContent.from(PdfFile.builder().url(withoutExtension.toUri()).build())),
+                PartsAndContentsMapper.fromContentToGPart(AudioContent.from(
+                        Audio.builder().url(withoutExtension.toUri()).build())),
+                PartsAndContentsMapper.fromContentToGPart(VideoContent.from(
+                        Video.builder().url(withoutExtension.toUri()).build())),
+                PartsAndContentsMapper.fromContentToGPart(PdfFileContent.from(
+                        PdfFile.builder().url(withoutExtension.toUri()).build())),
                 PartsAndContentsMapper.fromContentToGPart(ImageContent.from(withExtension.toUri())));
 
         // Then
@@ -458,8 +458,8 @@ class PartsAndContentsMapperTest {
     @ValueSource(strings = {"https://example.com/photos/cat.png", "http://example.com/photos/cat.png"})
     void fromContentToGPart_passesImageUrlsOnToGemini(String url) {
         // When
-        GeminiContent.GeminiPart part = PartsAndContentsMapper.fromContentToGPart(
-                ImageContent.from(url, ImageContent.DetailLevel.HIGH), true);
+        GeminiContent.GeminiPart part =
+                PartsAndContentsMapper.fromContentToGPart(ImageContent.from(url, ImageContent.DetailLevel.HIGH), true);
 
         // Then
         assertThat(part.inlineData()).isNull();
