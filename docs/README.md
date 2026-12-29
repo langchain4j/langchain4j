@@ -184,8 +184,9 @@ module plus `index.json` to `.generated/reference` (not committed). CI runs it b
 runs it with the expansion in every pull request, so a renamed class or option fails there.
 
 - **Classes:** public classes that implement an integration interface (`ChatModel`, `EmbeddingModel`,
-  `EmbeddingStore`, `ContentRetriever`, `WebSearchEngine` and others) and have a `public static builder()` method
-  without parameters.
+  `EmbeddingStore`, `ContentRetriever`, `WebSearchEngine`, `DocumentParser`, `ModelCatalog`, `TokenCountEstimator`
+  and others, listed in `ReferenceDoclet.INTEGRATION_INTERFACES`) and have a `public static builder()` method without
+  parameters.
 - **Options:** the public methods of the builder (and of its superclasses) that return the builder. Overloads are one
   row.
 - **Defaults:** read from the code when the class sets the field with `getOrDefault(builder.<option>, <value>)` and

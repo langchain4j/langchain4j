@@ -68,10 +68,13 @@ public class ReferenceDoclet implements Doclet {
     /** The interfaces whose implementations go into the reference. */
     static final Set<String> INTEGRATION_INTERFACES = Set.of(
             "dev.langchain4j.code.CodeExecutionEngine",
+            "dev.langchain4j.data.document.DocumentParser",
+            "dev.langchain4j.model.TokenCountEstimator",
             "dev.langchain4j.model.audio.AudioTranscriptionModel",
             "dev.langchain4j.model.audio.TextToSpeechModel",
             "dev.langchain4j.model.chat.BatchChatModel",
             "dev.langchain4j.model.chat.ChatModel",
+            "dev.langchain4j.model.catalog.ModelCatalog",
             "dev.langchain4j.model.chat.StreamingChatModel",
             "dev.langchain4j.model.decision.DecisionModel",
             "dev.langchain4j.model.embedding.BatchEmbeddingModel",
