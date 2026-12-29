@@ -41,7 +41,6 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Function;
-import java.util.stream.Stream;
 import javax.lang.model.SourceVersion;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
@@ -1005,21 +1004,40 @@ public class ReferenceDoclet implements Doclet {
         }
     }
 
-    /** Writes the files and deletes the JSON files of the output folder that were not written this time. */
+    /**
+     * Writes the files, then deletes the artifact files that the index of the previous run lists and that were not
+     * written this time. Other files of the output folder are left alone.
+     */
     private static void writeFiles(Path output, Map<Path, String> files) throws IOException {
         Files.createDirectories(output);
-        try (Stream<Path> existing = Files.list(output)) {
-            for (Path path : existing.filter(path -> path.toString().endsWith(".json")).toList()) {
-                if (!files.containsKey(path)) {
-                    Files.delete(path);
-                }
-            }
-        }
+        Set<Path> previous = previousArtifactFiles(output);
         for (Map.Entry<Path, String> file : files.entrySet()) {
             if (!Files.exists(file.getKey()) || !Files.readString(file.getKey(), UTF_8).equals(file.getValue())) {
                 Files.writeString(file.getKey(), file.getValue(), UTF_8);
             }
         }
+        for (Path path : previous) {
+            if (!files.containsKey(path)) {
+                Files.deleteIfExists(path);
+            }
+        }
+    }
+
+    private static Set<Path> previousArtifactFiles(Path output) throws IOException {
+        Path index = output.resolve(INDEX_FILE);
+        if (!Files.exists(index)) {
+            return Set.of();
+        }
+        Set<Path> files = new HashSet<>();
+        try {
+            if (Json.parse(Files.readString(index, UTF_8)) instanceof Map<?, ?> root
+                    && root.get("classes") instanceof Map<?, ?> classes) {
+                classes.values().forEach(artifactId -> files.add(output.resolve(artifactId + ".json")));
+            }
+        } catch (IllegalArgumentException e) {
+            return Set.of();
+        }
+        return files;
     }
 
     private void count(String counter, int amount) {

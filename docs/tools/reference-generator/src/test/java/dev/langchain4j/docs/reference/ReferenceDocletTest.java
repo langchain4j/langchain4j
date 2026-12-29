@@ -344,6 +344,10 @@ class ReferenceDocletTest {
         Path output = folder.resolve("output");
         Files.createDirectories(output);
         Files.writeString(output.resolve("langchain4j-removed.json"), "{}\n");
+        Files.writeString(output.resolve("not-reference-data.json"), "{}\n");
+        Files.writeString(
+                output.resolve("index.json"),
+                "{\"classes\": {\"dev.langchain4j.model.removed.RemovedChatModel\": \"langchain4j-removed\"}}\n");
         result = generate(output, folder.resolve("no-overrides"));
         json = parse(output.resolve(ARTIFACT + ".json"));
     }
@@ -354,11 +358,28 @@ class ReferenceDocletTest {
         assertThat(result.success()).isTrue();
         assertThat(folder.resolve("output")).isDirectoryContaining(path -> path.endsWith(ARTIFACT + ".json"));
         assertThat(folder.resolve("output").resolve("langchain4j-removed.json")).doesNotExist();
+        assertThat(folder.resolve("output").resolve("not-reference-data.json")).exists();
         assertThat(json)
                 .containsEntry("groupId", "dev.langchain4j")
                 .containsEntry("artifactId", ARTIFACT)
                 .containsEntry("releaseLine", "beta")
                 .containsEntry("stability", "beta");
+    }
+
+    @Test
+    void refuses_an_output_folder_that_is_or_holds_the_overrides_folder() throws IOException {
+        Path overrides = folder.resolve("docs-reference");
+        Files.createDirectories(overrides);
+        Files.writeString(overrides.resolve(ARTIFACT + ".json"), "{\"classes\": {}}\n");
+
+        for (Path output : List.of(overrides, folder, overrides.resolve("generated"))) {
+            Result failed = generate(output, overrides);
+
+            assertThat(failed.success()).isFalse();
+            assertThat(failed.problems()).singleElement(InstanceOfAssertFactories.STRING)
+                    .contains("must not be the same or inside each other");
+        }
+        assertThat(overrides.resolve(ARTIFACT + ".json")).hasContent("{\"classes\": {}}");
     }
 
     @Test

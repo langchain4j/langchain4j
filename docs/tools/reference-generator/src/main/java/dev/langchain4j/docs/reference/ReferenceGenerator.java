@@ -181,6 +181,18 @@ public final class ReferenceGenerator {
      */
     static Result generate(List<Module> modules, List<Path> extraSources, Path output, Path overrides)
             throws IOException {
+        Path outputFolder = output.toAbsolutePath().normalize();
+        Path overridesFolder = overrides.toAbsolutePath().normalize();
+        if (outputFolder.startsWith(overridesFolder) || overridesFolder.startsWith(outputFolder)) {
+            return new Result(
+                    false,
+                    List.of("the output folder " + outputFolder + " and the overrides folder " + overridesFolder
+                            + " must not be the same or inside each other: the output folder is written by the generator"),
+                    List.of(),
+                    List.of(),
+                    List.of(),
+                    Map.of());
+        }
         Path work = Files.createTempDirectory("lc4j-reference-");
         try {
             Path modulesFile = work.resolve("modules.tsv");
