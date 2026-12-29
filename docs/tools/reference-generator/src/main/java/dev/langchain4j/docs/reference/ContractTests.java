@@ -116,6 +116,13 @@ final class ContractTests {
     /** The value that {@link #capabilitiesByClass} gives a capability that no active test checks. */
     static final String NOT_TESTED = "not-tested";
 
+    /**
+     * Capabilities that are left out instead of {@link #NOT_TESTED} when no active test checks them. The contract
+     * checks {@code supportsDefaultRequestParameters()} only in the tests of features that a model does not support,
+     * so for most classes it would be "Not tested", which says nothing useful.
+     */
+    static final Set<String> LEFT_OUT_WHEN_NOT_TESTED = Set.of("supportsDefaultRequestParameters");
+
     private static final Set<String> TEST_ANNOTATIONS =
             Set.of("Test", "ParameterizedTest", "RepeatedTest", "TestFactory", "TestTemplate");
 
@@ -1007,7 +1014,7 @@ final class ContractTests {
             }
             unreadable.forEach(values::remove);
             names.stream()
-                    .filter(name -> !unreadable.contains(name))
+                    .filter(name -> !unreadable.contains(name) && !LEFT_OUT_WHEN_NOT_TESTED.contains(name))
                     .forEach(name -> values.putIfAbsent(name, NOT_TESTED));
             Map<String, Object> capabilities = new LinkedHashMap<>();
             capabilities.put("tests", classTests.stream()

@@ -229,7 +229,8 @@ fails there when a `reference` block or a file in `reference/` names it, and a r
     run, so the table says "Not tested" and not "No".
 
   A test that the class overrides with `@Disabled`, or without a test annotation, does not count. Anything else is
-  "Not tested". When two tests of a class disagree (for example two models), the value is "Varies by model or
+  "Not tested", except `supportsDefaultRequestParameters`: the contract checks it only in the tests of features that
+  the model does not support, so the row is left out when no test checks it. When two tests of a class disagree (for example two models), the value is "Varies by model or
   configuration". A value that is not a plain `true`, `false` or a combination of other capabilities is not shown.
   A reviewed value and a note can be set in `reference/<artifactId>.json`, next to the options, for example where the
   tests use one model and other models behave differently:

@@ -507,6 +507,29 @@ class ContractTestsTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void leaves_out_default_request_parameters_when_no_test_checks_it() {
+        Map<String, Boolean> values = Map.of("supportsDefaultRequestParameters", true, "supportsTools", false);
+        ContractTests.Test notChecked = new ContractTests.Test(
+                "NotCheckedIT", fixtureTests, "ChatModel", Set.of(CHAT_MODEL), values, Set.of(), Set.of());
+        ContractTests.Test checked = new ContractTests.Test(
+                "CheckedIT", fixtureTests, "ChatModel", Set.of(OTHER_CHAT_MODEL), values, Set.of(),
+                Set.of("supportsDefaultRequestParameters"));
+
+        Map<String, Map<String, Object>> capabilities = ContractTests.capabilitiesByClass(
+                List.of(notChecked, checked),
+                Map.of(CHAT_MODEL, Set.of("ChatModel"), OTHER_CHAT_MODEL, Set.of("ChatModel")),
+                Map.of(CHAT_MODEL, fixtureTests, OTHER_CHAT_MODEL, fixtureTests));
+
+        assertThat((Map<String, Object>) capabilities.get(CHAT_MODEL).get("values"))
+                .containsExactly(Map.entry("supportsTools", ContractTests.NOT_TESTED));
+        assertThat((Map<String, Object>) capabilities.get(OTHER_CHAT_MODEL).get("values"))
+                .containsExactly(
+                        Map.entry("supportsDefaultRequestParameters", true),
+                        Map.entry("supportsTools", ContractTests.NOT_TESTED));
+    }
+
+    @Test
     void fails_with_the_file_and_line_of_a_syntax_error_in_a_test_file(@TempDir Path brokenFolder) throws IOException {
         Path brokenTests = brokenFolder.resolve("broken/src/test/java");
         write(brokenTests, "dev/langchain4j/model/broken/BrokenChatModelIT.java", """
