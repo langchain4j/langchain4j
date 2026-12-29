@@ -3,6 +3,7 @@ package dev.langchain4j.model.openai;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static dev.langchain4j.internal.Utils.isNullOrEmpty;
 import static dev.langchain4j.model.openai.internal.OpenAiUtils.finishReasonFrom;
+import static dev.langchain4j.model.openai.internal.OpenAiUtils.isSentinel;
 import static dev.langchain4j.model.openai.internal.OpenAiUtils.logProbsFrom;
 import static dev.langchain4j.model.openai.internal.OpenAiUtils.providerErrorMessageFrom;
 import static dev.langchain4j.model.openai.internal.OpenAiUtils.tokenUsageFrom;
@@ -330,17 +331,6 @@ public class OpenAiStreamingResponseBuilder {
                                         .content(new ArrayList<>(logProbs))
                                         .build()))
                 .build();
-    }
-
-    private static boolean isSentinel(ToolCall toolCall) {
-        boolean hasId = !isNullOrBlank(toolCall.id());
-        FunctionCall functionCall = toolCall.function();
-        if (functionCall == null) {
-            return !hasId;
-        }
-        boolean hasName = !isNullOrBlank(functionCall.name());
-        boolean hasArguments = functionCall.arguments() != null;
-        return !hasId && !hasName && !hasArguments;
     }
 
     private static class ToolExecutionRequestBuilder {
