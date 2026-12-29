@@ -16,7 +16,7 @@
 //   `core` or `beta` for the other artifacts, depending on the version property `langchain4j-bom/pom.xml` gives them.
 // - A fenced block with the info string `reference` lists one class per line (`OpenAiChatModel`, or the full name when
 //   the simple name is ambiguous) and becomes a table of its builder options and, when contract tests cover it, a
-//   table of its capabilities. The data comes from `docs/.generated/reference`, which `npm run reference` writes from
+//   table of the contract test results (what the tests check, and "Not tested" for the rest). The data comes from `docs/.generated/reference`, which `npm run reference` writes from
 //   the Java sources (see `docs/tools/reference-generator`).
 // - Absolute links to docs pages (`](/tutorials/...)`, `](https://docs.langchain4j.dev/tutorials/...)`) are
 //   rejected: they leave the version the reader is in.
@@ -67,7 +67,37 @@ const SPRING_BOOT_STARTER = /-spring-boot\d*-starter$/;
 const COORDINATE = /^(?:([A-Za-z0-9_.-]+):)?([A-Za-z0-9_.-]+)$/;
 const CLASS_NAME = /^[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)*$/;
 const NOT_DOCUMENTED = '*not documented*';
-const CAPABILITY_VALUES = { true: '✅ Yes', false: '❌ No', varies: 'Varies by model or configuration' };
+const CAPABILITY_VALUES = { true: '✅ Yes', false: '❌ No', varies: 'Varies by model or configuration', 'not-tested': 'Not tested' };
+const CAPABILITY_LEGEND = 'These results come from the integration tests of LangChain4j and apply to the models and '
+    + 'configurations that these tests use. *Not tested* means that no active contract test checks it.';
+/** Labels for the capabilities whose method name alone reads wrong. Others are made from the name. */
+const CAPABILITY_LABELS = {
+    supportsDefaultRequestParameters: 'Default request parameters set on the builder',
+    supportsModelNameParameter: 'Model name per request',
+    supportsMaxOutputTokensParameter: 'Max output tokens per request',
+    supportsStopSequencesParameter: 'Stop sequences per request',
+    supportsToolChoiceRequired: 'Tool choice `REQUIRED`',
+    supportsToolChoiceRequiredWithSingleTool: 'Tool choice `REQUIRED` with one specific tool',
+    supportsToolChoiceRequiredWithMultipleTools: 'Tool choice `REQUIRED` with several tools',
+    supportsJsonResponseFormat: 'JSON mode without a schema',
+    supportsJsonResponseFormatWithSchema: 'JSON response format with a schema',
+    supportsJsonResponseFormatWithRawSchema: 'JSON response format with a raw JSON schema',
+    supportsToolsAndJsonResponseFormatWithSchema: 'Tools together with a JSON schema',
+    supportsSingleImageInputAsBase64EncodedString: 'One image as a Base64 string',
+    supportsMultipleImageInputsAsBase64EncodedStrings: 'Several images as Base64 strings',
+    supportsSingleImageInputAsPublicURL: 'One image as a public URL',
+    supportsMultipleImageInputsAsPublicURLs: 'Several images as public URLs',
+    supportsChatAsync: 'Asynchronous chat (`chatAsync`)',
+    supportsStreamingCancellation: 'Streaming cancellation (handler API)',
+    supportsInputTypeParameter: 'Input type (query or document) per request',
+    supportsDimensionsParameter: 'Embedding dimensions per request',
+    supportsInterleavedInput: 'Text and images in one embedding',
+    supportsContains: 'Metadata `contains` filter',
+    supportsRemoveAllByFilter: 'Remove all by filter',
+    supportsAsync: 'Asynchronous decisions',
+    supportsModelNames: 'Model name per request',
+    rejectsUnknownModelNames: 'Rejects unknown model names',
+};
 const BOM_LINES = { '${langchain4j.stable.version}': 'core', '${langchain4j.beta.version}': 'beta' };
 const TABS_IMPORTS = [
     { name: 'Tabs', pattern: /^import\s+Tabs\s+from\s+['"]@theme\/Tabs['"]/m, line: "import Tabs from '@theme/Tabs';" },
@@ -268,7 +298,7 @@ function dependencyTabs(dependencies, fence) {
 
 /**
  * Renders the reference block between `openIndex` and `closeIndex`: for each class, a table of its builder options and,
- * when contract tests cover it, a table of its capabilities.
+ * when contract tests cover it, a table of its contract test results.
  */
 function referenceTables(lines, openIndex, closeIndex, { release, reference, cache }, report) {
     const names = [];
@@ -358,13 +388,19 @@ function classTables(type, release) {
         ...type.options.map(option => `| ${code(option.name)} | ${optionTypes(option)} | ${optionDefault(option)} | ${optionDescription(option, type.module, release)} |`),
     ];
     if (type.capabilities && Object.keys(type.capabilities.values).length > 0) {
+        const notes = type.capabilities.notes ?? {};
         output.push(
             '',
-            `**\`${type.name}\` capabilities** (from the contract tests ${type.capabilities.tests.map(test => `\`${test}\``).join(', ')})`,
+            `**\`${type.name}\` contract test results (tested models)** (from the contract tests ${type.capabilities.tests.map(test => `\`${test}\``).join(', ')})`,
             '',
-            '| Capability | Supported |',
+            '| Capability | Result |',
             '| --- | --- |',
-            ...Object.entries(type.capabilities.values).map(([name, value]) => `| ${capabilityLabel(name)} | ${CAPABILITY_VALUES[value]} |`),
+            ...Object.entries(type.capabilities.values)
+                .map(([name, value]) => [capabilityLabel(name), `${CAPABILITY_VALUES[value]}${notes[name] ? `: ${escapeMarkdown(notes[name])}` : ''}`])
+                .sort(([a], [b]) => a.localeCompare(b, 'en'))
+                .map(([label, result]) => `| ${label} | ${result} |`),
+            '',
+            CAPABILITY_LEGEND,
         );
     }
     return output;
@@ -412,8 +448,11 @@ function sinceText(version, module, release) {
     return compareVersions(version, released) <= 0 ? `Since ${version}` : 'Not released yet';
 }
 
-/** `supportsJsonResponseFormatWithRawSchema` becomes "JSON response format with raw schema". */
+/** A label from `CAPABILITY_LABELS`, or from the name: `supportsImageInput` becomes "Image input". */
 function capabilityLabel(name) {
+    if (Object.hasOwn(CAPABILITY_LABELS, name)) {
+        return CAPABILITY_LABELS[name];
+    }
     const words = name.replace(/^supports/, '')
         .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
         .replace(/([A-Z]+)([A-Z][a-z]{2,})/g, '$1 $2')

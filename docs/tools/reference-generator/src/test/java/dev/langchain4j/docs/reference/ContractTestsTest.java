@@ -37,9 +37,57 @@ class ContractTestsTest {
 
                 import java.util.List;
 
+                import org.junit.jupiter.api.Test;
+                import org.junit.jupiter.api.condition.DisabledIf;
+                import org.junit.jupiter.params.ParameterizedTest;
+                import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
                 public abstract class AbstractBaseChatModelIT<M> {
 
                     protected abstract List<M> models();
+
+                    @ParameterizedTest
+                    @org.junit.jupiter.api.condition.EnabledIf("supportsTools")
+                    protected void should_execute_a_tool(M model) {
+                    }
+
+                    @ParameterizedTest
+                    @DisabledIf("supportsTools")
+                    protected void should_fail_if_tools_are_not_supported(M model) {
+                        if (supportsImages()) {
+                            return;
+                        }
+                    }
+
+                    @ParameterizedTest
+                    @org.junit.jupiter.api.condition.EnabledIf(value = "supportsToolChoiceRequiredWithSingleTool")
+                    protected void should_force_a_specific_tool(M model) {
+                    }
+
+                    @Test
+                    protected void should_answer_in_JSON() {
+                        if (supportsJsonResponseFormat()) {
+                            return;
+                        }
+                    }
+
+                    @Test
+                    void should_answer_with_tools_in_JSON() {
+                        assumeTrue(supportsToolsAndJsonResponseFormat(), "skipped");
+                    }
+
+                    @Test
+                    protected void should_stop() {
+                        assumeTrue(supportsStopSequences());
+                    }
+
+                    protected boolean supportsStopSequences() {
+                        return true;
+                    }
+
+                    protected boolean supportsImages() {
+                        return true;
+                    }
 
                     protected boolean supportsTools() {
                         return true;
@@ -84,7 +132,15 @@ class ContractTestsTest {
 
                 import dev.langchain4j.model.chat.ChatModel;
 
+                import org.junit.jupiter.api.Test;
+                import org.junit.jupiter.api.condition.EnabledIf;
+
                 public abstract class AbstractChatModelIT extends AbstractBaseChatModelIT<ChatModel> {
+
+                    @Test
+                    @EnabledIf("supportsChatAsync")
+                    protected void should_chat_asynchronously() {
+                    }
 
                     protected boolean supportsChatAsync() {
                         return false;
@@ -168,6 +224,17 @@ class ContractTestsTest {
                     @Override
                     protected boolean supportsTools() {
                         return super.supportsTools() && false;
+                    }
+
+                    @Override
+                    @org.junit.jupiter.api.Test
+                    @org.junit.jupiter.api.Disabled("the model cannot stop")
+                    protected void should_stop() {
+                    }
+
+                    @Override
+                    protected void should_force_a_specific_tool(ChatModel model) {
+                        // not a test any more: no test annotation
                     }
                 }
                 """);
@@ -308,11 +375,43 @@ class ContractTestsTest {
         assertThat(test.capabilities())
                 .containsExactly(
                         Map.entry("supportsChatAsync", true),
+                        Map.entry("supportsImages", true),
                         Map.entry("supportsNotTools", false),
+                        Map.entry("supportsStopSequences", true),
                         Map.entry("supportsToolChoiceRequired", false),
                         Map.entry("supportsToolChoiceRequiredWithSingleTool", false),
                         Map.entry("supportsTools", true));
         assertThat(test.unknown()).containsExactly("supportsJsonResponseFormat", "supportsToolsAndJsonResponseFormat");
+    }
+
+    @Test
+    void counts_a_value_of_the_test_class_when_an_active_test_is_guarded_by_it() {
+        assertThat(test("FixtureChatModelIT").tested())
+                .containsExactly(
+                        "supportsChatAsync", // @EnabledIf, set by the test class
+                        "supportsJsonResponseFormat", // called in the body of a test
+                        "supportsStopSequences", // inherited true, and assumeTrue(...) runs the test
+                        "supportsToolChoiceRequired", // through supportsToolChoiceRequiredWithSingleTool()
+                        "supportsToolChoiceRequiredWithSingleTool", // @EnabledIf(value = ...)
+                        "supportsTools", // inherited true, and @EnabledIf runs the test
+                        "supportsToolsAndJsonResponseFormat"); // assumeTrue(...) with a message
+    }
+
+    @Test
+    void does_not_count_inherited_values_that_no_running_test_checks() {
+        // supportsNotTools: no test is guarded by it
+        // supportsChatAsync: inherited false, and its only test is @EnabledIf, so it does not run
+        // supportsStopSequences: its test is overridden with @Disabled
+        // supportsToolChoiceRequired(WithSingleTool): its test is overridden without a test annotation
+        assertThat(test("FixtureChatModelWithoutToolsIT").tested())
+                .containsExactly(
+                        "supportsImages", // checked in an if of a test that runs because supportsTools() is false
+                        "supportsJsonResponseFormat",
+                        "supportsTools",
+                        "supportsToolsAndJsonResponseFormat");
+        // that test does not run when supportsTools() is true
+        assertThat(test("FixtureChatModelIT").tested()).doesNotContain("supportsImages");
+        assertThat(test("FixtureEmbeddingStoreIT").tested()).isEmpty();
     }
 
     @Test
@@ -352,11 +451,16 @@ class ContractTestsTest {
                 .containsEntry(
                         "values",
                         Map.of(
-                                "supportsChatAsync", "varies",
-                                "supportsNotTools", "varies",
-                                "supportsToolChoiceRequired", "varies",
-                                "supportsToolChoiceRequiredWithSingleTool", "varies",
+                                "supportsChatAsync", true, // the other test does not check it
+                                "supportsImages", true,
+                                "supportsNotTools", ContractTests.NOT_TESTED,
+                                "supportsStopSequences", true,
+                                "supportsToolChoiceRequired", false,
+                                "supportsToolChoiceRequiredWithSingleTool", false,
                                 "supportsTools", "varies"));
+        // supportsJsonResponseFormat and supportsToolsAndJsonResponseFormat are checked, but one value cannot be read
+        assertThat(capabilities.get(STORE))
+                .containsEntry("values", Map.of("supportsContains", ContractTests.NOT_TESTED));
         assertThat(capabilities.get(OTHER_CHAT_MODEL)).containsEntry("tests", List.of("OtherChatModelIT"));
         assertThat(capabilities.get(STREAMING_CHAT_MODEL))
                 .containsEntry("tests", List.of("FixtureStreamingChatModelIT"));

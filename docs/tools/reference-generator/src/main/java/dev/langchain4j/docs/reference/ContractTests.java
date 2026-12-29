@@ -3,11 +3,13 @@ package dev.langchain4j.docs.reference;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 import com.sun.source.tree.AnnotationTree;
+import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.BinaryTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
+import com.sun.source.tree.IfTree;
 import com.sun.source.tree.ImportTree;
 import com.sun.source.tree.LiteralTree;
 import com.sun.source.tree.MemberSelectTree;
@@ -60,6 +62,20 @@ import javax.tools.ToolProvider;
  * without running anything: a {@code true} or {@code false} literal, or {@code !}, {@code &&} and {@code ||} over other
  * such methods. Any other body (a field, a condition, a model name) gives no value: the value is never guessed.
  *
+ * <p>A value counts only when a test checks it ({@link Test#tested()}). A contract test method is guarded by a
+ * capability when its {@code @EnabledIf} or {@code @DisabledIf} names it, when its body calls it (for example in
+ * {@code assumeTrue(...)} or an {@code if}), or through a capability that is derived from it (such as
+ * {@code supportsToolChoiceRequiredWithSingleTool()}, which returns {@code supportsToolChoiceRequired()}). A guarded
+ * test is active unless the test class overrides it with {@code @Disabled} or without a test annotation. Then:
+ * <ul>
+ *     <li>a value that the test class or one of its superclasses of the same module sets counts when at least one
+ *     active test is guarded by the capability;</li>
+ *     <li>a value inherited from the contract counts only when an active test that runs for the test class checks
+ *     that value: an {@code @EnabledIf}, {@code assumeTrue(...)} or {@code if} for {@code true}, a {@code @DisabledIf}
+ *     or the {@code else} of an {@code if} for {@code false}. For example, {@code supportsChatAsync()} is
+ *     {@code false} in the contract, which only means that its test does not run.</li>
+ * </ul>
+ *
  * <p>The classes a test is about are the reference classes it builds with {@code X.builder()} or {@code new X(...)}
  * anywhere in its body, in the bodies of its own superclasses, and in the static methods of other test classes that
  * these bodies call.
@@ -80,7 +96,8 @@ final class ContractTests {
 
     /**
      * One contract test: its qualified name, its test source folder, the interface its contract tests, the reference
-     * classes it builds, the capabilities with a value read from the source, and those whose value could not be read.
+     * classes it builds, the capabilities with a value read from the source, those whose value could not be read, and
+     * the capabilities (of both) that an active test checks.
      */
     record Test(
             String name,
@@ -88,7 +105,51 @@ final class ContractTests {
             String contractInterface,
             Set<String> builtTypes,
             Map<String, Boolean> capabilities,
-            Set<String> unknown) {}
+            Set<String> unknown,
+            Set<String> tested) {}
+
+    /** The value that {@link #capabilitiesByClass} gives a capability that no active test checks. */
+    static final String NOT_TESTED = "not-tested";
+
+    private static final Set<String> TEST_ANNOTATIONS =
+            Set.of("Test", "ParameterizedTest", "RepeatedTest", "TestFactory", "TestTemplate");
+
+    /**
+     * How a test method depends on capabilities: the capabilities its {@code @EnabledIf} and {@code @DisabledIf} name,
+     * and those it checks when they are true, when they are false, or either way (also through derived capabilities,
+     * {@code assumeTrue(...)} and {@code if} conditions).
+     */
+    private record Guards(
+            Set<String> enabledIf, Set<String> disabledIf, Set<String> whenTrue, Set<String> whenFalse, Set<String> either) {
+
+        Guards() {
+            this(new HashSet<>(), new HashSet<>(), new HashSet<>(), new HashSet<>(), new HashSet<>());
+        }
+
+        /** Whether JUnit runs the test, given the capability values of the test class. */
+        boolean runs(Map<String, Boolean> values) {
+            return enabledIf.stream().allMatch(name -> Boolean.TRUE.equals(values.get(name)))
+                    && disabledIf.stream().allMatch(name -> Boolean.FALSE.equals(values.get(name)));
+        }
+
+        boolean mentions(String capability) {
+            return whenTrue.contains(capability) || whenFalse.contains(capability) || either.contains(capability);
+        }
+
+        Set<String> runningWhen(boolean value) {
+            return value ? whenTrue : whenFalse;
+        }
+    }
+
+    private enum Polarity {
+        TRUE,
+        FALSE,
+        EITHER;
+
+        Polarity negate() {
+            return this == TRUE ? FALSE : this == FALSE ? TRUE : EITHER;
+        }
+    }
 
     /** The contract tests found, and the concrete tests of a contract that are skipped (with the reason). */
     record Result(List<Test> tests, List<String> skipped) {}
@@ -302,13 +363,272 @@ final class ContractTests {
             }
         }
 
+        Set<TestClass> ownClasses = new HashSet<>();
+        for (TestClass type : chain) {
+            if (!contractClasses.contains(type) && type.root().equals(test.root())) {
+                ownClasses.add(type);
+            }
+        }
+        List<Guards> activeTests = activeContractTests(chain, contractClasses, capabilityNames);
+        Set<String> tested = new TreeSet<>();
+        for (String capability : capabilityNames) {
+            boolean checked;
+            if (setsValue(chain, 0, capability, ownClasses, new HashSet<>())) {
+                checked = activeTests.stream().anyMatch(guards -> guards.mentions(capability));
+            } else {
+                Boolean value = capabilities.get(capability);
+                checked = value != null
+                        && activeTests.stream()
+                                .anyMatch(guards -> guards.runs(capabilities)
+                                        && guards.runningWhen(value).contains(capability));
+            }
+            if (checked) {
+                tested.add(capability);
+            }
+        }
+
         Set<String> builtTypes = new TreeSet<>();
         for (TestClass type : chain) {
             if (!contractClasses.contains(type)) {
                 builtTypes.addAll(builtTypes(type));
             }
         }
-        return new Test(test.qualifiedName(), test.root(), CONTRACTS.get(contract.qualifiedName()), builtTypes, capabilities, unknown);
+        return new Test(
+                test.qualifiedName(),
+                test.root(),
+                CONTRACTS.get(contract.qualifiedName()),
+                builtTypes,
+                capabilities,
+                unknown,
+                tested);
+    }
+
+    /**
+     * Whether the value of {@code name()}, called on {@code chain.get(0)}, comes from a method of {@code ownClasses}:
+     * the method itself or a capability it calls.
+     */
+    private boolean setsValue(List<TestClass> chain, int from, String name, Set<TestClass> ownClasses, Set<String> visiting) {
+        for (int i = from; i < chain.size(); i++) {
+            TestClass type = chain.get(i);
+            Optional<MethodTree> method = methods(type).stream()
+                    .filter(candidate -> candidate.getName().contentEquals(name))
+                    .filter(candidate -> candidate.getParameters().isEmpty())
+                    .findFirst();
+            if (method.isEmpty()) {
+                continue;
+            }
+            if (ownClasses.contains(type)) {
+                return true;
+            }
+            if (method.get().getBody() == null || !visiting.add(i + ":" + name)) {
+                return false;
+            }
+            int declaredIn = i;
+            boolean[] own = {false};
+            new TreeScanner<Void, Void>() {
+                @Override
+                public Void visitMethodInvocation(MethodInvocationTree invocation, Void unused) {
+                    if (invocation.getArguments().isEmpty()) {
+                        ExpressionTree select = invocation.getMethodSelect();
+                        if (select instanceof IdentifierTree identifier) {
+                            own[0] |= setsValue(chain, 0, identifier.getName().toString(), ownClasses, visiting);
+                        } else if (select instanceof MemberSelectTree member
+                                && member.getExpression() instanceof IdentifierTree owner) {
+                            if (owner.getName().contentEquals("this")) {
+                                own[0] |= setsValue(chain, 0, member.getIdentifier().toString(), ownClasses, visiting);
+                            } else if (owner.getName().contentEquals("super")) {
+                                own[0] |= setsValue(
+                                        chain, declaredIn + 1, member.getIdentifier().toString(), ownClasses, visiting);
+                            }
+                        }
+                    }
+                    return super.visitMethodInvocation(invocation, unused);
+                }
+            }.scan(method.get().getBody(), null);
+            return own[0];
+        }
+        return false;
+    }
+
+    /**
+     * The guards of each test method of the contract that runs for the test class {@code chain.get(0)}: not
+     * overridden there, or overridden with a test annotation and without {@code @Disabled}.
+     */
+    private List<Guards> activeContractTests(
+            List<TestClass> chain, Set<TestClass> contractClasses, Set<String> capabilityNames) {
+        Map<String, Guards> guardsByTest = new LinkedHashMap<>();
+        for (TestClass type : contractClasses) {
+            for (MethodTree method : methods(type)) {
+                if (isTest(method)) {
+                    readGuards(
+                            method,
+                            guardsByTest.computeIfAbsent(testKey(method), key -> new Guards()),
+                            chain,
+                            contractClasses,
+                            capabilityNames);
+                }
+            }
+        }
+        List<Guards> active = new ArrayList<>();
+        guardsByTest.forEach((key, guards) -> {
+            Optional<MethodTree> effective = chain.stream()
+                    .flatMap(type -> methods(type).stream())
+                    .filter(method -> testKey(method).equals(key))
+                    .findFirst();
+            if (effective.isPresent()
+                    && isTest(effective.get())
+                    && !hasAnnotation(effective.get().getModifiers().getAnnotations(), "Disabled")) {
+                active.add(guards);
+            }
+        });
+        return active;
+    }
+
+    private static String testKey(MethodTree method) {
+        return method.getName() + "/" + method.getParameters().size();
+    }
+
+    private static boolean isTest(MethodTree method) {
+        return TEST_ANNOTATIONS.stream()
+                .anyMatch(annotation -> hasAnnotation(method.getModifiers().getAnnotations(), annotation));
+    }
+
+    private void readGuards(
+            MethodTree method,
+            Guards guards,
+            List<TestClass> chain,
+            Set<TestClass> contractClasses,
+            Set<String> capabilityNames) {
+        for (AnnotationTree annotation : method.getModifiers().getAnnotations()) {
+            String name = annotation.getAnnotationType().toString();
+            Polarity polarity = name.equals("EnabledIf") || name.endsWith(".EnabledIf")
+                    ? Polarity.TRUE
+                    : name.equals("DisabledIf") || name.endsWith(".DisabledIf") ? Polarity.FALSE : null;
+            if (polarity == null) {
+                continue;
+            }
+            for (ExpressionTree argument : annotation.getArguments()) {
+                ExpressionTree value = argument instanceof AssignmentTree assignment ? assignment.getExpression() : argument;
+                if (value instanceof LiteralTree literal && literal.getValue() instanceof String capability) {
+                    (polarity == Polarity.TRUE ? guards.enabledIf() : guards.disabledIf()).add(capability);
+                    addGuard(capability, polarity, guards, chain, contractClasses, capabilityNames, new HashSet<>());
+                }
+            }
+        }
+        if (method.getBody() == null) {
+            return;
+        }
+        new TreeScanner<Void, Void>() {
+            @Override
+            public Void visitIf(IfTree ifTree, Void unused) {
+                // the then branch runs when the condition is true, the else branch when it is false
+                guardsOf(ifTree.getCondition(), Polarity.TRUE, guards, chain, contractClasses, capabilityNames, new HashSet<>());
+                if (ifTree.getElseStatement() != null) {
+                    guardsOf(ifTree.getCondition(), Polarity.FALSE, guards, chain, contractClasses, capabilityNames, new HashSet<>());
+                }
+                return super.visitIf(ifTree, unused);
+            }
+
+            @Override
+            public Void visitMethodInvocation(MethodInvocationTree invocation, Void unused) {
+                String called = calledName(invocation);
+                if ((called.equals("assumeTrue") || called.equals("assumeFalse")) && !invocation.getArguments().isEmpty()) {
+                    Polarity polarity = called.equals("assumeTrue") ? Polarity.TRUE : Polarity.FALSE;
+                    guardsOf(invocation.getArguments().get(0), polarity, guards, chain, contractClasses, capabilityNames, new HashSet<>());
+                    invocation.getArguments().stream().skip(1).forEach(argument -> scan(argument, null));
+                    return null;
+                }
+                if (invocation.getArguments().isEmpty() && capabilityNames.contains(called)) {
+                    addGuard(called, Polarity.EITHER, guards, chain, contractClasses, capabilityNames, new HashSet<>());
+                }
+                return super.visitMethodInvocation(invocation, unused);
+            }
+        }.scan(method.getBody(), null);
+    }
+
+    /** The simple name of the called method: {@code x()}, {@code this.x()} or {@code Assumptions.x()}. */
+    private static String calledName(MethodInvocationTree invocation) {
+        ExpressionTree select = invocation.getMethodSelect();
+        if (select instanceof IdentifierTree identifier) {
+            return identifier.getName().toString();
+        }
+        if (select instanceof MemberSelectTree member
+                && member.getExpression() instanceof IdentifierTree owner
+                && !owner.getName().contentEquals("super")) {
+            return member.getIdentifier().toString();
+        }
+        return "";
+    }
+
+    /** Adds {@code capability}, and the capabilities that its body in the contract derives it from, to the guards. */
+    private void addGuard(
+            String capability,
+            Polarity polarity,
+            Guards guards,
+            List<TestClass> chain,
+            Set<TestClass> contractClasses,
+            Set<String> capabilityNames,
+            Set<String> visiting) {
+        (polarity == Polarity.TRUE ? guards.whenTrue() : polarity == Polarity.FALSE ? guards.whenFalse() : guards.either())
+                .add(capability);
+        if (!visiting.add(capability + ":" + polarity)) {
+            return;
+        }
+        chain.stream()
+                .filter(contractClasses::contains)
+                .flatMap(type -> methods(type).stream())
+                .filter(method -> method.getName().contentEquals(capability) && method.getParameters().isEmpty())
+                .findFirst()
+                .filter(method -> method.getBody() != null && method.getBody().getStatements().size() == 1)
+                .map(method -> method.getBody().getStatements().get(0))
+                .filter(ReturnTree.class::isInstance)
+                .ifPresent(returned -> guardsOf(
+                        ((ReturnTree) returned).getExpression(),
+                        polarity,
+                        guards,
+                        chain,
+                        contractClasses,
+                        capabilityNames,
+                        visiting));
+    }
+
+    private void guardsOf(
+            ExpressionTree expression,
+            Polarity polarity,
+            Guards guards,
+            List<TestClass> chain,
+            Set<TestClass> contractClasses,
+            Set<String> capabilityNames,
+            Set<String> visiting) {
+        if (expression instanceof ParenthesizedTree parenthesized) {
+            guardsOf(parenthesized.getExpression(), polarity, guards, chain, contractClasses, capabilityNames, visiting);
+        } else if (expression instanceof UnaryTree unary && unary.getKind() == Tree.Kind.LOGICAL_COMPLEMENT) {
+            guardsOf(unary.getExpression(), polarity.negate(), guards, chain, contractClasses, capabilityNames, visiting);
+        } else if (expression instanceof BinaryTree binary
+                && (binary.getKind() == Tree.Kind.CONDITIONAL_AND || binary.getKind() == Tree.Kind.CONDITIONAL_OR)) {
+            // a && b is true only when both are true; a || b is false only when both are false
+            Polarity both = binary.getKind() == Tree.Kind.CONDITIONAL_AND
+                    ? (polarity == Polarity.TRUE ? Polarity.TRUE : Polarity.EITHER)
+                    : (polarity == Polarity.FALSE ? Polarity.FALSE : Polarity.EITHER);
+            guardsOf(binary.getLeftOperand(), both, guards, chain, contractClasses, capabilityNames, visiting);
+            guardsOf(binary.getRightOperand(), both, guards, chain, contractClasses, capabilityNames, visiting);
+        } else if (expression instanceof MethodInvocationTree invocation && invocation.getArguments().isEmpty()) {
+            String called = calledName(invocation);
+            if (capabilityNames.contains(called)) {
+                addGuard(called, polarity, guards, chain, contractClasses, capabilityNames, visiting);
+            }
+        } else if (expression != null) {
+            new TreeScanner<Void, Void>() {
+                @Override
+                public Void visitMethodInvocation(MethodInvocationTree invocation, Void unused) {
+                    String called = calledName(invocation);
+                    if (invocation.getArguments().isEmpty() && capabilityNames.contains(called)) {
+                        addGuard(called, Polarity.EITHER, guards, chain, contractClasses, capabilityNames, visiting);
+                    }
+                    return super.visitMethodInvocation(invocation, unused);
+                }
+            }.scan(expression, null);
+        }
     }
 
     private static List<MethodTree> methods(TestClass type) {
@@ -480,9 +800,10 @@ final class ContractTests {
     }
 
     /**
-     * The capabilities of each reference class: the value of every capability that all its contract tests agree on,
-     * {@code "varies"} where they do not, and the tests that were read. A capability that one test gives no value for
-     * is left out, so that the reference never shows a guess.
+     * The capabilities of each reference class: the value of every capability that all its contract tests that check
+     * it agree on, {@code "varies"} where they do not, {@link #NOT_TESTED} where no test checks it, and the tests that
+     * were read. A capability that a checking test gives no value for is left out, so that the reference never shows a
+     * guess.
      *
      * <p>Only the tests of the class's own module count ({@code testRoots}: class to test source folder). A test of
      * another module that builds the class tests it against another server, such as {@code OpenAiChatModel} against
@@ -502,12 +823,23 @@ final class ContractTests {
         Map<String, Map<String, Object>> result = new TreeMap<>();
         testsByClass.forEach((type, classTests) -> {
             Map<String, Object> values = new TreeMap<>();
-            Set<String> unknown = new HashSet<>();
+            Set<String> names = new TreeSet<>();
+            Set<String> unreadable = new HashSet<>();
             for (Test test : classTests) {
-                unknown.addAll(test.unknown());
-                test.capabilities().forEach((name, value) -> values.merge(name, value, (a, b) -> a.equals(b) ? a : "varies"));
+                names.addAll(test.capabilities().keySet());
+                names.addAll(test.unknown());
+                for (String name : test.tested()) {
+                    if (test.unknown().contains(name)) {
+                        unreadable.add(name);
+                    } else {
+                        values.merge(name, test.capabilities().get(name), (a, b) -> a.equals(b) ? a : "varies");
+                    }
+                }
             }
-            unknown.forEach(values::remove);
+            unreadable.forEach(values::remove);
+            names.stream()
+                    .filter(name -> !unreadable.contains(name))
+                    .forEach(name -> values.putIfAbsent(name, NOT_TESTED));
             Map<String, Object> capabilities = new LinkedHashMap<>();
             capabilities.put("tests", classTests.stream()
                     .map(test -> test.name().substring(test.name().lastIndexOf('.') + 1))

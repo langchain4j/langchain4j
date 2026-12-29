@@ -82,7 +82,16 @@ const FIXTURE_MODEL = {
     ],
     capabilities: {
         tests: ['FixtureChatModelIT', 'FixtureChatModelSmallIT'],
-        values: { supportsChatAsync: false, supportsJsonResponseFormatWithRawSchema: true, supportsMultipleImageInputsAsPublicURLs: 'varies' },
+        values: {
+            supportsChatAsync: false,
+            supportsImageInput: 'not-tested',
+            supportsJsonResponseFormat: true,
+            supportsJsonResponseFormatWithRawSchema: true,
+            supportsMultipleImageInputsAsPublicURLs: 'varies',
+            supportsSingleImageInputAsPublicURL: true,
+            supportsStopSequencesParameter: 'varies',
+        },
+        notes: { supportsStopSequencesParameter: 'the tested model has none, other models | do' },
     },
 };
 const SAME_NAME = qualifiedName => ({ ...FIXTURE_MODEL, name: 'SameName', qualifiedName, experimental: false, options: [], capabilities: null });
@@ -400,16 +409,23 @@ const FIXTURE_TABLES = [
     '| `template` | `Map<String, List<String>>` | `` "a `b` \\| c" `` | '
         + 'Uses \\{\\{it\\}\\} in &lt;b&gt;a&lt;/b&gt; \\| \\*b\\* \\[c\\] &amp; d\\_e, see 1.26.0-beta36. Since next. |',
     '',
-    '**`FixtureChatModel` capabilities** (from the contract tests `FixtureChatModelIT`, `FixtureChatModelSmallIT`)',
+    '**`FixtureChatModel` contract test results (tested models)** (from the contract tests `FixtureChatModelIT`, `FixtureChatModelSmallIT`)',
     '',
-    '| Capability | Supported |',
+    '| Capability | Result |',
     '| --- | --- |',
-    '| Chat async | ❌ No |',
-    '| JSON response format with raw schema | ✅ Yes |',
-    '| Multiple image inputs as public URLs | Varies by model or configuration |',
+    '| Asynchronous chat (`chatAsync`) | ❌ No |',
+    '| Image input | Not tested |',
+    '| JSON mode without a schema | ✅ Yes |',
+    '| JSON response format with a raw JSON schema | ✅ Yes |',
+    '| One image as a public URL | ✅ Yes |',
+    '| Several images as public URLs | Varies by model or configuration |',
+    '| Stop sequences per request | Varies by model or configuration: the tested model has none, other models \\| do |',
+    '',
+    'These results come from the integration tests of LangChain4j and apply to the models and configurations that these '
+        + 'tests use. *Not tested* means that no active contract test checks it.',
 ];
 
-test('renders a reference block as a table of builder options and a table of capabilities', () => {
+test('renders a reference block as a table of builder options and a table of contract test results, with labels, notes and a legend', () => {
     assert.equal(expand('Options:\n\n```reference\nFixtureChatModel\n```\n\nAfter.\n'),
         ['Options:', '', ...FIXTURE_TABLES, '', 'After.', ''].join('\n'));
 });
@@ -431,10 +447,12 @@ test('keeps the indentation and the CRLF line endings of a reference block', () 
     const output = expand('1. Options:\r\n\r\n   ```reference\r\n   FixtureChatModel\r\n   ```\r\nAfter.\n');
     assert.ok(output.startsWith('1. Options:\r\n\r\n   **`FixtureChatModel` builder options**'));
     assert.match(output, /\r\n   \| `baseUrl` \| `String` \|/);
-    assert.match(output, /\r\n\r\n   \| Capability \| Supported \|\r\n/);
-    assert.ok(output.endsWith('   | Multiple image inputs as public URLs | Varies by model or configuration |\r\nAfter.\n'));
+    assert.match(output, /\r\n\r\n   \| Capability \| Result \|\r\n/);
+    assert.match(output, /\r\n   \| Image input \| Not tested \|\r\n/);
+    assert.match(output, /other models \\\| do \|\r\n\r\n   These results come from/);
+    assert.ok(output.endsWith(' *Not tested* means that no active contract test checks it.\r\nAfter.\n'));
     assert.ok(!/[^\r]\n[^]*After/.test(output), 'every line of the block ends with CRLF');
-    assert.ok(expand('```reference\nFixtureChatModel\n```\r\nAfter.\n').endsWith('Varies by model or configuration |\r\nAfter.\n'),
+    assert.ok(expand('```reference\nFixtureChatModel\n```\r\nAfter.\n').endsWith('contract test checks it.\r\nAfter.\n'),
         'the closing line keeps its own ending');
 });
 

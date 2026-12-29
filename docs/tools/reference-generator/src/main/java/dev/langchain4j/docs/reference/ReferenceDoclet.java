@@ -89,6 +89,9 @@ public class ReferenceDoclet implements Doclet {
     static final String INDEX_FILE = "index.json";
     private static final Set<String> NOT_OPTIONS = Set.of("build", "toString", "equals", "hashCode");
     private static final Set<String> OVERRIDE_OPTION_KEYS = Set.of("default", "description");
+    private static final Set<String> OVERRIDE_CLASS_KEYS = Set.of("options", "capabilities");
+    private static final Set<String> OVERRIDE_CAPABILITY_KEYS = Set.of("value", "note");
+    private static final Map<String, Object> OVERRIDE_CAPABILITY_VALUES = Map.of("yes", true, "no", false, "varies", "varies");
 
     private record ModuleInfo(Path sources, String groupId, String artifactId, String releaseLine) {}
 
@@ -167,11 +170,14 @@ public class ReferenceDoclet implements Doclet {
                 "options",
                 "options with a default from the code",
                 "options with a default from an override",
+                "capability values from an override",
                 "options with a Javadoc sentence",
                 "options with @since",
                 "options with several different defaults in the code",
                 "contract tests",
-                "classes with capabilities")) {
+                "classes with capabilities",
+                "capability values checked by a test",
+                "capability values not tested")) {
             statistics.put(counter, 0);
         }
         try {
@@ -236,6 +242,8 @@ public class ReferenceDoclet implements Doclet {
         Map<String, Map<String, Object>> capabilities = ContractTests.capabilitiesByClass(result.tests(), interfaces, testRoots);
         count("contract tests", result.tests().size());
         count("classes with capabilities", capabilities.size());
+        capabilities.values().forEach(entry -> ((Map<String, Object>) entry.get("values")).values().forEach(value ->
+                count(ContractTests.NOT_TESTED.equals(value) ? "capability values not tested" : "capability values checked by a test", 1)));
         result.skipped().forEach(skipped -> contractTestNotes.add("skipped " + skipped));
         for (ContractTests.Test test : result.tests()) {
             boolean matched = test.builtTypes().stream()
@@ -770,9 +778,11 @@ public class ReferenceDoclet implements Doclet {
 
     /**
      * Applies {@code <overrides>/<artifactId>.json}:
-     * {@code {"classes": {"<class>": {"options": {"<option>": {"default": ..., "description": "..."}}}}}}.
+     * {@code {"classes": {"<class>": {"options": {"<option>": {"default": ..., "description": "..."}},
+     * "capabilities": {"<capability>": {"value": "yes|no|varies", "note": "..."}}}}}}.
      * A class may be named by its simple or qualified name. Every name must exist, and an override may not replace a
-     * default that the code gives.
+     * default that the code gives. A capability override replaces the value from the contract tests (for example
+     * "varies" where the tests use one model only) and adds an optional note.
      */
     @SuppressWarnings("unchecked")
     private void applyOverrides(ModuleInfo module, List<Map<String, Object>> classes, Path overridesFolder)
@@ -805,11 +815,16 @@ public class ReferenceDoclet implements Doclet {
                 continue;
             }
             if (!(classEntry.getValue() instanceof Map<?, ?> classOverride)
-                    || !classOverride.keySet().equals(Set.of("options"))
-                    || !(classOverride.get("options") instanceof Map<?, ?> optionOverrides)) {
-                problems.add(where + ": class " + className + ": expected {\"options\": {...}}");
+                    || classOverride.isEmpty()
+                    || !OVERRIDE_CLASS_KEYS.containsAll(classOverride.keySet())
+                    || classOverride.values().stream().anyMatch(value -> !(value instanceof Map<?, ?>))) {
+                problems.add(where + ": class " + className + ": expected {\"options\": {...}, \"capabilities\": {...}}");
                 continue;
             }
+            if (classOverride.get("capabilities") instanceof Map<?, ?> capabilityOverrides) {
+                applyCapabilityOverrides(where, className, matches.get(0), capabilityOverrides);
+            }
+            Map<?, ?> optionOverrides = classOverride.get("options") instanceof Map<?, ?> map ? map : Map.of();
             List<Map<String, Object>> options = (List<Map<String, Object>>) matches.get(0).get("options");
             for (Map.Entry<?, ?> optionEntry : optionOverrides.entrySet()) {
                 String optionName = optionEntry.getKey().toString();
@@ -841,6 +856,33 @@ public class ReferenceDoclet implements Doclet {
                             .forEach(signature -> signature.put("description", values.get("description")));
                 }
             }
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void applyCapabilityOverrides(String where, String className, Map<String, Object> type, Map<?, ?> overrides) {
+        Map<String, Object> capabilities = (Map<String, Object>) type.get("capabilities");
+        for (Map.Entry<?, ?> entry : overrides.entrySet()) {
+            String capability = entry.getKey().toString();
+            String prefix = where + ": class " + className + ": capability " + capability;
+            if (capabilities == null || !((Map<String, Object>) capabilities.get("values")).containsKey(capability)) {
+                problems.add(prefix + " does not exist (no contract test of the class has it)");
+                continue;
+            }
+            if (!(entry.getValue() instanceof Map<?, ?> values)
+                    || !OVERRIDE_CAPABILITY_KEYS.containsAll(values.keySet())
+                    || !(values.get("value") instanceof String value)
+                    || !OVERRIDE_CAPABILITY_VALUES.containsKey(value)
+                    || (values.containsKey("note") && !(values.get("note") instanceof String))) {
+                problems.add(prefix + ": expected {\"value\": \"yes\", \"no\" or \"varies\", \"note\": \"...\"}");
+                continue;
+            }
+            ((Map<String, Object>) capabilities.get("values")).put(capability, OVERRIDE_CAPABILITY_VALUES.get(value));
+            if (values.get("note") instanceof String note) {
+                ((Map<String, Object>) capabilities.computeIfAbsent("notes", key -> new TreeMap<String, Object>()))
+                        .put(capability, note);
+            }
+            count("capability values from an override", 1);
         }
     }
 

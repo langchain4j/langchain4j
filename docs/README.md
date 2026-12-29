@@ -172,7 +172,7 @@ OpenAiChatModel
 
 It becomes a table with every option of `OpenAiChatModel.builder()`: its name, its type, its default and the first
 sentence of its Javadoc, marked "Deprecated", "Experimental" or "Since <version>" where the code says so. When contract tests cover the
-class, a second table shows its capabilities. Write the full name (`dev.langchain4j.model.openai.OpenAiChatModel`)
+class, a second table shows the contract test results: what these tests check, and "Not tested" for the rest. Write the full name (`dev.langchain4j.model.openai.OpenAiChatModel`)
 when two classes have the same simple name; the build says when that is needed. A class that is not in the reference
 data fails the build.
 
@@ -209,13 +209,36 @@ runs it with the expansion in every pull request, so a renamed class or option f
 
   `description` replaces the Javadoc sentence. The run fails when this file names a class or an option that does not
   exist, or sets a default that the code already gives.
-- **Capabilities:** read from the `src/test/java` folders, from the contract tests of `langchain4j-core`
+- **Contract test results:** read from the `src/test/java` folders, from the contract tests of `langchain4j-core`
   (`AbstractChatModelIT`, `AbstractStreamingChatModelIT`, `AbstractEmbeddingModelIT`, `AbstractDecisionModelIT`,
-  `EmbeddingStoreWithFilteringIT` and the other `EmbeddingStore*IT`). Each `supportsX()` method of the contract is a capability, and its value is
-  what the test of the class returns: a test that the contract tests cannot run for a provider overrides it with
-  `return false;`. The tests of the class's own module count, found by the `X.builder()` or `new X(...)` calls in
-  them. When two tests of a class disagree (for example two models), the value is "Varies by model or
+  `EmbeddingStoreWithFilteringIT` and the other `EmbeddingStore*IT`). Each `supportsX()` method of the contract is a
+  capability, and its value is what the test of the class returns. The tests of the class's own module count, found
+  by the `X.builder()` or `new X(...)` calls in them. A value is shown only when a test checks it:
+  - a value that the test class (or its own superclass in the same module) sets counts when at least one test of the
+    contract that is guarded by it still runs: named in its `@EnabledIf` or `@DisabledIf`, or called in its body;
+  - a value inherited from the contract counts only when a test that runs for this class checks that value. For
+    example, the contract's `supportsChatAsync()` returns `false`, which only means that the async test does not
+    run, so the table says "Not tested" and not "No".
+
+  A test that the class overrides with `@Disabled`, or without a test annotation, does not count. Anything else is
+  "Not tested". When two tests of a class disagree (for example two models), the value is "Varies by model or
   configuration". A value that is not a plain `true`, `false` or a combination of other capabilities is not shown.
+  A reviewed value and a note can be set in `reference/<artifactId>.json`, next to the options, for example where the
+  tests use one model and other models behave differently:
+
+  ```json
+  {
+    "classes": {
+      "OpenAiChatModel": {
+        "capabilities": {
+          "supportsStopSequencesParameter": {"value": "varies", "note": "the tested model does not support it"}
+        }
+      }
+    }
+  }
+  ```
+
+  `value` is `yes`, `no` or `varies`; `note` is optional. The run fails when the class has no such capability.
 
 To see what was read, run the generator with `--verbose`:
 

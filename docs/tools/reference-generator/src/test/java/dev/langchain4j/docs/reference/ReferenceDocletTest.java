@@ -248,9 +248,31 @@ class ReferenceDocletTest {
         write(coreTests, "dev/langchain4j/model/chat/common/AbstractChatModelIT.java", """
                 package dev.langchain4j.model.chat.common;
 
+                import org.junit.jupiter.api.Test;
+                import org.junit.jupiter.api.condition.EnabledIf;
+
                 public abstract class AbstractChatModelIT {
 
+                    @Test
+                    @EnabledIf("supportsTools")
+                    void should_use_tools() {
+                    }
+
+                    @Test
+                    @EnabledIf("supportsChatAsync")
+                    void should_chat_asynchronously() {
+                    }
+
+                    @Test
+                    @EnabledIf("supportsStopSequences")
+                    protected void should_stop() {
+                    }
+
                     protected boolean supportsTools() {
+                        return true;
+                    }
+
+                    protected boolean supportsStopSequences() {
                         return true;
                     }
 
@@ -271,6 +293,11 @@ class ReferenceDocletTest {
                     @Override
                     protected boolean supportsChatAsync() {
                         return true;
+                    }
+
+                    @Override
+                    @org.junit.jupiter.api.Disabled("the model cannot stop")
+                    protected void should_stop() {
                     }
                 }
                 """);
@@ -365,10 +392,16 @@ class ReferenceDocletTest {
                         "capabilities",
                         Map.of(
                                 "tests", List.of("FixtureChatModelIT"),
-                                "values", Map.of("supportsChatAsync", true, "supportsTools", true)));
+                                "values",
+                                Map.of(
+                                        "supportsChatAsync", true,
+                                        "supportsStopSequences", ContractTests.NOT_TESTED,
+                                        "supportsTools", true)));
         assertThat(result.statistics())
                 .containsEntry("contract tests", 1L)
-                .containsEntry("classes with capabilities", 1L);
+                .containsEntry("classes with capabilities", 1L)
+                .containsEntry("capability values checked by a test", 2L)
+                .containsEntry("capability values not tested", 1L);
     }
 
     @Test
@@ -434,6 +467,66 @@ class ReferenceDocletTest {
                 .singleElement()
                 .asInstanceOf(InstanceOfAssertFactories.MAP)
                 .containsEntry("description", "How long to wait for the provider.");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void applies_a_capability_override_with_a_note() throws IOException {
+        Path overrides = folder.resolve("overrides-capability");
+        write(overrides, ARTIFACT + ".json", """
+                {
+                  "classes": {
+                    "FixtureChatModel": {
+                      "capabilities": {
+                        "supportsStopSequences": {"value": "varies", "note": "The tested model has no stop sequences."},
+                        "supportsTools": {"value": "no"}
+                      }
+                    }
+                  }
+                }
+                """);
+        Path output = folder.resolve("output-capability");
+        Result withOverride = generate(output, overrides);
+
+        assertThat(withOverride.problems()).isEmpty();
+        Map<String, Object> artifact = parse(output.resolve(ARTIFACT + ".json"));
+        Map<String, Object> capabilities = (Map<String, Object>)
+                ((List<Map<String, Object>>) artifact.get("classes")).get(0).get("capabilities");
+        assertThat(capabilities)
+                .containsEntry(
+                        "values",
+                        Map.of("supportsChatAsync", true, "supportsStopSequences", "varies", "supportsTools", false))
+                .containsEntry("notes", Map.of("supportsStopSequences", "The tested model has no stop sequences."));
+        assertThat(withOverride.statistics()).containsEntry("capability values from an override", 2L);
+    }
+
+    @Test
+    void fails_when_a_capability_override_is_wrong() throws IOException {
+        Path overrides = folder.resolve("overrides-capability-wrong");
+        write(overrides, ARTIFACT + ".json", """
+                {
+                  "classes": {
+                    "FixtureChatModel": {
+                      "capabilities": {
+                        "supportsVideo": {"value": "yes"},
+                        "supportsTools": {"value": "maybe"},
+                        "supportsChatAsync": {"value": "yes", "note": 3}
+                      }
+                    }
+                  }
+                }
+                """);
+        Path output = folder.resolve("output-capability-wrong");
+        Result failed = generate(output, overrides);
+
+        assertThat(failed.success()).isFalse();
+        assertThat(failed.problems())
+                .hasSize(3)
+                .anySatisfy(problem -> assertThat(problem)
+                        .endsWith("class FixtureChatModel: capability supportsVideo does not exist (no contract test of the class has it)"))
+                .anySatisfy(problem -> assertThat(problem).contains("capability supportsTools: expected"))
+                .anySatisfy(problem -> assertThat(problem).contains("capability supportsChatAsync: expected"));
+        assertThat(output.resolve(ARTIFACT + ".json")).doesNotExist();
     }
 
     @Test
