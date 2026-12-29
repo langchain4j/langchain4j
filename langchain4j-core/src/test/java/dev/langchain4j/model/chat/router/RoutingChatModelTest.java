@@ -1,16 +1,19 @@
 package dev.langchain4j.model.chat.router;
 
-import static dev.langchain4j.model.chat.router.RouterTestModels.withoutAsyncSupport;
 import static dev.langchain4j.model.chat.Capability.RESPONSE_FORMAT_JSON_SCHEMA;
+import static dev.langchain4j.model.chat.router.RouterTestModels.withoutAsyncSupport;
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
-import static java.util.concurrent.TimeUnit.SECONDS;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
@@ -20,16 +23,12 @@ import dev.langchain4j.data.message.ChatMessageSerializer;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.exception.AsyncNotSupportedException;
-import dev.langchain4j.model.chat.Capability;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.ChatRequestOptions;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.TestStreamingChatResponseHandler;
 import dev.langchain4j.model.chat.listener.ChatModelListener;
 import dev.langchain4j.model.chat.listener.ChatModelRequestContext;
-import dev.langchain4j.model.decision.DecisionModel;
-import dev.langchain4j.test.mock.MockChatModel;
-import dev.langchain4j.test.mock.MockStreamingChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.request.ResponseFormat;
 import dev.langchain4j.model.chat.request.ResponseFormatType;
@@ -40,18 +39,25 @@ import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.CompleteResponse;
 import dev.langchain4j.model.chat.response.PartialResponse;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
-import dev.langchain4j.test.mock.MockDecisionModel;
+import dev.langchain4j.model.decision.DecisionModel;
 import dev.langchain4j.model.decision.response.ChoiceAnswer;
+import dev.langchain4j.test.mock.MockChatModel;
+import dev.langchain4j.test.mock.MockDecisionModel;
+import dev.langchain4j.test.mock.MockStreamingChatModel;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Flow;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 class RoutingChatModelTest {
 
@@ -75,9 +81,12 @@ class RoutingChatModelTest {
 
     static ChatModelRouter byLength() {
         return request -> {
-            ChatMessage last = request.chatRequest().messages().get(request.chatRequest().messages().size() - 1);
+            ChatMessage last = request.chatRequest()
+                    .messages()
+                    .get(request.chatRequest().messages().size() - 1);
             return ChatModelRoutingResult.route(
-                    last instanceof UserMessage userMessage && userMessage.singleText().length() > 20
+                    last instanceof UserMessage userMessage
+                                    && userMessage.singleText().length() > 20
                             ? "complex"
                             : "simple");
         };
@@ -98,7 +107,8 @@ class RoutingChatModelTest {
         ChatModel chatModel = routingModel(byLength());
 
         assertThat(chatModel.chat("Hi!")).isEqualTo("answer from small");
-        assertThat(chatModel.chat("Please analyze the attached quarterly report")).isEqualTo("answer from large");
+        assertThat(chatModel.chat("Please analyze the attached quarterly report"))
+                .isEqualTo("answer from large");
         assertThat(small.requests()).hasSize(1);
         assertThat(large.requests()).hasSize(1);
     }
@@ -123,7 +133,9 @@ class RoutingChatModelTest {
     @Test
     void should_use_default_route_when_router_does_not_select_one() {
 
-        assertThat(routingModel(request -> ChatModelRoutingResult.defaultRoute()).chat("Hi!")).isEqualTo("answer from large");
+        assertThat(routingModel(request -> ChatModelRoutingResult.defaultRoute())
+                        .chat("Hi!"))
+                .isEqualTo("answer from large");
     }
 
     @Test
@@ -170,7 +182,8 @@ class RoutingChatModelTest {
     @Test
     void should_fail_when_router_selects_unknown_route() {
 
-        assertThatThrownBy(() -> routingModel(request -> ChatModelRoutingResult.route("medium")).chat("Hi!"))
+        assertThatThrownBy(() -> routingModel(request -> ChatModelRoutingResult.route("medium"))
+                        .chat("Hi!"))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("unknown route 'medium'");
     }
@@ -212,12 +225,13 @@ class RoutingChatModelTest {
                 .build();
 
         UserMessage userMessage = UserMessage.from("Weather?");
-        AiMessage toolCallMessage =
-                chatModel.chat(ChatRequest.builder().messages(userMessage).build()).aiMessage();
+        AiMessage toolCallMessage = chatModel
+                .chat(ChatRequest.builder().messages(userMessage).build())
+                .aiMessage();
         // the route is stored in the message, so it survives a round trip through a persistent chat memory
         assertThat(toolCallMessage.attributes()).containsEntry(RoutingChatModel.ROUTE_ATTRIBUTE, "simple");
-        toolCallMessage = (AiMessage) ChatMessageDeserializer.messageFromJson(
-                ChatMessageSerializer.messageToJson(toolCallMessage));
+        toolCallMessage = (AiMessage)
+                ChatMessageDeserializer.messageFromJson(ChatMessageSerializer.messageToJson(toolCallMessage));
         ChatResponse response = chatModel.chat(ChatRequest.builder()
                 .messages(userMessage, toolCallMessage, ToolExecutionResultMessage.from(toolCall, "sunny"))
                 .build());
@@ -262,10 +276,13 @@ class RoutingChatModelTest {
 
         chatModel.chat(
                 ChatRequest.builder().messages(UserMessage.from("Hi!")).build(),
-                ChatRequestOptions.builder().addListenerAttribute("tenant", "acme").build());
+                ChatRequestOptions.builder()
+                        .addListenerAttribute("tenant", "acme")
+                        .build());
 
-        assertThat(options).singleElement().satisfies(option -> assertThat(option.listenerAttributes())
-                .containsEntry("tenant", "acme"));
+        assertThat(options)
+                .singleElement()
+                .satisfies(option -> assertThat(option.listenerAttributes()).containsEntry("tenant", "acme"));
     }
 
     @Test
@@ -332,7 +349,8 @@ class RoutingChatModelTest {
     void should_record_route_in_async_response() {
 
         ChatResponse response = routingModel(nonBlocking(byLength()))
-                .chatAsync(ChatRequest.builder().messages(UserMessage.from("Hi!")).build())
+                .chatAsync(
+                        ChatRequest.builder().messages(UserMessage.from("Hi!")).build())
                 .join();
 
         assertThat(response.aiMessage().attributes()).containsEntry(RoutingChatModel.ROUTE_ATTRIBUTE, "simple");
@@ -343,7 +361,8 @@ class RoutingChatModelTest {
 
         ChatModel chatModel = routingModel(request -> ChatModelRoutingResult.route("simple"));
 
-        assertThat(chatModel.chatAsync(ChatRequest.builder().messages(UserMessage.from("Hi!")).build()))
+        assertThat(chatModel.chatAsync(
+                        ChatRequest.builder().messages(UserMessage.from("Hi!")).build()))
                 .failsWithin(Duration.ofSeconds(1))
                 .withThrowableThat()
                 .havingRootCause()
@@ -398,7 +417,8 @@ class RoutingChatModelTest {
 
             @Override
             public void validate(List<ChatModelRoute> routes) {
-                throw new IllegalArgumentException("Routes " + routes.stream().map(ChatModelRoute::name).toList());
+                throw new IllegalArgumentException(
+                        "Routes " + routes.stream().map(ChatModelRoute::name).toList());
             }
         };
 
@@ -430,7 +450,8 @@ class RoutingChatModelTest {
         ChatModel chatModel = routingModel(nonBlocking(byLength()));
 
         ChatResponse response = chatModel
-                .chatAsync(ChatRequest.builder().messages(UserMessage.from("Hi!")).build())
+                .chatAsync(
+                        ChatRequest.builder().messages(UserMessage.from("Hi!")).build())
                 .join();
 
         assertThat(response.aiMessage().text()).isEqualTo("answer from small");
@@ -482,10 +503,10 @@ class RoutingChatModelTest {
     @Test
     void should_fail_when_selected_route_does_not_support_the_needed_capability() {
 
-        assertThatThrownBy(() -> routingModel(request -> ChatModelRoutingResult.route("complex")).chat(jsonSchemaRequest("Hi!")))
+        assertThatThrownBy(() -> routingModel(request -> ChatModelRoutingResult.route("complex"))
+                        .chat(jsonSchemaRequest("Hi!")))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("Route 'complex' does not support");
-
     }
 
     @Test
@@ -511,7 +532,8 @@ class RoutingChatModelTest {
     @Test
     void should_use_first_capable_route_when_default_route_does_not_support_needed_capability() {
 
-        ChatResponse response = routingModel(request -> ChatModelRoutingResult.defaultRoute()).chat(jsonSchemaRequest("Hi!"));
+        ChatResponse response =
+                routingModel(request -> ChatModelRoutingResult.defaultRoute()).chat(jsonSchemaRequest("Hi!"));
 
         assertThat(response.aiMessage().text()).isEqualTo("answer from small");
     }
@@ -519,8 +541,8 @@ class RoutingChatModelTest {
     @Test
     void should_fail_async_call_when_decision_model_does_not_support_async() {
 
-        DecisionModel decisionModel = withoutAsyncSupport(
-                MockDecisionModel.thatAnswers(Map.of("route", ChoiceAnswer.builder().value("simple").build())));
+        DecisionModel decisionModel = withoutAsyncSupport(MockDecisionModel.thatAnswers(
+                Map.of("route", ChoiceAnswer.builder().value("simple").build())));
         ChatModel chatModel = routingModel(new DecisionModelChatModelRouter(decisionModel));
 
         assertThat(chatModel.chatAsync(ChatRequest.builder()
@@ -551,7 +573,8 @@ class RoutingChatModelTest {
         };
 
         routingModel(asyncRouter)
-                .chatAsync(ChatRequest.builder().messages(UserMessage.from("Hi!")).build())
+                .chatAsync(
+                        ChatRequest.builder().messages(UserMessage.from("Hi!")).build())
                 .cancel(true);
 
         assertThat(route).isCancelled();
@@ -576,7 +599,8 @@ class RoutingChatModelTest {
         };
 
         CompletableFuture<ChatResponse> response = routingModel(asyncRouter)
-                .chatAsync(ChatRequest.builder().messages(UserMessage.from("Hi!")).build());
+                .chatAsync(
+                        ChatRequest.builder().messages(UserMessage.from("Hi!")).build());
 
         assertThat(response).isNotDone();
         route.complete(ChatModelRoutingResult.route("complex"));
@@ -586,10 +610,13 @@ class RoutingChatModelTest {
     @Test
     void should_fail_async_call_when_routing_fails() {
 
-        CompletableFuture<ChatResponse> response = routingModel(nonBlocking(request -> ChatModelRoutingResult.route("medium")))
-                .chatAsync(ChatRequest.builder().messages(UserMessage.from("Hi!")).build());
+        CompletableFuture<ChatResponse> response = routingModel(
+                        nonBlocking(request -> ChatModelRoutingResult.route("medium")))
+                .chatAsync(
+                        ChatRequest.builder().messages(UserMessage.from("Hi!")).build());
 
-        assertThat(response).failsWithin(java.time.Duration.ofSeconds(1))
+        assertThat(response)
+                .failsWithin(java.time.Duration.ofSeconds(1))
                 .withThrowableOfType(java.util.concurrent.ExecutionException.class)
                 .withCauseInstanceOf(IllegalStateException.class);
     }
@@ -624,15 +651,19 @@ class RoutingChatModelTest {
                         .build())
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("router");
-        assertThatThrownBy(() -> RoutingChatModel.builder().router(request -> ChatModelRoutingResult.route("x")).build())
+        assertThatThrownBy(() -> RoutingChatModel.builder()
+                        .router(request -> ChatModelRoutingResult.route("x"))
+                        .build())
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("routes");
     }
 
     // streaming
 
-    final MockStreamingChatModel smallStreaming = MockStreamingChatModel.thatResponds(AiMessage.from("answer from small"));
-    final MockStreamingChatModel largeStreaming = MockStreamingChatModel.thatResponds(AiMessage.from("answer from large"));
+    final MockStreamingChatModel smallStreaming =
+            MockStreamingChatModel.thatResponds(AiMessage.from("answer from small"));
+    final MockStreamingChatModel largeStreaming =
+            MockStreamingChatModel.thatResponds(AiMessage.from("answer from large"));
 
     RoutingStreamingChatModel routingStreamingModel(ChatModelRouter router) {
         return RoutingStreamingChatModel.builder()
@@ -681,15 +712,16 @@ class RoutingChatModelTest {
 
         List<Throwable> errors = new ArrayList<>();
 
-        routingStreamingModel(request -> ChatModelRoutingResult.route("medium")).chat("Hi!", new StreamingChatResponseHandler() {
-            @Override
-            public void onCompleteResponse(ChatResponse completeResponse) {}
+        routingStreamingModel(request -> ChatModelRoutingResult.route("medium"))
+                .chat("Hi!", new StreamingChatResponseHandler() {
+                    @Override
+                    public void onCompleteResponse(ChatResponse completeResponse) {}
 
-            @Override
-            public void onError(Throwable error) {
-                errors.add(error);
-            }
-        });
+                    @Override
+                    public void onError(Throwable error) {
+                        errors.add(error);
+                    }
+                });
 
         assertThat(errors).singleElement().isInstanceOf(IllegalStateException.class);
     }
@@ -796,19 +828,172 @@ class RoutingChatModelTest {
     }
 
     @Test
+    void should_serialize_pending_demand_with_concurrent_requests() throws Exception {
+
+        CompletableFuture<ChatModelRoutingResult> route = new CompletableFuture<>();
+        CountDownLatch firstRequestStarted = new CountDownLatch(1);
+        CountDownLatch releaseFirstRequest = new CountDownLatch(1);
+        AtomicBoolean firstRequestReleased = new AtomicBoolean();
+        AtomicInteger active = new AtomicInteger();
+        AtomicInteger peak = new AtomicInteger();
+        List<Long> requests = new CopyOnWriteArrayList<>();
+        Flow.Subscription upstream = mock(Flow.Subscription.class);
+        doAnswer(invocation -> {
+                    long n = invocation.getArgument(0);
+                    peak.accumulateAndGet(active.incrementAndGet(), Math::max);
+                    try {
+                        requests.add(n);
+                        if (n == 1) {
+                            firstRequestStarted.countDown();
+                            firstRequestReleased.set(releaseFirstRequest.await(5, SECONDS));
+                        }
+                    } finally {
+                        active.decrementAndGet();
+                    }
+                    return null;
+                })
+                .when(upstream)
+                .request(anyLong());
+        Flow.Subscription downstream = subscribe(route, subscriber -> subscriber.onSubscribe(upstream));
+        downstream.request(1);
+
+        CompletableFuture<Void> routing =
+                CompletableFuture.runAsync(() -> route.complete(ChatModelRoutingResult.route("simple")));
+        try {
+            assertThat(firstRequestStarted.await(5, SECONDS)).isTrue();
+            downstream.request(2);
+        } finally {
+            releaseFirstRequest.countDown();
+        }
+        routing.get(5, SECONDS);
+
+        assertThat(firstRequestReleased)
+                .as("first request released before timeout")
+                .isTrue();
+        assertThat(peak).hasValue(1);
+        assertThat(requests).containsExactly(1L, 2L);
+    }
+
+    @Test
+    void should_forward_accumulated_demand_once_and_pass_subsequent_requests_to_upstream() {
+
+        CompletableFuture<ChatModelRoutingResult> route = new CompletableFuture<>();
+        Flow.Subscription upstream = mock(Flow.Subscription.class);
+        Flow.Subscription downstream = subscribe(route, subscriber -> subscriber.onSubscribe(upstream));
+
+        downstream.request(2);
+        downstream.request(3);
+        verifyNoInteractions(upstream);
+        route.complete(ChatModelRoutingResult.route("simple"));
+        verify(upstream).request(5);
+
+        downstream.request(7);
+        downstream.request(0);
+        verify(upstream).request(7);
+        verify(upstream).request(0);
+        verifyNoMoreInteractions(upstream);
+    }
+
+    @Test
+    void should_saturate_pending_demand_on_overflow() {
+
+        CompletableFuture<ChatModelRoutingResult> route = new CompletableFuture<>();
+        Flow.Subscription upstream = mock(Flow.Subscription.class);
+        Flow.Subscription downstream = subscribe(route, subscriber -> subscriber.onSubscribe(upstream));
+
+        downstream.request(Long.MAX_VALUE - 1);
+        downstream.request(2);
+        route.complete(ChatModelRoutingResult.route("simple"));
+
+        verify(upstream).request(Long.MAX_VALUE);
+        verifyNoMoreInteractions(upstream);
+    }
+
+    @Test
+    void should_defer_reentrant_cancellation_until_the_upstream_request_returns() {
+
+        CompletableFuture<ChatModelRoutingResult> route = new CompletableFuture<>();
+        Flow.Subscription upstream = mock(Flow.Subscription.class);
+        Flow.Subscription downstream = subscribe(route, subscriber -> subscriber.onSubscribe(upstream));
+        List<String> calls = new ArrayList<>();
+        doAnswer(invocation -> {
+                    downstream.request(2);
+                    downstream.cancel();
+                    calls.add("request returned");
+                    return null;
+                })
+                .when(upstream)
+                .request(1);
+        doAnswer(invocation -> {
+                    calls.add("cancel");
+                    return null;
+                })
+                .when(upstream)
+                .cancel();
+
+        downstream.request(1);
+        route.complete(ChatModelRoutingResult.route("simple"));
+        downstream.request(3);
+
+        assertThat(calls).containsExactly("request returned", "cancel");
+        verify(upstream).request(1);
+        verify(upstream).cancel();
+        verifyNoMoreInteractions(upstream);
+    }
+
+    @Test
+    void should_cancel_a_late_upstream_subscription_without_forwarding_demand() {
+
+        CompletableFuture<ChatModelRoutingResult> route = new CompletableFuture<>();
+        AtomicReference<Flow.Subscriber<? super ChatModelStreamingEvent>> selected = new AtomicReference<>();
+        Flow.Subscription downstream = subscribe(route, selected::set);
+        downstream.request(1);
+        route.complete(ChatModelRoutingResult.route("simple"));
+
+        downstream.cancel();
+        Flow.Subscription upstream = mock(Flow.Subscription.class);
+        selected.get().onSubscribe(upstream);
+
+        verify(upstream).cancel();
+        verifyNoMoreInteractions(upstream);
+    }
+
+    private static Flow.Subscription subscribe(
+            CompletableFuture<ChatModelRoutingResult> route, Flow.Publisher<ChatModelStreamingEvent> publisher) {
+        ChatModelRouter router = mock(ChatModelRouter.class);
+        doReturn(route).when(router).routeAsync(any());
+        StreamingChatModel selected = mock(StreamingChatModel.class);
+        doReturn(publisher).when(selected).chat(any(ChatRequest.class));
+        Flow.Subscriber<ChatModelStreamingEvent> subscriber = mock();
+
+        RoutingStreamingChatModel.builder()
+                .route("simple", selected)
+                .router(router)
+                .defaultRoute("simple")
+                .build()
+                .chat(ChatRequest.builder().messages(UserMessage.from("Hi!")).build())
+                .subscribe(subscriber);
+
+        ArgumentCaptor<Flow.Subscription> subscription = ArgumentCaptor.forClass(Flow.Subscription.class);
+        verify(subscriber).onSubscribe(subscription.capture());
+        return subscription.getValue();
+    }
+
+    @Test
     void should_report_a_null_streaming_request_to_the_handler_instead_of_throwing() {
 
         List<Throwable> errors = new ArrayList<>();
 
-        routingStreamingModel(byLength()).chat((ChatRequest) null, ChatRequestOptions.EMPTY, new StreamingChatResponseHandler() {
-            @Override
-            public void onCompleteResponse(ChatResponse completeResponse) {}
+        routingStreamingModel(byLength())
+                .chat((ChatRequest) null, ChatRequestOptions.EMPTY, new StreamingChatResponseHandler() {
+                    @Override
+                    public void onCompleteResponse(ChatResponse completeResponse) {}
 
-            @Override
-            public void onError(Throwable error) {
-                errors.add(error);
-            }
-        });
+                    @Override
+                    public void onError(Throwable error) {
+                        errors.add(error);
+                    }
+                });
 
         assertThat(errors)
                 .singleElement()
@@ -853,27 +1038,29 @@ class RoutingChatModelTest {
 
         List<Object> signals = new ArrayList<>();
 
-        routingStreamingModel(byLength()).chat((ChatRequest) null).subscribe(new Flow.Subscriber<ChatModelStreamingEvent>() {
-            @Override
-            public void onSubscribe(Flow.Subscription subscription) {
-                signals.add("onSubscribe");
-            }
+        routingStreamingModel(byLength())
+                .chat((ChatRequest) null)
+                .subscribe(new Flow.Subscriber<ChatModelStreamingEvent>() {
+                    @Override
+                    public void onSubscribe(Flow.Subscription subscription) {
+                        signals.add("onSubscribe");
+                    }
 
-            @Override
-            public void onNext(ChatModelStreamingEvent item) {
-                signals.add(item);
-            }
+                    @Override
+                    public void onNext(ChatModelStreamingEvent item) {
+                        signals.add(item);
+                    }
 
-            @Override
-            public void onError(Throwable error) {
-                signals.add(error);
-            }
+                    @Override
+                    public void onError(Throwable error) {
+                        signals.add(error);
+                    }
 
-            @Override
-            public void onComplete() {
-                signals.add("onComplete");
-            }
-        });
+                    @Override
+                    public void onComplete() {
+                        signals.add("onComplete");
+                    }
+                });
 
         assertThat(signals).hasSize(2);
         assertThat(signals.get(0)).isEqualTo("onSubscribe");
@@ -928,7 +1115,8 @@ class RoutingChatModelTest {
 
         IllegalArgumentException failure = new IllegalArgumentException("unsupported parameter");
         ChatModelListener listener = mock(ChatModelListener.class);
-        MockStreamingChatModel selected = spy(MockStreamingChatModel.thatResponds("Hi").withListeners(listener));
+        MockStreamingChatModel selected =
+                spy(MockStreamingChatModel.thatResponds("Hi").withListeners(listener));
         AtomicReference<Throwable> reachedTheModel = new AtomicReference<>();
         doAnswer(invocation -> {
                     // like a provider: it reports the failure on the calling thread and catches what onError throws
@@ -1016,7 +1204,8 @@ class RoutingChatModelTest {
     @Test
     void should_report_error_of_selected_streaming_model_to_handler() throws Exception {
 
-        StreamingChatModel failing = MockStreamingChatModel.thatFails(new IllegalArgumentException("unsupported parameter"));
+        StreamingChatModel failing =
+                MockStreamingChatModel.thatFails(new IllegalArgumentException("unsupported parameter"));
         CompletableFuture<Thread> errorThread = new CompletableFuture<>();
         List<Throwable> errors = new CopyOnWriteArrayList<>();
 
@@ -1164,7 +1353,10 @@ class RoutingChatModelTest {
         assertThat(done).succeedsWithin(Duration.ofSeconds(5));
         assertThat(routed).hasSize(1);
         assertThat(events).last().isInstanceOf(CompleteResponse.class);
-        assertThat(((CompleteResponse) events.get(events.size() - 1)).chatResponse().aiMessage().attributes())
+        assertThat(((CompleteResponse) events.get(events.size() - 1))
+                        .chatResponse()
+                        .aiMessage()
+                        .attributes())
                 .containsEntry(RoutingChatModel.ROUTE_ATTRIBUTE, "complex");
         assertThat(largeStreaming.requests()).hasSize(1);
     }

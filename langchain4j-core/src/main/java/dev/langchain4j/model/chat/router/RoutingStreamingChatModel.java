@@ -24,7 +24,9 @@ import dev.langchain4j.model.chat.response.PartialThinkingContext;
 import dev.langchain4j.model.chat.response.PartialToolCall;
 import dev.langchain4j.model.chat.response.PartialToolCallContext;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -64,10 +66,7 @@ public class RoutingStreamingChatModel implements StreamingChatModel {
 
     protected RoutingStreamingChatModel(Builder builder) {
         this.selector = new RouteSelector<>(
-                builder.routes,
-                builder.router,
-                builder.defaultRoute,
-                StreamingChatModel::supportedCapabilities);
+                builder.routes, builder.router, builder.defaultRoute, StreamingChatModel::supportedCapabilities);
     }
 
     @Override
@@ -123,7 +122,8 @@ public class RoutingStreamingChatModel implements StreamingChatModel {
                     }
                     try {
                         CurrentInvocation.callWithIdOrWithout(
-                                        invocationId, () -> selector.model(routeName).chat(request))
+                                        invocationId,
+                                        () -> selector.model(routeName).chat(request))
                                 .subscribe(new RouteRecordingSubscriber(downstream, subscription, routeName));
                     } catch (Throwable error) {
                         restoreInterruptIfInterrupted(error);
@@ -157,7 +157,8 @@ public class RoutingStreamingChatModel implements StreamingChatModel {
         @Override
         public void onNext(ChatModelStreamingEvent event) {
             if (event instanceof CompleteResponse completeResponse) {
-                downstream.onNext(new CompleteResponse(RouteSelector.withRoute(completeResponse.chatResponse(), routeName)));
+                downstream.onNext(
+                        new CompleteResponse(RouteSelector.withRoute(completeResponse.chatResponse(), routeName)));
             } else {
                 downstream.onNext(event);
             }
@@ -192,9 +193,10 @@ public class RoutingStreamingChatModel implements StreamingChatModel {
     private static final class DeferredSubscription implements Subscription {
 
         private final Subscriber<? super ChatModelStreamingEvent> downstream;
-        private volatile Subscription upstream;
+        private final Deque<Long> pendingRequests = new ArrayDeque<>();
+        private Subscription upstream;
         private CompletableFuture<?> routing;
-        private long pendingDemand;
+        private boolean draining;
         private boolean cancelled;
 
         private DeferredSubscription(Subscriber<? super ChatModelStreamingEvent> downstream) {
@@ -203,49 +205,42 @@ public class RoutingStreamingChatModel implements StreamingChatModel {
 
         @Override
         public void request(long n) {
-            Subscription current = upstream;
-            if (current != null) {
-                current.request(n); // the upstream validates n and serializes its own signals
-                return;
-            }
-            boolean invalid = false;
+            boolean invalid;
             synchronized (this) {
                 if (cancelled) {
                     return;
                 }
-                current = upstream;
-                if (current == null) {
-                    if (n <= 0) {
-                        cancelled = true;
-                        invalid = true;
-                    } else {
-                        pendingDemand = pendingDemand + n < 0 ? Long.MAX_VALUE : pendingDemand + n;
+                invalid = upstream == null && n <= 0;
+                if (invalid) {
+                    cancelled = true;
+                } else {
+                    // Combine only positive requests. Once subscribed, the upstream validates non-positive ones.
+                    if (n > 0 && !pendingRequests.isEmpty() && pendingRequests.getLast() > 0) {
+                        long total = pendingRequests.removeLast() + n;
+                        n = total < 0 ? Long.MAX_VALUE : total;
                     }
+                    pendingRequests.addLast(n);
                 }
             }
-            if (current != null) {
-                current.request(n);
-            } else if (invalid) {
+            if (invalid) {
                 downstream.onError(new IllegalArgumentException(
                         "The number of requested elements must be positive, but was " + n));
+            } else {
+                drain();
             }
         }
 
         @Override
         public void cancel() {
-            Subscription current;
             CompletableFuture<?> currentRouting;
             synchronized (this) {
                 cancelled = true;
-                current = upstream;
                 currentRouting = routing;
             }
             if (currentRouting != null) {
                 currentRouting.cancel(true);
             }
-            if (current != null) {
-                current.cancel();
-            }
+            drain();
         }
 
         void setRouting(CompletableFuture<?> routing) {
@@ -264,18 +259,44 @@ public class RoutingStreamingChatModel implements StreamingChatModel {
         }
 
         void setUpstream(Subscription upstream) {
-            long demand;
-            boolean cancel;
             synchronized (this) {
-                demand = pendingDemand;
-                pendingDemand = 0;
-                cancel = cancelled;
                 this.upstream = upstream;
             }
-            if (cancel) {
-                upstream.cancel();
-            } else if (demand > 0) {
-                upstream.request(demand);
+            drain();
+        }
+
+        private void drain() {
+            synchronized (this) {
+                if (upstream == null || draining) {
+                    return;
+                }
+                draining = true;
+            }
+
+            // Keep ownership across callbacks so concurrent and reentrant calls only enqueue work.
+            while (true) {
+                Subscription current;
+                boolean cancel;
+                long demand = 0;
+                synchronized (this) {
+                    current = upstream;
+                    cancel = cancelled;
+                    if (current == null || (!cancel && pendingRequests.isEmpty())) {
+                        draining = false;
+                        return;
+                    }
+                    if (cancel) {
+                        upstream = null;
+                        pendingRequests.clear();
+                    } else {
+                        demand = pendingRequests.removeFirst();
+                    }
+                }
+                if (cancel) {
+                    current.cancel();
+                } else {
+                    current.request(demand);
+                }
             }
         }
     }
