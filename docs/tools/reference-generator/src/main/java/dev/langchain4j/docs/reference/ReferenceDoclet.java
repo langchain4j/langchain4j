@@ -6,6 +6,7 @@ import com.sun.source.doctree.DocCommentTree;
 import com.sun.source.doctree.DeprecatedTree;
 import com.sun.source.doctree.DocTree;
 import com.sun.source.doctree.SinceTree;
+import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
@@ -367,9 +368,7 @@ public class ReferenceDoclet implements Doclet {
         entry.put("builder", simpleTypeName(builderType.toString()));
 
         List<Map<String, Object>> options = new ArrayList<>();
-        readOptions(builder)
-                .forEach((name, methods) ->
-                        options.add(option(name, methods, Optional.ofNullable(defaults.get(name)))));
+        readOptions(builder).forEach((name, signatures) -> options.add(option(name, signatures, defaults.get(name))));
         entry.put("options", options);
         count("classes", 1);
         return Optional.of(entry);
@@ -378,33 +377,104 @@ public class ReferenceDoclet implements Doclet {
     /**
      * The options of a builder: its public instance methods and those of its superclasses that return the builder (or
      * a type variable, for generic base builders), grouped by name. A method overridden in a subclass counts once.
+     *
+     * <p>When a parameter type is not on the class path, javac may take two overloads for the same method and keep
+     * only the first one in the element model, as with {@code baseUrl(CloudRegion)}, {@code baseUrl(String)} and
+     * {@code baseUrl(URI)}. The methods are therefore also read from the source tree of each class, and the ones that
+     * the element model does not have are added from there.
      */
-    private Map<String, List<ExecutableElement>> readOptions(TypeElement builder) {
-        Map<String, List<ExecutableElement>> options = new TreeMap<>();
+    private Map<String, List<Map<String, Object>>> readOptions(TypeElement builder) {
+        Map<String, List<Map<String, Object>>> options = new TreeMap<>();
         Set<String> signatures = new HashSet<>();
+        Set<String> matchKeys = new HashSet<>();
         Set<String> builderTypes = new HashSet<>();
+        Set<String> builderSimpleNames = new HashSet<>();
         List<TypeElement> chain = new ArrayList<>();
         for (TypeElement current = builder; current != null; current = superclass(current).orElse(null)) {
             chain.add(current);
             builderTypes.add(current.getQualifiedName().toString());
+            builderSimpleNames.add(current.getSimpleName().toString());
+            current.getTypeParameters().forEach(parameter -> builderSimpleNames.add(parameter.getSimpleName().toString()));
         }
         for (TypeElement current : chain) {
             for (ExecutableElement method : ElementFilter.methodsIn(current.getEnclosedElements())) {
                 Set<Modifier> modifiers = method.getModifiers();
                 if (!modifiers.contains(Modifier.PUBLIC)
                         || modifiers.contains(Modifier.STATIC)
-                        || NOT_OPTIONS.contains(method.getSimpleName().toString())
+                        || isNotAnOption(method.getSimpleName().toString(), method.getParameters().size())
                         || !returnsBuilder(method, builderTypes)) {
                     continue;
                 }
-                String signature = method.getSimpleName() + parameterTypes(method).toString();
-                if (signatures.add(signature)) {
+                List<String> parameters = parameterTypes(method);
+                matchKeys.add(matchKey(method.getSimpleName().toString(), parameters));
+                if (signatures.add(method.getSimpleName() + parameters.toString())) {
                     options.computeIfAbsent(method.getSimpleName().toString(), name -> new ArrayList<>())
-                            .add(method);
+                            .add(signature(method, parameters));
+                }
+            }
+        }
+        for (TypeElement current : chain) {
+            for (Map.Entry<MethodTree, TreePath> method : sourceOnlyMethods(current, builderSimpleNames).entrySet()) {
+                List<String> parameters = writtenParameterTypes(method.getKey());
+                if (matchKeys.add(matchKey(method.getKey().getName().toString(), parameters))) {
+                    options.computeIfAbsent(method.getKey().getName().toString(), name -> new ArrayList<>())
+                            .add(signature(method.getKey(), method.getValue(), parameters));
                 }
             }
         }
         return options;
+    }
+
+    /**
+     * The public instance methods in the source of {@code type} that return one of {@code builderNames} (simple names
+     * and type variables) and that the element model of {@code type} does not have.
+     */
+    private Map<MethodTree, TreePath> sourceOnlyMethods(TypeElement type, Set<String> builderNames) {
+        TreePath typePath = docTrees.getPath(type);
+        if (typePath == null || !(typePath.getLeaf() instanceof ClassTree classTree)) {
+            return Map.of();
+        }
+        Set<String> known = new HashSet<>();
+        ElementFilter.methodsIn(type.getEnclosedElements())
+                .forEach(method -> known.add(matchKey(method.getSimpleName().toString(), parameterTypes(method))));
+        Map<MethodTree, TreePath> found = new LinkedHashMap<>();
+        for (Tree member : classTree.getMembers()) {
+            if (!(member instanceof MethodTree method) || method.getReturnType() == null) {
+                continue;
+            }
+            Set<Modifier> flags = method.getModifiers().getFlags();
+            String returned = method.getReturnType().toString().replaceAll("<.*", "");
+            if (flags.contains(Modifier.PUBLIC)
+                    && !flags.contains(Modifier.STATIC)
+                    && !isNotAnOption(method.getName().toString(), method.getParameters().size())
+                    && builderNames.contains(returned.substring(returned.lastIndexOf('.') + 1))
+                    && !known.contains(matchKey(method.getName().toString(), writtenParameterTypes(method)))) {
+                found.put(method, new TreePath(typePath, method));
+            }
+        }
+        return found;
+    }
+
+    /**
+     * A method by its name and the simple names of its parameter types, without type arguments and nesting, so that a
+     * method read from the source matches its element: {@code Model} and {@code String[]} match {@code Outer.Model}
+     * and {@code String...}.
+     */
+    private static String matchKey(String name, List<String> parameters) {
+        return name + parameters.stream()
+                .map(type -> type.replaceAll("<.*>", "").replaceAll("\\[]|\\.\\.\\.", "[]"))
+                .map(type -> type.substring(type.lastIndexOf('.', type.length() - 1) + 1))
+                .toList();
+    }
+
+    private static List<String> writtenParameterTypes(MethodTree method) {
+        return method.getParameters().stream()
+                .map(parameter -> simpleTypeName(parameter.getType().toString()))
+                .toList();
+    }
+
+    private static boolean isNotAnOption(String name, int parameters) {
+        return NOT_OPTIONS.contains(name);
     }
 
     private Optional<TypeElement> superclass(TypeElement type) {
@@ -428,42 +498,71 @@ public class ReferenceDoclet implements Doclet {
                         .toString());
     }
 
-    private Map<String, Object> option(
-            String name, List<ExecutableElement> methods, Optional<DefaultValue> defaultValue) {
-        List<Map<String, Object>> signatures = new ArrayList<>();
-        boolean hasDescription = false;
-        boolean hasSince = false;
-        for (ExecutableElement method : methods) {
-            Map<String, Object> signature = new LinkedHashMap<>();
-            Optional<String> description = firstSentence(method).or(() -> inherited(method, this::firstSentence));
-            Optional<String> since = since(method);
-            boolean deprecated = environment.getElementUtils().isDeprecated(method);
-            signature.put("parameters", parameterTypes(method));
-            signature.put("description", description.orElse(""));
-            signature.put("since", since.orElse(null));
-            signature.put("experimental", isExperimental(method));
-            signature.put("deprecated", deprecated);
-            signature.put("deprecatedText", deprecated
-                    ? deprecatedText(method).or(() -> inherited(method, this::deprecatedText)).orElse(null)
-                    : null);
-            signatures.add(signature);
-            hasDescription |= description.isPresent();
-            hasSince |= since.isPresent();
-        }
+    private Map<String, Object> signature(ExecutableElement method, List<String> parameters) {
+        boolean deprecated = environment.getElementUtils().isDeprecated(method);
+        return signature(
+                parameters,
+                firstSentence(method).or(() -> inherited(method, this::firstSentence)),
+                since(method),
+                isExperimental(method),
+                deprecated,
+                deprecated ? deprecatedText(method).or(() -> inherited(method, this::deprecatedText)) : Optional.empty());
+    }
+
+    private Map<String, Object> signature(MethodTree method, TreePath path, List<String> parameters) {
+        DocCommentTree comment = docTrees.getDocCommentTree(path);
+        boolean deprecated = hasAnnotation(method, "Deprecated");
+        return signature(
+                parameters,
+                firstSentence(comment),
+                blockTag(comment, DocTree.Kind.SINCE, tag -> ((SinceTree) tag).getBody()),
+                hasAnnotation(method, "Experimental"),
+                deprecated,
+                deprecated
+                        ? blockTag(comment, DocTree.Kind.DEPRECATED, tag -> ((DeprecatedTree) tag).getBody())
+                        : Optional.empty());
+    }
+
+    private static Map<String, Object> signature(
+            List<String> parameters,
+            Optional<String> description,
+            Optional<String> since,
+            boolean experimental,
+            boolean deprecated,
+            Optional<String> deprecatedText) {
+        Map<String, Object> signature = new LinkedHashMap<>();
+        signature.put("parameters", parameters);
+        signature.put("description", description.orElse(""));
+        signature.put("since", since.orElse(null));
+        signature.put("experimental", experimental);
+        signature.put("deprecated", deprecated);
+        signature.put("deprecatedText", deprecatedText.orElse(null));
+        return signature;
+    }
+
+    private static boolean hasAnnotation(MethodTree method, String simpleName) {
+        return method.getModifiers().getAnnotations().stream()
+                .map(annotation -> annotation.getAnnotationType().toString())
+                .anyMatch(name -> name.equals(simpleName) || name.endsWith("." + simpleName));
+    }
+
+    private Map<String, Object> option(String name, List<Map<String, Object>> signatures, DefaultValue defaultValue) {
         signatures.sort(Comparator.comparing((Map<String, Object> signature) ->
                         ((List<?>) signature.get("parameters")).size())
                 .thenComparing(signature -> signature.get("parameters").toString()));
+        boolean hasDescription = signatures.stream().anyMatch(signature -> !"".equals(signature.get("description")));
+        boolean hasSince = signatures.stream().anyMatch(signature -> signature.get("since") != null);
 
         Map<String, Object> option = new LinkedHashMap<>();
         option.put("name", name);
-        if (defaultValue.filter(DefaultValue::isKnown).isPresent()) {
-            option.put("default", defaultValue.get().value());
+        if (defaultValue != null && defaultValue.isKnown()) {
+            option.put("default", defaultValue.value());
             option.put("defaultSource", "code");
             count("options with a default from the code", 1);
         } else {
             option.put("default", null);
             option.put("defaultSource", null);
-            if (defaultValue.filter(DefaultValue::isConflicting).isPresent()) {
+            if (defaultValue != null && defaultValue.isConflicting()) {
                 count("options with several different defaults in the code", 1);
             }
         }
@@ -532,7 +631,10 @@ public class ReferenceDoclet implements Doclet {
     }
 
     private Optional<String> firstSentence(Element element) {
-        DocCommentTree comment = docTrees.getDocCommentTree(element);
+        return firstSentence(docTrees.getDocCommentTree(element));
+    }
+
+    private static Optional<String> firstSentence(DocCommentTree comment) {
         if (comment == null) {
             return Optional.empty();
         }
@@ -541,17 +643,17 @@ public class ReferenceDoclet implements Doclet {
     }
 
     private Optional<String> since(Element element) {
-        return blockTag(element, DocTree.Kind.SINCE, tag -> ((SinceTree) tag).getBody());
+        return blockTag(docTrees.getDocCommentTree(element), DocTree.Kind.SINCE, tag -> ((SinceTree) tag).getBody());
     }
 
     /** The text of the {@code @deprecated} tag, which usually names the replacement. */
     private Optional<String> deprecatedText(Element element) {
-        return blockTag(element, DocTree.Kind.DEPRECATED, tag -> ((DeprecatedTree) tag).getBody());
+        return blockTag(
+                docTrees.getDocCommentTree(element), DocTree.Kind.DEPRECATED, tag -> ((DeprecatedTree) tag).getBody());
     }
 
-    private Optional<String> blockTag(
-            Element element, DocTree.Kind kind, Function<DocTree, List<? extends DocTree>> body) {
-        DocCommentTree comment = docTrees.getDocCommentTree(element);
+    private static Optional<String> blockTag(
+            DocCommentTree comment, DocTree.Kind kind, Function<DocTree, List<? extends DocTree>> body) {
         if (comment == null) {
             return Optional.empty();
         }

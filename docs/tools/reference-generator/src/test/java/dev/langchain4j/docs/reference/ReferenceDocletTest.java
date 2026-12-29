@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.assertj.core.api.InstanceOfAssertFactories;
@@ -86,8 +87,10 @@ class ReferenceDocletTest {
                 import static dev.langchain4j.internal.Utils.getOrDefault;
 
                 import com.example.missing.Listener;
+                import com.example.missing.Region;
                 import dev.langchain4j.Experimental;
                 import dev.langchain4j.model.chat.ChatModel;
+                import java.net.URI;
                 import java.time.Duration;
                 import java.util.List;
                 import java.util.Map;
@@ -164,6 +167,31 @@ class ReferenceDocletTest {
 
                         /** Sets the model. */
                         public Builder modelName(FixtureModelName modelName) {
+                            return this;
+                        }
+
+                        /** Sets the region. */
+                        public Builder region(Region region) {
+                            return this;
+                        }
+
+                        /**
+                         * Sets the region by its URL.
+                         *
+                         * @since 1.2.0
+                         */
+                        public Builder region(String url) {
+                            return this;
+                        }
+
+                        /**
+                         * Sets the region by its URI.
+                         *
+                         * @deprecated use {@link #region(String)} instead
+                         */
+                        @Deprecated
+                        @Experimental
+                        public Builder region(URI url) {
                             return this;
                         }
 
@@ -369,6 +397,7 @@ class ReferenceDocletTest {
                 "modelName",
                 "newOption",
                 "oldOption",
+                "region",
                 "seed",
                 "temperature",
                 "timeout",
@@ -435,7 +464,28 @@ class ReferenceDocletTest {
                 .containsEntry("deprecatedText", null)
                 .containsEntry("experimental", true)
                 .containsEntry("since", "1.25.0");
-        assertThat(result.statistics()).contains(entry("options with @since", 2L));
+        assertThat(result.statistics()).contains(entry("options with @since", 3L));
+    }
+
+    @Test
+    void keeps_the_overloads_that_javac_drops_after_a_type_that_is_not_on_the_class_path() {
+        assertThat(signatures("region")).containsExactly(
+                signatureMap(List.of("Region"), "Sets the region.", null, false, false, null),
+                signatureMap(List.of("String"), "Sets the region by its URL.", "1.2.0", false, false, null),
+                signatureMap(List.of("URI"), "Sets the region by its URI.", null, true, true, "use region(String) instead"));
+    }
+
+    private static Map<String, Object> signatureMap(
+            List<String> parameters, String description, String since, boolean experimental, boolean deprecated,
+            String deprecatedText) {
+        Map<String, Object> signature = new HashMap<>();
+        signature.put("parameters", parameters);
+        signature.put("description", description);
+        signature.put("since", since);
+        signature.put("experimental", experimental);
+        signature.put("deprecated", deprecated);
+        signature.put("deprecatedText", deprecatedText);
+        return signature;
     }
 
     @Test
