@@ -41,6 +41,9 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Function;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import javax.lang.model.SourceVersion;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
@@ -94,6 +97,11 @@ public class ReferenceDoclet implements Doclet {
 
     private static final String EXPERIMENTAL = "dev.langchain4j.Experimental";
     static final String INDEX_FILE = "index.json";
+    private static final Set<String> INTEGRATION_INTERFACE_NAMES = INTEGRATION_INTERFACES.stream()
+            .map(name -> name.substring(name.lastIndexOf('.') + 1))
+            .collect(Collectors.toSet());
+    private static final Pattern QUALIFIED_TYPE =
+            Pattern.compile("\\b((?:[a-z_][a-z0-9_]*\\.)+)([A-Za-z_][A-Za-z0-9_]*)");
     private static final Set<String> NOT_OPTIONS = Set.of("build", "toString", "equals", "hashCode");
     private static final Set<String> OVERRIDE_OPTION_KEYS = Set.of("default", "description");
     private static final Set<String> OVERRIDE_CLASS_KEYS = Set.of("options", "capabilities");
@@ -608,9 +616,19 @@ public class ReferenceDoclet implements Doclet {
         return type;
     }
 
-    /** Drops the package prefixes from a type name, also inside type arguments. */
+    /**
+     * Drops the package prefixes from a type name, also inside type arguments. A type of another library keeps its
+     * package when its simple name is the name of an integration interface, as {@code com.openai.models.ChatModel}.
+     */
     static String simpleTypeName(String type) {
-        return type.replaceAll("\\b(?:[a-z_][a-z0-9_]*\\.)+(?=[A-Za-z_])", "").replaceAll(",(?! )", ", ");
+        return QUALIFIED_TYPE
+                .matcher(type)
+                .replaceAll(match -> Matcher.quoteReplacement(
+                        !match.group(1).startsWith("dev.langchain4j.")
+                                        && INTEGRATION_INTERFACE_NAMES.contains(match.group(2))
+                                ? match.group()
+                                : match.group(2)))
+                .replaceAll(",(?! )", ", ");
     }
 
     /** The first value that {@code text} gives for a method of a superclass that {@code method} overrides. */

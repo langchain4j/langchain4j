@@ -525,6 +525,16 @@ class ReferenceDocletTest {
     }
 
     @Test
+    void keeps_the_package_of_a_type_of_another_library_named_like_an_integration_interface() {
+        assertThat(ReferenceDoclet.simpleTypeName("java.util.List<com.openai.models.ChatModel>"))
+                .isEqualTo("List<com.openai.models.ChatModel>");
+        assertThat(ReferenceDoclet.simpleTypeName("java.util.Map<java.lang.String,dev.langchain4j.model.chat.ChatModel>"))
+                .isEqualTo("Map<String, ChatModel>");
+        assertThat(ReferenceDoclet.simpleTypeName("com.openai.models.ChatCompletion.Builder"))
+                .isEqualTo("ChatCompletion.Builder");
+    }
+
+    @Test
     void writes_the_same_bytes_every_time() throws IOException {
         Path again = folder.resolve("again");
         assertThat(generate(again, folder.resolve("no-overrides")).success()).isTrue();
