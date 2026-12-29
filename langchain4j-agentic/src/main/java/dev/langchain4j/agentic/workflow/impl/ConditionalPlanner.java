@@ -82,10 +82,9 @@ public final class ConditionalPlanner implements Planner {
 
     @Override
     public <T extends AgentInstance> T as(Class<T> agentInstanceClass, AgentInstance agentInstance) {
-        if (agentInstanceClass != ConditionalAgentInstance.class) {
-            throw new ClassCastException("Cannot cast to " + agentInstanceClass.getName() + ": incompatible type");
-        }
-        return (T) new DefaultConditionalAgentInstance(agentInstance, this);
+        return agentInstanceClass == ConditionalAgentInstance.class
+                ? (T) new DefaultConditionalAgentInstance(agentInstance, this)
+                : Planner.super.as(agentInstanceClass, agentInstance);
     }
 
 }

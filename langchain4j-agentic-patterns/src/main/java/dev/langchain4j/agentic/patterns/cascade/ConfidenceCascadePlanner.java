@@ -1,5 +1,6 @@
 package dev.langchain4j.agentic.patterns.cascade;
 
+import static dev.langchain4j.agentic.internal.AgentUtil.intState;
 import static dev.langchain4j.internal.Exceptions.illegalArgument;
 import static dev.langchain4j.internal.Exceptions.isConfigurationError;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
@@ -7,11 +8,10 @@ import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
+import dev.langchain4j.agentic.patterns.internal.DecisionInputs;
 import dev.langchain4j.Experimental;
 import dev.langchain4j.agentic.internal.DelayedResponse;
-import dev.langchain4j.agentic.internal.SuspendedResponse;
 import dev.langchain4j.agentic.planner.Action;
-import dev.langchain4j.agentic.planner.AgentArgument;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.AgenticSystemTopology;
 import dev.langchain4j.agentic.planner.InitPlanningContext;
@@ -24,12 +24,10 @@ import dev.langchain4j.data.message.Content;
 import dev.langchain4j.exception.AuthenticationException;
 import dev.langchain4j.exception.ModelNotFoundException;
 import dev.langchain4j.exception.UnsupportedFeatureException;
-import dev.langchain4j.internal.Json;
 import dev.langchain4j.model.decision.DecisionModel;
 import dev.langchain4j.model.decision.request.DecisionRequest;
 import dev.langchain4j.model.decision.request.YesNoQuestion;
 import dev.langchain4j.model.decision.response.DecisionResponse;
-import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -239,11 +237,7 @@ public class ConfidenceCascadePlanner implements Planner {
                     + "at each invocation, for example "
                     + "planner(() -> new ConfidenceCascadePlanner(decisionModel, 0.5))");
         }
-        // framework-provided arguments, like @MemoryId, are not part of the request
-        this.inputKeys = initPlanningContext.plannerAgent().arguments().stream()
-                .map(AgentArgument::name)
-                .filter(name -> !name.startsWith("@"))
-                .toList();
+        this.inputKeys = DecisionInputs.keys(initPlanningContext.plannerAgent());
         if (inputKeys.isEmpty()) {
             throw new IllegalArgumentException("ConfidenceCascadePlanner requires a typed agent interface whose "
                     + "method arguments are the request graded together with the answer of each tier");
@@ -305,7 +299,7 @@ public class ConfidenceCascadePlanner implements Planner {
 
         Object answer = invocation.output();
         if (scopeOutput(current, planningContext.agenticScope()) instanceof DelayedResponse<?> delayedResponse) {
-            if (!delayedResponse.isDone() && delayedResponse instanceof SuspendedResponse<?>) {
+            if (delayedResponse.suspendsTheSystem()) {
                 // the answer, for instance from a human, will be graded when the cascade is resumed
                 pending = true;
                 return suspend();
@@ -371,7 +365,7 @@ public class ConfidenceCascadePlanner implements Planner {
         AgenticScope agenticScope = planningContext.agenticScope();
         Map<String, Object> input = new LinkedHashMap<>();
         inputKeys.forEach(key -> input.put(key, agenticScope.readState(key)));
-        input.put(ANSWER_KEY, answerValue(answer));
+        input.put(ANSWER_KEY, DecisionInputs.plainValue(answer));
         return DecisionRequest.builder()
                 .inputFields(input)
                 .question(QUESTION_NAME, question)
@@ -422,29 +416,6 @@ public class ConfidenceCascadePlanner implements Planner {
         return false;
     }
 
-    /**
-     * The answer as the decision model accepts it: a plain value is sent as it is, any other object is converted to
-     * maps and lists through a JSON round trip.
-     */
-    private static Object answerValue(Object answer) {
-        return isPlain(answer) ? answer : Json.fromJson(Json.toJson(answer), Object.class);
-    }
-
-    private static boolean isPlain(Object value) {
-        if (value == null
-                || value instanceof String
-                || value instanceof Number
-                || value instanceof Boolean
-                || value instanceof Content) {
-            return true;
-        }
-        if (value instanceof Map<?, ?> map) {
-            return map.values().stream().allMatch(ConfidenceCascadePlanner::isPlain);
-        }
-        return value instanceof Collection<?> collection
-                && collection.stream().allMatch(ConfidenceCascadePlanner::isPlain);
-    }
-
     /** The latest answer obtained, read from the scope after a restore. */
     private Object fallbackAnswer(PlanningContext planningContext) {
         if (latestAnswer == null && answered >= 0) {
@@ -476,18 +447,14 @@ public class ConfidenceCascadePlanner implements Planner {
 
     @Override
     public void restoreExecutionState(Map<String, Object> state) {
-        if (state.get(TIER_STATE_KEY) instanceof Number savedTier) {
-            this.tier = savedTier.intValue();
-        }
+        this.tier = intState(state, TIER_STATE_KEY, tier);
         if (state.get(PENDING_STATE_KEY) instanceof Boolean savedPending) {
             this.pending = savedPending;
         }
         if (state.get(TIER_NAME_STATE_KEY) instanceof String savedTierName) {
             this.restoredTierName = savedTierName;
         }
-        if (state.get(ANSWERED_STATE_KEY) instanceof Number savedAnswered) {
-            this.answered = savedAnswered.intValue();
-        }
+        this.answered = intState(state, ANSWERED_STATE_KEY, answered);
     }
 
     @Override

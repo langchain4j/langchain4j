@@ -41,4 +41,13 @@ public class SuspendedResponse<T> extends DeferredResponse<T> {
     public SuspendedResponse(@JsonProperty("responseId") String responseId) {
         super(responseId);
     }
+
+    /**
+     * While it is not completed it is meant to suspend the agentic system, never to be awaited: it is left in the
+     * scope for the next root call to resume from it.
+     */
+    @Override
+    public boolean suspendsTheSystem() {
+        return !isDone();
+    }
 }

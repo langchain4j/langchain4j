@@ -1,6 +1,7 @@
 package dev.langchain4j.agentic.workflow.impl;
 
 import static dev.langchain4j.agentic.internal.AgentUtil.hasSuspendedResponses;
+import static dev.langchain4j.agentic.internal.AgentUtil.intState;
 
 import dev.langchain4j.agentic.internal.AgentExecutor;
 import dev.langchain4j.agentic.internal.MapperAgentInvoker;
@@ -32,7 +33,7 @@ public class ParallelMapperPlanner implements Planner {
     private List<String> instanceOutputKeys;
     private int itemCount;
     private final AtomicInteger completedCount = new AtomicInteger();
-    // how many items the call that this planner resumes was mapping, when some of its instances had completed
+    // how many items the call that this planner resumes was mapping
     private Integer resumedItemCount;
 
     private static final String COMPLETED_INSTANCES_KEY = "completedInstances";
@@ -92,11 +93,6 @@ public class ParallelMapperPlanner implements Planner {
         }
         this.instanceOutputKeys =
                 instances.stream().map(AgentInstance::outputKey).toList();
-
-        if (completedCount.get() >= itemCount) {
-            // resumed once all the instances had completed, while the result of one of them was still awaited
-            return collectResults(planningContext);
-        }
         return call(instances);
     }
 
@@ -128,47 +124,46 @@ public class ParallelMapperPlanner implements Planner {
     }
 
     /**
-     * Collects the results of the instances, which all completed. The result of an instance can be a response that
-     * is still to be completed, like the question of a human-in-the-loop step that is not answered yet: the mapper
-     * then suspends, and collects the results when it is resumed, once the answers are there. The results are left
-     * in the scope until they have all been read, so that none of them is lost when one is still awaited.
+     * Collects the results of the instances, which all completed. The results are left in the scope until they have
+     * all been read, so that none of them is lost when one is still awaited, like the answer to the question of an
+     * instance running asynchronously: reading it suspends the mapper, which is told of its last instance again,
+     * and collects the results, when it is resumed.
      */
     private Action collectResults(PlanningContext planningContext) {
         AgenticScope agenticScope = planningContext.agenticScope();
         if (hasSuspendedResponses(agenticScope)) {
-            return suspend();
+            // also when the question is not of an instance: the system suspends before the results are used, and
+            // could not collect them again
+            throw new AgenticSystemSuspendedException(agenticScope);
         }
         List<Object> results = new ArrayList<>(itemCount);
-        try {
-            for (String instanceOutputKey : instanceOutputKeys) {
-                results.add(agenticScope.readState(instanceOutputKey));
-            }
-        } catch (AgenticSystemSuspendedException e) {
-            // an instance running asynchronously left its question while its result was read
-            return suspend();
+        for (String instanceOutputKey : instanceOutputKeys) {
+            results.add(agenticScope.readState(instanceOutputKey));
         }
         instanceOutputKeys.forEach(instanceOutputKey -> agenticScope.writeState(instanceOutputKey, null));
         return doneWithResults(planningContext, results);
     }
 
     /**
-     * The number of instances that completed, without which a resumed planner, which is only notified of the
-     * instances that had not completed yet, would never count up to the number of items and build its result. When
-     * they all completed, the planner was waiting for the result of one of them, and collects them when resumed.
-     * The number of items goes with it: the results are paired with the items by position, so the call that
-     * resumes the mapper cannot be given another number of them.
+     * The number of instances that the planner was told of, without which a resumed planner, which is only told of
+     * the other ones, would never count up to the number of items and build its result. The number of items goes
+     * with it, from the moment the instances are invoked: their results are paired with the items by position, so
+     * the call that resumes the mapper cannot be given another number of them.
      */
     @Override
     public Map<String, Object> executionState() {
+        if (itemCount == 0) {
+            return Map.of();
+        }
         int completed = completedCount.get();
-        return completed == 0 ? Map.of() : Map.of(COMPLETED_INSTANCES_KEY, completed, ITEMS_KEY, itemCount);
+        return completed == 0
+                ? Map.of(ITEMS_KEY, itemCount)
+                : Map.of(COMPLETED_INSTANCES_KEY, completed, ITEMS_KEY, itemCount);
     }
 
     @Override
     public void restoreExecutionState(Map<String, Object> state) {
-        if (state.get(COMPLETED_INSTANCES_KEY) instanceof Number completed) {
-            completedCount.set(completed.intValue());
-        }
+        completedCount.set(intState(state, COMPLETED_INSTANCES_KEY, completedCount.get()));
         if (state.get(ITEMS_KEY) instanceof Number items) {
             resumedItemCount = items.intValue();
         }
