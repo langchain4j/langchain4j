@@ -181,7 +181,8 @@ public class DefaultMcpClient implements McpClient {
         maxToolSchemaSize = ensureGreaterThanZero(
                 getOrDefault(builder.maxToolSchemaSize, ToolSpecificationHelper.DEFAULT_MAX_TOOL_SCHEMA_SIZE),
                 "maxToolSchemaSize");
-        maxListPages = ensureGreaterThanZero(getOrDefault(builder.maxListPages, DEFAULT_MAX_LIST_PAGES), "maxListPages");
+        maxListPages =
+                ensureGreaterThanZero(getOrDefault(builder.maxListPages, DEFAULT_MAX_LIST_PAGES), "maxListPages");
         maxListSize = ensureGreaterThanZero(getOrDefault(builder.maxListSize, DEFAULT_MAX_LIST_SIZE), "maxListSize");
         try {
             key = getOrDefault(builder.key, () -> UUID.randomUUID().toString());
@@ -858,7 +859,7 @@ public class DefaultMcpClient implements McpClient {
             applyMeta(retryOperation, retryContext);
             CompletableFuture<String> resultFuture = executeViaTransport(retryContext);
             try {
-                result = resultFuture.get(timeoutMillis, TimeUnit.MILLISECONDS);
+                result = awaitResponse(retryContext, resultFuture, timeoutMillis);
             } catch (TimeoutException timeout) {
                 throw new McpOperationTimeoutException(retryOperationId, resultFuture, timeout);
             }
@@ -871,6 +872,28 @@ public class DefaultMcpClient implements McpClient {
             throw new RuntimeException("Unexpected resultType for " + operationName + ": " + resultType);
         }
         return result;
+    }
+
+    private String awaitResponse(McpCallContext context, CompletableFuture<String> future, long timeoutMillis)
+            throws InterruptedException, ExecutionException, TimeoutException {
+        try {
+            return future.get(timeoutMillis, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException interrupted) {
+            // Cancel the round that was interrupted. The original request may already have
+            // returned input_required, in which case it has a different ID and future.
+            if (context.message() instanceof McpCallToolRequest request) {
+                try {
+                    if (future.cancel(true)) {
+                        sendCancellationNotification(request.getId(), "Interrupted", context.invocationContext());
+                    }
+                } catch (RuntimeException cleanupFailure) {
+                    interrupted.addSuppressed(cleanupFailure);
+                } finally {
+                    pendingOperations.remove(request.getId());
+                }
+            }
+            throw interrupted;
+        }
     }
 
     private void cancelTimedOutOperation(
@@ -987,7 +1010,7 @@ public class DefaultMcpClient implements McpClient {
             notifyListeners(l -> l.beforeExecuteTool(context));
             applyMeta(operation, context);
             resultFuture = executeViaTransport(context);
-            result = resultFuture.get(timeoutMillis, TimeUnit.MILLISECONDS);
+            result = awaitResponse(context, resultFuture, timeoutMillis);
 
             final Map<String, Object> finalArguments = arguments;
             result = handleMultiRoundTrip(
@@ -1709,7 +1732,8 @@ public class DefaultMcpClient implements McpClient {
         notifyListeners(l -> l.beforeToolsList(listenerContext));
         try {
             // all pages of the list share one limit, so that many pages cannot add up to more than maxToolSchemaSize
-            ToolSpecificationHelper.RefInlining schemaBudget = new ToolSpecificationHelper.RefInlining(maxToolSchemaSize);
+            ToolSpecificationHelper.RefInlining schemaBudget =
+                    new ToolSpecificationHelper.RefInlining(maxToolSchemaSize);
             List<ToolSpecification> list = fetchPaginatedList(
                     "tools/list",
                     (id, cursor) -> new McpListToolsRequest(id, cursor),
