@@ -16,7 +16,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
-import dev.langchain4j.Experimental;
 import dev.langchain4j.memory.ChatMemory;
 
 /**
@@ -34,7 +33,9 @@ import dev.langchain4j.memory.ChatMemory;
  * <br>
  * <br>
  * Optionally, user message can contain custom attributes represented by a mutable {@link Map}.
- * Attributes are not sent to the model, but they are stored in the {@link ChatMemory}.
+ * Attributes are stored in the {@link ChatMemory} and are not part of the content sent to the model.
+ * Some model integrations read the attributes they document (for example, to configure prompt caching)
+ * and change the request accordingly.
  */
 public class UserMessage implements ChatMessage {
 
@@ -164,22 +165,29 @@ public class UserMessage implements ChatMessage {
 
     /**
      * Returns additional attributes.
+     * <p>
+     * When a {@link dev.langchain4j.memory.ChatMemory} is persisted as JSON, attribute values can be restored as other
+     * types. With the default JSON codec, for example, a small {@code Long} is restored as an {@code Integer},
+     * and an object as a {@link Map}.
      *
+     * @return a mutable map of attributes, empty if there are none.
      * @see #attribute(String, Class)
      * @since 1.8.0
      */
-    @Experimental
     public Map<String, Object> attributes() {
         return attributes;
     }
 
     /**
-     * Returns additional attribute by it's key.
+     * Returns an additional attribute by its key.
      *
+     * @param key the key of the attribute.
+     * @param type the expected type of the attribute. It only defines the return type: the value is neither checked nor
+     *             converted, so a value of another type can cause a {@link ClassCastException} in the calling code.
+     * @return the value of the attribute, or {@code null} if there is none.
      * @see #attributes()
      * @since 1.8.0
      */
-    @Experimental
     public <T> T attribute(String key, Class<T> type) {
         return (T) attributes.get(key);
     }

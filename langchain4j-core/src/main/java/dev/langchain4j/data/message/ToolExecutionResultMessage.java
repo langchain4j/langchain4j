@@ -5,7 +5,6 @@ import static dev.langchain4j.internal.Utils.copy;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static java.util.Arrays.asList;
 
-import dev.langchain4j.Experimental;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 
 import java.util.List;
@@ -102,10 +101,9 @@ public class ToolExecutionResultMessage implements ChatMessage {
     /**
      * Returns the {@link Content}s of the tool execution result.
      *
-     * @return the contents.
+     * @return an unmodifiable list with at least one element.
      * @since 1.13.0
      */
-    @Experimental
     public List<Content> contents() {
         return contents;
     }
@@ -117,7 +115,6 @@ public class ToolExecutionResultMessage implements ChatMessage {
      * @since 1.13.0
      * @see #text()
      */
-    @Experimental
     public boolean hasSingleText() {
         return contents.size() == 1 && contents.get(0) instanceof TextContent;
     }
@@ -132,7 +129,9 @@ public class ToolExecutionResultMessage implements ChatMessage {
 
     /**
      * Returns attributes of a message.
-     * These attributes are not sent to the LLM, but can be persisted in a {@link dev.langchain4j.memory.ChatMemory}.
+     * They can be persisted in a {@link dev.langchain4j.memory.ChatMemory} and are not part of the content sent
+     * to the LLM. Some model integrations read the attributes they document (for example, to configure prompt caching)
+     * and change the request accordingly.
      *
      * @since 1.12.0
      */
@@ -243,11 +242,12 @@ public class ToolExecutionResultMessage implements ChatMessage {
          * Sets the contents of the tool execution result.
          * Mutually exclusive with {@link #text(String)}.
          *
-         * @param contents the contents.
+         * @param contents the contents, without {@code null} elements. An empty list is treated as not set.
+         *                 The supported types and the supported number of elements depend on the model integration.
+         *                 A single {@link TextContent} is always supported.
          * @return the builder.
          * @since 1.13.0
          */
-        @Experimental
         public Builder contents(List<Content> contents) {
             this.contents = contents;
             return this;
@@ -257,11 +257,12 @@ public class ToolExecutionResultMessage implements ChatMessage {
          * Sets the contents of the tool execution result.
          * Mutually exclusive with {@link #text(String)}.
          *
-         * @param contents the contents.
+         * @param contents the contents, without {@code null} elements. An empty list is treated as not set.
+         *                 The supported types and the supported number of elements depend on the model integration.
+         *                 A single {@link TextContent} is always supported.
          * @return the builder.
          * @since 1.13.0
          */
-        @Experimental
         public Builder contents(Content... contents) {
             return contents(asList(contents));
         }

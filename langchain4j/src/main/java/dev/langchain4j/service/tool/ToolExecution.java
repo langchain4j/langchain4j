@@ -9,6 +9,7 @@ import dev.langchain4j.Experimental;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.Content;
 import dev.langchain4j.data.message.TextContent;
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.invocation.InvocationContext;
 import org.jspecify.annotations.Nullable;
 
@@ -48,6 +49,8 @@ public class ToolExecution {
      * Returns the tool execution result as text.
      *
      * @return the result of the tool execution.
+     * @throws IllegalStateException if the result contains non-text or multiple content elements.
+     *                               Use {@link #resultContents()} instead.
      * @see #resultContents()
      * @see #resultObject()
      */
@@ -57,13 +60,15 @@ public class ToolExecution {
 
     /**
      * Returns the contents of the tool execution result.
-     * For text-only results, returns a singleton list containing a {@link TextContent}.
+     * When the result is a text, the list contains a single {@link TextContent}.
+     * When a tool output guardrail rewrote or rejected the result, these are the contents after the guardrail:
+     * see {@link #isResultReplaced()}.
      *
+     * @return the contents.
      * @see #result()
      * @see #resultObject()
      * @since 1.13.0
      */
-    @Experimental
     public List<Content> resultContents() {
         return result.resultContents();
     }
@@ -85,7 +90,7 @@ public class ToolExecution {
      * Returns the attributes associated with the tool execution.
      * Attributes can be set by the tool itself or, in case of MCP tools,
      * originate from the {@code _meta} field of the tool call response.
-     * They are not sent to the LLM.
+     * They are not part of the content sent to the LLM: see {@link ToolExecutionResultMessage#attributes()}.
      *
      * @return an unmodifiable map of attributes, or an empty map if none were set.
      * @since 1.19.0
