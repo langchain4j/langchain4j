@@ -13,30 +13,4 @@
     <name>LangChain4j :: Docs :: Reference generator</name>
     <description>Reads the builders of the integrations from the sources and writes the reference data of the
         documentation (one JSON file per artifact). Uses only the JDK.</description>
-
-    <properties>
-        <repository.root>${project.basedir}/../../..</repository.root>
-    </properties>
-
-    <build>
-        <plugins>
-            <plugin>
-                <!-- Run with: ./mvnw -Pdocs -pl docs/tools/reference-generator compile exec:java -->
-                <groupId>org.codehaus.mojo</groupId>
-                <artifactId>exec-maven-plugin</artifactId>
-                <version>3.6.4</version>
-                <configuration>
-                    <mainClass>dev.langchain4j.docs.reference.ReferenceGenerator</mainClass>
-                    <arguments>
-                        <argument>--repository</argument>
-                        <argument>${repository.root}</argument>
-                        <argument>--output</argument>
-                        <argument>${repository.root}/docs/.generated/reference</argument>
-                        <argument>--overrides</argument>
-                        <argument>${repository.root}/docs/reference</argument>
-                    </arguments>
-                </configuration>
-            </plugin>
-        </plugins>
-    </build>
 </project>

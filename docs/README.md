@@ -243,7 +243,7 @@ runs it with the expansion in every pull request, so a renamed class or option f
 To see what was read, run the generator with `--verbose`:
 
 ```bash
-./mvnw -q -Pdocs -pl docs/tools/reference-generator compile exec:java -Dexec.args="--repository . --output docs/.generated/reference --overrides docs/reference --verbose"
+npm run reference -- --verbose
 ```
 
 It also lists the classes without a `builder()` method, the builders it could not read, and the contract tests that

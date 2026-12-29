@@ -82,7 +82,8 @@ jobs:
         # The expansion step uses Node.js built-ins only, so the Node.js of the runner is enough.
         if: matrix.java_version == 25
         run: |
-          mvn -B -q -Pdocs -pl docs/tools/reference-generator compile exec:java
+          mvn -B -q -Pdocs -pl docs/tools/reference-generator -am compile
+          java -cp docs/tools/reference-generator/target/classes dev.langchain4j.docs.reference.ReferenceGenerator --repository . --output docs/.generated/reference --overrides docs/reference
           node docs/scripts/expand.mjs
 
       - name: Save the Maven repository

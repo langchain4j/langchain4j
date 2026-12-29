@@ -51,8 +51,11 @@ jobs:
         run: mvn -B -DskipTests -DembeddingsSkipDownload -T8C test-compile javadoc:aggregate
 
       - name: Generate the reference data
-        # The builder options and capabilities that the reference blocks of the pages show (docs/tools/reference-generator)
-        run: mvn -B -q -Pdocs -pl docs/tools/reference-generator compile exec:java
+        # The builder options and capabilities that the reference blocks of the pages show (docs/tools/reference-generator).
+        # -am also builds the modules the generator's build needs, so a new version works before its first snapshot.
+        run: |
+          mvn -B -q -Pdocs -pl docs/tools/reference-generator -am compile
+          java -cp docs/tools/reference-generator/target/classes dev.langchain4j.docs.reference.ReferenceGenerator --repository . --output docs/.generated/reference --overrides docs/reference
 
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
