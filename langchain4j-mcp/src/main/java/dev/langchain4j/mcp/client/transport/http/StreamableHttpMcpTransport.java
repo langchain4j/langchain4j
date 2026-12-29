@@ -844,10 +844,15 @@ public class StreamableHttpMcpTransport implements McpTransport {
             } else if (opened != null && line.startsWith("id:")) {
                 subsidiaryLastEventId.set(line.substring(3).trim());
             } else if (opened != null && line.startsWith("retry:")) {
-                try {
-                    subsidiaryRetryMs.set(Long.parseLong(line.substring(6).trim()));
-                } catch (NumberFormatException e) {
-                    trafficLog.warn("Failed to parse SSE retry value: " + line, e);
+                String value = line.substring(6).trim();
+                if (!value.isEmpty() && value.chars().allMatch(ch -> ch >= '0' && ch <= '9')) {
+                    try {
+                        subsidiaryRetryMs.set(Long.parseLong(value));
+                    } catch (NumberFormatException e) {
+                        trafficLog.warn("Failed to parse SSE retry value: " + line, e);
+                    }
+                } else {
+                    trafficLog.warn("Ignoring invalid SSE retry value: " + line);
                 }
             }
         }
