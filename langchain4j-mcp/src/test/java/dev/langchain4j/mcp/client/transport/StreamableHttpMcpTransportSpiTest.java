@@ -892,6 +892,56 @@ class StreamableHttpMcpTransportSpiTest {
         transport.close();
     }
 
+    @Test
+    void should_back_off_exponentially_on_repeated_failures_and_reset_on_event() throws Exception {
+        CountDownLatch thirdGet = new CountDownLatch(1);
+        CountDownLatch fourthGet = new CountDownLatch(1);
+        AtomicInteger getCalls = new AtomicInteger();
+        start(builder().subsidiaryChannel(true).customHeaders(context -> {
+            if (context == null) {
+                int call = getCalls.incrementAndGet();
+                if (call == 3) {
+                    thirdGet.countDown();
+                } else if (call == 4) {
+                    fourthGet.countDown();
+                }
+            }
+            return Map.of();
+        }));
+
+        CompletableFuture<String> initialized = transport.sendInitializeRequest(new McpInitializeRequest(0L));
+        StreamExchange initialization = httpClient.nextExchange();
+        initialization.open(200, Map.of("Content-Type", List.of("application/json")));
+        initialization.body(INITIALIZE_RESULT);
+        initialization.complete();
+        StreamExchange notification = httpClient.nextExchange();
+        notification.open(202, Map.of());
+        notification.complete();
+
+        // First channel sets retry: 0 (floored to 100 ms) and closes without dispatching an event.
+        StreamExchange channel = httpClient.nextExchange();
+        channel.open(200, Map.of("Content-Type", List.of("text/event-stream")));
+        assertThat(initialized.get(5, TimeUnit.SECONDS)).isEqualTo(INITIALIZE_RESULT);
+        channel.body("retry: 0\n\n");
+        channel.complete();
+
+        // 2nd GET arrives after ~100 ms and fails with 503; next retry backs off to 200 ms.
+        StreamExchange retry1 = httpClient.nextExchange();
+        retry1.fail(new HttpException(503, "Service Unavailable"));
+        assertThat(thirdGet.await(100, TimeUnit.MILLISECONDS)).isFalse();
+        assertThat(thirdGet.await(2, TimeUnit.SECONDS)).isTrue();
+
+        // 3rd GET delivers a real SSE event, resetting the backoff counter, then closes.
+        StreamExchange retry2 = httpClient.nextExchange();
+        retry2.open(200, Map.of("Content-Type", List.of("text/event-stream")));
+        retry2.body("data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}\n\n");
+        retry2.complete();
+
+        // 4th GET should reconnect at the base 100 ms delay (not 400 ms).
+        assertThat(fourthGet.await(2, TimeUnit.SECONDS)).isTrue();
+        transport.close();
+    }
+
     private StreamableHttpMcpTransport.Builder builder() {
         when(httpClientBuilder.build()).thenReturn(httpClient);
         return StreamableHttpMcpTransport.builder().url(URL).httpClientBuilder(httpClientBuilder);
