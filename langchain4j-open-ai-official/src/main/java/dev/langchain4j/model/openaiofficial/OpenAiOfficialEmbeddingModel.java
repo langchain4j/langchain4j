@@ -20,6 +20,7 @@ import dev.langchain4j.model.output.TokenUsage;
 import java.net.Proxy;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -118,6 +119,7 @@ public class OpenAiOfficialEmbeddingModel extends DimensionAwareEmbeddingModel {
                 client.embeddings().create(embeddingCreateParamsBuilder.build());
 
         List<Embedding> embeddings = createEmbeddingResponse.data().stream()
+                .sorted(Comparator.comparingLong(com.openai.models.embeddings.Embedding::index))
                 .map(embeddingItem -> Embedding.from(embeddingItem.embedding()))
                 .toList();
 

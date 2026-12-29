@@ -24,6 +24,7 @@ import dev.langchain4j.model.output.Response;
 import dev.langchain4j.model.output.TokenUsage;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 
@@ -138,10 +139,10 @@ public class AzureOpenAiEmbeddingModel extends DimensionAwareEmbeddingModel {
             Embeddings response = AzureOpenAiExceptionMapper.INSTANCE.withExceptionMapper(
                     () -> client.getEmbeddings(deploymentName, options));
 
-            for (EmbeddingItem embeddingItem : response.getData()) {
-                Embedding embedding = from(embeddingItem.getEmbedding());
-                embeddings.add(embedding);
-            }
+            response.getData().stream()
+                    .sorted(Comparator.comparingInt(EmbeddingItem::getPromptIndex))
+                    .map(embeddingItem -> from(embeddingItem.getEmbedding()))
+                    .forEach(embeddings::add);
 
             inputTokenCount += response.getUsage().getPromptTokens();
         }
