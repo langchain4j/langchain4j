@@ -28,6 +28,7 @@ import dev.langchain4j.data.message.ChatMessageDeserializer;
 import dev.langchain4j.data.message.ChatMessageSerializer;
 import dev.langchain4j.internal.ValidationUtils;
 import dev.langchain4j.store.memory.chat.ChatMemoryStore;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -36,6 +37,21 @@ import java.util.Collections;
 import java.util.List;
 import java.util.function.Consumer;
 
+import static dev.langchain4j.internal.Utils.getOrDefault;
+import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
+
+/**
+ * Implementation of {@link ChatMemoryStore} using <a href="https://www.alibabacloud.com/product/table-store">Tablestore</a>.
+ * Each chat message is stored in its own row, with the memory ID and a sequence number as the primary key.
+ * <p>
+ * Create it with {@link #builder()}, then call {@link #init()} once to create the table if it does not exist yet:
+ * <pre>{@code
+ * TablestoreChatMemoryStore chatMemoryStore = TablestoreChatMemoryStore.builder()
+ *         .client(syncClient)
+ *         .build();
+ * chatMemoryStore.init();
+ * }</pre>
+ */
 public class TablestoreChatMemoryStore implements ChatMemoryStore {
 
     private final Logger log = LoggerFactory.getLogger(getClass());
@@ -60,6 +76,24 @@ public class TablestoreChatMemoryStore implements ChatMemoryStore {
         this.pkName1 = pkName1;
         this.pkName2 = pkName2;
         this.chatMessageFieldName = chatMessageFieldName;
+    }
+
+    private TablestoreChatMemoryStore(Builder builder) {
+        this(
+                ensureNotNull(builder.client, "client"),
+                getOrDefault(builder.tableName, DEFAULT_TABLE_NAME),
+                getOrDefault(builder.memoryIdPkName, DEFAULT_TABLE_PK_1_NAME),
+                getOrDefault(builder.sequencePkName, DEFAULT_TABLE_PK_2_NAME),
+                getOrDefault(builder.chatMessageFieldName, DEFAULT_CHAT_MESSAGE_FIELD_NAME));
+    }
+
+    /**
+     * Creates a builder for a {@link TablestoreChatMemoryStore}. {@link Builder#client(SyncClient)} is required.
+     *
+     * @return a new builder
+     */
+    public static Builder builder() {
+        return new Builder();
     }
 
     public void init() {
@@ -230,6 +264,81 @@ public class TablestoreChatMemoryStore implements ChatMemoryStore {
             } else {
                 break;
             }
+        }
+    }
+
+    public static class Builder {
+
+        private SyncClient client;
+        private String tableName;
+        private String memoryIdPkName;
+        private String sequencePkName;
+        private String chatMessageFieldName;
+
+        /**
+         * Sets the Tablestore client. Required.
+         *
+         * @param client the client
+         * @return this builder
+         */
+        public Builder client(SyncClient client) {
+            this.client = client;
+            return this;
+        }
+
+        /**
+         * Sets the name of the table that stores the chat messages.
+         * Default: {@code langchain4j_chat_memory_store_ots_v1}.
+         *
+         * @param tableName the table name, or {@code null} for the default
+         * @return this builder
+         */
+        public Builder tableName(@Nullable String tableName) {
+            this.tableName = tableName;
+            return this;
+        }
+
+        /**
+         * Sets the name of the first primary key column, which holds the memory ID. Default: {@code memory_id}.
+         *
+         * @param memoryIdPkName the column name, or {@code null} for the default
+         * @return this builder
+         */
+        public Builder memoryIdPkName(@Nullable String memoryIdPkName) {
+            this.memoryIdPkName = memoryIdPkName;
+            return this;
+        }
+
+        /**
+         * Sets the name of the second primary key column, which holds the position of the message in the memory.
+         * Default: {@code seq_no}.
+         *
+         * @param sequencePkName the column name, or {@code null} for the default
+         * @return this builder
+         */
+        public Builder sequencePkName(@Nullable String sequencePkName) {
+            this.sequencePkName = sequencePkName;
+            return this;
+        }
+
+        /**
+         * Sets the name of the column that holds the chat message (as JSON). Default: {@code chat_message}.
+         *
+         * @param chatMessageFieldName the column name, or {@code null} for the default
+         * @return this builder
+         */
+        public Builder chatMessageFieldName(@Nullable String chatMessageFieldName) {
+            this.chatMessageFieldName = chatMessageFieldName;
+            return this;
+        }
+
+        /**
+         * Creates the chat memory store. Call {@link TablestoreChatMemoryStore#init()} on it before the first use.
+         *
+         * @return the chat memory store
+         */
+        public TablestoreChatMemoryStore build() {
+            return new TablestoreChatMemoryStore(this);
         }
     }
 }

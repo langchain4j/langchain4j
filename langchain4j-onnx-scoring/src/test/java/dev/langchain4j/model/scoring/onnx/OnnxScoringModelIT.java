@@ -109,4 +109,43 @@ class OnnxScoringModelIT {
             closeable.close();
         });
     }
+
+    @Test
+    void builder_with_defaults_should_score_like_the_constructor_with_defaults() {
+        List<TextSegment> segments = List.of(
+                TextSegment.from("Berlin has a population of 3,520,031 registered inhabitants in an area of 891.82 square kilometers."),
+                TextSegment.from("New York City is famous for the Metropolitan Museum of Art."));
+        String query = "How many people live in Berlin?";
+
+        try (OnnxScoringModel built = OnnxScoringModel.builder()
+                        .pathToModel(modelPath.toString())
+                        .pathToTokenizer(tokenizerPath.toString())
+                        .build();
+                OnnxScoringModel constructed = new OnnxScoringModel(modelPath.toString(), tokenizerPath.toString())) {
+
+            assertThat(built.scoreAll(segments, query).content())
+                    .isEqualTo(constructed.scoreAll(segments, query).content());
+        }
+    }
+
+    @Test
+    void builder_should_apply_all_values() {
+        List<TextSegment> segments = List.of(TextSegment.from(
+                "Berlin has a population of 3,520,031 registered inhabitants in an area of 891.82 square kilometers."));
+        String query = "How many people live in Berlin?";
+
+        try (OnnxScoringModel built = OnnxScoringModel.builder()
+                        .pathToModel(modelPath.toString())
+                        .sessionOptions(new OrtSession.SessionOptions())
+                        .pathToTokenizer(tokenizerPath.toString())
+                        .modelMaxLength(512)
+                        .normalize(true)
+                        .build()) {
+
+            Double score = built.scoreAll(segments, query).content().get(0);
+
+            // normalized: sigmoid(8.66) is close to 1
+            assertThat(score).isBetween(0.99, 1.0);
+        }
+    }
 }

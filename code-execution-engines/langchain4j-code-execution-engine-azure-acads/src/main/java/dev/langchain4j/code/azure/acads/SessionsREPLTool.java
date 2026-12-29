@@ -1,14 +1,18 @@
 package dev.langchain4j.code.azure.acads;
 
 import static dev.langchain4j.http.client.HttpClientBuilderLoader.loadHttpClientBuilder;
+import static dev.langchain4j.internal.Utils.getOrDefault;
+import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 
 import com.azure.core.credential.AccessToken;
+import com.azure.core.credential.TokenCredential;
 import com.azure.core.credential.TokenRequestContext;
 import com.azure.identity.DefaultAzureCredential;
 import com.azure.identity.DefaultAzureCredentialBuilder;
 import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.code.CodeExecutionEngine;
 import dev.langchain4j.http.client.HttpClient;
+import dev.langchain4j.http.client.HttpClientBuilder;
 import dev.langchain4j.http.client.HttpMethod;
 import dev.langchain4j.http.client.HttpRequest;
 import dev.langchain4j.http.client.SuccessfulHttpResponse;
@@ -30,6 +34,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -52,7 +57,7 @@ import org.slf4j.LoggerFactory;
  *   sessionId:  The unique identifier for the ACA dynamic session.
  *   nativeHttpClient:  A standard Java HttpClient instance for multipart form data operations.
  *   langchainHttpClient:  A langchain4j HttpClient abstraction for standard HTTP operations.
- *   credential:  A DefaultAzureCredential instance for authenticating with Azure services.
+ *   credential:  A TokenCredential (by default a DefaultAzureCredential) for authenticating with Azure services.
  *   accessTokenRef:  An AtomicReference to store and manage the access token.
  *   FileUploader, FileDownloader, FileLister:  Interfaces defining file management operations.
  *   DefaultFileUploader, DefaultFileDownloader, DefaultFileLister:  Implementations of the file management interfaces.
@@ -64,12 +69,12 @@ import org.slf4j.LoggerFactory;
  *      - Implements {@link CodeExecutionEngine#execute(String)} for standardized execution API
  *      - Provides a {@link Tool} annotated {@link #use(String)} method for integration with AI services
  *   File Management:  Allows uploading, downloading, and listing files within the session's environment.
- *   Authentication:  Handles authentication with Azure services using the DefaultAzureCredential.
+ *   Authentication:  Handles authentication with Azure services using a TokenCredential, by default the DefaultAzureCredential.
  *   Input Sanitization:  Provides an option to sanitize input code for security and compatibility.
  *
  * Usage:
  * To use the SessionsREPLTool, you need to:
- *  Create an instance of the class, providing the pool management endpoint.
+ *  Create an instance with {@link #builder()}, providing the pool management endpoint.
  *  Call the use() or execute() method to execute code, passing the code snippet as a string.
  *  Use the file management interfaces and implementations to interact with files in the session.
  *  Ensure proper error handling and resource management.
@@ -80,6 +85,7 @@ public class SessionsREPLTool implements CodeExecutionEngine {
     private static final String USER_AGENT = "langchain4j-azure-dynamic-sessions";
     private static final String API_VERSION = "2024-02-02-preview";
     private static final Logger log = LoggerFactory.getLogger(SessionsREPLTool.class);
+    private static final boolean DEFAULT_SANITIZE_INPUT = true;
     private static final Json.JsonCodec CODEC = ProviderJson.codec(ProviderJsonSpec.builder().build());
     private static final Json.JsonCodec PRETTY_CODEC =
             ProviderJson.codec(ProviderJsonSpec.builder().prettyPrint(true).build());
@@ -95,7 +101,7 @@ public class SessionsREPLTool implements CodeExecutionEngine {
     private final String sessionId;
     private final java.net.http.HttpClient nativeHttpClient;
     private final HttpClient langchainHttpClient;
-    private final DefaultAzureCredential credential;
+    private final TokenCredential credential;
     private final AtomicReference<AccessToken> accessTokenRef = new AtomicReference<>();
 
     /**
@@ -104,7 +110,7 @@ public class SessionsREPLTool implements CodeExecutionEngine {
      * @param poolManagementEndpoint the pool management endpoint URL
      */
     public SessionsREPLTool(String poolManagementEndpoint) {
-        this(poolManagementEndpoint, UUID.randomUUID().toString(), true);
+        this(poolManagementEndpoint, UUID.randomUUID().toString(), DEFAULT_SANITIZE_INPUT);
     }
 
     /**
@@ -163,12 +169,12 @@ public class SessionsREPLTool implements CodeExecutionEngine {
      * @param sanitizeInput whether to sanitize the input code
      */
     public SessionsREPLTool(String poolManagementEndpoint, String sessionId, boolean sanitizeInput) {
-        this.poolManagementEndpoint = poolManagementEndpoint;
-        this.sessionId = sessionId;
-        this.sanitizeInput = sanitizeInput;
-        this.nativeHttpClient = java.net.http.HttpClient.newBuilder().build();
-        this.langchainHttpClient = loadHttpClientBuilder().build();
-        this.credential = new DefaultAzureCredentialBuilder().build();
+        this(
+                poolManagementEndpoint,
+                sessionId,
+                sanitizeInput,
+                new DefaultAzureCredentialBuilder().build(),
+                loadHttpClientBuilder().build());
     }
 
     /**
@@ -186,12 +192,40 @@ public class SessionsREPLTool implements CodeExecutionEngine {
             boolean sanitizeInput,
             HttpClient httpClient,
             DefaultAzureCredential credential) {
+        this(poolManagementEndpoint, sessionId, sanitizeInput, credential, httpClient);
+    }
+
+    private SessionsREPLTool(Builder builder) {
+        this(
+                ensureNotBlank(builder.poolManagementEndpoint, "poolManagementEndpoint"),
+                getOrDefault(builder.sessionId, () -> UUID.randomUUID().toString()),
+                getOrDefault(builder.sanitizeInput, DEFAULT_SANITIZE_INPUT),
+                getOrDefault(builder.credential, () -> new DefaultAzureCredentialBuilder().build()),
+                getOrDefault(builder.httpClientBuilder, () -> loadHttpClientBuilder()).build());
+    }
+
+    private SessionsREPLTool(
+            String poolManagementEndpoint,
+            String sessionId,
+            boolean sanitizeInput,
+            TokenCredential credential,
+            HttpClient httpClient) {
         this.poolManagementEndpoint = poolManagementEndpoint;
         this.sessionId = sessionId;
         this.sanitizeInput = sanitizeInput;
         this.nativeHttpClient = java.net.http.HttpClient.newBuilder().build();
         this.langchainHttpClient = httpClient;
         this.credential = credential;
+    }
+
+    /**
+     * Creates a builder for a {@link SessionsREPLTool}.
+     * {@link Builder#poolManagementEndpoint(String)} is required.
+     *
+     * @return a new builder
+     */
+    public static Builder builder() {
+        return new Builder();
     }
 
     // Method is now a no-op as langchain4j HTTP client handles resource cleanup internally
@@ -567,6 +601,87 @@ public class SessionsREPLTool implements CodeExecutionEngine {
             String filename = (String) properties.get("filename");
             Number size = (Number) properties.get("size");
             return new RemoteFileMetadata(filename, size.longValue());
+        }
+    }
+
+    public static class Builder {
+
+        private String poolManagementEndpoint;
+        private String sessionId;
+        private Boolean sanitizeInput;
+        private HttpClientBuilder httpClientBuilder;
+        private TokenCredential credential;
+
+        /**
+         * Sets the pool management endpoint of the Azure Container Apps session pool, for example
+         * {@code https://<region>.dynamicsessions.io/subscriptions/<id>/resourceGroups/<group>/sessionPools/<pool>}.
+         * Required.
+         *
+         * @param poolManagementEndpoint the pool management endpoint URL
+         * @return this builder
+         */
+        public Builder poolManagementEndpoint(String poolManagementEndpoint) {
+            this.poolManagementEndpoint = poolManagementEndpoint;
+            return this;
+        }
+
+        /**
+         * Sets the ID of the session that runs the code. Code run with the same session ID shares its state and
+         * files. Default: a random UUID, so each tool instance gets its own session.
+         *
+         * @param sessionId the session ID, or {@code null} for the default
+         * @return this builder
+         */
+        public Builder sessionId(@Nullable String sessionId) {
+            this.sessionId = sessionId;
+            return this;
+        }
+
+        /**
+         * Sets whether the code is cleaned up before it runs: leading and trailing whitespace, backticks and a
+         * leading {@code python} keyword are removed, as models often wrap code in Markdown. Default: {@code true}.
+         *
+         * @param sanitizeInput {@code true} to clean up the code, or {@code null} for the default
+         * @return this builder
+         */
+        public Builder sanitizeInput(@Nullable Boolean sanitizeInput) {
+            this.sanitizeInput = sanitizeInput;
+            return this;
+        }
+
+        /**
+         * Sets the builder of the HTTP client that sends the requests to run code and to download and list files.
+         * Default: the HTTP client found on the classpath (for example {@code langchain4j-http-client-jdk}).
+         * File uploads use a separate {@code java.net.http.HttpClient}.
+         *
+         * @param httpClientBuilder the HTTP client builder, or {@code null} for the default
+         * @return this builder
+         */
+        public Builder httpClientBuilder(@Nullable HttpClientBuilder httpClientBuilder) {
+            this.httpClientBuilder = httpClientBuilder;
+            return this;
+        }
+
+        /**
+         * Sets the credential that gets the access token for the session pool.
+         * Default: {@code new DefaultAzureCredentialBuilder().build()}, which tries environment variables, a
+         * managed identity, the Azure CLI and other sources in turn.
+         *
+         * @param credential the credential, or {@code null} for the default
+         * @return this builder
+         */
+        public Builder credential(@Nullable TokenCredential credential) {
+            this.credential = credential;
+            return this;
+        }
+
+        /**
+         * Creates the tool.
+         *
+         * @return the tool
+         */
+        public SessionsREPLTool build() {
+            return new SessionsREPLTool(this);
         }
     }
 }
