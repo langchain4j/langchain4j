@@ -926,7 +926,8 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                 singleAgentAction = agents.size() == 1;
                 nextAction = null;
                 // the agents that completed and that the planner has still to be told of are not invoked again: it is
-                // told of them now, in the order they completed. The ones that it does not call again are forgotten
+                // told of them now, in the order they completed. The ones that it does not call again are forgotten,
+                // with a warning
                 List<String> undeliveredIds = undeliveredAgentsAmong(agents);
                 List<AgentExecutor> undelivered = agents.stream()
                         .filter(agent -> undeliveredIds.contains(agent.agentId()))
@@ -1050,12 +1051,34 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         /**
          * Forgets the undelivered agents that are not among the given ones. The others stay recorded, each until the
          * planner is told of it, so that a copy of the scope saved in the meantime does not lose them.
+         * <p>
+         * A warning names the forgotten ones that the planner was never told of: it let the suspension out when they
+         * completed, so it had to call them again now, and it cannot know that they completed. The agent that a
+         * planner had completed with is not one of them: the planner was told of it then, and can go another way
+         * now that the answer is there, as the conditional one does when the answer selects another branch.
          */
         private List<String> undeliveredAgentsAmong(List<AgentExecutor> agents) {
             lock.lock();
             try {
-                undeliveredAgentIds.retainAll(
-                        agents.stream().map(AgentExecutor::agentId).toList());
+                List<String> calledAgentIds =
+                        agents.stream().map(AgentExecutor::agentId).toList();
+                List<String> neverTold = undeliveredAgentIds.stream()
+                        .filter(agentId -> !calledAgentIds.contains(agentId) && !completedAgentIds.contains(agentId))
+                        .toList();
+                if (!neverTold.isEmpty()) {
+                    LOG.warn(
+                            "The planner {} of the agent '{}' was resumed on the AgenticScope '{}' and does not call"
+                                    + " again the agents with ids {}, which had completed before it could be told of"
+                                    + " them: their completion is forgotten, and they are invoked again if the"
+                                    + " planner calls them later. A planner that lets an"
+                                    + " AgenticSystemSuspendedException out of nextAction has to return the action"
+                                    + " that was in progress from firstAction when it is resumed.",
+                            planner.getClass().getName(),
+                            name,
+                            agenticScope.memoryId(),
+                            neverTold);
+                }
+                undeliveredAgentIds.retainAll(calledAgentIds);
                 return List.copyOf(undeliveredAgentIds);
             } finally {
                 lock.unlock();

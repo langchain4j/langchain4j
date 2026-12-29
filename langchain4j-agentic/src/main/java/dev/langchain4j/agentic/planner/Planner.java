@@ -42,6 +42,14 @@ public interface Planner {
      * <p>
      * Planners that keep no state of their own, like the parallel one, can use the default empty implementation.
      * <p>
+     * A planner that calls several agents at once and chooses what comes next before the last of them completed,
+     * by returning other agents to call from {@link #nextAction(PlanningContext)} when it is told of one of the
+     * first ones, has to keep that choice in this state. The agents it returns then are invoked only once the
+     * agents called together have all completed, and until then that action is not saved anywhere else. When the
+     * agentic system is suspended or interrupted in the meantime, the resumed planner is told only of the agents
+     * that it was not told of yet, so the agents chosen before are invoked only if the planner returns them again
+     * from the state it restored.
+     * <p>
      * The maps, lists and sets in the returned state are copied when it is read, so they can be the ones that the
      * planner works with. Any other mutable value has to be copied by the planner.
      *
@@ -99,7 +107,9 @@ public interface Planner {
      * whatever it changed since. When the system is resumed, the new planner has to return the action calling the
      * agent that just completed again from {@link #firstAction(PlanningContext)}: the agents of that action that had
      * completed are not invoked again, and this method is called for each of them that the planner could not be told
-     * of, so that it decides with the answer.
+     * of, so that it decides with the answer. The ones that the resumed planner does not call again are forgotten,
+     * and a warning naming them is logged: the planner is never told that they completed, and they are invoked
+     * again if it calls them later.
      * <p>
      * A planner whose {@link #firstAction(PlanningContext)} would not return that action again, like one that
      * chooses its agents from what the scope holds, catches the exception instead: it takes note of the agent that
