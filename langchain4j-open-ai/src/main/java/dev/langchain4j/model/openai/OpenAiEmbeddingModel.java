@@ -17,7 +17,6 @@ import static java.time.Duration.ofSeconds;
 import static java.util.Collections.unmodifiableMap;
 
 import dev.langchain4j.data.embedding.Embedding;
-import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.http.client.HttpClientBuilder;
 import dev.langchain4j.model.ModelProvider;
 import dev.langchain4j.model.embedding.DimensionAwareEmbeddingModel;
@@ -31,7 +30,6 @@ import dev.langchain4j.model.embedding.response.EmbeddingResponseMetadata;
 import dev.langchain4j.model.openai.internal.OpenAiClient;
 import dev.langchain4j.model.openai.internal.ParsedAndRawResponse;
 import dev.langchain4j.model.openai.spi.OpenAiEmbeddingModelBuilderFactory;
-import dev.langchain4j.model.output.Response;
 import dev.langchain4j.model.output.TokenUsage;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -141,9 +139,7 @@ public class OpenAiEmbeddingModel extends DimensionAwareEmbeddingModel {
 
         EmbeddingRequestParameters parameters = request.parameters();
 
-        List<String> texts = request.inputs().stream()
-                .map(EmbeddingInput::text)
-                .toList();
+        List<String> texts = request.inputs().stream().map(EmbeddingInput::text).toList();
         List<List<String>> textBatches = partition(texts, maxSegmentsPerBatch);
 
         List<EmbeddedBatch> responses = new ArrayList<>();
@@ -201,9 +197,7 @@ public class OpenAiEmbeddingModel extends DimensionAwareEmbeddingModel {
         dev.langchain4j.model.openai.internal.embedding.EmbeddingResponse response =
                 withRetryMappingExceptions(() -> client.embedding(request).execute(), maxRetries);
 
-        List<Embedding> embeddings = response.data().stream()
-                .map(openAiEmbedding -> Embedding.from(openAiEmbedding.embedding()))
-                .toList();
+        List<Embedding> embeddings = mapEmbeddings(response.data());
 
         return new EmbeddedBatch(embeddings, tokenUsageFrom(response.usage()), response.model());
     }
@@ -222,17 +216,20 @@ public class OpenAiEmbeddingModel extends DimensionAwareEmbeddingModel {
         return failOnThrow(() -> {
             EmbeddingRequestParameters parameters = request.parameters();
 
-            List<String> texts = request.inputs().stream().map(EmbeddingInput::text).toList();
+            List<String> texts =
+                    request.inputs().stream().map(EmbeddingInput::text).toList();
             List<List<String>> textBatches = partition(texts, maxSegmentsPerBatch);
 
-            List<CompletableFuture<EmbeddedBatch>> batchFutures =
-                    textBatches.stream().map(batch -> embedTextsAsync(batch, parameters)).toList();
+            List<CompletableFuture<EmbeddedBatch>> batchFutures = textBatches.stream()
+                    .map(batch -> embedTextsAsync(batch, parameters))
+                    .toList();
 
             CompletableFuture<EmbeddingResponse> aggregate = CompletableFuture.allOf(
                             batchFutures.toArray(new CompletableFuture[0]))
                     .thenApply(ignored -> {
-                        List<EmbeddedBatch> responses =
-                                batchFutures.stream().map(CompletableFuture::join).toList();
+                        List<EmbeddedBatch> responses = batchFutures.stream()
+                                .map(CompletableFuture::join)
+                                .toList();
                         List<Embedding> embeddings = responses.stream()
                                 .flatMap(batch -> batch.embeddings().stream())
                                 .toList();
@@ -278,7 +275,8 @@ public class OpenAiEmbeddingModel extends DimensionAwareEmbeddingModel {
         });
     }
 
-    private CompletableFuture<EmbeddedBatch> embedTextsAsync(List<String> texts, EmbeddingRequestParameters parameters) {
+    private CompletableFuture<EmbeddedBatch> embedTextsAsync(
+            List<String> texts, EmbeddingRequestParameters parameters) {
 
         dev.langchain4j.model.openai.internal.embedding.EmbeddingRequest request =
                 dev.langchain4j.model.openai.internal.embedding.EmbeddingRequest.builder()
@@ -296,14 +294,51 @@ public class OpenAiEmbeddingModel extends DimensionAwareEmbeddingModel {
 
         CompletableFuture<EmbeddedBatch> result = rawFuture.thenApply(parsedAndRaw -> {
             dev.langchain4j.model.openai.internal.embedding.EmbeddingResponse response = parsedAndRaw.parsedResponse();
-            List<Embedding> embeddings = response.data().stream()
-                    .map(openAiEmbedding -> Embedding.from(openAiEmbedding.embedding()))
-                    .toList();
+            List<Embedding> embeddings = mapEmbeddings(response.data());
             return new EmbeddedBatch(embeddings, tokenUsageFrom(response.usage()), response.model());
         });
 
         propagateCancellation(result, rawFuture);
         return result;
+    }
+
+    private List<Embedding> mapEmbeddings(
+            List<dev.langchain4j.model.openai.internal.embedding.Embedding> openAiEmbeddings) {
+        boolean hasIndexes = openAiEmbeddings.stream().anyMatch(openAiEmbedding -> openAiEmbedding.index() != null);
+        if (!hasIndexes) {
+            return openAiEmbeddings.stream()
+                    .map(openAiEmbedding -> Embedding.from(openAiEmbedding.embedding()))
+                    .toList();
+        }
+
+        List<dev.langchain4j.model.openai.internal.embedding.Embedding> embeddingsByIndex =
+                new ArrayList<>(openAiEmbeddings.size());
+        for (int i = 0; i < openAiEmbeddings.size(); i++) {
+            embeddingsByIndex.add(null);
+        }
+
+        for (dev.langchain4j.model.openai.internal.embedding.Embedding openAiEmbedding : openAiEmbeddings) {
+            Integer index = openAiEmbedding.index();
+            if (index == null) {
+                throw new IllegalArgumentException(
+                        "OpenAI embedding response contains a mix of indexed and unindexed items");
+            }
+            if (index < 0 || index >= openAiEmbeddings.size()) {
+                throw new IllegalArgumentException("OpenAI embedding response index " + index + " is out of range for "
+                        + openAiEmbeddings.size() + " items");
+            }
+            if (embeddingsByIndex.set(index, openAiEmbedding) != null) {
+                throw new IllegalArgumentException("OpenAI embedding response contains duplicate index " + index);
+            }
+        }
+
+        if (embeddingsByIndex.stream().anyMatch(Objects::isNull)) {
+            throw new IllegalArgumentException("OpenAI embedding response is missing an index");
+        }
+
+        return embeddingsByIndex.stream()
+                .map(openAiEmbedding -> Embedding.from(openAiEmbedding.embedding()))
+                .toList();
     }
 
     public static OpenAiEmbeddingModelBuilder builder() {
