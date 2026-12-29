@@ -859,6 +859,39 @@ class StreamableHttpMcpTransportSpiTest {
         transport.close();
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"0", "50"})
+    void should_floor_small_sse_retry_values(String smallRetry) throws Exception {
+        CountDownLatch reconnected = new CountDownLatch(1);
+        AtomicInteger getCalls = new AtomicInteger();
+        start(builder().subsidiaryChannel(true).customHeaders(context -> {
+            if (context == null && getCalls.incrementAndGet() >= 2) {
+                reconnected.countDown();
+            }
+            return Map.of();
+        }));
+
+        CompletableFuture<String> initialized = transport.sendInitializeRequest(new McpInitializeRequest(0L));
+        StreamExchange initialization = httpClient.nextExchange();
+        initialization.open(200, Map.of("Content-Type", List.of("application/json")));
+        initialization.body(INITIALIZE_RESULT);
+        initialization.complete();
+        StreamExchange notification = httpClient.nextExchange();
+        notification.open(202, Map.of());
+        notification.complete();
+
+        StreamExchange channel = httpClient.nextExchange();
+        channel.open(200, Map.of("Content-Type", List.of("text/event-stream")));
+        assertThat(initialized.get(5, TimeUnit.SECONDS)).isEqualTo(INITIALIZE_RESULT);
+        channel.body("retry: " + smallRetry + "\n\n");
+        channel.complete();
+
+        // Values below the 100 ms floor must not trigger an immediate reconnect.
+        assertThat(reconnected.await(50, TimeUnit.MILLISECONDS)).isFalse();
+        assertThat(reconnected.await(2, TimeUnit.SECONDS)).isTrue();
+        transport.close();
+    }
+
     private StreamableHttpMcpTransport.Builder builder() {
         when(httpClientBuilder.build()).thenReturn(httpClient);
         return StreamableHttpMcpTransport.builder().url(URL).httpClientBuilder(httpClientBuilder);
