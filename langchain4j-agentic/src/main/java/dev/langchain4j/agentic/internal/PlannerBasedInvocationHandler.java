@@ -910,6 +910,9 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                     throw noProgress();
                 }
                 if (action.isDone()) {
+                    if (!action.isSuspended()) {
+                        warnAboutAgentsNeverTold(List.of());
+                    }
                     break;
                 }
 
@@ -1051,37 +1054,43 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         /**
          * Forgets the undelivered agents that are not among the given ones. The others stay recorded, each until the
          * planner is told of it, so that a copy of the scope saved in the meantime does not lose them.
-         * <p>
-         * A warning names the forgotten ones that the planner was never told of: it let the suspension out when they
-         * completed, so it had to call them again now, and it cannot know that they completed. The agent that a
-         * planner had completed with is not one of them: the planner was told of it then, and can go another way
-         * now that the answer is there, as the conditional one does when the answer selects another branch.
          */
         private List<String> undeliveredAgentsAmong(List<AgentExecutor> agents) {
             lock.lock();
             try {
                 List<String> calledAgentIds =
                         agents.stream().map(AgentExecutor::agentId).toList();
-                List<String> neverTold = undeliveredAgentIds.stream()
-                        .filter(agentId -> !calledAgentIds.contains(agentId) && !completedAgentIds.contains(agentId))
-                        .toList();
-                if (!neverTold.isEmpty()) {
-                    LOG.warn(
-                            "The planner {} of the agent '{}' was resumed on the AgenticScope '{}' and does not call"
-                                    + " again the agents with ids {}, which had completed before it could be told of"
-                                    + " them: their completion is forgotten, and they are invoked again if the"
-                                    + " planner calls them later. A planner that lets an"
-                                    + " AgenticSystemSuspendedException out of nextAction has to return the action"
-                                    + " that was in progress from firstAction when it is resumed.",
-                            planner.getClass().getName(),
-                            name,
-                            agenticScope.memoryId(),
-                            neverTold);
-                }
+                warnAboutAgentsNeverTold(calledAgentIds);
                 undeliveredAgentIds.retainAll(calledAgentIds);
                 return List.copyOf(undeliveredAgentIds);
             } finally {
                 lock.unlock();
+            }
+        }
+
+        /**
+         * Logs a warning that names the undelivered agents that are not among the called ones and that the planner was
+         * never told of: it let the suspension out when they completed, so it had to call them again now, and it
+         * cannot know that they completed. The agent that a planner had completed with is not one of them: the planner
+         * was told of it then, and can go another way now that the answer is there, as the conditional one does when
+         * the answer selects another branch.
+         */
+        private void warnAboutAgentsNeverTold(List<String> calledAgentIds) {
+            List<String> neverTold = undeliveredAgentIds.stream()
+                    .filter(agentId -> !calledAgentIds.contains(agentId) && !completedAgentIds.contains(agentId))
+                    .toList();
+            if (!neverTold.isEmpty()) {
+                LOG.warn(
+                        "The planner {} of the agent '{}' was resumed on the AgenticScope '{}' and does not call"
+                                + " again the agents with ids {}, which had completed before it could be told of"
+                                + " them: their completion is forgotten, and they are invoked again if the"
+                                + " planner calls them later. A planner that lets an"
+                                + " AgenticSystemSuspendedException out of nextAction has to return the action"
+                                + " that was in progress from firstAction when it is resumed.",
+                        planner.getClass().getName(),
+                        name,
+                        agenticScope.memoryId(),
+                        neverTold);
             }
         }
 

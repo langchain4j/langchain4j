@@ -129,6 +129,28 @@ class SuspensionReplayLoggingTest {
     }
 
     @Test
+    void should_warn_when_the_resumed_planner_completes_without_calling_again_an_agent_it_was_not_told_of() {
+        Workflow workflow = AgenticServices.plannerBuilder(Workflow.class)
+                .subAgents(new Asker())
+                .planner(() -> new ResumedPlanner(true) {
+                    @Override
+                    public Action firstAction(PlanningContext planningContext) {
+                        return planningContext.agenticScope().hasState("answer")
+                                ? done("over")
+                                : super.firstAction(planningContext);
+                    }
+                })
+                .agenticScopeStore(store)
+                .build();
+        suspendAndAnswer(workflow, "yes");
+
+        String logOutput = captureStdErr(
+                () -> assertThat(workflow.run(MEMORY_ID, "in")).isEqualTo("over"));
+
+        assertThat(logOutput).contains("WARN").contains(FORGOTTEN).contains("asker");
+    }
+
+    @Test
     void should_not_warn_when_the_resumed_planner_calls_the_agent_again() {
         Workflow workflow = planned(true);
         suspendAndAnswer(workflow, "yes");
