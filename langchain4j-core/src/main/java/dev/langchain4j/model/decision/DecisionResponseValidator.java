@@ -32,6 +32,12 @@ final class DecisionResponseValidator {
         if (response == null) {
             throw new InvalidDecisionResponseException("The decision model returned no response");
         }
+        response.answers().keySet().forEach(name -> {
+            if (!request.questions().containsKey(name)) {
+                throw new InvalidDecisionResponseException(
+                        "The response contains an answer to unknown question '%s'".formatted(name));
+            }
+        });
         Map<String, DecisionAnswer> answers = new LinkedHashMap<>(response.answers());
         request.questions().forEach((name, question) -> {
             validate(name, question, answers.get(name));
@@ -73,13 +79,19 @@ final class DecisionResponseValidator {
 
     private static void validate(String name, ChoiceQuestion question, ChoiceAnswer answer) {
         if (!question.options().containsKey(answer.value())) {
-            throw invalid(name, "chose '%s', which is not one of the options %s",
-                    answer.value(), question.options().keySet());
+            throw invalid(
+                    name,
+                    "chose '%s', which is not one of the options %s",
+                    answer.value(),
+                    question.options().keySet());
         }
         answer.probabilities().keySet().forEach(option -> {
             if (!question.options().containsKey(option)) {
-                throw invalid(name, "has a probability for '%s', which is not one of the options %s",
-                        option, question.options().keySet());
+                throw invalid(
+                        name,
+                        "has a probability for '%s', which is not one of the options %s",
+                        option,
+                        question.options().keySet());
             }
         });
     }
@@ -90,15 +102,18 @@ final class DecisionResponseValidator {
             throw invalid(name, "has a mean of %s, but the levels are 0 to %s", answer.mean(), levels - 1);
         }
         if (!answer.probabilities().isEmpty() && answer.probabilities().size() != levels) {
-            throw invalid(name, "has %s level probabilities, but the question has %s levels",
-                    answer.probabilities().size(), levels);
+            throw invalid(
+                    name,
+                    "has %s level probabilities, but the question has %s levels",
+                    answer.probabilities().size(),
+                    levels);
         }
     }
 
     private static <T extends DecisionAnswer> T ensureType(String name, DecisionAnswer answer, Class<T> type) {
         if (!type.isInstance(answer)) {
-            throw invalid(name, "is a %s, but a %s is expected",
-                    answer.getClass().getSimpleName(), type.getSimpleName());
+            throw invalid(
+                    name, "is a %s, but a %s is expected", answer.getClass().getSimpleName(), type.getSimpleName());
         }
         return type.cast(answer);
     }
