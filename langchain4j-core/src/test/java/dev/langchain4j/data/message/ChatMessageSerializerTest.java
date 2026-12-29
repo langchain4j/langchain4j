@@ -31,6 +31,19 @@ class ChatMessageSerializerTest {
         assertThat(deserializedMessage).isEqualTo(message);
     }
 
+    @Test
+    void should_restore_attribute_values_as_plain_json_types() {
+        AiMessage message = AiMessage.builder()
+                .text("text")
+                .attributes(Map.of("long", 1L, "object", TextContent.from("hello")))
+                .build();
+
+        AiMessage restored = (AiMessage) messageFromJson(messageToJson(message));
+
+        assertThat(restored.attributes().get("long")).isEqualTo(1);
+        assertThat(restored.attributes().get("object")).isInstanceOf(Map.class);
+    }
+
     static Stream<Arguments> should_serialize_and_deserialize_chat_message() {
         return Stream.of(
                 Arguments.of(SystemMessage.from("hello"), "{\"text\":\"hello\",\"type\":\"SYSTEM\"}"),
@@ -110,6 +123,16 @@ class ChatMessageSerializerTest {
                                 .isError(true)
                                 .build(),
                         "{\"id\":\"12345\",\"toolName\":\"weather\",\"contents\":[{\"text\":\"error occurred\",\"type\":\"TEXT\"}],\"isError\":true,\"attributes\":{},\"type\":\"TOOL_EXECUTION_RESULT\"}"),
+                Arguments.of(
+                        ToolExecutionResultMessage.builder()
+                                .id("12345")
+                                .toolName("camera")
+                                .contents(
+                                        TextContent.from("photo"),
+                                        ImageContent.from("aGVsbG8=", "image/png"),
+                                        TextContent.from("taken today"))
+                                .build(),
+                        "{\"id\":\"12345\",\"toolName\":\"camera\",\"contents\":[{\"text\":\"photo\",\"type\":\"TEXT\"},{\"image\":{\"base64Data\":\"aGVsbG8=\",\"mimeType\":\"image/png\"},\"detailLevel\":\"LOW\",\"type\":\"IMAGE\"},{\"text\":\"taken today\",\"type\":\"TEXT\"}],\"attributes\":{},\"type\":\"TOOL_EXECUTION_RESULT\"}"),
                 Arguments.of(
                         ToolExecutionResultMessage.from(null, null, "sunny"),
                         "{\"contents\":[{\"text\":\"sunny\",\"type\":\"TEXT\"}],\"attributes\":{},\"type\":\"TOOL_EXECUTION_RESULT\"}"),

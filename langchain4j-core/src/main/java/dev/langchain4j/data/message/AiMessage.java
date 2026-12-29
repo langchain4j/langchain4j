@@ -172,22 +172,32 @@ public class AiMessage implements ChatMessage {
 
     /**
      * Returns additional attributes, typically provider-specific.
+     * <p>
+     * Some model integrations store parts of the response here (for example, thinking signatures) and send them back
+     * to the model with the next requests, so keep the attributes when you store or copy the message.
+     * <p>
+     * When a {@link dev.langchain4j.memory.ChatMemory} is persisted as JSON, attribute values can be restored as other
+     * types. With the default JSON codec, for example, a small {@code Long} is restored as an {@code Integer},
+     * and an object as a {@link Map}.
      *
+     * @return an unmodifiable map of attributes, or an empty map if there are none.
      * @see #attribute(String, Class)
      * @since 1.2.0
      */
-    @Experimental
     public Map<String, Object> attributes() {
         return attributes;
     }
 
     /**
-     * Returns additional attribute by it's key.
+     * Returns an additional attribute by its key.
      *
+     * @param key the key of the attribute.
+     * @param type the expected type of the attribute. It only defines the return type: the value is neither checked nor
+     *             converted, so a value of another type can cause a {@link ClassCastException} in the calling code.
+     * @return the value of the attribute, or {@code null} if there is none.
      * @see #attributes()
      * @since 1.2.0
      */
-    @Experimental
     public <T> T attribute(String key, Class<T> type) {
         return (T) attributes.get(key);
     }
@@ -267,9 +277,12 @@ public class AiMessage implements ChatMessage {
         }
 
         /**
+         * Sets additional attributes, typically provider-specific. The map is copied when the message is built.
+         *
+         * @param attributes the attributes, or {@code null} if there are none.
+         * @return {@code this}
          * @since 1.2.0
          */
-        @Experimental
         public Builder attributes(Map<String, Object> attributes) {
             this.attributes = attributes;
             return this;

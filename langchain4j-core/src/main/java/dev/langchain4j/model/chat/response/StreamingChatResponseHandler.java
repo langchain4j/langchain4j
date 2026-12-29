@@ -189,9 +189,17 @@ public interface StreamingChatResponseHandler {
      * {@link #onCompleteToolCall(CompleteToolCall)}).
      * <p>
      * This acts as an escape hatch for provider-specific events that langchain4j does not model, such as
-     * server-tool lifecycle events (e.g., OpenAI's {@code web_search_call.in_progress}). Events that are already
-     * delivered as partial responses, thinking or tool calls are not repeated here.
+     * server-tool lifecycle events (e.g., OpenAI's {@code response.web_search_call.in_progress}).
      * <p>
+     * An event that causes a typed callback is not repeated here. This is decided for each event separately, so another
+     * event can still contain data that a typed callback has already delivered: for example, OpenAI sends the complete
+     * text and the complete tool call once more at the end. The events delivered here can also change between releases,
+     * when more of them get a typed callback.
+     * <p>
+     * Raw events are unfiltered provider data. They can contain, for example, thinking that the model is configured
+     * not to return.
+     * <p>
+     * Not all model integrations deliver raw events.
      * The event type depends on the provider implementation. Implementations using the
      * {@code dev.langchain4j.http.client.HttpClient} abstraction (e.g., OpenAI, Anthropic, Google AI Gemini)
      * typically expose {@code ServerSentEvent}; other implementations can expose provider-specific event objects
@@ -200,7 +208,6 @@ public interface StreamingChatResponseHandler {
      * @param rawEvent A raw provider streaming event.
      * @since 1.17.0
      */
-    @Experimental
     default void onUnmappedRawEvent(Object rawEvent) {}
 
     /**
