@@ -34,7 +34,8 @@ import javax.tools.ToolProvider;
  * </pre>
  *
  * With {@code --artifacts}, only those artifacts are read (and the output folder then holds only their files).
- * {@code --verbose} also lists the integration classes that have no {@code builder()} method.
+ * {@code --verbose} also lists the integration classes that have no {@code builder()} method, and the contract tests
+ * that were skipped, that build no reference class, or whose capability values could not be read.
  *
  * The sources are read by the JDK's Javadoc tool with {@link ReferenceDoclet}. Third-party libraries are not on the
  * class path: their types keep the name written in the source, which is all the reference needs.
@@ -53,6 +54,7 @@ public final class ReferenceGenerator {
             List<String> problems,
             List<String> unreadable,
             List<String> withoutBuilder,
+            List<String> contractTests,
             Map<String, Object> statistics) {}
 
     private static final Pattern DEPENDENCY = Pattern.compile("<dependency>(.*?)</dependency>", Pattern.DOTALL);
@@ -86,6 +88,7 @@ public final class ReferenceGenerator {
         result.unreadable().forEach(builder -> System.out.println("not read: " + builder));
         if (options.containsKey("--verbose")) {
             result.withoutBuilder().forEach(type -> System.out.println("no builder(): " + type));
+            result.contractTests().forEach(note -> System.out.println("contract test: " + note));
         }
         result.problems().forEach(System.err::println);
         if (!result.success()) {
@@ -182,6 +185,16 @@ public final class ReferenceGenerator {
         try {
             Path modulesFile = work.resolve("modules.tsv");
             Path reportFile = work.resolve("report.json");
+            Path testsFile = work.resolve("tests.txt");
+            Files.writeString(
+                    testsFile,
+                    Stream.concat(modules.stream().map(Module::sources), extraSources.stream())
+                            .map(ReferenceGenerator::testSources)
+                            .filter(Files::isDirectory)
+                            .map(Path::toString)
+                            .distinct()
+                            .collect(Collectors.joining("\n", "", "\n")),
+                    UTF_8);
             Files.writeString(
                     modulesFile,
                     modules.stream()
@@ -208,6 +221,8 @@ public final class ReferenceGenerator {
                     "dev.langchain4j",
                     "--modules",
                     modulesFile.toString(),
+                    "--tests",
+                    testsFile.toString(),
                     "--output",
                     output.toString(),
                     "--overrides",
@@ -234,7 +249,7 @@ public final class ReferenceGenerator {
                 List<String> problems = new ArrayList<>();
                 problems.add("the Javadoc tool stopped before the reference doclet ran");
                 toolErrors.forEach(error -> problems.add(error.getMessage(null)));
-                return new Result(false, problems, List.of(), List.of(), Map.of());
+                return new Result(false, problems, List.of(), List.of(), List.of(), Map.of());
             }
             @SuppressWarnings("unchecked")
             Map<String, Object> report = (Map<String, Object>) Json.parse(Files.readString(reportFile, UTF_8));
@@ -245,11 +260,20 @@ public final class ReferenceGenerator {
             @SuppressWarnings("unchecked")
             List<String> withoutBuilder = (List<String>) report.get("withoutBuilder");
             @SuppressWarnings("unchecked")
+            List<String> contractTests = (List<String>) report.get("contractTests");
+            @SuppressWarnings("unchecked")
             Map<String, Object> statistics = (Map<String, Object>) report.get("statistics");
-            return new Result(finished && problems.isEmpty(), problems, unreadable, withoutBuilder, statistics);
+            return new Result(
+                    finished && problems.isEmpty(), problems, unreadable, withoutBuilder, contractTests, statistics);
         } finally {
             deleteRecursively(work);
         }
+    }
+
+    /** The test sources next to {@code src/main/java}: {@code src/test/java}. */
+    private static Path testSources(Path mainSources) {
+        Path normalized = mainSources.toAbsolutePath().normalize();
+        return normalized.getParent().resolveSibling("test").resolve("java");
     }
 
     private static void deleteRecursively(Path folder) {

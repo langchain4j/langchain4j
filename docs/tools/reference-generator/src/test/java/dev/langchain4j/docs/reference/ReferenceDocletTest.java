@@ -240,6 +240,37 @@ class ReferenceDocletTest {
                 }
                 """);
 
+        Path coreTests = folder.resolve("core/src/test/java");
+        write(coreTests, "dev/langchain4j/model/chat/common/AbstractChatModelIT.java", """
+                package dev.langchain4j.model.chat.common;
+
+                public abstract class AbstractChatModelIT {
+
+                    protected boolean supportsTools() {
+                        return true;
+                    }
+
+                    protected boolean supportsChatAsync() {
+                        return false;
+                    }
+                }
+                """);
+        write(folder.resolve("fixture/src/test/java"), "dev/langchain4j/model/fixture/FixtureChatModelIT.java", """
+                package dev.langchain4j.model.fixture;
+
+                import dev.langchain4j.model.chat.common.AbstractChatModelIT;
+
+                class FixtureChatModelIT extends AbstractChatModelIT {
+
+                    FixtureChatModel model = FixtureChatModel.builder().build();
+
+                    @Override
+                    protected boolean supportsChatAsync() {
+                        return true;
+                    }
+                }
+                """);
+
         Path output = folder.resolve("output");
         Files.createDirectories(output);
         Files.writeString(output.resolve("langchain4j-removed.json"), "{}\n");
@@ -321,6 +352,19 @@ class ReferenceDocletTest {
         assertThat(result.statistics())
                 .contains(entry("options with a default from the code", 4L))
                 .contains(entry("options with several different defaults in the code", 1L));
+    }
+
+    @Test
+    void reads_the_capabilities_from_the_contract_tests() {
+        assertThat(model())
+                .containsEntry(
+                        "capabilities",
+                        Map.of(
+                                "tests", List.of("FixtureChatModelIT"),
+                                "values", Map.of("supportsChatAsync", true, "supportsTools", true)));
+        assertThat(result.statistics())
+                .containsEntry("contract tests", 1L)
+                .containsEntry("classes with capabilities", 1L);
     }
 
     @Test

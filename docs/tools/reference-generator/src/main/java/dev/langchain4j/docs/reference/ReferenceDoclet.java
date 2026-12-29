@@ -97,6 +97,7 @@ public class ReferenceDoclet implements Doclet {
     private final Map<String, Integer> statistics = new LinkedHashMap<>();
     private final List<String> unreadable = new ArrayList<>();
     private final List<String> withoutBuilder = new ArrayList<>();
+    private final List<String> contractTestNotes = new ArrayList<>();
     private final Map<Path, CompilationUnitTree> parsedFiles = new HashMap<>();
     private final JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
     private final StandardJavaFileManager fileManager = compiler.getStandardFileManager(null, null, UTF_8);
@@ -119,7 +120,7 @@ public class ReferenceDoclet implements Doclet {
     @Override
     public Set<? extends Option> getSupportedOptions() {
         Set<Option> options = new LinkedHashSet<>();
-        for (String name : List.of("--modules", "--output", "--overrides", "--report")) {
+        for (String name : List.of("--modules", "--tests", "--output", "--overrides", "--report")) {
             options.add(new Option() {
                 @Override
                 public int getArgumentCount() {
@@ -168,7 +169,9 @@ public class ReferenceDoclet implements Doclet {
                 "options with a default from an override",
                 "options with a Javadoc sentence",
                 "options with @since",
-                "options with several different defaults in the code")) {
+                "options with several different defaults in the code",
+                "contract tests",
+                "classes with capabilities")) {
             statistics.put(counter, 0);
         }
         try {
@@ -184,6 +187,8 @@ public class ReferenceDoclet implements Doclet {
                     readClass(type).ifPresent(entry -> classesByModule.get(module.get()).add(entry));
                 }
             }
+
+            addCapabilities(classesByModule);
 
             Path output = Path.of(optionValues.get("--output"));
             Path overrides = Path.of(optionValues.get("--overrides"));
@@ -206,6 +211,47 @@ public class ReferenceDoclet implements Doclet {
         }
         writeReport();
         return problems.isEmpty();
+    }
+
+    /**
+     * Adds {@code "capabilities": {"tests": [...], "values": {...}}} to each class that a contract test of
+     * {@code langchain4j-core} builds, or {@code null} when none does.
+     */
+    @SuppressWarnings("unchecked")
+    private void addCapabilities(Map<ModuleInfo, List<Map<String, Object>>> classesByModule) throws IOException {
+        Map<String, Set<String>> interfaces = new HashMap<>();
+        Map<String, Path> testRoots = new HashMap<>();
+        classesByModule.forEach((module, classes) -> classes.forEach(entry -> {
+            String qualifiedName = entry.get("qualifiedName").toString();
+            interfaces.put(qualifiedName, Set.copyOf((List<String>) entry.get("implements")));
+            testRoots.put(qualifiedName, module.sources().getParent().resolveSibling("test").resolve("java"));
+        }));
+        List<Path> roots = new ArrayList<>();
+        for (String line : Files.readAllLines(Path.of(optionValues.get("--tests")), UTF_8)) {
+            if (!line.isBlank()) {
+                roots.add(Path.of(line));
+            }
+        }
+        ContractTests.Result result = ContractTests.read(roots, interfaces.keySet());
+        Map<String, Map<String, Object>> capabilities = ContractTests.capabilitiesByClass(result.tests(), interfaces, testRoots);
+        count("contract tests", result.tests().size());
+        count("classes with capabilities", capabilities.size());
+        result.skipped().forEach(skipped -> contractTestNotes.add("skipped " + skipped));
+        for (ContractTests.Test test : result.tests()) {
+            boolean matched = test.builtTypes().stream()
+                    .anyMatch(type -> interfaces.get(type).contains(test.contractInterface())
+                            && test.root().equals(testRoots.get(type)));
+            if (!matched) {
+                contractTestNotes.add(test.name() + ": builds no reference class of its own module that implements "
+                        + test.contractInterface());
+            }
+            if (!test.unknown().isEmpty()) {
+                contractTestNotes.add(test.name() + ": value not read from the source for "
+                        + String.join(", ", test.unknown()));
+            }
+        }
+        classesByModule.values().forEach(classes -> classes.forEach(entry ->
+                entry.put("capabilities", capabilities.get(entry.get("qualifiedName").toString()))));
     }
 
     private static List<ModuleInfo> readModules(Path file) throws IOException {
@@ -827,6 +873,7 @@ public class ReferenceDoclet implements Doclet {
         report.put("statistics", counts);
         report.put("unreadable", unreadable);
         report.put("withoutBuilder", withoutBuilder);
+        report.put("contractTests", contractTestNotes);
         report.put("problems", problems);
         try {
             Files.writeString(Path.of(optionValues.get("--report")), Json.write(report), UTF_8);
