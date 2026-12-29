@@ -428,10 +428,10 @@ final class PartsAndContentsMapper {
 
                             if (!toolResultMessage.hasSingleText()) {
                                 List<GeminiContent.GeminiPart> toolParts = new ArrayList<>();
-                                Map<String, String> responseMap = new HashMap<>();
+                                List<String> texts = new ArrayList<>();
                                 for (dev.langchain4j.data.message.Content content : toolResultMessage.contents()) {
                                     if (content instanceof TextContent textContent) {
-                                        responseMap.put("response", textContent.text());
+                                        texts.add(textContent.text());
                                     } else if (content instanceof ImageContent imageContent) {
                                         toolParts.add(fromContentToGPart(imageContent, mediaResolutionPerPartEnabled));
                                     } else {
@@ -440,9 +440,7 @@ final class PartsAndContentsMapper {
                                                         + "' in tool results.");
                                     }
                                 }
-                                if (responseMap.isEmpty()) {
-                                    responseMap.put("response", "");
-                                }
+                                Map<String, String> responseMap = Map.of("response", String.join("\n", texts));
                                 toolParts.add(
                                         0,
                                         GeminiContent.GeminiPart.builder()

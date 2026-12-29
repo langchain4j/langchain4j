@@ -2,6 +2,7 @@ package dev.langchain4j.model.googleai;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.entry;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.audio.Audio;
@@ -290,6 +291,65 @@ class PartsAndContentsMapperTest {
         assertThat(result.get(0).parts()).hasSize(1);
         assertThat(result.get(0).parts().get(0).functionResponse().id()).isEqualTo("call-1");
         assertThat(result.get(0).parts().get(0).functionResponse().name()).isEqualTo("stringLength");
+    }
+
+    @Test
+    void fromMessageToGContent_keepsAllTextsOfToolExecutionResult() {
+        // Given
+        ToolExecutionResultMessage toolExecutionResultMessage = ToolExecutionResultMessage.builder()
+                .id("call-1")
+                .toolName("getReport")
+                .contents(TextContent.from("first"), TextContent.from("second"))
+                .build();
+
+        // When
+        List<GeminiContent> result =
+                PartsAndContentsMapper.fromMessageToGContent(List.of(toolExecutionResultMessage), null, false);
+
+        // Then
+        assertThat(result.get(0).parts().get(0).functionResponse().response())
+                .containsExactly(entry("response", "first\nsecond"));
+    }
+
+    @Test
+    void fromMessageToGContent_keepsAllTextsOfToolExecutionResultWithImage() {
+        // Given
+        ToolExecutionResultMessage toolExecutionResultMessage = ToolExecutionResultMessage.builder()
+                .id("call-1")
+                .toolName("getChart")
+                .contents(
+                        TextContent.from("Here is the chart"),
+                        ImageContent.from("aW1hZ2U=", "image/png"),
+                        TextContent.from("Sales grew by 10%"))
+                .build();
+
+        // When
+        List<GeminiContent> result =
+                PartsAndContentsMapper.fromMessageToGContent(List.of(toolExecutionResultMessage), null, false);
+
+        // Then
+        List<GeminiContent.GeminiPart> parts = result.get(0).parts();
+        assertThat(parts).hasSize(2);
+        assertThat(parts.get(0).functionResponse().response())
+                .containsExactly(entry("response", "Here is the chart\nSales grew by 10%"));
+        assertThat(parts.get(1).inlineData().data()).isEqualTo("aW1hZ2U=");
+    }
+
+    @Test
+    void fromMessageToGContent_sendsEmptyResponseForToolExecutionResultWithOnlyImage() {
+        // Given
+        ToolExecutionResultMessage toolExecutionResultMessage = ToolExecutionResultMessage.builder()
+                .id("call-1")
+                .toolName("getChart")
+                .contents(ImageContent.from("aW1hZ2U=", "image/png"))
+                .build();
+
+        // When
+        List<GeminiContent> result =
+                PartsAndContentsMapper.fromMessageToGContent(List.of(toolExecutionResultMessage), null, false);
+
+        // Then
+        assertThat(result.get(0).parts().get(0).functionResponse().response()).containsExactly(entry("response", ""));
     }
 
     @Test
