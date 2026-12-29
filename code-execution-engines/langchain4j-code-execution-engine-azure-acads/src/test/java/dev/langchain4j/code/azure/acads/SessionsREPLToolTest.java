@@ -34,17 +34,23 @@ import com.azure.core.credential.TokenRequestContext;
 import com.azure.identity.DefaultAzureCredential;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.langchain4j.code.CodeExecutionEngine;
+import dev.langchain4j.exception.HttpException;
+import dev.langchain4j.http.client.FormDataFile;
+import dev.langchain4j.http.client.HttpMethod;
 import dev.langchain4j.http.client.HttpRequest;
 import dev.langchain4j.http.client.MockHttpClient;
 import dev.langchain4j.http.client.MockHttpClientBuilder;
 import dev.langchain4j.http.client.SuccessfulHttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.Base64;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import reactor.core.publisher.Mono;
 
 class SessionsREPLToolTest {
@@ -58,6 +64,14 @@ class SessionsREPLToolTest {
             .headers(Map.of())
             .body("{\"properties\":{\"result\":\"Hello World\",\"stdout\":\"Hello World\",\"stderr\":\"\"}}")
             .build();
+    private static final SuccessfulHttpResponse UPLOAD_RESPONSE = SuccessfulHttpResponse.builder()
+            .statusCode(200)
+            .headers(Map.of())
+            .body("{\"value\":[{\"properties\":{\"filename\":\"data.bin\",\"size\":5}}]}")
+            .build();
+
+    @TempDir
+    Path tempDir;
 
     private DefaultAzureCredential credential;
 
@@ -172,6 +186,64 @@ class SessionsREPLToolTest {
         String result = downloader.downloadFile("notes.txt");
 
         assertThat(result).isEqualTo(Base64.getEncoder().encodeToString(textBytes));
+    }
+
+    @Test
+    void uploadFile_should_send_multipart_request_through_configured_http_client() throws Exception {
+        byte[] fileBytes = new byte[] {(byte) 0xFF, (byte) 0xFE, (byte) 0x00, (byte) 0x01, (byte) 0xC0};
+        Path file = Files.write(tempDir.resolve("data.bin"), fileBytes);
+        MockHttpClient httpClient = new MockHttpClient(UPLOAD_RESPONSE);
+        SessionsREPLTool sessionsREPLTool = tool(httpClient);
+
+        SessionsREPLTool.RemoteFileMetadata metadata =
+                sessionsREPLTool.new DefaultFileUploader().uploadFileToAca(file);
+
+        assertThat(metadata.getFilename()).isEqualTo("data.bin");
+        assertThat(metadata.getSizeInBytes()).isEqualTo(5);
+
+        HttpRequest request = httpClient.request();
+        assertThat(request.method()).isEqualTo(HttpMethod.POST);
+        assertThat(request.url())
+                .isEqualTo(TEST_ENDPOINT + "/files/upload?identifier=test-session-id&api-version=2024-02-02-preview");
+        assertThat(request.headers().get("Authorization")).containsExactly("Bearer " + TEST_TOKEN);
+        assertThat(request.body()).isNull();
+        assertThat(request.formDataFields()).isEmpty();
+        assertThat(request.formDataFiles()).containsOnlyKeys("file");
+        FormDataFile formDataFile = request.formDataFiles().get("file");
+        assertThat(formDataFile.fileName()).isEqualTo("data.bin");
+        assertThat(formDataFile.contentType()).isEqualTo("application/json");
+        assertThat(formDataFile.content()).isEqualTo(fileBytes);
+    }
+
+    @Test
+    void uploadFile_should_use_http_client_from_builder() throws Exception {
+        Path file = Files.writeString(tempDir.resolve("notes.txt"), "hello, world");
+        MockHttpClient httpClient = new MockHttpClient(UPLOAD_RESPONSE);
+        SessionsREPLTool tool = SessionsREPLTool.builder()
+                .poolManagementEndpoint(TEST_ENDPOINT)
+                .sessionId("my-session")
+                .httpClientBuilder(new MockHttpClientBuilder(httpClient))
+                .credential(credential)
+                .build();
+
+        tool.new DefaultFileUploader().uploadFileToAca(file);
+
+        HttpRequest request = httpClient.request();
+        assertThat(request.url()).startsWith(TEST_ENDPOINT + "/files/upload?identifier=my-session&");
+        assertThat(request.formDataFiles().get("file").content())
+                .isEqualTo("hello, world".getBytes(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void uploadFile_should_wrap_http_error() throws Exception {
+        Path file = Files.writeString(tempDir.resolve("notes.txt"), "hello, world");
+        SessionsREPLTool sessionsREPLTool =
+                tool(MockHttpClient.thatAlwaysFails(new HttpException(500, "Internal Server Error")));
+
+        assertThatThrownBy(() -> sessionsREPLTool.new DefaultFileUploader().uploadFileToAca(file))
+                .isExactlyInstanceOf(RuntimeException.class)
+                .hasMessageStartingWith("Failed to upload file: Internal Server Error API URL: " + TEST_ENDPOINT)
+                .hasCauseInstanceOf(HttpException.class);
     }
 
     @Test
