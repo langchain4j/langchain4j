@@ -356,13 +356,15 @@ public final class DecisionMethod {
 
     /**
      * Invokes this method synchronously with the given request, typically created with {@link #toRequest(Object[])},
-     * and returns both its result and the response of the decision model, for frameworks that need the raw answers
+     * with the {@linkplain DecisionServiceConfig#instructions() instructions} of the service unless the request has
+     * its own, and returns both its result and the response of the decision model, for frameworks that need the raw answers
      * (for example their probabilities or the token usage) whatever the declared return type of the method.
      *
      * @return the result of the method as {@link DecisionResult#content() content} (itself a {@link DecisionResult}
      * when the method declares one) and the response of the model as {@link DecisionResult#response() response}.
      */
     public DecisionResult<Object> invokeWithResponse(DecisionServiceConfig config, DecisionRequest request) {
+        request = withInstructions(config, request);
         DecisionResponse response = config.decisionModel().decide(request);
         Object result = toResult(response, thresholds(config, request, response));
         return DecisionResult.builder().content(result).response(response).build();
@@ -378,7 +380,7 @@ public final class DecisionMethod {
         DecisionRequest request;
         CompletableFuture<DecisionResponse> source;
         try {
-            request = toRequest(args);
+            request = withInstructions(config, toRequest(args));
             source = ensureNotNull(config.decisionModel().decideAsync(request), "decideAsync result");
         } catch (RuntimeException e) {
             return CompletableFuture.failedFuture(e);
@@ -387,6 +389,13 @@ public final class DecisionMethod {
                 source.thenApply(response -> toResult(response, thresholds(config, request, response)));
         propagateCancellation(result, source);
         return result;
+    }
+
+    private static DecisionRequest withInstructions(DecisionServiceConfig config, DecisionRequest request) {
+        if (config.instructions() == null || request.instructions() != null) {
+            return request;
+        }
+        return request.toBuilder().instructions(config.instructions()).build();
     }
 
     private Function<String, Double> thresholds(

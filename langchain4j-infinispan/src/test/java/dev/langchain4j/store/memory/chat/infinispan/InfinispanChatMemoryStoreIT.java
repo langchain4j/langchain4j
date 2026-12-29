@@ -1,6 +1,7 @@
 package dev.langchain4j.store.memory.chat.infinispan;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.infinispan.testcontainers.InfinispanContainer.IMAGE_BASENAME;
 
@@ -22,6 +23,7 @@ import org.infinispan.client.hotrod.exceptions.RemoteCacheManagerNotStartedExcep
 import org.infinispan.commons.util.Version;
 import org.infinispan.testcontainers.InfinispanContainer;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -50,6 +52,11 @@ class InfinispanChatMemoryStoreIT {
         chatMemoryStore = InfinispanChatMemoryStore.builder()
                 .infinispanConfigBuilder(builder)
                 .build();
+    }
+
+    @AfterEach
+    void tearDown() {
+        chatMemoryStore.close();
     }
 
     @Test
@@ -348,5 +355,34 @@ class InfinispanChatMemoryStoreIT {
                 .withThrowableThat()
                 .havingCause()
                 .isExactlyInstanceOf(RemoteCacheManagerNotStartedException.class);
+    }
+
+    @Test
+    void should_close_the_remote_cache_manager_it_created() {
+        assertThat(chatMemoryStore.getMessages("closed")).isEmpty();
+
+        chatMemoryStore.close();
+
+        assertThatThrownBy(() -> chatMemoryStore.getMessages("closed"))
+                .isExactlyInstanceOf(RemoteCacheManagerNotStartedException.class);
+
+        assertThatCode(chatMemoryStore::close).doesNotThrowAnyException(); // closing again has no effect
+    }
+
+    @Test
+    void should_not_close_a_remote_cache_manager_passed_to_it() {
+        ConfigurationBuilder builder = new ConfigurationBuilder();
+        builder.uri(infinispan.getConnectionURI());
+
+        try (RemoteCacheManager remoteCacheManager = new RemoteCacheManager(builder.build())) {
+            InfinispanChatMemoryStore store = InfinispanChatMemoryStore.builder()
+                    .remoteCacheManager(remoteCacheManager)
+                    .cacheName("close-not-owned")
+                    .build();
+
+            store.close();
+
+            assertThat(remoteCacheManager.isStarted()).isTrue();
+        }
     }
 }

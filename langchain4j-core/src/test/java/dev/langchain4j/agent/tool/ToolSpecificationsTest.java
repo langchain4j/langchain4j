@@ -518,6 +518,74 @@ class ToolSpecificationsTest implements WithAssertions {
         assertThat(element.description()).isNull();
     }
 
+    @Test
+    void should_use_description_when_only_description_is_set_in_Tool() throws NoSuchMethodException {
+        class Tools {
+            @Tool(name = "get_weather", description = "Returns the weather forecast for a city")
+            public void tool(String city) {}
+        }
+        Method method = Tools.class.getMethod("tool", String.class);
+
+        ToolSpecification ts = ToolSpecifications.toolSpecificationFrom(method);
+
+        assertThat(ts.name()).isEqualTo("get_weather");
+        assertThat(ts.description()).isEqualTo("Returns the weather forecast for a city");
+    }
+
+    @Test
+    void should_use_value_when_only_value_is_set_in_Tool() throws NoSuchMethodException {
+        class Tools {
+            @Tool(name = "get_weather", value = "Returns the weather forecast for a city")
+            public void tool(String city) {}
+        }
+        Method method = Tools.class.getMethod("tool", String.class);
+
+        ToolSpecification ts = ToolSpecifications.toolSpecificationFrom(method);
+
+        assertThat(ts.description()).isEqualTo("Returns the weather forecast for a city");
+    }
+
+    @Test
+    void should_fail_when_both_value_and_description_are_set_in_Tool() throws NoSuchMethodException {
+        class Tools {
+            @Tool(name = "get_weather", value = "desc via value", description = "desc via description")
+            public void tool(String city) {}
+        }
+        Method method = Tools.class.getMethod("tool", String.class);
+
+        assertThatExceptionOfType(IllegalArgumentException.class)
+                .isThrownBy(() -> ToolSpecifications.toolSpecificationFrom(method))
+                .withMessage("Tool 'get_weather' has both 'value' and 'description' set in @Tool. "
+                        + "Use one or the other, but not both.");
+    }
+
+    @Test
+    void should_have_null_description_when_neither_value_nor_description_is_set_in_Tool()
+            throws NoSuchMethodException {
+        class Tools {
+            @Tool(name = "get_weather")
+            public void tool(String city) {}
+        }
+        Method method = Tools.class.getMethod("tool", String.class);
+
+        ToolSpecification ts = ToolSpecifications.toolSpecificationFrom(method);
+
+        assertThat(ts.description()).isNull();
+    }
+
+    @Test
+    void should_ignore_blank_value_when_description_is_set_in_Tool() throws NoSuchMethodException {
+        class Tools {
+            @Tool(value = " ", description = "Returns the weather forecast for a city")
+            public void tool(String city) {}
+        }
+        Method method = Tools.class.getMethod("tool", String.class);
+
+        ToolSpecification ts = ToolSpecifications.toolSpecificationFrom(method);
+
+        assertThat(ts.description()).isEqualTo("Returns the weather forecast for a city");
+    }
+
     // --- Inheritance tests ---
 
     @SuppressWarnings("unused")
@@ -892,5 +960,39 @@ class ToolSpecificationsTest implements WithAssertions {
                 .get(0);
 
         assertThat(spec.parameters().properties()).containsOnlyKeys("city");
+    }
+
+    static class HintedTools {
+
+        @Tool(value = "Returns the balance", hints = {ToolHint.READ_ONLY, ToolHint.CLOSED_WORLD})
+        String balance(String accountId) {
+            return "100";
+        }
+
+        @Tool("Returns the balance")
+        String balanceWithoutHints(String accountId) {
+            return "100";
+        }
+    }
+
+    @Test
+    void hints_are_empty_by_default_and_keep_their_order() throws NoSuchMethodException {
+        Method hinted = HintedTools.class.getDeclaredMethod("balance", String.class);
+        Method notHinted = HintedTools.class.getDeclaredMethod("balanceWithoutHints", String.class);
+
+        assertThat(hinted.getAnnotation(Tool.class).hints()).containsExactly(ToolHint.READ_ONLY, ToolHint.CLOSED_WORLD);
+        assertThat(notHinted.getAnnotation(Tool.class).hints()).isEmpty();
+    }
+
+    @Test
+    void hints_are_not_part_of_the_tool_specification() throws NoSuchMethodException {
+        ToolSpecification hinted =
+                ToolSpecifications.toolSpecificationFrom(HintedTools.class.getDeclaredMethod("balance", String.class));
+        ToolSpecification notHinted = ToolSpecifications.toolSpecificationFrom(
+                HintedTools.class.getDeclaredMethod("balanceWithoutHints", String.class));
+
+        assertThat(hinted.metadata()).isEmpty();
+        assertThat(hinted.parameters()).isEqualTo(notHinted.parameters());
+        assertThat(hinted.description()).isEqualTo(notHinted.description());
     }
 }

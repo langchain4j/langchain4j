@@ -76,4 +76,31 @@ class A2AClientAgentInvokerTest {
                 .isInstanceOf(MissingArgumentException.class)
                 .hasMessageContaining("topic");
     }
+
+    @Test
+    void typed_agent_invoked_again_receives_the_recorded_arguments() throws NoSuchMethodException {
+        A2AClientInstance clientInstance = mock(A2AClientInstance.class);
+        when(clientInstance.name()).thenReturn("generate");
+        Method generateStory = Agents.DeclarativeA2ACreativeWriter.class.getMethod("generateStory", String.class);
+        A2AClientAgentInvoker invoker = new A2AClientAgentInvoker(clientInstance, generateStory);
+        DefaultAgenticScope agenticScope = DefaultAgenticScope.ephemeralAgenticScope();
+        agenticScope.writeState("topic", "what the scope holds now");
+
+        AgentInvocationArguments args =
+                invoker.toInvocationArguments(agenticScope, Map.of("topic", "the item of a mapped copy"));
+
+        assertThat(invoker.replaysRecordedArguments()).isTrue();
+        assertThat(args.namedArgs()).containsEntry("topic", "the item of a mapped copy");
+    }
+
+    @Test
+    void untyped_agent_invoked_again_reads_the_scope() throws NoSuchMethodException {
+        A2AClientAgentInvoker invoker = untypedInvoker();
+        DefaultAgenticScope agenticScope = DefaultAgenticScope.ephemeralAgenticScope();
+        agenticScope.writeState("topic", "dragons");
+
+        assertThat(invoker.replaysRecordedArguments()).isFalse();
+        assertThat(invoker.toInvocationArguments(agenticScope, Map.of("topic", "recorded")).namedArgs())
+                .isEqualTo(Map.of("topic", "dragons"));
+    }
 }

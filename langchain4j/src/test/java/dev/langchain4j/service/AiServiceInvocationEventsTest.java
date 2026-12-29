@@ -230,6 +230,50 @@ class AiServiceInvocationEventsTest {
     }
 
     @Test
+    void should_fire_cancelled_event_when_token_stream_is_cancelled_before_any_partial_response() throws Exception {
+        var model = new AiServiceTokenStreamTest.HandDrivenStreamingChatModel();
+        StreamingAssistant assistant = AiServices.builder(StreamingAssistant.class)
+                .streamingChatModel(model)
+                .registerListeners(listeners())
+                .build();
+        List<Object> callbacks = new CopyOnWriteArrayList<>();
+        TokenStream tokenStream = assistant
+                .chat("Hello")
+                .onPartialResponse(callbacks::add)
+                .onCompleteResponse(callbacks::add)
+                .onError(callbacks::add);
+        tokenStream.start();
+        var modelCall = model.nextCall();
+
+        tokenStream.cancel();
+        // the model gave no handle to stop it with, so it streams its answer to the end
+        modelCall.onPartialResponse("Hi");
+        modelCall.onCompleteResponse(
+                ChatResponse.builder().aiMessage(AiMessage.from("Hi")).build());
+
+        assertSingleTerminalEvent(AiServiceCancelledEvent.class);
+        assertThat(callbacks).isEmpty();
+        assertThat(events(AiServiceResponseReceivedEvent.class)).isEmpty();
+    }
+
+    @Test
+    void should_fire_cancelled_event_when_token_stream_is_cancelled_before_it_starts() throws Exception {
+        var model = new AiServiceTokenStreamTest.HandDrivenStreamingChatModel();
+        StreamingAssistant assistant = AiServices.builder(StreamingAssistant.class)
+                .streamingChatModel(model)
+                .registerListeners(listeners())
+                .build();
+        TokenStream tokenStream = assistant.chat("Hello").onError(error -> {});
+
+        tokenStream.cancel();
+        tokenStream.start();
+
+        assertSingleTerminalEvent(AiServiceCancelledEvent.class);
+        assertThat(events(AiServiceRequestIssuedEvent.class)).isEmpty();
+        assertThat(model.wasCalledAgain()).isFalse();
+    }
+
+    @Test
     void should_fire_cancelled_event_when_future_is_cancelled() throws Exception {
         CountDownLatch release = new CountDownLatch(1);
         AsyncAssistant assistant = AiServices.builder(AsyncAssistant.class)
@@ -1008,9 +1052,12 @@ class AiServiceInvocationEventsTest {
                 })
                 .registerListeners(listeners())
                 .build();
-        TokenStream tokenStream = assistant.chat("Hello").onPartialResponse(token -> {}).onError(error -> {});
+        List<Throwable> errors = new CopyOnWriteArrayList<>();
+        TokenStream tokenStream = assistant.chat("Hello").onPartialResponse(token -> {}).onError(errors::add);
 
-        assertThatThrownBy(tokenStream::start).hasMessage("transformer failed");
+        tokenStream.start();
+
+        assertThat(errors).singleElement().satisfies(error -> assertThat(error).hasMessage("transformer failed"));
 
         assertSingleTerminalEvent(AiServiceErrorEvent.class);
         assertThat(events(AiServiceErrorEvent.class))
@@ -1025,14 +1072,17 @@ class AiServiceInvocationEventsTest {
                 .contentRetriever(query -> List.of(Content.from("source")))
                 .registerListeners(listeners())
                 .build();
+        List<Throwable> errors = new CopyOnWriteArrayList<>();
         TokenStream tokenStream = assistant.chat("Hello")
                 .onRetrieved(contents -> {
                     throw new IllegalStateException("handler failed");
                 })
                 .onPartialResponse(token -> {})
-                .onError(error -> {});
+                .onError(errors::add);
 
-        assertThatThrownBy(tokenStream::start).hasMessage("handler failed");
+        tokenStream.start();
+
+        assertThat(errors).singleElement().satisfies(error -> assertThat(error).hasMessage("handler failed"));
 
         assertSingleTerminalEvent(AiServiceErrorEvent.class);
         assertThat(events(AiServiceErrorEvent.class))

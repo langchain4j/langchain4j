@@ -43,12 +43,12 @@ h2 > a {
 @media (min-width: 997px) and (max-width: 1280px) {
     .navbar__link {
         white-space: nowrap;
-        padding-left: 0.4rem;
-        padding-right: 0.4rem;
+        padding-left: 0.3rem;
+        padding-right: 0.3rem;
         font-size: 0.9rem;
     }
 
     .navbar__search-input {
-        width: 8rem;
+        width: 6.5rem;
     }
 }

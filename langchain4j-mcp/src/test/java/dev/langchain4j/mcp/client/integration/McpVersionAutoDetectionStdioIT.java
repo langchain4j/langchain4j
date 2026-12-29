@@ -33,7 +33,7 @@ class McpVersionAutoDetectionStdioIT {
     void autoDetectsModernProtocolOverStdio() throws Exception {
         McpTransport transport = new StdioMcpTransport.Builder()
                 .command(List.of(
-                        getJBangCommand(), "--quiet", "--fresh", "run", getPathToScript("tools_mcp_server.java")))
+                        getJBangCommand(), "--quiet", "run", getPathToScript("tools_mcp_server.java")))
                 .logEvents(true)
                 .build();
         try (McpClient client = DefaultMcpClient.builder()
@@ -51,7 +51,6 @@ class McpVersionAutoDetectionStdioIT {
                 .command(List.of(
                         getJBangCommand(),
                         "--quiet",
-                        "--fresh",
                         "run",
                         getPathToScript("tools_legacy_mcp_server.java")))
                 .logEvents(true)

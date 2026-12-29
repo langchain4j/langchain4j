@@ -1,6 +1,8 @@
 ---
 sidebar_position: 34
-description: "Test LangChain4j applications: unit tests with mock models, checks on what an AI Service did, judging answers with a model, and real-model tests."
+title: "Testing LLM Applications in Java"
+sidebar_label: "Testing"
+description: "Test LLM applications in Java: unit tests with mock models, checks on what an AI Service did, judging answers with a model, and tests with real models."
 ---
 
 import Tabs from '@theme/Tabs';
@@ -35,7 +37,7 @@ Testing and evaluation answer different questions:
   write, with a pass or fail result. Most tests are fast and cheap, and testing is useful from the first day of a
   project. This page is about testing.
 - **Evaluation** measures how good the answers of your application are: with the real model, on many realistic inputs,
-  often from real use, with scores that you compare over time. See [Evaluation](/tutorials/evaluation).
+  often from real use, with scores that you compare over time. See [Evaluation](evaluation.md).
 :::
 
 :::note
@@ -54,7 +56,7 @@ Add `langchain4j-test` to your test dependencies. Its version comes from the `la
         <dependency>
           <groupId>dev.langchain4j</groupId>
           <artifactId>langchain4j-bom</artifactId>
-          <version>1.24.1</version>
+          <version>1.25.1</version>
           <type>pom</type>
           <scope>import</scope>
         </dependency>
@@ -72,20 +74,20 @@ Add `langchain4j-test` to your test dependencies. Its version comes from the `la
   </TabItem>
   <TabItem value="gradleGroovy" label="Gradle (Groovy)">
     ```groovy
-    testImplementation platform('dev.langchain4j:langchain4j-bom:1.24.1')
+    testImplementation platform('dev.langchain4j:langchain4j-bom:1.25.1')
     testImplementation 'dev.langchain4j:langchain4j-test'
     ```
   </TabItem>
   <TabItem value="gradleKotlin" label="Gradle (Kotlin)">
     ```kotlin
-    testImplementation(platform("dev.langchain4j:langchain4j-bom:1.24.1"))
+    testImplementation(platform("dev.langchain4j:langchain4j-bom:1.25.1"))
     testImplementation("dev.langchain4j:langchain4j-test")
     ```
   </TabItem>
 </Tabs>
 
-Without the BOM, note that `langchain4j-test` has a beta version: `1.24.1-beta34` goes with LangChain4j `1.24.1`.
-The examples also use JUnit and the `langchain4j` module, which provides [AI Services](/tutorials/ai-services).
+Without the BOM, note that `langchain4j-test` has a beta version: `1.25.1-beta35` goes with LangChain4j `1.25.1`.
+The examples also use JUnit and the `langchain4j` module, which provides [AI Services](ai-services.md).
 
 All assertions on this page, including the AssertJ ones, come with a single static import:
 
@@ -94,7 +96,7 @@ import static dev.langchain4j.test.LangChain4jAssertions.assertThat;
 ```
 
 The examples test this AI Service of a car rental company, which can cancel bookings with a
-[tool](/tutorials/tools):
+[tool](tools.md):
 
 ```java
 interface Assistant {
@@ -178,7 +180,7 @@ right tool or answers well: for that, run the checks of
 The AI Service passes the arguments of a tool call to the tool method's parameters with the same names, here
 `bookingNumber`. It knows these names only when your code is compiled with the `-parameters` option of `javac` (in
 Maven, `<maven.compiler.parameters>true</maven.compiler.parameters>`), or when you set them with
-`@P(name = "bookingNumber")` (see [Parameter Name](/tutorials/tools#parameter-name)). Otherwise the tool does not get
+`@P(name = "bookingNumber")` (see [Parameter Name](tools.md#parameter-name)). Otherwise the tool does not get
 the argument, and only a check of the tool's effect, like `isCancelled(...)` above, notices it.
 
 The rules of a script:
@@ -365,7 +367,7 @@ assertThat(capture.lastRequest()).hasLastUserMessageContaining("MS-777");
 
 ### Retrieved content
 
-For an AI Service with [retrieval-augmented generation (RAG)](/tutorials/rag), check what was retrieved and that it
+For an AI Service with [retrieval-augmented generation (RAG)](rag.md), check what was retrieved and that it
 reached the model:
 
 ```java
@@ -391,12 +393,12 @@ In your own tests, use the content retriever of your application, so that the te
 ### Failures
 
 What happens when a tool throws an exception depends on the tool execution error handler of the AI Service (see
-[Error Handling](/tutorials/tools#error-handling)). Configure it explicitly, for example with
+[Error Handling](tools.md#error-handling)). Configure it explicitly, for example with
 `ToolExecutionErrorHandler.failInvocationUnlessVisibleToLlm()`: an exception that implements `ToolErrorVisibleToLlm`,
 like the one `cancelBooking` throws for an unknown booking, is sent to the model, which can then answer, so the
 invocation succeeds. Any other exception fails the invocation. Without a configured handler, synchronous and
 `TokenStream` methods send the message of every exception to the model, which can expose internal details of your
-application (see [Handling Tool Execution Errors](/tutorials/tools#handling-tool-execution-errors)).
+application (see [Handling Tool Execution Errors](tools.md#handling-tool-execution-errors)).
 
 Check the failed tool execution:
 
@@ -472,7 +474,7 @@ so call it on the test thread, never on an event-loop thread. See the
 
 - In a Quarkus application, see the
   [testing guide of Quarkus LangChain4j](https://docs.quarkiverse.io/quarkus-langchain4j/dev/testing.html).
-- In a Spring Boot application, see [Testing](/tutorials/spring-boot-integration#testing) on the Spring Boot
+- In a Spring Boot application, see [Testing](spring-boot-integration.md#testing) on the Spring Boot
   Integration page.
 
 ## Judging answers with a model
@@ -532,11 +534,11 @@ A judge that is not sure (`NOT_SURE`) counts as not satisfied.
   formats. All criteria of an assertion are judged in one request; with
   `Judge.from(judgeModel).withOneRequestPerCriterion()`, each criterion gets its own request, so the criteria cannot
   influence each other, at a higher cost.
-- A judge created from a [`DecisionModel`](/tutorials/decision-models) answers each criterion with the probability
+- A judge created from a [`DecisionModel`](decision-models.md) answers each criterion with the probability
   that it is satisfied. A criterion passes when this probability is at least 0.5; change this with
   `Judge.from(decisionModel).withThreshold(0.7)`. Models calibrate their probabilities differently, so choose a
   threshold with answers you labelled yourself (see
-  [Probabilities and confidence](/tutorials/decision-models#probabilities-and-confidence)). This judge gives no
+  [Probabilities and confidence](decision-models.md#probabilities-and-confidence)). This judge gives no
   reasoning, and it cannot take both a conversation and separate sources: put the sources into the conversation then.
 
 ```java
@@ -613,7 +615,7 @@ Judges make mistakes, and their verdicts can vary between runs:
 - For a chat model, enable strict JSON schema where the provider supports it, as in the example above.
 
 Every assertion calls the judge model, so it takes time and costs money like any other model call. To track the cost,
-add a [`ChatModelListener`](/tutorials/observability#chat-model-observability) to a chat judge model, or a
+add a [`ChatModelListener`](observability.md#chat-model-observability) to a chat judge model, or a
 `DecisionModelListener` to a decision judge model.
 
 ## Tests with a real model
@@ -625,7 +627,7 @@ add a [`ChatModelListener`](/tutorials/observability#chat-model-observability) t
   `@EnabledIfEnvironmentVariable(named = "OPENAI_API_KEY", matches = ".+")` on the test class.
 - **One run is not a verdict.** A test with a real model can pass today and fail tomorrow with the same code, because
   the model can answer differently each time. Measuring how often the answers are good, over repeated runs and many
-  inputs, is [evaluation](/tutorials/evaluation#repeated-runs).
+  inputs, is [evaluation](evaluation.md#repeated-runs).
 - **Do not rely on how often for what must never happen**, such as cancelling the booking of another customer. Check
   that in every run without a judge, for example that `cancelBooking` was not executed, or better, prevent it in your
   code.
@@ -634,6 +636,8 @@ add a [`ChatModelListener`](/tutorials/observability#chat-model-observability) t
 
 ## Testing guardrails
 
-`langchain4j-test` also has assertions for [guardrails](/tutorials/guardrails): see
-[Unit Testing Input Guardrails](/tutorials/guardrails#unit-testing-input-guardrails) and
-[Unit Testing Output Guardrails](/tutorials/guardrails#unit-testing-output-guardrails).
+`langchain4j-test` also has assertions for [guardrails](guardrails.md): see
+[Unit Testing Input Guardrails](guardrails.md#unit-testing-input-guardrails) and
+[Unit Testing Output Guardrails](guardrails.md#unit-testing-output-guardrails).
+It has no such assertions for [tool guardrails](tool-guardrails.md): test them with plain assertions on their
+results, as shown in [Unit Testing Tool Guardrails](tool-guardrails.md#unit-testing-tool-guardrails).

@@ -13,7 +13,6 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.util.Collections;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
@@ -45,20 +44,7 @@ class StreamableHttpMcpTransportModernHeadersTest {
                 .url("http://localhost:" + server.getAddress().getPort() + "/mcp")
                 .setHttpVersion1_1()
                 .build();
-        transport.start(new McpOperationHandler(
-                new ConcurrentHashMap<>(),
-                Collections::emptyList,
-                transport,
-                null,
-                () -> {},
-                null,
-                () -> {},
-                null,
-                null,
-                null,
-                null,
-                null,
-                null));
+        transport.start(McpOperationHandler.builder().transport(transport).build());
         transport.setModernProtocol(true);
         transport.setProtocolVersion("2026-07-28");
     }

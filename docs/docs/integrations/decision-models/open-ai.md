@@ -7,7 +7,7 @@ sidebar_position: 2
 - [OpenAI Decisions API guide](https://developers.openai.com/api/docs/guides/decisions)
 
 The OpenAI Decisions API (`POST /v1/decisions`) answers yes/no, choice and scale questions about a text, image or
-conversation input, with probabilities. It implements the [`DecisionModel`](/tutorials/decision-models) API in two modules:
+conversation input, with probabilities. It implements the [`DecisionModel`](../../tutorials/decision-models.md) API in two modules:
 
 - `OpenAiDecisionModel` in `langchain4j-open-ai`, which uses LangChain4j's HTTP client
 - `OpenAiOfficialDecisionModel` in `langchain4j-open-ai-official`, which uses the official OpenAI Java SDK
@@ -22,7 +22,7 @@ This integration is experimental and may change in future releases.
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai</artifactId>
-    <version>1.24.1</version>
+    <version>1.25.1</version>
 </dependency>
 ```
 
@@ -32,7 +32,7 @@ or, for the official SDK:
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai-official</artifactId>
-    <version>1.24.1-beta34</version>
+    <version>1.25.1-beta35</version>
 </dependency>
 ```
 
@@ -154,13 +154,13 @@ Add the starter of the module you use:
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai-spring-boot4-starter</artifactId>
-    <version>1.24.1-beta34</version>
+    <version>1.25.1-beta35</version>
 </dependency>
 ```
 
 or `langchain4j-open-ai-official-spring-boot4-starter` for the official SDK. On Spring Boot 3, use
 `langchain4j-open-ai-spring-boot-starter` or `langchain4j-open-ai-official-spring-boot-starter` instead
-(see [Spring Boot Integration](/tutorials/spring-boot-integration#supported-versions)).
+(see [Spring Boot Integration](../../tutorials/spring-boot-integration.md#supported-versions)).
 
 An `OpenAiDecisionModel` bean is created when its API key is set in `application.properties`:
 
@@ -179,6 +179,7 @@ langchain4j.open-ai.decision-model.log-requests=...
 langchain4j.open-ai.decision-model.log-responses=...
 langchain4j.open-ai.decision-model.custom-headers...=...
 langchain4j.open-ai.decision-model.custom-query-params...=...
+langchain4j.open-ai.decision-model.custom-parameters...=...
 ```
 
 With the official SDK starter, an `OpenAiOfficialDecisionModel` bean is created instead:
@@ -194,13 +195,19 @@ langchain4j.open-ai-official.decision-model.organization-id=...
 langchain4j.open-ai-official.decision-model.timeout=...
 langchain4j.open-ai-official.decision-model.max-retries=...
 langchain4j.open-ai-official.decision-model.custom-headers...=...
+langchain4j.open-ai-official.decision-model.custom-parameters...=...
 ```
+
+Custom parameters set in properties (see [Custom parameters](#custom-parameters)) are always sent as JSON strings.
+A dot in the key creates a nested JSON object: `custom-parameters.parameter_name.key=value` is sent as
+`"parameter_name": {"key": "value"}`. To send a number or a boolean, do not set the `decision-model` properties:
+create the decision model bean yourself and set `customParameters(...)` on its builder.
 
 `DecisionModelListener` beans are registered on the decision model automatically.
 
 With `langchain4j-open-ai`, the starter sends blocking calls with Spring's `RestClient` and non-blocking calls, such
 as `decideAsync(...)`, with Spring's `WebClient`, which needs `spring-webflux` on the classpath: see
-[Spring Boot Integration](/tutorials/spring-boot-integration#http-client). Without it, `decideAsync(...)` fails with
+[Spring Boot Integration](../../tutorials/spring-boot-integration.md#http-client). Without it, `decideAsync(...)` fails with
 an `AsyncNotSupportedException`.
 
 ## Input
@@ -230,7 +237,7 @@ persistent chat memory, keeps the detail level stored with it, which is `LOW` wh
 default for such an image, create it with `DetailLevel.AUTO`.
 
 The input can also be a conversation, a list of `ChatMessage`s set with `inputMessages(...)`. It is sent as a
-[transcript in JSON](/tutorials/decision-models#conversations) in a user message, followed by the images of the
+[transcript in JSON](../../tutorials/decision-models.md#conversations) in a user message, followed by the images of the
 conversation, each after a text part with its marker (`[image 1]:`). It is not sent as OpenAI `system`, `user` and
 `assistant` messages, so that a system message is judged as a part of the conversation instead of being followed as
 an instruction.
@@ -251,7 +258,7 @@ Choice and scale answers include the probability of each option or level, and a 
 
 The API can refuse to answer a single question, for example because it goes against the usage policies of OpenAI.
 The answers to the other questions are still returned, and `response.isRefused(name)` returns `true` for the refused
-question (see [Refusals](/tutorials/decision-models#refusals)).
+question (see [Refusals](../../tutorials/decision-models.md#refusals)).
 
 ## Token usage
 

@@ -60,6 +60,14 @@ public class ChatMemoryService {
                 : chatMemory;
     }
 
+    /**
+     * @return whether a {@link ChatMemoryProvider} creates a chat memory for each memory id, or {@code false} when all
+     *         of them share a single one
+     */
+    public boolean hasChatMemoryProvider() {
+        return chatMemoryProvider != null;
+    }
+
     public ChatMemory getChatMemory(Object memoryId) {
         return chatMemoryProvider != null ? chatMemories.get(memoryId) : memoryId == DEFAULT ? defaultChatMemory : null;
     }

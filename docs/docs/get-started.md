@@ -1,7 +1,8 @@
 ---
 sidebar_position: 5
-stableVersion: 1.24.1
-betaVersion: 1.24.1-beta34
+stableVersion: 1.25.1
+betaVersion: 1.25.1-beta35
+communityVersion: 1.25.0-beta35
 description: Add LangChain4j to a Java project, chat with a model, and build your first AI Service with a tool and chat memory.
 ---
 
@@ -15,8 +16,8 @@ and calls your own Java code.
 
 :::tip Using a framework?
 Quarkus, Spring Boot, Helidon and Micronaut have their own integrations:
-see [Quarkus](/tutorials/quarkus-integration), [Spring Boot](/tutorials/spring-boot-integration),
-[Helidon](/tutorials/helidon-integration) and [Micronaut](/tutorials/micronaut-integration).
+see [Quarkus](tutorials/quarkus-integration.md), [Spring Boot](tutorials/spring-boot-integration.md),
+[Helidon](tutorials/helidon-integration.md) and [Micronaut](tutorials/micronaut-integration.md).
 The concepts on this page (AI Services, tools, chat memory) are the same everywhere.
 The setup is different: the framework integration brings the dependencies, creates the models from your
 configuration and wires the AI Services, so follow its guide for those parts.
@@ -30,10 +31,10 @@ configuration and wires the AI Services, so follow its guide for those parts.
 
 ## 1. Add the dependencies
 
-LangChain4j offers integrations with many [LLM providers](/integrations/language-models/),
-[embedding (vector) stores](/integrations/embedding-stores) and more.
+LangChain4j offers integrations with many [LLM providers](integrations/language-models/index.md),
+[embedding (vector) stores](integrations/embedding-stores/index.md) and more.
 Each integration has its own dependency. This guide uses OpenAI (`langchain4j-open-ai`).
-The `langchain4j` dependency adds the high-level [AI Services](/tutorials/ai-services) API.
+The `langchain4j` dependency adds the high-level [AI Services](tutorials/ai-services.md) API.
 
 <Tabs>
 <TabItem value="maven" label="Maven" default>
@@ -42,12 +43,12 @@ The `langchain4j` dependency adds the high-level [AI Services](/tutorials/ai-ser
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai</artifactId>
-    <version>1.24.1</version>
+    <version>1.25.1</version>
 </dependency>
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j</artifactId>
-    <version>1.24.1</version>
+    <version>1.25.1</version>
 </dependency>
 ```
 
@@ -55,8 +56,8 @@ The `langchain4j` dependency adds the high-level [AI Services](/tutorials/ai-ser
 <TabItem value="gradle" label="Gradle">
 
 ```groovy
-implementation 'dev.langchain4j:langchain4j-open-ai:1.24.1'
-implementation 'dev.langchain4j:langchain4j:1.24.1'
+implementation 'dev.langchain4j:langchain4j-open-ai:1.25.1'
+implementation 'dev.langchain4j:langchain4j:1.25.1'
 ```
 
 </TabItem>
@@ -74,7 +75,7 @@ For Maven:
         <dependency>
             <groupId>dev.langchain4j</groupId>
             <artifactId>langchain4j-bom</artifactId>
-            <version>1.24.1</version>
+            <version>1.25.1</version>
             <type>pom</type>
             <scope>import</scope>
         </dependency>
@@ -92,7 +93,7 @@ For Maven:
 For Gradle:
 
 ```groovy
-implementation platform('dev.langchain4j:langchain4j-bom:1.24.1')
+implementation platform('dev.langchain4j:langchain4j-bom:1.25.1')
 implementation 'dev.langchain4j:langchain4j-open-ai'
 ```
 
@@ -103,9 +104,10 @@ Community integrations (artifacts named `langchain4j-community-*`) have their ow
 :::
 
 :::note
-While the `langchain4j-bom` version is `1.24.1`,
-many of the modules still have version `1.24.1-beta34`,
+While the `langchain4j-bom` version is `1.25.1`,
+many of the modules still have version `1.25.1-beta35`,
 so there might be some breaking changes for these modules in the future.
+See [Stability and Versioning](stability-and-versioning.md).
 :::
 </details>
 
@@ -133,7 +135,7 @@ you can use the most recent `SNAPSHOT` dependency:
     <dependency>
         <groupId>dev.langchain4j</groupId>
         <artifactId>langchain4j</artifactId>
-        <version>1.25.0-SNAPSHOT</version>
+        <version>1.26.0-SNAPSHOT</version>
     </dependency>
 </dependencies>
 ```
@@ -189,7 +191,7 @@ When you call `chat`, LangChain4j sends the system message and your message to t
 chat memory and more.
 Methods of an AI Service can also take several parameters, use prompt templates,
 and return your own classes and records instead of a `String`:
-see [AI Services](/tutorials/ai-services) and [Structured Outputs](/tutorials/structured-outputs).
+see [AI Services](tutorials/ai-services.md) and [Structured Outputs](tutorials/structured-outputs.md).
 
 ## 4. Give the model a tool
 
@@ -219,8 +221,8 @@ sends the result back to the model, and returns the model's final answer.
 The user can influence which arguments the model passes, so treat them like user input: in a real application,
 check for example that the order belongs to the current user.
 Compile your code with the `-parameters` option, so that the model sees the real parameter names
-(`orderId` instead of `arg0`): see [Parameter Name](/tutorials/tools#parameter-name).
-See [Tools](/tutorials/tools) for more, and [MCP](/tutorials/mcp) to use the tools of MCP servers.
+(`orderId` instead of `arg0`): see [Parameter Name](tutorials/tools.md#parameter-name).
+See [Tools](tutorials/tools.md) for more, and [MCP](tutorials/mcp.md) to use the tools of MCP servers.
 
 ## 5. Remember the conversation
 
@@ -243,8 +245,8 @@ and sends them to the model with each new message.
 
 This `assistant` has **one** conversation, shared by everyone who calls it. In an application with several users,
 give each user their own memory with `@MemoryId` and a `chatMemoryProvider`
-(see [Chat Memory in AI Services](/tutorials/ai-services#chat-memory)); otherwise users see each other's messages.
-To store conversations in a database, see [Chat Memory](/tutorials/chat-memory).
+(see [Chat Memory in AI Services](tutorials/ai-services.md#chat-memory)); otherwise users see each other's messages.
+To store conversations in a database, see [Chat Memory](tutorials/chat-memory.md).
 
 <details>
 <summary>Complete code</summary>
@@ -308,7 +310,7 @@ To run a model on your own machine, install [Ollama](https://ollama.com/), downl
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-ollama</artifactId>
-    <version>1.24.1</version>
+    <version>1.25.1</version>
 </dependency>
 ```
 
@@ -316,7 +318,7 @@ To run a model on your own machine, install [Ollama](https://ollama.com/), downl
 <TabItem value="gradle" label="Gradle">
 
 ```groovy
-implementation 'dev.langchain4j:langchain4j-ollama:1.24.1'
+implementation 'dev.langchain4j:langchain4j-ollama:1.25.1'
 ```
 
 </TabItem>
@@ -331,17 +333,18 @@ ChatModel model = OllamaChatModel.builder()
 ```
 
 The rest of the code stays the same. This is how you switch between the
-[supported LLM providers](/integrations/language-models/). The model and its integration need to support the
+[supported LLM providers](integrations/language-models/index.md). The model and its integration need to support the
 features you use: for example, tools need a model with tool calling (see the Tools column of the comparison table).
 
 ## Next steps
 
-- [AI Services](/tutorials/ai-services): everything an AI Service can do.
-- [RAG (Retrieval-Augmented Generation)](/tutorials/rag): answer questions from your own documents.
-- [Agents](/tutorials/agents): combine several AI Services and tools into workflows and agents.
-- [Guardrails](/tutorials/guardrails): check what goes into the model and what comes out.
-- [Observability](/tutorials/observability) and [Testing](/tutorials/testing): get ready for production.
-- [Quarkus](/tutorials/quarkus-integration), [Spring Boot](/tutorials/spring-boot-integration),
-  [Helidon](/tutorials/helidon-integration) and [Micronaut](/tutorials/micronaut-integration): use LangChain4j in your framework.
+- [AI Services](tutorials/ai-services.md): everything an AI Service can do.
+- [RAG (Retrieval-Augmented Generation)](tutorials/rag.md): answer questions from your own documents.
+- [Agents](tutorials/agents.md): combine several AI Services and tools into workflows and agents.
+- [Guardrails](tutorials/guardrails.md) and [tool guardrails](tutorials/tool-guardrails.md): check what goes into the
+  model and what comes out, and the calls and the results of tools.
+- [Observability](tutorials/observability.md) and [Testing](tutorials/testing.md): get ready for production.
+- [Quarkus](tutorials/quarkus-integration.md), [Spring Boot](tutorials/spring-boot-integration.md),
+  [Helidon](tutorials/helidon-integration.md) and [Micronaut](tutorials/micronaut-integration.md): use LangChain4j in your framework.
 - [Examples](https://github.com/langchain4j/langchain4j-examples): complete applications in plain Java and with frameworks,
   and the [Quarkus LangChain4j samples](https://github.com/quarkiverse/quarkus-langchain4j/tree/main/samples).

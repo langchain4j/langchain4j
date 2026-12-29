@@ -1,5 +1,6 @@
 package dev.langchain4j.mcp.client.integration;
 
+import static dev.langchain4j.mcp.client.integration.McpServerHelper.STDIO_INITIALIZATION_TIMEOUT;
 import static dev.langchain4j.mcp.client.integration.McpServerHelper.getJBangCommand;
 import static dev.langchain4j.mcp.client.integration.McpServerHelper.getPathToScript;
 import static dev.langchain4j.mcp.client.integration.McpServerHelper.skipTestsIfJbangNotAvailable;
@@ -78,7 +79,6 @@ class McpToolResultConverterStdioLegacyIT {
                 .command(List.of(
                         getJBangCommand(),
                         "--quiet",
-                        "--fresh",
                         "run",
                         getPathToScript("tool_result_extractor_mcp_server.java")))
                 .logEvents(true)
@@ -86,6 +86,7 @@ class McpToolResultConverterStdioLegacyIT {
 
         client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .initializationTimeout(STDIO_INITIALIZATION_TIMEOUT)
                 .toolExecutionTimeout(Duration.ofSeconds(4))
                 .toolResultConverter(converter)
                 .protocolVersion("2025-11-25")
@@ -145,7 +146,6 @@ class McpToolResultConverterStdioLegacyIT {
                 .command(List.of(
                         getJBangCommand(),
                         "--quiet",
-                        "--fresh",
                         "run",
                         getPathToScript("tool_result_extractor_mcp_server.java")))
                 .logEvents(true)
@@ -153,6 +153,7 @@ class McpToolResultConverterStdioLegacyIT {
 
         try (DefaultMcpClient structuredContentClient = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .initializationTimeout(STDIO_INITIALIZATION_TIMEOUT)
                 .toolExecutionTimeout(Duration.ofSeconds(4))
                 .protocolVersion("2025-11-25")
                 .toolResultConverter((content, isError) -> {

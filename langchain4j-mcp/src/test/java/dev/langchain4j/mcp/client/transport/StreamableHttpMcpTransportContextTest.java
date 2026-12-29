@@ -356,20 +356,11 @@ class StreamableHttpMcpTransportContextTest {
                 .customHeaders(context -> Map.of("X-Identity", identity.get()))
                 .subsidiaryChannel(subsidiaryChannel)
                 .build();
-        transport.start(new McpOperationHandler(
-                pendingOperations,
-                List::of,
-                transport,
-                null,
-                () -> toolUpdateIdentity.set(identity.get()),
-                null,
-                () -> {},
-                null,
-                null,
-                null,
-                null,
-                null,
-                null));
+        transport.start(McpOperationHandler.builder()
+                .pendingOperations(pendingOperations)
+                .transport(transport)
+                .onToolListUpdate(() -> toolUpdateIdentity.set(identity.get()))
+                .build());
     }
 
     private CapturedContext capture() {

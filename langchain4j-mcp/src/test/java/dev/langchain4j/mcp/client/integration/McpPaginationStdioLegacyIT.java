@@ -1,5 +1,6 @@
 package dev.langchain4j.mcp.client.integration;
 
+import static dev.langchain4j.mcp.client.integration.McpServerHelper.STDIO_INITIALIZATION_TIMEOUT;
 import static dev.langchain4j.mcp.client.integration.McpServerHelper.getJBangCommand;
 import static dev.langchain4j.mcp.client.integration.McpServerHelper.getPathToScript;
 import static dev.langchain4j.mcp.client.integration.McpServerHelper.skipTestsIfJbangNotAvailable;
@@ -21,7 +22,6 @@ class McpPaginationStdioLegacyIT extends McpPaginationTestBase {
                 .command(List.of(
                         getJBangCommand(),
                         "--quiet",
-                        "--fresh",
                         "run",
                         "-Dquarkus.mcp.server.tools.page-size=2",
                         "-Dquarkus.mcp.server.resources.page-size=2",
@@ -31,6 +31,7 @@ class McpPaginationStdioLegacyIT extends McpPaginationTestBase {
                 .build();
         mcpClient = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .initializationTimeout(STDIO_INITIALIZATION_TIMEOUT)
                 .toolExecutionTimeout(Duration.ofSeconds(10))
                 .protocolVersion("2025-11-25")
                 .build();

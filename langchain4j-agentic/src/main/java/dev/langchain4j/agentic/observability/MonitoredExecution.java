@@ -20,7 +20,9 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public class MonitoredExecution {
 
-    private final AgentInvocation topLevelInvocations;
+    private volatile AgentInvocation topLevelInvocations;
+    // whether this is the execution of an asynchronous agent alone, see ofAsyncAgent(AgentRequest)
+    private boolean ofAsyncAgent;
 
     private final Map<Object, AgentInvocation> ongoingInvocations = new ConcurrentHashMap<>();
     private final Set<Object> submittedAgentIds = ConcurrentHashMap.newKeySet();
@@ -32,6 +34,28 @@ public class MonitoredExecution {
     MonitoredExecution(AgentRequest firstAgentRequest) {
         this.topLevelInvocations = new AgentInvocation(firstAgentRequest);
         ongoingInvocations.put(firstAgentRequest.agentId(), this.topLevelInvocations);
+    }
+
+    /**
+     * The execution of an asynchronous agent submitted while its agentic system has no execution in progress, like
+     * the agent of a previous call whose invocation was lost, which the next call invokes again before it starts. It
+     * is an execution of its own, and it lasts until that agent completes, whatever its error handler does of a
+     * failure in the meantime.
+     */
+    static MonitoredExecution ofAsyncAgent(AgentRequest agentRequest) {
+        MonitoredExecution execution = new MonitoredExecution(agentRequest);
+        execution.ofAsyncAgent = true;
+        execution.submittedAgentIds.add(agentRequest.agentId());
+        execution.runningAsyncAgents.put(agentRequest.agentId(), 1);
+        return execution;
+    }
+
+    /**
+     * Whether this is the execution of an asynchronous agent alone, which completed and left its invocation in
+     * progress: it suspended the agentic system, and no call resumes the invocation of an agent of a previous call.
+     */
+    boolean suspendedByItsAsyncAgent() {
+        return ofAsyncAgent && runningAsyncAgents.isEmpty() && !ongoingInvocations.isEmpty();
     }
 
     /**
@@ -104,6 +128,12 @@ public class MonitoredExecution {
             suspendedInvocation.markResumed();
             return;
         }
+        if (ofAsyncAgent && agentRequest.agentId().equals(topLevelInvocations.agent().agentId())) {
+            // the retry of the agent that this execution is about takes the place of the attempt that failed
+            topLevelInvocations = new AgentInvocation(agentRequest);
+            ongoingInvocations.put(agentRequest.agentId(), topLevelInvocations);
+            return;
+        }
         AgentInvocation newInvocation = new AgentInvocation(agentRequest);
         addNestedInvocation(agentRequest.agent(), newInvocation);
         ongoingInvocations.put(agentRequest.agentId(), newInvocation);
@@ -116,11 +146,17 @@ public class MonitoredExecution {
 
     private void addNestedInvocation(AgentInstance agent, AgentInvocation newInvocation) {
         String parentId = agent.parent().agentId();
-        AgentInvocation parentInvocation = ongoingInvocations.get(parentId);
-        if (parentInvocation == null) {
-            // the retry of an asynchronous agent is invoked after its parent completed: it is nested under the last
-            // invocation of that parent
-            parentInvocation = latestInvocationOf(topLevelInvocations, parentId);
+        AgentInvocation parentInvocation = null;
+        // the retry of an asynchronous agent is invoked after its parent completed: it is nested under the last
+        // invocation of that parent. An asynchronous agent invoked again when its scope is resumed, whose parent is
+        // not invoked again, is nested under the closest ancestor that was.
+        for (AgentInstance ancestor = agent.parent();
+                ancestor != null && parentInvocation == null;
+                ancestor = ancestor.parent()) {
+            parentInvocation = ongoingInvocations.get(ancestor.agentId());
+            if (parentInvocation == null) {
+                parentInvocation = latestInvocationOf(topLevelInvocations, ancestor.agentId());
+            }
         }
         if (parentInvocation == null) {
             throw new IllegalStateException("No ongoing parent invocation found for agent ID: " + parentId);

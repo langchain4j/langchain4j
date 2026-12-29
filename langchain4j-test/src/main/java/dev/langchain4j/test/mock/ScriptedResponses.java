@@ -153,6 +153,7 @@ final class ScriptedResponses {
     private final Set<String> usedToolCallIds = new HashSet<>();
     private int lastToolCallId;
     private volatile @Nullable TokenUsage defaultTokenUsage;
+    private volatile boolean toolCallIdsAsGiven;
 
     ScriptedResponses(String mockName, Collection<Step> initialSteps) {
         this.script = new Script<>(mockName);
@@ -186,6 +187,13 @@ final class ScriptedResponses {
                     + ".thenRepeats()");
         }
         script.repeatLastStep();
+    }
+
+    /**
+     * Leaves tool calls without an id without an id, instead of giving them the next id of the mock.
+     */
+    void toolCallIdsAsGiven() {
+        this.toolCallIdsAsGiven = true;
     }
 
     /**
@@ -241,7 +249,7 @@ final class ScriptedResponses {
     private synchronized Step withToolCallIds(Step step) {
         recordToolCallIds(step);
         List<ToolExecutionRequest> toolCalls = step.aiMessage().toolExecutionRequests();
-        if (toolCalls.stream().allMatch(toolCall -> toolCall.id() != null)) {
+        if (toolCallIdsAsGiven || toolCalls.stream().allMatch(toolCall -> toolCall.id() != null)) {
             return step;
         }
         List<ToolExecutionRequest> withIds = new ArrayList<>();

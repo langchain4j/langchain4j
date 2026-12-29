@@ -13,7 +13,7 @@ https://github.com/searxng/searxng
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-community-web-search-engine-searxng</artifactId>
-    <version>${latest version here}</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 

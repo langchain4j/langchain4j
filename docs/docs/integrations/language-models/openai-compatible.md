@@ -69,7 +69,7 @@ First, make sure you have the OpenAI module in your `pom.xml` or Gradle build fi
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai</artifactId>
-    <version>1.24.1</version>
+    <version>1.25.1</version>
 </dependency>
 ```
 
@@ -78,13 +78,13 @@ First, make sure you have the OpenAI module in your `pom.xml` or Gradle build fi
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai-spring-boot4-starter</artifactId>
-    <version>1.24.1-beta34</version>
+    <version>1.25.1-beta35</version>
 </dependency>
 ```
 
 :::note
 This starter requires **Spring Boot 4**. On **Spring Boot 3**, use `langchain4j-open-ai-spring-boot-starter` instead.
-See [Spring Boot Integration](/tutorials/spring-boot-integration#supported-versions) for details.
+See [Spring Boot Integration](../../tutorials/spring-boot-integration.md#supported-versions) for details.
 :::
 
 ## OrcaRouter
@@ -116,7 +116,7 @@ You can find available model names on the [OrcaRouter models page](https://www.o
 ChatModel model = OpenAiChatModel.builder()
         .baseUrl("https://api.tuningengines.com/v1")
         .apiKey(System.getenv("TUNING_ENGINES_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .build();
 ```
 
@@ -226,7 +226,7 @@ ChatModel model = OpenAiChatModel.builder()
         .build();
 ```
 
-With LangChain4j versions before 1.23.0, configure HTTP/1.1 explicitly, see [HTTP version](/tutorials/customizable-http-client#http-version).
+With LangChain4j versions before 1.23.0, configure HTTP/1.1 explicitly, see [HTTP version](../../tutorials/customizable-http-client.md#http-version).
 
 ## Rapid-MLX
 

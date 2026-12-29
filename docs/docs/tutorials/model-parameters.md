@@ -15,13 +15,13 @@ For example, OpenAI API's parameters can be found at https://platform.openai.com
 
 | Parameter          | Description                                                                                                                                                                                | Type      |
 |--------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-----------|
-| `modelName`        | The name of the model to use (e.g., gpt-4o, gpt-4o-mini, etc.)                                                                                                                             | `String`  |
+| `modelName`        | The name of the model to use (e.g., gpt-6-luna, gpt-6.2-sol, etc.)                                                                                                                         | `String`  |
 | `temperature`      | What sampling temperature to use, between 0 and 2. Higher values like 0.8 will make the output more random, while lower values like 0.2 will make it more focused and deterministic.       | `Double`  |
 | `maxTokens`        | The maximum number of tokens that can be generated in the chat completion.                                                                                                                 | `Integer` |
 | `frequencyPenalty` | Number between -2.0 and 2.0. Positive values penalize new tokens based on their existing frequency in the text so far, decreasing the model's likelihood to repeat the same line verbatim. | `Double`  |
 | `...`              | ...                                                                                                                                                                                        | `...`     |
 
-For the full list of parameters in OpenAI LLMs, see the [OpenAI Language Model page](/integrations/language-models/open-ai).
+For the full list of parameters in OpenAI LLMs, see the [OpenAI Language Model page](../integrations/language-models/open-ai.md).
 Full lists of parameters and default values per model can be found under the separate model pages
 (under Integration, Language Model and Image Model).
 
@@ -36,7 +36,8 @@ We can set every available parameter of the model using the builder pattern as f
 ```java
 OpenAiChatModel model = OpenAiChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
+        .reasoningEffort("none") // gpt-6-luna accepts temperature only without reasoning
         .temperature(0.3)
         .timeout(ofSeconds(60))
         .logRequests(true)
@@ -61,7 +62,7 @@ then you can find it on localhost:8080/q/dev-ui (or wherever you deploy your app
 
 All configuration properties are listed in the
 [Quarkus LangChain4j documentation](https://docs.quarkiverse.io/quarkus-langchain4j/dev/includes/quarkus-all-config.html).
-More info on Quarkus integration can be found [here](/tutorials/quarkus-integration).
+More info on Quarkus integration can be found [here](quarkus-integration.md).
 
 ## Setting Parameters in Spring Boot
 If you are using one of our [Spring Boot starters](https://github.com/langchain4j/langchain4j-spring),
@@ -74,4 +75,4 @@ langchain4j.open-ai.chat-model.model-name=gpt-5.4-mini
 The complete list of supported properties can be found
 [here](https://github.com/langchain4j/langchain4j-spring/blob/main/langchain4j-open-ai-spring-boot-starter/src/main/java/dev/langchain4j/openai/spring/AutoConfig.java).
 
-More info on Spring Boot integration can be found [here](/tutorials/spring-boot-integration).
+More info on Spring Boot integration can be found [here](spring-boot-integration.md).

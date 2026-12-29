@@ -18,13 +18,16 @@ import dev.langchain4j.http.client.jdk.JdkHttpClient;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import dev.langchain4j.model.chat.response.ChatResponse;
-import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
-@Disabled("Run manually before release. Expensive to run very often.")
+@EnabledIfEnvironmentVariable(
+        named = "LC4J_RUN_WEEKLY_ITS",
+        matches = "true",
+        disabledReason = "Expensive: CI runs it once a week in the nightly build and in the release check. To run it locally, set LC4J_RUN_WEEKLY_ITS=true")
 class AnthropicChatModelThinkingIT {
 
     private static final int THINKING_BUDGET_TOKENS = 1024;
@@ -33,7 +36,7 @@ class AnthropicChatModelThinkingIT {
     @EnumSource(
             value = AnthropicChatModelName.class,
             mode = INCLUDE,
-            names = {"CLAUDE_OPUS_4_6", "CLAUDE_SONNET_4_6", "CLAUDE_OPUS_4_5_20251101", "CLAUDE_HAIKU_4_5_20251001"})
+            names = {"CLAUDE_OPUS_4_6", "CLAUDE_SONNET_4_6", "CLAUDE_HAIKU_4_5_20251001"})
     void should_return_and_send_thinking(AnthropicChatModelName modelName) {
 
         // given
@@ -94,7 +97,7 @@ class AnthropicChatModelThinkingIT {
     @EnumSource(
             value = AnthropicChatModelName.class,
             mode = INCLUDE,
-            names = {"CLAUDE_OPUS_4_6", "CLAUDE_SONNET_4_6", "CLAUDE_OPUS_4_5_20251101", "CLAUDE_HAIKU_4_5_20251001"})
+            names = {"CLAUDE_OPUS_4_6", "CLAUDE_SONNET_4_6", "CLAUDE_HAIKU_4_5_20251001"})
     void should_return_and_NOT_send_thinking(AnthropicChatModelName modelName) {
 
         // given
@@ -156,7 +159,7 @@ class AnthropicChatModelThinkingIT {
     @EnumSource(
             value = AnthropicChatModelName.class,
             mode = INCLUDE,
-            names = {"CLAUDE_OPUS_4_6", "CLAUDE_SONNET_4_6", "CLAUDE_OPUS_4_5_20251101", "CLAUDE_HAIKU_4_5_20251001"})
+            names = {"CLAUDE_OPUS_4_6", "CLAUDE_SONNET_4_6", "CLAUDE_HAIKU_4_5_20251001"})
     void should_return_and_send_thinking_with_tools(AnthropicChatModelName modelName) {
 
         // given

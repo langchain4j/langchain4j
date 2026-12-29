@@ -114,5 +114,15 @@ class JitLLMOutputParserTest {
 
         assertThat(parser.thinking()).isEqualTo("say Hello World");
         assertThat(parser.answer()).isEqualTo("Hello");
+        assertThat(parser.stopSequenceFound()).isTrue();
+    }
+
+    @Test
+    void should_not_report_stop_sequence_found_only_in_thinking() {
+
+        JitLLMOutputParser parser = parse(List.of("World"), "<think>say Hello World</think>", "Hello");
+
+        assertThat(parser.answer()).isEqualTo("Hello");
+        assertThat(parser.stopSequenceFound()).isFalse();
     }
 }

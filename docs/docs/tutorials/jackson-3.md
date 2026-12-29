@@ -7,7 +7,7 @@ sidebar_position: 37
 LangChain4j reads and writes JSON in a lot of places: the requests and responses it exchanges with
 LLM providers, the structured output an AI Service parses, chat memory you persist, and more. By
 default it does that with [Jackson 2](https://github.com/FasterXML/jackson). How LangChain4j uses
-JSON, and how to plug in your own mapper, is covered in [JSON](/tutorials/json).
+JSON, and how to plug in your own mapper, is covered in [JSON](json.md).
 
 If your application is on Jackson 3, you can have LangChain4j use it instead.
 
@@ -19,7 +19,7 @@ Add one dependency:
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-jackson3</artifactId>
-    <version>1.24.1-beta34</version>
+    <version>1.25.1-beta35</version>
 </dependency>
 ```
 
@@ -171,7 +171,7 @@ Whether it can actually leave depends on which modules you use:
 | Embedding stores, web search, code execution | Yes |
 | `langchain4j-agentic` | Yes |
 | `langchain4j-mcp` | Yes, since 1.23.0 |
-| `langchain4j-watsonx` | Yes, since 1.24.0-beta34, if you also swap the watsonx.ai SDK's JSON binding: exclude `com.ibm.watsonx:watsonx-ai-jackson2` and add `com.ibm.watsonx:watsonx-ai-jackson3` (see [watsonx.ai](/integrations/language-models/watsonx#jackson-3)) |
+| `langchain4j-watsonx` | Yes, since 1.24.0-beta34, if you also swap the watsonx.ai SDK's JSON binding: exclude `com.ibm.watsonx:watsonx-ai-jackson2` and add `com.ibm.watsonx:watsonx-ai-jackson3` (see [watsonx.ai](../integrations/language-models/watsonx.md#jackson-3)) |
 | `langchain4j-mcp-docker` | No — docker-java, which it uses to talk to Docker, depends on Jackson 2 |
 | `langchain4j-guardrails` | No - `JsonExtractorOutputGuardrail` parses with a plain Jackson 2 `ObjectMapper` on purpose, so that a guardrail stays as strict as it was |
 | `langchain4j-vespa` | No — its HTTP client uses Retrofit's own Jackson 2 converter |
@@ -184,7 +184,7 @@ dependency you declare, not only the first:
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j</artifactId>
-    <version>1.24.1</version>
+    <version>1.25.1</version>
     <exclusions>
         <exclusion>
             <groupId>com.fasterxml.jackson.core</groupId>

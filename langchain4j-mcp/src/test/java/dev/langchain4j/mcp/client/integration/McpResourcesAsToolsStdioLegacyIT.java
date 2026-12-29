@@ -1,5 +1,6 @@
 package dev.langchain4j.mcp.client.integration;
 
+import static dev.langchain4j.mcp.client.integration.McpServerHelper.STDIO_INITIALIZATION_TIMEOUT;
 import static dev.langchain4j.mcp.client.integration.McpServerHelper.*;
 
 import dev.langchain4j.mcp.client.DefaultMcpClient;
@@ -20,7 +21,6 @@ class McpResourcesAsToolsStdioLegacyIT extends McpResourcesAsToolsTestBase {
                 .command(List.of(
                         getJBangCommand(),
                         "--quiet",
-                        "--fresh",
                         "run",
                         "-Dquarkus.http.port=8180",
                         getPathToScript("resources_alice_mcp_server.java")))
@@ -28,6 +28,7 @@ class McpResourcesAsToolsStdioLegacyIT extends McpResourcesAsToolsTestBase {
                 .build();
         mcpClientAlice = new DefaultMcpClient.Builder()
                 .transport(transportAlice)
+                .initializationTimeout(STDIO_INITIALIZATION_TIMEOUT)
                 .key("alice")
                 .protocolVersion("2025-11-25")
                 .build();
@@ -35,7 +36,6 @@ class McpResourcesAsToolsStdioLegacyIT extends McpResourcesAsToolsTestBase {
                 .command(List.of(
                         getJBangCommand(),
                         "--quiet",
-                        "--fresh",
                         "run",
                         "-Dquarkus.http.port=8181",
                         getPathToScript("resources_bob_mcp_server.java")))
@@ -43,6 +43,7 @@ class McpResourcesAsToolsStdioLegacyIT extends McpResourcesAsToolsTestBase {
                 .build();
         mcpClientBob = new DefaultMcpClient.Builder()
                 .transport(transportBob)
+                .initializationTimeout(STDIO_INITIALIZATION_TIMEOUT)
                 .key("bob")
                 .protocolVersion("2025-11-25")
                 .build();

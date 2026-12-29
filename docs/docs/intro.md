@@ -16,23 +16,23 @@ Here is what it gives you:
    LLM providers (such as OpenAI, Anthropic or Google Gemini) and embedding (vector) stores (such as PostgreSQL with
    pgvector, or Milvus) each have their own API. LangChain4j gives you one API for all of them, so you can try or
    switch providers without rewriting your code.
-   It supports [20+ LLM providers](/integrations/language-models/)
-   and [40+ embedding stores](/integrations/embedding-stores/).
+   It supports [20+ LLM providers](integrations/language-models/index.md)
+   and [40+ embedding stores](integrations/embedding-stores/index.md).
 2. **Building blocks for common patterns.**
    Prompt templates, chat memory, tools, structured outputs, retrieval-augmented generation (RAG), guardrails and
    agents each come as a Java interface with ready-to-use implementations.
    You can start with a few lines of code and customize each part when you need to.
 3. **A library made for Java.**
    You work with interfaces, annotations, POJOs and records, dependency injection and fluent builders.
-   LangChain4j works in plain Java and integrates with [Quarkus](/tutorials/quarkus-integration),
-   [Spring Boot](/tutorials/spring-boot-integration), [Helidon](/tutorials/helidon-integration),
-   [Micronaut](/tutorials/micronaut-integration) and [Jakarta EE](/integrations/frameworks/cdi).
+   LangChain4j works in plain Java and integrates with [Quarkus](tutorials/quarkus-integration.md),
+   [Spring Boot](tutorials/spring-boot-integration.md), [Helidon](tutorials/helidon-integration.md),
+   [Micronaut](tutorials/micronaut-integration.md) and [Jakarta EE](integrations/frameworks/cdi.md).
 4. **Many examples.**
    The [examples repository](https://github.com/langchain4j/langchain4j-examples) shows how to build different kinds
    of applications, in plain Java and with the frameworks above. For Quarkus, see also the
    [Quarkus LangChain4j samples](https://github.com/quarkiverse/quarkus-langchain4j/tree/main/samples).
 
-To write your first code, go to [Get Started](/get-started).
+To write your first code, go to [Get Started](get-started.md).
 
 :::note Not a port of LangChain (Python)
 Despite the name, **LangChain4j is not a Java port of [LangChain](https://github.com/langchain-ai/langchain) (Python) — it is built for Java, not ported to it**.
@@ -45,49 +45,55 @@ Its API, internals, and release cycle are independent of the Python LangChain pr
 
 LangChain4j offers two levels of abstraction:
 - **Low level.** Here you work directly with the building blocks, such as
-  [ChatModel](/tutorials/chat-and-language-models), `UserMessage`, `AiMessage`, `EmbeddingStore` and `Embedding`.
+  [ChatModel](tutorials/chat-and-language-models.md), `UserMessage`, `AiMessage`, `EmbeddingStore` and `Embedding`.
   You have full control over how to combine them, but you write more glue code.
-- **High level.** Here you use APIs such as [AI Services](/tutorials/ai-services) and [Agents](/tutorials/agents).
+- **High level.** Here you use APIs such as [AI Services](tutorials/ai-services.md) and [Agents](tutorials/agents.md).
   You declare what you need, for example as a Java interface, and LangChain4j does the work behind it.
   You can still adjust every part of the behavior.
 
 ![LangChain4j at two levels: AI Services and Agents on top of low-level building blocks for basics and RAG](/img/langchain4j-components.svg)
 
+Not sure which level to use? See [When to Use What](when-to-use-what.md).
+
 ## Features
 
 Models and stores:
-- Integration with [20+ LLM providers](/integrations/language-models)
-- Integration with [40+ embedding (vector) stores](/integrations/embedding-stores)
-- Integration with [25+ embedding models](/category/embedding-models), including models that run inside your JVM
-- Integration with [15+ chat memory stores](/category/chat-memory-stores)
-- Integration with [10+ image generation models](/category/image-models)
-- Integration with [5+ scoring (re-ranking) models](/category/scoring-reranking-models)
+- Integration with [20+ LLM providers](integrations/language-models/index.md)
+- Integration with [40+ embedding (vector) stores](integrations/embedding-stores/index.md)
+- Integration with [25+ embedding models](../category/embedding-models/), including models that run inside your JVM
+- Integration with [15+ chat memory stores](../category/chat-memory-stores/)
+- Integration with [10+ image generation models](../category/image-models/)
+- Integration with [5+ scoring (re-ranking) models](../category/scoring-reranking-models/)
 - Integration with moderation models (OpenAI, Mistral AI, watsonx and more)
-- Multimodal inputs: text, images, audio, video and PDF, depending on the model and the integration (see the [comparison table](/integrations/language-models/))
+- Multimodal inputs: text, images, audio, video and PDF, depending on the model and the integration (see the [comparison table](integrations/language-models/index.md))
 
 Building applications:
-- [AI Services](/tutorials/ai-services): a high-level API where you declare a Java interface and LangChain4j implements it
-- [Tools (function calling)](/tutorials/tools)
-- [Model Context Protocol (MCP)](/tutorials/mcp): use the tools of MCP servers, or [build your own server](/tutorials/mcp-stdio-server)
-- [Structured outputs](/tutorials/structured-outputs): answers as Java objects
-- [Chat memory](/tutorials/chat-memory): message window and token window, in memory or persisted
+- [AI Services](tutorials/ai-services.md): a high-level API where you declare a Java interface and LangChain4j implements it
+- [Tools (function calling)](tutorials/tools.md)
+- [Model Context Protocol (MCP)](tutorials/mcp.md): use the tools of MCP servers, or [build your own server](tutorials/mcp-stdio-server.md)
+- [Structured outputs](tutorials/structured-outputs.md): answers as Java objects
+- [Chat memory](tutorials/chat-memory.md): message window and token window, in memory or persisted
 - Prompt templates
-- [Streaming of responses](/tutorials/response-streaming) and [non-blocking and reactive calls](/tutorials/non-blocking)
-- [Guardrails](/tutorials/guardrails) for inputs and outputs
-- [Skills](/tutorials/skills): reusable instructions that the model loads when it needs them
-- [Classification](/tutorials/classification) of text
-- [Model routing](/tutorials/model-routing): send each request to the model that fits it
-- [Decision services](/tutorials/decision-services) and [decision models](/tutorials/decision-models): typed questions such as yes/no or one of several options
-- [Code execution](/category/code-execution-engines) of code generated by the model
+- [Streaming of responses](tutorials/response-streaming.md) and [non-blocking and reactive calls](tutorials/non-blocking.md)
+- [Guardrails](tutorials/guardrails.md) for inputs and outputs, and [tool guardrails](tutorials/tool-guardrails.md) for
+  the calls and the results of tools
+- [Tool approval](tutorials/tool-approval.md): a person, or a model, approves risky tool calls before they run
+- [Skills](tutorials/skills.md): reusable instructions that the model loads when it needs them
+- [Classification](tutorials/classification.md) of text
+- [Model routing](tutorials/model-routing.md): send each request to the model that fits it
+- [Decision services](tutorials/decision-services.md) and [decision models](tutorials/decision-models.md): typed questions such as yes/no or one of several options
+- [Code execution](../category/code-execution-engines/) of code generated by the model
 - Tokenization and estimation of token counts
-- [Kotlin extensions](/tutorials/kotlin) with coroutine support
+- [Kotlin extensions](tutorials/kotlin.md) with coroutine support
 
 Agents:
-- [Agents and agentic AI](/tutorials/agents): workflows (sequence, loop, parallel, conditional), supervisor agents,
+- [AI agents in Java](tutorials/ai-agents-in-java.md): an overview of the ways to build agents, and of what helps to
+  run them in production
+- [Agents and agentic AI](tutorials/agents.md): workflows (sequence, loop, parallel, conditional), supervisor agents,
   more agentic patterns, human-in-the-loop steps, agent-to-agent (A2A) communication, and runs that can be suspended,
   persisted and resumed
 
-[RAG (Retrieval-Augmented Generation)](/tutorials/rag):
+[RAG (Retrieval-Augmented Generation)](tutorials/rag.md):
 - Ingestion:
   - Loading documents of many types (TXT, PDF, DOC, PPT, XLS, etc.) from many sources (file system, URL, GitHub, Azure Blob Storage, Amazon S3, etc.)
   - Splitting documents into smaller segments using several splitting algorithms
@@ -103,21 +109,21 @@ Agents:
   - Customization of each step in the RAG flow
 
 Running in production:
-- [Observability](/tutorials/observability): listeners for model calls, tools, RAG and AI Service events, and Micrometer metrics
-- [Logging](/tutorials/logging) of requests and responses
-- [Testing](/tutorials/testing) with mock models and model-based checks, and [evaluation](/tutorials/evaluation) of answer quality
-- [A custom HTTP client](/tutorials/customizable-http-client)
+- [Observability](tutorials/observability.md): listeners for model calls, tools, RAG and AI Service events, and Micrometer metrics
+- [Logging](tutorials/logging.md) of requests and responses
+- [Testing](tutorials/testing.md) with mock models and model-based checks, and [evaluation](tutorials/evaluation.md) of answer quality
+- [A custom HTTP client](tutorials/customizable-http-client.md)
 
 ## Library structure
 
 LangChain4j has a modular design:
 - The `langchain4j-core` module defines the core abstractions (such as `ChatModel` and `EmbeddingStore`) and their APIs.
-- The main `langchain4j` module contains high-level features such as [AI Services](/tutorials/ai-services),
-  as well as useful tools like document loaders and [chat memory](/tutorials/chat-memory) implementations.
+- The main `langchain4j` module contains high-level features such as [AI Services](tutorials/ai-services.md),
+  as well as useful tools like document loaders and [chat memory](tutorials/chat-memory.md) implementations.
 - Many `langchain4j-{integration}` modules each integrate one LLM provider, embedding store or other service.
   You can use an integration module on its own. For the high-level features, also add the main `langchain4j` module.
 - The `langchain4j-bom` (bill of materials) keeps the versions of these modules in line, including the Spring Boot
-  starters. Community integrations have their own `langchain4j-community-bom`. See [Get Started](/get-started).
+  starters. Community integrations have their own `langchain4j-community-bom`. See [Get Started](get-started.md).
 
 ## Repositories
 

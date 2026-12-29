@@ -8,7 +8,7 @@ sidebar_position: 38
 Decision Services are experimental and may change in future releases.
 :::
 
-[Decision models](/tutorials/decision-models) answer typed questions about some input (state): yes/no questions,
+[Decision models](decision-models.md) answer typed questions about some input (state): yes/no questions,
 questions choosing one of several options, and so on.
 Decision Services let you use them through a plain Java interface:
 you declare what you want to know as methods, and LangChain4j implements the interface for you.
@@ -35,7 +35,7 @@ boolean spam = supportDesk.isSpam("Congratulations! You won a free cruise!");   
 Team team = supportDesk.route("I was charged twice this month");                // BILLING
 ```
 
-Any `DecisionModel` can be used, for example [TypeSafe](/integrations/decision-models/typesafe).
+Any `DecisionModel` can be used, for example [TypeSafe](../integrations/decision-models/typesafe.md).
 `DecisionServices.builder(SupportDesk.class)` offers more options, such as [thresholds](#thresholds).
 
 Decision Services are not related to the decision services of DMN (Decision Model and Notation), as found in Drools,
@@ -43,7 +43,7 @@ Kogito or Camunda: they answer questions with a decision model, and can be calle
 
 A decision service interface can also be an agent of an agentic system: annotated with `@Agent` as well, its method
 reads its arguments from the `AgenticScope` and writes its typed answer back to it, where the other agents can read
-it together with its probabilities. See [decision agents](/tutorials/agents#decision-agents).
+it together with its probabilities. See [decision agents](agents.md#decision-agents).
 
 ## Maven dependency
 
@@ -53,7 +53,7 @@ Decision Services are part of the `langchain4j` module; add it next to the modul
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j</artifactId>
-    <version>1.24.1</version>
+    <version>1.25.1</version>
 </dependency>
 ```
 
@@ -141,7 +141,7 @@ A small margin means that the model hesitated between two options, which is a go
 
 ```java
 Choice<Team> choice = supportDesk.routeWithProbabilities(ticket);
-if (choice.margin() < 0.2) {
+if (choice.probabilities().isEmpty() || choice.margin() < 0.2) {   // some models report no probabilities
     humanQueue.add(ticket);
 } else {
     assign(ticket, choice.value());
@@ -149,7 +149,7 @@ if (choice.margin() < 0.2) {
 ```
 
 `confidence()` is computed differently by each model, so prefer probabilities for thresholds
-(see [Probabilities and confidence](/tutorials/decision-models#probabilities-and-confidence)).
+(see [Probabilities and confidence](decision-models.md#probabilities-and-confidence)).
 
 ### Scale questions
 
@@ -190,8 +190,8 @@ if (severity.probabilityAtLeast(Severity.HIGH) > 0.5) {
 }
 ```
 
-A plain enum return type is always a [choice question](#choice-questions), where the order of the constants does
-not matter.
+A plain enum return type is always a [choice question](#choice-questions): its constants are options without an order,
+unlike the levels of a `Scale<E>`.
 
 ### Several questions in one call
 
@@ -233,6 +233,36 @@ class Triage {
 }
 ```
 
+### Several labels
+
+An enum gives exactly one answer. When an input can have several labels at once, or none of them, ask one yes/no
+question per label:
+
+```java
+record Topics(
+        @Decide("Is the ticket about a payment, a payout or an invoice?") boolean billing,
+        @Decide("Is the ticket about a bug or an outage?") boolean technical,
+        @Decide("Does the customer want to cancel their account?") boolean cancellation) {}
+
+interface TicketClassifier {
+
+    Topics topics(String ticket);
+}
+
+TicketClassifier classifier = DecisionServices.create(TicketClassifier.class, decisionModel);
+
+Topics topics = classifier.topics("The app crashes when I open my invoices. Please cancel my account.");
+topics.billing();        // true (example values)
+topics.technical();      // true
+topics.cancellation();   // true
+```
+
+Each label gets its own yes/no question, so the labels do not compete for one answer, and each one can have its own
+[threshold](#thresholds) (the question name is the name of the field). When no probability reaches its threshold,
+every field is `false`. This also tends to work better than one choice question with many options, because the model
+judges each label instead of comparing a long list of options (see
+[Choice questions](decision-models.md#choice-questions)).
+
 ## Parameters
 
 All parameters are sent to the model as the input (state), keyed by parameter name.
@@ -262,7 +292,7 @@ If a name is not available, `build()` fails and explains both options.
 
 Parameters of type `Image`, `Audio`, `Video` or `PdfFile`, or of a `Content` type, such as `ImageContent`, or
 collections or arrays of them, are sent as contents, for example images, if the decision model supports them
-(for example [OpenAI](/integrations/decision-models/open-ai), or [Ollama](/integrations/decision-models/ollama) with
+(for example [OpenAI](../integrations/decision-models/open-ai.md), or [Ollama](../integrations/decision-models/ollama.md) with
 a vision model such as Clef):
 
 ```java
@@ -275,10 +305,10 @@ interface DamageInspector {
 
 Audio, video and PDF files are sent the same way, as `AudioContent`, `VideoContent` and `PdfFileContent` parameters
 or as `Audio`, `Video` and `PdfFile` parameters, to decision models that take them, such as
-[Google AI Gemini](/integrations/decision-models/google-ai-gemini).
+[Google AI Gemini](../integrations/decision-models/google-ai-gemini.md).
 
 Like the other parameters, contents are sent under the names of their parameters (see
-[Images](/tutorials/decision-models#images)), and each decision model sends them in the form its API expects.
+[Images](decision-models.md#images)), and each decision model sends them in the form its API expects.
 `Image`s are sent as `ImageContent`s with the `AUTO` detail level, so that the model provider chooses it; to choose
 another detail level, pass an `ImageContent`. `Audio`, `Video` and `PdfFile` are sent as `AudioContent`, `VideoContent`
 and `PdfFileContent`.
@@ -303,7 +333,7 @@ Team team = supportDesk.route(ticket, DecisionRequestParameters.builder()
 
 Often the answer depends on rules: what counts as spam, what a community allows, when a ticket is urgent.
 The model uses such rules wherever they appear, in the question or in the input,
-so Decision Services have no separate attributes for them. Use whichever is simpler:
+so `@Decide` has no separate attributes for them. Use whichever is simpler:
 
 - **Rules that never change** belong in the question.
   Java text blocks keep longer questions readable:
@@ -315,6 +345,21 @@ so Decision Services have no separate attributes for them. Use whichever is simp
         No: a genuine opinion, question or complaint, even if it is rude.""")
 boolean isSpam(String comment);
 ```
+
+- **Rules that apply to all questions of the service**, such as definitions of terms or what to ignore in the input,
+  are set once with `instructions(...)` on the builder (since 1.26.0), and are sent with every request
+  (see [Instructions for all questions](decision-models.md#instructions-for-all-questions)):
+
+```java
+SupportDesk supportDesk = DecisionServices.builder(SupportDesk.class)
+        .decisionModel(decisionModel)
+        .instructions("The tickets come from users of an invoicing app. "
+                + "An 'export' is a PDF export of an invoice. Ignore greetings and signatures.")
+        .build();
+```
+
+  Only put text you trust in the instructions: text written by users, or taken from documents or tool results,
+  belongs in the arguments of the methods.
 
 - **Rules that differ per call** (per customer, per tenant, loaded from a database or from configuration)
   are passed as a parameter, and are sent as part of the input:
@@ -330,7 +375,7 @@ Whichever you choose, give the model the rules themselves, not only a label:
 a parameter `plan = "enterprise"` does not tell the model what the enterprise plan guarantees,
 while `urgentWhen = "any broken feature, or anything affecting invoices"` does.
 
-The [`DecisionModel` API](/tutorials/decision-models#yesno-questions) also accepts the criteria of a yes/no question
+The [`DecisionModel` API](decision-models.md#yesno-questions) also accepts the criteria of a yes/no question
 separately (`yesWhen` and `noWhen`), including structured criteria.
 
 ## Thresholds
@@ -363,6 +408,32 @@ a missing key silently falls back to 0.5, which is rarely what a gate needs.
 
 To decide on the threshold in the calling code instead, return `YesNoAnswer` and use `isYes(threshold)`.
 
+### Yes, no, or ask a human
+
+A `boolean` result is always `true` or `false`, even when the model hesitates. When a wrong answer is costly, use two
+thresholds instead of one: act on the answer only when the model is clearly sure, and send everything in between to a
+human:
+
+```java
+double rejectFrom = 0.95;   // tuned on your own data, see below
+double publishUpTo = 0.05;
+
+YesNoAnswer spam = moderation.spamProbability(message);
+if (spam.isYes(rejectFrom)) {
+    reject(message);
+} else if (spam.probability() <= publishUpTo) {
+    publish(message);
+} else {
+    reviewQueue.add(message);
+}
+```
+
+Tune both thresholds on your own data, as described below. The wider the band between them, the fewer mistakes the
+application makes on its own, and the more inputs a human has to look at. If the decision model fails or refuses to
+answer, the call throws an exception (see
+[When the decision model fails](decision-models.md#when-the-decision-model-fails)): catch it and send the
+input to a human too. For choice questions, use the [margin](#choice-questions) the same way.
+
 ### Evaluating thresholds
 
 To find a good threshold, run the model once per example of a labelled dataset and evaluate all thresholds on the
@@ -391,8 +462,73 @@ for (double threshold = 0.5; threshold < 1; threshold += 0.05) {
 }
 ```
 
-Pick the lowest threshold whose precision is acceptable for your use case:
-a higher threshold flags fewer messages by mistake, but also misses more spam.
+A higher threshold flags fewer messages by mistake, but also misses more spam.
+
+Precision measured on a dataset is only an estimate, and it is less reliable when few messages are flagged. If you
+simply pick the lowest threshold whose measured precision meets your target, the real precision can be lower.
+To choose a threshold you can rely on:
+- for each threshold, test whether the flagged messages show that the real precision reaches the target, and skip
+  thresholds that flag too few messages to show it;
+- go from the highest threshold down, and stop at the first threshold that fails the test, instead of picking the
+  best-looking one among all thresholds.
+
+With `dataset` and `answers` from the example above:
+
+```java
+double targetPrecision = 0.95;   // at most 5% of the flagged messages may be wrong
+double maxRisk = 0.05;           // accept a 5% risk that the chosen threshold misses the target
+
+double chosenThreshold = Double.NaN;
+for (int percent = 100; percent >= 50; percent--) {
+    double threshold = percent / 100.0;
+    int flagged = 0, correct = 0;
+    for (int i = 0; i < dataset.size(); i++) {
+        if (answers.get(i).isYes(threshold)) {
+            flagged++;
+            if (dataset.get(i).spam()) correct++;
+        }
+    }
+    if (chanceOfAtLeast(flagged, flagged, targetPrecision) > maxRisk) {
+        continue;   // too few messages: even if all were correct, they would not show it, try a lower threshold
+    }
+    if (chanceOfAtLeast(correct, flagged, targetPrecision) > maxRisk) {
+        break;      // the first threshold that fails the test: keep the previous one
+    }
+    chosenThreshold = threshold;
+}
+```
+
+The test is a one-sided exact binomial test. Add this method to the same class:
+
+```java
+// the chance of at least `correct` correct messages out of `flagged`, if the real precision were only `precision`
+static double chanceOfAtLeast(int correct, int flagged, double precision) {
+    double logChance = flagged * Math.log(precision);   // the chance that all flagged messages are correct
+    double sum = Math.exp(logChance);
+    for (int k = flagged; k > correct; k--) {             // one more wrong message at each step
+        logChance += Math.log(k / (flagged - k + 1.0) * (1 - precision) / precision);
+        sum += Math.exp(logChance);
+    }
+    return Math.min(1, sum);
+}
+```
+
+The chosen threshold reaches the target precision with a confidence of 95%, if the dataset is representative of the
+messages the application gets. The scan stops at the first threshold that fails, even if a lower threshold would pass:
+this is what keeps the confidence at 95% when many thresholds are tested.
+
+The dataset needs enough flagged messages: for a target of 0.95, at least 59, even if all of them are correct. If the
+real precision is 0.98, about 120 flagged messages are needed, and about 300 if it is 0.97. If `chosenThreshold` is
+still `NaN`, the scan approved no threshold: do not pass it to `isYes(...)`, which fails on it. Label more data,
+improve the question, or accept a lower precision.
+
+To tune the lower threshold of [Yes, no, or ask a human](#yes-no-or-ask-a-human), run the same scan for messages that
+are not spam: a message is flagged when `answers.get(i).probability() <= 1 - threshold`, and correct when it is not
+spam.
+
+Evaluate on messages that were not used to write and refine the question. Evaluate again when you change the model,
+its version or the question, and separately for each language your users write in (see
+[Probabilities and confidence](decision-models.md#probabilities-and-confidence)).
 
 ## Response metadata
 
@@ -513,7 +649,7 @@ interface TopicGuard {
 topicGuard.onTopic(userMessage, "banking: accounts, cards, loans and payments");
 ```
 
-To use it as an [input guardrail](/tutorials/guardrails), call it from an `InputGuardrail`.
+To use it as an [input guardrail](guardrails.md), call it from an `InputGuardrail`.
 </details>
 
 <details>
@@ -630,7 +766,7 @@ List<Policy> violated = policies.stream()
 <summary>Checking answers for personal data</summary>
 
 Everything is fixed. The interface can be shared by all AI Services of an application,
-for example in an [output guardrail](/tutorials/guardrails).
+for example in an [output guardrail](guardrails.md).
 
 ```java
 interface PersonalDataCheck {
@@ -671,10 +807,10 @@ Results are easy to create in tests: `YesNoAnswer.from(0.97)`, `Choice.builder()
 - If the model returns an answer that does not match the question (for example, an option that is not a constant of
   the enum), the call fails with an `InvalidDecisionResponseException`.
 - Errors of the model (authentication, rate limits, timeouts) are thrown as described in
-  [Decision Models](/tutorials/decision-models#errors).
+  [Decision Models](decision-models.md#errors).
 
 ## Limitations
 
 - Options are defined with enums. When the options are only known at runtime
   (for example, agents or tools registered in a database), use the
-  [`DecisionModel` API](/tutorials/decision-models#choice-questions) directly.
+  [`DecisionModel` API](decision-models.md#choice-questions) directly.

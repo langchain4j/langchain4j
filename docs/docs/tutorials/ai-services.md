@@ -1,6 +1,6 @@
 ---
 sidebar_position: 6
-description: "AI Services let you declare a plain Java interface and have LangChain4j implement it, with chat memory, tools, RAG and structured outputs."
+description: "AI Services in LangChain4j: declare a plain Java interface and let LangChain4j implement it with an LLM, including chat memory, tools, RAG and structured outputs."
 ---
 
 # AI Services
@@ -64,7 +64,7 @@ Assistant assistant = AiServices.create(Assistant.class, model);
 ```
 :::note
 In [Quarkus](https://docs.quarkiverse.io/quarkus-langchain4j/dev/ai-services.html)
-and [Spring Boot](/tutorials/spring-boot-integration#spring-boot-starter-for-declarative-ai-services) applications,
+and [Spring Boot](spring-boot-integration.md#spring-boot-starter-for-declarative-ai-services) applications,
 the autoconfiguration handles creating an `Assistant` bean.
 This means you do not need to call `AiServices.create(...)`, you can simply inject/autowire the `Assistant` wherever it is needed.
 :::
@@ -93,7 +93,7 @@ greatly simplifies using AI Services in Quarkus applications.
 More information can be found [here](https://docs.quarkiverse.io/quarkus-langchain4j/dev/ai-services.html).
 
 ## AI Services in Spring Boot Application
-[LangChain4j Spring Boot starter](/tutorials/spring-boot-integration/#spring-boot-starter-for-declarative-ai-services)
+[LangChain4j Spring Boot starter](spring-boot-integration.md#spring-boot-starter-for-declarative-ai-services)
 greatly simplifies using AI Services in Spring Boot applications.
 
 ## @SystemMessage
@@ -379,7 +379,7 @@ String chat(@UserMessage AudioContent audio, @UserMessage ImageContent image);
 
 AI Service will put all contents into the final `UserMessage` in the order of parameter declaration.
 
-Please check [Content API](/tutorials/chat-and-language-models#multimodality)
+Please check [Content API](chat-and-language-models.md#multimodality)
 for more details on the available content types.
 
 
@@ -390,20 +390,21 @@ AI Service method can return one of the following types:
 - `AiMessage` or `ChatResponse` - in this case the LLM response is returned as-is, without any processing/parsing.
 `ChatResponse` also carries metadata, such as `TokenUsage` and `FinishReason`.
 If AI service did multiple calls to the LLM (e.g., because tools were executed), the `TokenUsage` is the sum of all calls
-- Any type supported by [Structured Outputs](/tutorials/structured-outputs#supported-types) - in this case
+- Any type supported by [Structured Outputs](structured-outputs.md#supported-types) - in this case
 AI service will parse LLM-generated output into a desired type before returning
-- `TokenStream` - to receive the response [as it is generated](/tutorials/ai-services#streaming)
+- `TokenStream` - to receive the response [as it is generated](ai-services.md#streaming)
 - `CompletableFuture<T>` / `CompletionStage<T>` or `Flow.Publisher<...>` - to run the interaction
-[without blocking the calling thread](/tutorials/non-blocking) (experimental)
+[without blocking the calling thread](non-blocking.md) (experimental)
 
 Any type can be additionally wrapped into a `Result<T>` to get extra metadata about AI Service invocation:
 - `TokenUsage` - total number of tokens used during AI service invocation. If AI service did multiple calls to
 the LLM (e.g., because tools were executed), it will sum token usages of all calls.
-- Sources - `Content`s retrieved during [RAG](/tutorials/ai-services#rag) retrieval
-- All [tools](/tutorials/ai-services#tools-function-calling) executed during AI Service invocation (both requests and results)
+- Sources - `Content`s retrieved during [RAG](ai-services.md#rag) retrieval
+- All [tools](ai-services.md#tools-function-calling) executed during AI Service invocation (both requests and results)
 - `FinishReason` of the final chat response
 - All intermediate `ChatResponse`s
 - The final `ChatResponse`
+- The tool calls that wait for approval, when the invocation was suspended for [tool approval](tool-approval.md)
 
 An example:
 ```java
@@ -441,7 +442,7 @@ as opposed to an unstructured text inside the `String`) from the LLM,
 you can change the return type of your AI Service method from `String` to some other type.
 
 :::note
-More info on Structured Outputs can be found [here](/tutorials/structured-outputs).
+More info on Structured Outputs can be found [here](structured-outputs.md).
 :::
 
 A few examples:
@@ -482,7 +483,7 @@ Priority priority = priorityAnalyzer.analyzePriority("The main payment gateway i
 
 :::tip
 For yes/no questions and choices between fixed options (like the examples above), you can also consider
-[Decision Services](/tutorials/decision-services), which use a [decision model](/tutorials/decision-models)
+[Decision Services](decision-services.md), which use a [decision model](decision-models.md)
 instead of a chat model: they can return a probability for each answer and, with dedicated decision models,
 are typically faster and cheaper.
 :::
@@ -555,7 +556,7 @@ but now we have the JSON mode feature, which is more suitable for this purpose.
 Here is how to enable JSON mode:
 
 - For OpenAI:
-  - For newer models that support [Structured Outputs](https://openai.com/index/introducing-structured-outputs-in-the-api/) (e.g., `gpt-4o-mini`, `gpt-4o-2024-08-06`):
+  - For newer models that support [Structured Outputs](https://openai.com/index/introducing-structured-outputs-in-the-api/) (e.g., `gpt-6-luna`):
     ```java
     OpenAiChatModel.builder()
         ...
@@ -563,8 +564,8 @@ Here is how to enable JSON mode:
         .strictJsonSchema(true)
         .build();
     ```
-    See more details [here](/integrations/language-models/open-ai#structured-outputs).
-  - For older models (e.g. gpt-3.5-turbo, gpt-4):
+    See more details [here](../integrations/language-models/open-ai.md#structured-outputs).
+  - For older models without Structured Outputs support:
     ```java
     OpenAiChatModel.builder()
         ...
@@ -663,10 +664,10 @@ prompt engineering is your best bet. Also, try lowering the `temperature` for mo
 
 ## Streaming
 
-The AI Service can [stream response](/tutorials/response-streaming) token-by-token
+The AI Service can [stream response](response-streaming.md) token-by-token
 when using the `TokenStream` return type.
 A `Flow.Publisher` return type streams the same interaction without blocking the calling thread -
-see [Non-blocking and Reactive](/tutorials/non-blocking).
+see [Non-blocking and Reactive](non-blocking.md).
 
 ```java
 interface Assistant {
@@ -705,20 +706,46 @@ tokenStream
 futureResponse.join(); // Blocks the main thread until the streaming process (running in another thread) is complete
 ```
 
-A failure of the model call, including an invalid request, is not thrown from `start()`:
+With `onError(...)`, a failure is not thrown from the AI Service method or from `start()`:
 it is passed to `onError`, possibly before `start()` returns.
-`start()` throws only if the `TokenStream` is not configured correctly (an `IllegalConfigurationException`,
-for example if neither or both of `onError(...)` and `ignoreErrors()` are called),
-or if your `onRetrieved` callback or the chat request transformer of the AI Service throws.
-If your `onError` callback throws an exception, it is logged and not thrown from `start()`,
-but an `Error` that it throws on the calling thread before `start()` returns comes out of `start()`.
-If you call `ignoreErrors()` instead of `onError(...)`, failures are only logged,
+This includes a failure of the model call (also an invalid request), and a failure that happens before the model is
+called: for example a failed input guardrail, a failure of the content retriever, a configuration error of the AI
+Service method, or an exception thrown by your `onRetrieved` callback or by the chat request transformer of the AI Service.
+So a `try`/`catch` around the call does not see these failures: handle them in `onError`.
+If you send the response to a client (for example through a server-sent events emitter or a reactive sink),
+forward the failure to it in `onError`, otherwise the client waits until it times out.
+If your `onError` callback throws an exception on the thread that called `start()`, before `start()` returns,
+the exception comes out of `start()`. If it throws later, or on another thread, the exception is logged.
+
+If you call `ignoreErrors()` instead of `onError(...)`, failures during streaming are only logged,
 and after a failure of the model call no other callback is called,
 so code that waits for `onCompleteResponse` (like the `futureResponse.join()` above) would wait forever.
+A failure that happens before the model is called is not ignored: with `ignoreErrors()`, `start()` throws it.
+
+In both cases, `start()` throws an `IllegalConfigurationException` if the `TokenStream` itself is not configured
+correctly, for example if neither or both of `onError(...)` and `ignoreErrors()` are called.
+
+When tool calls can wait for [tool approval](tool-approval.md), also register `onToolApprovalRequested(...)`:
+it is called instead of `onCompleteResponse(...)` when the invocation suspends. See
+[Streaming and asynchronous AI Services](tool-approval.md#streaming-and-asynchronous-ai-services).
 
 ### Streaming Cancellation
 
-If you wish to cancel the streaming, you can do so from one of the following callbacks:
+If you wish to cancel the streaming, call `cancel()` on the `TokenStream`, from any thread:
+```java
+TokenStream tokenStream = assistant.chat("Tell me a joke");
+tokenStream
+    .onPartialResponse((String partialResponse) -> process(partialResponse))
+    .onCompleteResponse((ChatResponse response) -> futureResponse.complete(response))
+    .onCancelled(() -> futureResponse.cancel(false))
+    .onError((Throwable error) -> futureResponse.completeExceptionally(error))
+    .start();
+
+// later, for example when the user presses "Stop":
+tokenStream.cancel();
+```
+
+You can also cancel from one of the following callbacks, with the `StreamingHandle` of their context:
 - `onPartialResponseWithContext(BiConsumer<PartialResponse, PartialResponseContext>)`
 - `onPartialThinkingWithContext(BiConsumer<PartialThinking, PartialThinkingContext>)`
 
@@ -732,33 +759,61 @@ tokenStream
         }
     })
     .onCompleteResponse((ChatResponse response) -> futureResponse.complete(response))
+    .onCancelled(() -> futureResponse.cancel(false))
     .onError((Throwable error) -> futureResponse.completeExceptionally(error))
     .start();
 ```
 
-When `StreamingHandle.cancel()` is called, LangChain4j will close the connection and stop the streaming,
-so the response that is being streamed delivers no further partial responses.
-Work that is already under way still reports through its callbacks:
-- a tool call that is already running calls `onToolExecuted` when it finishes;
-- a response that had fully arrived and is being processed when you cancel is processed to the end:
-  `onIntermediateResponse`, `beforeToolExecution` and `onToolExecuted` for its tool calls,
-  `onCompleteResponse` when it is the final answer,
-  and `onError` when one of its tool calls fails with an error that ends the call.
+The `TokenStream` of an AI Service always supports cancellation. A `TokenStream` that you implement yourself does not
+support it unless it overrides `cancel()` and `onCancelled(...)`: by default, both throw an
+`UnsupportedFeatureException`.
 
-If the AI Service is built with `.compensateOnToolErrors(true)`, such a response is the last one:
-no further request is sent to the LLM, and cancelling also rolls back the tool calls that already succeeded
-(see [Compensating Tool Actions](/tutorials/tools#compensating-tool-actions)).
+Both cancel the whole call of the AI Service, not only the response that is being streamed: a `StreamingHandle`
+that you kept from an earlier response of the LLM still cancels the call when the LLM is streaming its next
+response, after the tools ran. `TokenStream.cancel()` needs no callback, so it also works before the first partial
+response, between two requests to the LLM, and with a model that gives no `StreamingHandle`. Such a model cannot be
+stopped: it generates its response to the end, and what it streams is dropped.
+
+When the call is cancelled, LangChain4j will close the connection and stop the streaming, call `onCancelled`, and
+invoke no callback any more: no further partial responses, no `onCompleteResponse`, and no `onError` either, also
+when something fails after the cancellation. So register `onCancelled` to end what waits for `onCompleteResponse` or
+`onError` (like the `futureResponse.join()` above).
+Only work that is already under way still reports through its callbacks:
+- a tool call that is already running calls `onToolExecuted` when it finishes;
+- a response with tool calls that had fully arrived and is being processed when you cancel can still call
+  `onIntermediateResponse`.
+
+A call ends once, either as completed or as cancelled. If you cancel while the final answer is being processed,
+for example while its output guardrails run, it is not delivered: `onCompleteResponse` is not called, `onCancelled`
+is, and listeners get an `AiServiceCancelledEvent`. Once `onCompleteResponse` is called, the call has completed, and
+cancelling does nothing: `onCancelled` is not called. The same holds for `onToolApprovalRequested`.
+The code that calls `cancel()` cannot tell which of the two happened, because the response can complete on another
+thread at the same moment. That is why it should not end what waits for the response itself, and leave that to
+`onCancelled`.
+
+`onCancelled` is called on the thread that cancels, before `cancel()` returns, when the cancellation takes effect: a
+tool call that is running still finishes after it, and the rollback of the tool calls can still be running.
+
+A tool call that has not started when you cancel does not start: its tool does not run, and it calls neither
+`beforeToolExecution` nor `onToolExecuted`. This holds for a call that is still waiting for a thread of the tool
+executor of `executeToolsConcurrently(..)`, and for the calls that come after the one that is running when the
+tool calls are executed one after the other (the default). In the `ChatMemory`, such a call gets a result that says
+that the call was cancelled, so that the conversation can go on.
+
+No further request is sent to the LLM. If the AI Service is built with `.compensateOnToolErrors(true)`,
+cancelling also rolls back the tool calls that already succeeded
+(see [Compensating Tool Actions](tools.md#compensating-tool-actions)).
 
 ### Flux
 You can also use `Flux<String>` instead of `TokenStream`.
 (`Flow.Publisher<String>` gives you the same stream without an extra module -
-see [Non-blocking and Reactive](/tutorials/non-blocking).)
+see [Non-blocking and Reactive](non-blocking.md).)
 For this, please import `langchain4j-reactor` module:
 ```xml
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-reactor</artifactId>
-    <version>1.24.1-beta34</version>
+    <version>1.25.1-beta35</version>
 </dependency>
 ```
 ```java
@@ -769,7 +824,7 @@ interface Assistant {
 ```
 
 `Flux<String>` is backed by `TokenStream`, so it works with every provider. The same module also carries the
-Reactor bindings for the [non-blocking modes](/tutorials/non-blocking) — `Mono<T>` and
+Reactor bindings for the [non-blocking modes](non-blocking.md) — `Mono<T>` and
 `Flux<AiServiceStreamingEvent>` — which work only with providers that have implemented them.
 
 [Streaming example](https://github.com/langchain4j/langchain4j-examples/blob/main/other-examples/src/main/java/ServiceWithStreamingExample.java)
@@ -777,7 +832,7 @@ Reactor bindings for the [non-blocking modes](/tutorials/non-blocking) — `Mono
 
 ## Chat Memory
 
-The AI Service can use [chat memory](/tutorials/chat-memory) in order to "remember" previous interactions:
+The AI Service can use [chat memory](chat-memory.md) in order to "remember" previous interactions:
 ```java
 Assistant assistant = AiServices.builder(Assistant.class)
     .chatModel(model)
@@ -867,12 +922,12 @@ In this scenario, the LLM will request to execute the `add(1, 2)` and `multiply(
 before providing a final answer.
 LangChain4j will execute these methods automatically.
 
-More details about tools can be found [here](/tutorials/tools#high-level-tool-api).
+More details about tools can be found [here](tools.md#high-level-tool-api).
 
 
 ## RAG
 
-AI Service can be configured with a `ContentRetriever` in order to enable [naive RAG](/tutorials/rag#naive-rag):
+AI Service can be configured with a `ContentRetriever` in order to enable [naive RAG](rag.md#naive-rag):
 ```java
 EmbeddingStore embeddingStore  = ...
 EmbeddingModel embeddingModel = ...
@@ -886,7 +941,7 @@ Assistant assistant = AiServices.builder(Assistant.class)
 ```
 
 Configuring a `RetrievalAugmentor` provides even more flexibility,
-enabling [advanced RAG](/tutorials/rag#advanced-rag) capabilities such as query transformation, re-ranking, etc:
+enabling [advanced RAG](rag.md#advanced-rag) capabilities such as query transformation, re-ranking, etc:
 ```java
 RetrievalAugmentor retrievalAugmentor = DefaultRetrievalAugmentor.builder()
         .queryTransformer(...)
@@ -974,7 +1029,7 @@ The LLM evaluates the user's intent against the tool's description to decide whe
 
 This approach allows retrieval to function as an **on-demand capability**, similar to a tool, rather than a mandatory step for every query.
 
-More details about RAG can be found [here](/tutorials/rag).
+More details about RAG can be found [here](rag.md).
 
 More RAG examples can be found [here](https://github.com/langchain4j/langchain4j-examples/tree/main/rag-examples/src/main/java).
 
@@ -1104,7 +1159,7 @@ or, in the long run, even fine-tune a small specialized model for each specific 
 
 ## Testing
 
-- [Testing](/tutorials/testing): how to test AI Services, with model mocks, checks of what they did and model judges
+- [Testing](testing.md): how to test AI Services, with model mocks, checks of what they did and model judges
 
 
 ## Chains (legacy)

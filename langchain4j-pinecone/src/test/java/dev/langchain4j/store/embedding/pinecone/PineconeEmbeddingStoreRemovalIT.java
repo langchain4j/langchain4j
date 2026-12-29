@@ -19,7 +19,7 @@ public class PineconeEmbeddingStoreRemovalIT extends EmbeddingStoreWithRemovalIT
 
     static EmbeddingModel embeddingModel = new AllMiniLmL6V2QuantizedEmbeddingModel();
 
-    EmbeddingStore<TextSegment> embeddingStore = PineconeEmbeddingStore.builder()
+    PineconeEmbeddingStore embeddingStore = PineconeEmbeddingStore.builder()
             .apiKey(API_KEY)
             .index(INDEX)
             .nameSpace(namespace)
@@ -33,6 +33,7 @@ public class PineconeEmbeddingStoreRemovalIT extends EmbeddingStoreWithRemovalIT
     @AfterEach
     void afterEach() {
         PineconeNamespaceHelper.deleteNamespace(API_KEY, INDEX, namespace);
+        embeddingStore.close();
     }
 
     @Override

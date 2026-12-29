@@ -14,7 +14,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -115,16 +114,9 @@ class StreamableHttpMcpTransportBackpressureTest {
         }
         transport = builder.build();
         transport.setModernProtocol(true);
-        transport.start(new McpOperationHandler(
-                new ConcurrentHashMap<>(),
-                List::of,
-                transport,
-                null,
-                () -> {},
-                null,
-                () -> {},
-                null,
-                notification -> {
+        transport.start(McpOperationHandler.builder()
+                .transport(transport)
+                .progressHandler(notification -> {
                     progress.add(notification);
                     if (notification.progress() == 0) {
                         callbackEntered.countDown();
@@ -136,11 +128,8 @@ class StreamableHttpMcpTransportBackpressureTest {
                             callbackReturned.countDown();
                         }
                     }
-                },
-                null,
-                null,
-                null,
-                null));
+                })
+                .build());
         return transport.sendRequest(new McpCallToolRequest(1L, "slow-tool", Map.of(), "progress-1"));
     }
 

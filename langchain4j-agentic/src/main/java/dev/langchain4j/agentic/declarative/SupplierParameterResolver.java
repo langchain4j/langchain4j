@@ -17,11 +17,13 @@ import java.lang.reflect.Parameter;
  * {@link RetrievalAugmentorSupplier}, {@link ChatMemorySupplier},
  * {@link ChatMemoryProviderSupplier}, {@link ToolProviderSupplier},
  * {@link ToolsSupplier}, {@link ToolSearchStrategySupplier}, {@link AgentListenerSupplier},
+ * {@link AgenticScopeStoreSupplier},
  * {@link SystemMessageProviderSupplier},
  * {@link UserMessageProviderSupplier}, {@link McpClientSupplier}, {@link PlannerSupplier},
  * {@link A2AServerUrlSupplier}, {@link A2AAgentCardHeaders} and {@link ParallelExecutor}; to the methods annotated with
  * {@link ExitCondition}, {@link ActivationCondition}, {@link Output}, {@link BeforeCall},
- * {@link ErrorHandler}, {@link SupervisorRequest} and {@link A2AClientCustomizer}; to the
+ * {@link ErrorHandler}, {@link HallucinatedToolNameStrategySupplier}, {@link SupervisorRequest} and
+ * {@link A2AClientCustomizer}; to the
  * {@link Agent} methods of non-AI agents, static or on an instance, and to the
  * {@link HumanInTheLoop} methods.
  * <p>

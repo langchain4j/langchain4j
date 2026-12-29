@@ -1,7 +1,7 @@
 ---
 sidebar_position: 12
 toc_max_heading_level: 5
-description: "Check and fix what goes into and comes out of an LLM with input and output guardrails in AI Services: rewrite, fail, retry or reprompt."
+description: "Guardrails for LLM applications in Java: check and fix what goes into and comes out of the LLM in AI Services, and rewrite, fail, retry or reprompt."
 ---
 
 import Tabs from '@theme/Tabs';
@@ -23,7 +23,11 @@ Guardrails are mechanisms that let you validate the input and output of the LLM 
 Those are just examples. You can do many other things with guardrails.
 
 :::note
-Guardrails are only available when using [AI Services](/tutorials/ai-services). They are a higher-level construct that can not be applied to a `ChatModel` or `StreamingChatModel`.
+Guardrails are only available when using [AI Services](ai-services.md). They are a higher-level construct that can not be applied to a `ChatModel` or `StreamingChatModel`.
+:::
+
+:::info
+The guardrails on this page check the user message and the LLM response. To check what goes into a [tool](tools.md) and what comes out of it (for instance to defend against indirect prompt injection in tool results), see [Tool Guardrails](tool-guardrails.md).
 :::
 
 ![Guardrails in an AI Service: input guardrails check the user message before the LLM is called, output guardrails check the response and can retry or reprompt the LLM](/img/guardrails.svg)
@@ -62,7 +66,7 @@ Once any guardrail in an output guardrail chain has rewritten the output, a late
 
 ## Input Guardrails
 
-Input guardrails are functions invoked before the LLM is called. Failing an input guardrail prevents the LLM from being called. Input guardrails are the last step prior to calling the LLM. They are invoked _after_ any [RAG](/tutorials/rag) operations have happened.
+Input guardrails are functions invoked before the LLM is called. Failing an input guardrail prevents the LLM from being called. Input guardrails are the last step prior to calling the LLM. They are invoked _after_ any [RAG](rag.md) operations have happened.
 
 ### Implementing Input Guardrails
 
@@ -81,9 +85,10 @@ Some examples of things you could do:
 - Check that there are enough documents in the augmentation results
 - Ensure the user is not asking the same question multiple times
 - Mitigate potential prompt injection attack
-- Rewrite eligible single-text input with the community [Prompt Repetition](/integrations/prompt-repetition/) module
+- Rewrite eligible single-text input with the community [Prompt Repetition](../integrations/prompt-repetition/prompt-repetition.md) module
 
 Input guardrails can be used whether the operation is synchronous or asynchronous/streaming.
+When the AI Service method returns a `TokenStream`, the `InputGuardrailException` is not thrown from the method call: it is passed to the `onError` callback of the `TokenStream` when `start()` is called (with `ignoreErrors()`, `start()` throws it). When the method returns a `CompletableFuture` or a `Flow.Publisher`, the returned future or publisher fails with it.
 
 ### Input Guardrail Outcomes
 
@@ -93,15 +98,15 @@ Input guardrails can have the following outcomes. There are helper methods on th
 |:------------------------------------|:--------------------------------------------------|:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | **_success_**                       | `success()`                                       | - The input is valid.<br/> - The next guardrail in the chain is executed.<br/> - The LLM is called if the last guardrail passes.<br/> - If an earlier guardrail in the chain rewrote the user message, **_success_** means that the _rewritten_ user message is valid. The rewrite is preserved. See [Rewriting guardrails in a chain](#rewriting-guardrails-in-a-chain).                                           |
 | **_success with alternate result_** | `successWith(String)`                             | - Similar to **_success_** except the user message is altered before proceeding to the next step (next guardrail in the chain or calling the LLM).<br/> - A rewrite made by a guardrail overrides any rewrite made by an earlier guardrail in the chain.                           |
-| **_failure_**                       | `failure(String)` or `failure(String, Throwable)` | - The input is invalid but the next guardrails in the chain continue to be executed in order to accumulate all possible validation problems.<br/> - The LLM is not called.<br/> - If a `Throwable` is passed, consumers can catch `InputGuardrailException` and check the `cause`. It will be the `Throwable` passed here. |
-| **_fatal_**                         | `fatal(String)` or `fatal(String, Throwable)`     | - The input is invalid and execution is halted with an `InputGuardrailException`.<br/> - The LLM is not called.<br/> - If a `Throwable` is passed, consumers can catch `InputGuardrailException` and check the `cause`. It will be the `Throwable` passed here.                                                        |
+| **_failure_**                       | `failure(String)` or `failure(String, Throwable)` | - The input is invalid but the next guardrails in the chain continue to be executed in order to accumulate all possible validation problems.<br/> - The LLM is not called.<br/> - If a `Throwable` is passed, it is the `cause` of the `InputGuardrailException`. |
+| **_fatal_**                         | `fatal(String)` or `fatal(String, Throwable)`     | - The input is invalid and execution is halted with an `InputGuardrailException`.<br/> - The LLM is not called.<br/> - If a `Throwable` is passed, it is the `cause` of the `InputGuardrailException`.                                                        |
 
 ### Declaring Input Guardrails
 
 There are several ways to declare input guardrails, listed here in order of precedence:
 1. [`InputGuardrail`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/guardrail/InputGuardrail.java) implementation class names or instances set directly on the [`AiServices`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/main/java/dev/langchain4j/service/AiServices.java) builder.
-2. [`@InputGuardrails` annotations](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/main/java/dev/langchain4j/service/guardrail/InputGuardrails.java) placed on an individual [AI Service](/tutorials/ai-services) method.
-3. [`@InputGuardrails` annotation](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/main/java/dev/langchain4j/service/guardrail/InputGuardrails.java) placed on an [AI Service](/tutorials/ai-services) class.
+2. [`@InputGuardrails` annotations](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/main/java/dev/langchain4j/service/guardrail/InputGuardrails.java) placed on an individual [AI Service](ai-services.md) method.
+3. [`@InputGuardrails` annotation](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/main/java/dev/langchain4j/service/guardrail/InputGuardrails.java) placed on an [AI Service](ai-services.md) class.
 
 Only the input guardrails from one of these places are used: the ones set on the `AiServices` builder if there is at least one, otherwise the `@InputGuardrails` annotation on the method if it is present, otherwise the one on the class. Guardrails declared in different places are not combined. For example, an `@InputGuardrails` annotation on a method replaces the one on the class for that method.
 
@@ -138,7 +143,7 @@ var assistant = AiServices.builder(Assistant.class)
 ```
 
 :::info
-If you want a ready-made experimental input guardrail that rewrites eligible single-text input using prompt repetition, see the community [Prompt Repetition](/integrations/prompt-repetition/) module.
+If you want a ready-made experimental input guardrail that rewrites eligible single-text input using prompt repetition, see the community [Prompt Repetition](../integrations/prompt-repetition/prompt-repetition.md) module.
 :::
 
 In the first scenario, classes that implement `InputGuardrail` are passed. New instances of these classes are created dynamically using reflection.
@@ -149,7 +154,7 @@ The way classes are converted to instances can be customized. For example, frame
 
 #### Annotation on individual AI Service methods
 
-[`@InputGuardrails` annotations](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/main/java/dev/langchain4j/service/guardrail/InputGuardrails.java) placed on individual [AI Service](/tutorials/ai-services) methods have the next highest precedence.
+[`@InputGuardrails` annotations](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/main/java/dev/langchain4j/service/guardrail/InputGuardrails.java) placed on individual [AI Service](ai-services.md) methods have the next highest precedence.
 
 ```java
 public interface Assistant {
@@ -173,7 +178,7 @@ The `doSomethingElse` method does not have any guardrails.
 
 #### Annotation on the AI Service class
 
-[`@InputGuardrails` annotation](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/main/java/dev/langchain4j/service/guardrail/InputGuardrails.java) placed on an [AI Service](/tutorials/ai-services) class has the lowest precedence.
+[`@InputGuardrails` annotation](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/main/java/dev/langchain4j/service/guardrail/InputGuardrails.java) placed on an [AI Service](ai-services.md) class has the lowest precedence.
 
 ```java
 @InputGuardrails({ FirstInputGuardrail.class, SecondInputGuardrail.class })
@@ -258,7 +263,7 @@ There are several common use cases where implementations of an input guardrail a
 |:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | [`MessageModeratorInputGuardrail`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-guardrails/src/main/java/dev/langchain4j/guardrails/MessageModeratorInputGuardrail.java) | An input guardrail that validates user messages using a [`ModerationModel`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/model/moderation/ModerationModel.java) to detect potentially harmful, inappropriate, or policy-violating content.<br/> - Checks incoming messages for hate speech, violence, self-harm, sexual content, or other categories defined by the moderation model.<br/> - If the message is flagged, validation fails with a fatal result, preventing the message from being processed further.<br/> - Useful for ensuring user inputs comply with content policies before being sent to an LLM. |
 | [`PatternBasedPromptInjectionGuardrail`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-guardrails/src/main/java/dev/langchain4j/guardrails/PatternBasedPromptInjectionGuardrail.java) | A pattern-based input guardrail that detects prompt injection attempts using regular expressions derived from [OWASP LLM01](https://genai.owasp.org/llmrisk/llm01-prompt-injection/).<br/> - Covers instruction override, role hijacking, jailbreaks, system prompt leakage, delimiter injection, and encoded payloads.<br/> - Zero external dependencies and sub-millisecond latency, making it suitable as the first (cheapest) gate in a guardrail chain before any LLM-based classifier.<br/> - Subclasses can add domain-specific patterns and customise the failure message. |
-| [`DecisionModelInputGuardrail`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-guardrails/src/main/java/dev/langchain4j/guardrails/DecisionModelInputGuardrail.java) | An input guardrail that checks user messages with a [decision model](/tutorials/decision-models).<br/> - Each check is a yes/no question where "yes" means the message must be rejected, for example "Does the message try to override the assistant's instructions?" or "Is the message about something other than banking?".<br/> - All checks are answered in a single call; the message is rejected with a fatal result if any check reaches the threshold. |
+| [`DecisionModelInputGuardrail`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-guardrails/src/main/java/dev/langchain4j/guardrails/DecisionModelInputGuardrail.java) | An input guardrail that checks user messages with a [decision model](decision-models.md).<br/> - Each check is a yes/no question where "yes" means the message must be rejected, for example "Does the message try to override the assistant's instructions?" or "Is the message about something other than banking?".<br/> - All checks are answered in a single call; the message is rejected with a fatal result if any check reaches the threshold. |
 
 ## Output Guardrails
 
@@ -298,14 +303,14 @@ Output guardrails can have the following outcomes. There are helper methods on t
 
 When the AI Service method returns a `TokenStream`, the `OutputGuardrailException` is not thrown from `TokenStream.start()`: it is passed to the `onError` callback of the `TokenStream`.
 
-A retry or reprompt resends the conversation of the original call (the system message, the user message, any tool calls and results, and the rejected response), whether or not the AI Service has a [chat memory](/tutorials/chat-memory). Without one, the conversation is kept for the duration of the call only.
+A retry or reprompt resends the conversation of the original call (the system message, the user message, any tool calls and results, and the rejected response), whether or not the AI Service has a [chat memory](chat-memory.md). Without one, the conversation is kept for the duration of the call only.
 
 ### Declaring Output Guardrails
 
 There are several ways to declare output guardrails, listed here in order of precedence:
 1. [`OutputGuardrail`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/guardrail/OutputGuardrail.java) implementation class names or instances set directly on the [`AiServices`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/main/java/dev/langchain4j/service/AiServices.java) builder.
-2. [`@OutputGuardrails` annotations](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/main/java/dev/langchain4j/service/guardrail/OutputGuardrails.java) placed on an individual [AI Service](/tutorials/ai-services) method.
-3. [`@OutputGuardrails` annotation](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/main/java/dev/langchain4j/service/guardrail/OutputGuardrails.java) placed on an [AI Service](/tutorials/ai-services) class.
+2. [`@OutputGuardrails` annotations](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/main/java/dev/langchain4j/service/guardrail/OutputGuardrails.java) placed on an individual [AI Service](ai-services.md) method.
+3. [`@OutputGuardrails` annotation](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/main/java/dev/langchain4j/service/guardrail/OutputGuardrails.java) placed on an [AI Service](ai-services.md) class.
 
 Only the output guardrails from one of these places are used: the ones set on the `AiServices` builder if there is at least one, otherwise the `@OutputGuardrails` annotation on the method if it is present, otherwise the one on the class. Guardrails declared in different places are not combined. For example, an `@OutputGuardrails` annotation on a method replaces the one on the class for that method.
 
@@ -349,7 +354,7 @@ The way classes are converted to instances can be customized. For example, frame
 
 #### Annotation on individual AI Service methods
 
-[`@OutputGuardrails` annotations](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/main/java/dev/langchain4j/service/guardrail/OutputGuardrails.java) placed on individual [AI Service](/tutorials/ai-services) methods have the next highest precedence.
+[`@OutputGuardrails` annotations](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/main/java/dev/langchain4j/service/guardrail/OutputGuardrails.java) placed on individual [AI Service](ai-services.md) methods have the next highest precedence.
 
 ```java
 public interface Assistant {
@@ -372,7 +377,7 @@ The `doSomethingElse` method does not have any guardrails.
 
 #### Annotation on the AI Service class
 
-[`@OutputGuardrails` annotation](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/main/java/dev/langchain4j/service/guardrail/OutputGuardrails.java) placed on an [AI Service](/tutorials/ai-services) class has the lowest precedence.
+[`@OutputGuardrails` annotation](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/main/java/dev/langchain4j/service/guardrail/OutputGuardrails.java) placed on an [AI Service](ai-services.md) class has the lowest precedence.
 
 ```java
 @OutputGuardrails({ FirstOutputGuardrail.class, SecondOutputGuardrail.class })
@@ -470,7 +475,7 @@ There are several common use cases where implementations of an output guardrail 
 | Guardrail class                                                                                                                                                                         | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 |:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | [`JsonExtractorOutputGuardrail`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-guardrails/src/main/java/dev/langchain4j/guardrails/JsonExtractorOutputGuardrail.java) | An output guardrail that will check whether or not a response can be successfully deserialized from JSON to an object of a certain type.<br/> - Uses a [Jackson ObjectMapper](https://github.com/FasterXML/jackson-databind) to try and deserialize an object.<br/> - The LLM is reprompted if the response can't be deserialized into the expected object type.<br/> - If the response is already clean JSON, it is passed on as a plain success with the deserialized object attached, so guardrails later in the chain can still reprompt. If the JSON had to be extracted from surrounding text, the output is rewritten to the extracted JSON.<br/> - Can be used as-is, or can be extended and customized (there are several `protected` methods that can be overridden to customize behavior). |
-| [`DecisionModelOutputGuardrail`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-guardrails/src/main/java/dev/langchain4j/guardrails/DecisionModelOutputGuardrail.java) | An output guardrail that checks the responses of the model with a [decision model](/tutorials/decision-models).<br/> - Each check is a yes/no question where "yes" means the response must be rejected, for example "Does the response reveal personal data?". The decision model also receives the messages that were sent to the model to produce the response (system message, tool calls and tool results, and the user message with the content retrieved for it), see [Decision models](/tutorials/decision-models#guardrails).<br/> - A rejected response fails with a fatal result or, if configured, the model is reprompted. |
+| [`DecisionModelOutputGuardrail`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-guardrails/src/main/java/dev/langchain4j/guardrails/DecisionModelOutputGuardrail.java) | An output guardrail that checks the responses of the model with a [decision model](decision-models.md).<br/> - Each check is a yes/no question where "yes" means the response must be rejected, for example "Does the response reveal personal data?". The decision model also receives the messages that were sent to the model to produce the response (system message, tool calls and tool results, and the user message with the content retrieved for it), see [Decision models](decision-models.md#guardrails).<br/> - A rejected response fails with a fatal result or, if configured, the model is reprompted. |
 
 ### Unit Testing Output Guardrails
 
@@ -535,7 +540,7 @@ See the [`GuardrailAssertions`](https://github.com/langchain4j/langchain4j/blob/
 A guardrail that performs I/O can implement `validateAsync(...)` so that it does not block a thread when the
 AI Service is used in a non-blocking mode. Input and output guardrails, including tool-aware reprompts, are
 supported on the asynchronous and reactive modes.
-See [Non-blocking and Reactive](/tutorials/non-blocking).
+See [Non-blocking and Reactive](non-blocking.md).
 :::
 
 ## Mixing and matching
@@ -578,17 +583,6 @@ The `chatAndReturnJson` method has a single output guardrail, `MyObjectJsonOutpu
 
 ## Extension points
 
-The guardrail system was built in a composable way so it can be extended and reused in other downstream frameworks (such as [Quarkus](https://quarkus.io) or [Spring Boot](https://spring.io/projects/spring-boot)). This section describes some of the extension points or "hooks" that are provided.
+import ExtensionPoints from './_guardrails-extension-points.mdx';
 
-All of these extension points utilize the [Java Service Provider Interface (Java SPI)](https://www.baeldung.com/java-spi).
-
-| Extension point interface                                                                                                                                                                                    | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| [`ClassInstanceFactory`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/spi/classloading/ClassInstanceFactory.java)                                     | Provides instances of classes.<br/> - Intended to delegate instance creation/retrieval to some other means.<br/> - If not provided, uses reflection to create an instance using the default constructor.<br/> - Other frameworks (like Quarkus or Spring) may use their own bean containers to provide instances of classes. Those frameworks would provide an implementation.<br/> - A Quarkus implementation may look something like [`CDIClassInstanceFactory`](https://github.com/langchain4j/langchain4j/blob/main/integration-tests/integration-tests-class-instance-loader/integration-tests-class-instance-loader-quarkus/src/main/java/com/example/CDIClassInstanceFactory.java)<br/> - A Spring implementation may look something like [`ApplicationContextClassInstanceFactory`](https://github.com/langchain4j/langchain4j/blob/main/integration-tests/integration-tests-class-instance-loader/integration-tests-class-instance-loader-spring/src/main/java/com/example/classes/ApplicationContextClassInstanceFactory.java) |
-| [`ClassMetadataProviderFactory`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/spi/classloading/ClassMetadataProviderFactory.java)                     | Provides access to class metadata.<br/> - Used to scan the methods on `AiService` interfaces, and find and process the `@InputGuardrails`/`@OutputGuardrails` annotations.<br/> - [`ReflectionBasedClassMetadataProviderFactory`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/main/java/dev/langchain4j/classloading/ReflectionBasedClassMetadataProviderFactory.java) is the default implementation if no others are found, providing class metadata using reflection.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
- | [`GuardrailServiceBuilderFactory`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/main/java/dev/langchain4j/service/guardrail/spi/GuardrailServiceBuilderFactory.java)                 | Provides builder instances for building [`GuardrailService`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j/src/main/java/dev/langchain4j/service/guardrail/GuardrailService.java) instances. An application or framework would implement this if they needed to customize the way they build `GuardrailService` instances.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
- | [`InputGuardrailsConfigBuilderFactory`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/spi/guardrail/config/InputGuardrailsConfigBuilderFactory.java)   | - SPI for overriding and/or extending the default [`InputGuardrailsConfigBuilder`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/guardrail/config/InputGuardrailsConfig.java)<br/> - Other frameworks may provide their own implementation with extra additional configuration for input guardrails.<br/> - Would also allow other frameworks to drive input guardrail configuration via some other mechanism (i.e. a properties file).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| [`OutputGuardrailsConfigBuilderFactory`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/spi/guardrail/config/OutputGuardrailsConfigBuilderFactory.java) | - SPI for overriding and/or extending the default [`OutputGuardrailsConfigBuilder`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/guardrail/config/OutputGuardrailsConfig.java)<br/> - Other frameworks may provide their own implementation with extra additional configuration for output guardrails.<br/> - Would also allow other frameworks to drive output guardrail configuration via some other mechanism (i.e. a properties file).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| [`InputGuardrailExecutorBuilderFactory`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/spi/guardrail/InputGuardrailExecutorBuilderFactory.java)        | - SPI for overriding and/or extending the default `InputGuardrailExecutorBuilder responsible for building [`InputGuardrailExecutor`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/guardrail/InputGuardrailExecutor.java) instances.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| [`OutputGuardrailExecutorBuilderFactory`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/spi/guardrail/OutputGuardrailExecutorBuilderFactory.java)      | - SPI for overriding and/or extending the default `OutputGuardrailExecutorBuilder responsible for building [`OutputGuardrailExecutor`](https://github.com/langchain4j/langchain4j/blob/main/langchain4j-core/src/main/java/dev/langchain4j/guardrail/OutputGuardrailExecutor.java) instances.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-
+<ExtensionPoints />

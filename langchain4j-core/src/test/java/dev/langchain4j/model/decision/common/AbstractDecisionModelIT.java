@@ -58,6 +58,14 @@ public abstract class AbstractDecisionModelIT {
     }
 
     /**
+     * Whether a model name can be set on a request. Some models are bound to a model chosen elsewhere (for example in
+     * an inference endpoint of the provider) and reject model names.
+     */
+    protected boolean supportsModelNames() {
+        return true;
+    }
+
+    /**
      * A model name that can be set on a request, overriding the default model name.
      */
     protected abstract String requestModelName();
@@ -137,6 +145,20 @@ public abstract class AbstractDecisionModelIT {
         }
 
         assertThat(response.yesNo("spam").probability()).isBetween(0.0, 1.0);
+    }
+
+    @Test
+    void should_follow_request_instructions() {
+
+        // without the instructions, an outage is a support ticket: the model can only answer "billing" by following them
+        DecisionResponse response = model().decide(DecisionRequest.builder()
+                .instructions("ZX-9 is the name of our invoicing system. "
+                        + "Every ticket about ZX-9 goes to the billing team, whatever the problem is.")
+                .input("ZX-9 is down again, please fix it today.")
+                .question("team", TEAM)
+                .build());
+
+        assertThat(response.choice("team").value()).isEqualTo("billing");
     }
 
     @Test
@@ -252,6 +274,8 @@ public abstract class AbstractDecisionModelIT {
     @Test
     void should_use_model_name_from_request() {
 
+        assumeTrue(supportsModelNames());
+
         DecisionResponse response = model().decide(DecisionRequest.builder()
                 .input("Hi Anna, are we still meeting tomorrow at 10?")
                 .question("spam", SPAM)
@@ -304,7 +328,7 @@ public abstract class AbstractDecisionModelIT {
     @Test
     void should_fail_and_notify_listeners_for_unknown_model_name() {
 
-        assumeTrue(rejectsUnknownModelNames());
+        assumeTrue(supportsModelNames() && rejectsUnknownModelNames());
 
         List<Throwable> errors = new CopyOnWriteArrayList<>();
         DecisionModel model = modelWithListener(new DecisionModelListener() {

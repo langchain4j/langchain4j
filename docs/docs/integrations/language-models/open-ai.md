@@ -1,5 +1,6 @@
 ---
 sidebar_position: 15
+description: "Use OpenAI models in Java with LangChain4j: chat and streaming models, structured outputs, reasoning, the Responses API, prompt caching, moderation, speech and Spring Boot."
 ---
 
 # OpenAI
@@ -13,9 +14,9 @@ If you are using Quarkus, please refer to the
 
 LangChain4j provides 3 different integrations with OpenAI for using chat models, and this is #1 :
 
-- [OpenAI](/integrations/language-models/open-ai) uses a custom Java implementation of the OpenAI REST API, that works best with Quarkus (as it uses the Quarkus REST client) and Spring (as it uses Spring's RestClient).
-- [OpenAI Official SDK](/integrations/language-models/open-ai-official) uses the official OpenAI Java SDK.
-- [Azure OpenAI](/integrations/language-models/azure-open-ai) uses the Azure SDK from Microsoft, and works best if you are using the Microsoft Java stack, including advanced Azure authentication mechanisms.
+- [OpenAI](open-ai.md) uses a custom Java implementation of the OpenAI REST API, that works best with Quarkus (as it uses the Quarkus REST client) and Spring (as it uses Spring's RestClient).
+- [OpenAI Official SDK](open-ai-official.md) uses the official OpenAI Java SDK.
+- [Azure OpenAI](azure-open-ai.md) uses the Azure SDK from Microsoft, and works best if you are using the Microsoft Java stack, including advanced Azure authentication mechanisms.
 
 :::
 
@@ -31,7 +32,7 @@ LangChain4j provides 3 different integrations with OpenAI for using chat models,
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai</artifactId>
-    <version>1.24.1</version>
+    <version>1.25.1</version>
 </dependency>
 ```
 
@@ -40,13 +41,13 @@ LangChain4j provides 3 different integrations with OpenAI for using chat models,
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai-spring-boot4-starter</artifactId>
-    <version>1.24.1-beta34</version>
+    <version>1.25.1-beta35</version>
 </dependency>
 ```
 
 :::note
 This starter requires **Spring Boot 4**. On **Spring Boot 3**, use `langchain4j-open-ai-spring-boot-starter` instead.
-See [Spring Boot Integration](/tutorials/spring-boot-integration#supported-versions) for details.
+See [Spring Boot Integration](../../tutorials/spring-boot-integration.md#supported-versions) for details.
 :::
 
 ## API Key
@@ -60,7 +61,7 @@ You can create one [here](https://platform.openai.com/api-keys).
 ```java
 ChatModel model = OpenAiChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .build();
 
 
@@ -68,7 +69,7 @@ ChatModel model = OpenAiChatModel.builder()
 ChatModel model = OpenAiChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
         .defaultRequestParameters(OpenAiChatRequestParameters.builder()
-                .modelName("gpt-4o-mini")
+                .modelName("gpt-6-luna")
                 .build())
         .build();
 ```
@@ -79,7 +80,7 @@ Add to the `application.properties`:
 ```properties
 # Mandatory properties:
 langchain4j.open-ai.chat-model.api-key=${OPENAI_API_KEY}
-langchain4j.open-ai.chat-model.model-name=gpt-4o-mini
+langchain4j.open-ai.chat-model.model-name=gpt-6-luna
 
 # Optional properties:
 langchain4j.open-ai.chat-model.base-url=...
@@ -117,7 +118,7 @@ langchain4j.open-ai.chat-model.custom-parameters.<key>=<value>
 See the description of most of the parameters above [here](https://platform.openai.com/docs/api-reference/chat/create).
 
 This configuration will create an `OpenAiChatModel` bean,
-which can be either used by an [AI Service](https://docs.langchain4j.dev/tutorials/spring-boot-integration/#langchain4j-spring-boot-starter)
+which can be either used by an [AI Service](../../tutorials/spring-boot-integration.md#spring-boot-starter-for-declarative-ai-services)
 or autowired where needed, for example:
 
 ```java
@@ -139,9 +140,9 @@ class ChatModelController {
 
 ## Structured Outputs
 The [Structured Outputs](https://openai.com/index/introducing-structured-outputs-in-the-api/) feature is supported
-for both [tools](/tutorials/tools) and [response format](/tutorials/ai-services#json-mode).
+for both [tools](../../tutorials/tools.md) and [response format](../../tutorials/ai-services.md#json-mode).
 
-See more info on Structured Outputs [here](/tutorials/structured-outputs).
+See more info on Structured Outputs [here](../../tutorials/structured-outputs.md).
 
 ### Structured Outputs for Tools
 To enable Structured Outputs feature for tools, set `.strictTools(true)` when building the model:
@@ -198,14 +199,14 @@ By default, the `reasoning_content` field name is used.
 ```java
 StreamingChatModel model = OpenAiStreamingChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .build();
 
 // You can also specify default chat request parameters using ChatRequestParameters or OpenAiChatRequestParameters
 StreamingChatModel model = OpenAiStreamingChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
         .defaultRequestParameters(OpenAiChatRequestParameters.builder()
-                .modelName("gpt-4o-mini")
+                .modelName("gpt-6-luna")
                 .build())
         .build();
 ```
@@ -215,7 +216,7 @@ Add to the `application.properties`:
 ```properties
 # Mandatory properties:
 langchain4j.open-ai.streaming-chat-model.api-key=${OPENAI_API_KEY}
-langchain4j.open-ai.streaming-chat-model.model-name=gpt-4o-mini
+langchain4j.open-ai.streaming-chat-model.model-name=gpt-6-luna
 
 # Optional properties:
 langchain4j.open-ai.streaming-chat-model.base-url=...
@@ -257,7 +258,7 @@ langchain4j.open-ai.streaming-chat-model.custom-parameters.<key>=<value>
 ```java
 ModerationModel model = OpenAiModerationModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("text-moderation-stable")
+        .modelName("omni-moderation-latest")
         .build();
 ```
 
@@ -266,7 +267,7 @@ Add to the `application.properties`:
 ```properties
 # Mandatory properties:
 langchain4j.open-ai.moderation-model.api-key=${OPENAI_API_KEY}
-langchain4j.open-ai.moderation-model.model-name=text-moderation-stable
+langchain4j.open-ai.moderation-model.model-name=omni-moderation-latest
 
 # Optional properties:
 langchain4j.open-ai.moderation-model.base-url=...
@@ -374,7 +375,7 @@ URL-based audio is not supported by this integration; download it before creatin
 ## Creating `OpenAiTokenCountEstimator`
 
 ```java
-TokenCountEstimator tokenCountEstimator = new OpenAiTokenCountEstimator("gpt-4o-mini");
+TokenCountEstimator tokenCountEstimator = new OpenAiTokenCountEstimator("gpt-6-luna");
 ```
 
 ## Setting custom chat request parameters
@@ -392,7 +393,7 @@ Map<String, Object> customParameters = Map.of("web_search_options", webSearchOpt
 ChatRequest chatRequest = ChatRequest.builder()
     .messages(UserMessage.from("Where can I buy good coffee?"))
     .parameters(OpenAiChatRequestParameters.builder()
-        .modelName("gpt-4o-mini-search-preview")
+        .modelName("gpt-5-search-api")
         .customParameters(customParameters)
         .build())
     .build();
@@ -408,7 +409,7 @@ ChatResponse chatResponse = model.chat(chatRequest);
 This will produce an HTTP request with the following body:
 ```json
 {
-  "model" : "gpt-4o-mini-search-preview",
+  "model" : "gpt-5-search-api",
   "messages" : [ {
     "role" : "user",
     "content" : "Where can I buy good coffee?"
@@ -559,15 +560,15 @@ When using the `langchain4j-open-ai` module,
 the JDK's `java.net.http.HttpClient` is used as the default HTTP client.
 
 You can customize it or use any other HTTP client of your choice.
-More information can be found [here](/tutorials/customizable-http-client).
+More information can be found [here](../../tutorials/customizable-http-client.md).
 
 ### Spring Boot
 When using the `langchain4j-open-ai-spring-boot4-starter`/`langchain4j-open-ai-spring-boot-starter` Spring Boot starter,
 the Spring's `RestClient` is used as the default HTTP client. It is configured with Spring Boot's HTTP client settings,
-see [Spring Boot Integration](/tutorials/spring-boot-integration#http-client).
+see [Spring Boot Integration](../../tutorials/spring-boot-integration.md#http-client).
 
 You can customize it or use any other HTTP client of your choice.
-More information can be found [here](/tutorials/customizable-http-client).
+More information can be found [here](../../tutorials/customizable-http-client.md).
 
 ## OpenAI Responses API
 
@@ -591,9 +592,13 @@ ChatModel model = OpenAiResponsesChatModel.builder()
 ```java
 StreamingChatModel model = OpenAiResponsesStreamingChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .build();
 ```
+
+For streamed function calls, `PartialToolCall.index()` and `CompleteToolCall.index()` identify the call's
+zero-based position among function calls. Reasoning and message items do not consume a position. The final
+`AiMessage.toolExecutionRequests()` lists completed calls in index order, even if a later call finishes first.
 
 ### Custom HTTP headers
 
@@ -602,7 +607,7 @@ these headers can be set on the builder. They are sent with every request:
 ```java
 ChatModel model = OpenAiResponsesChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .customHeaders(Map.of("Proxy-Authorization", "Basic dXNlcjpwYXNz"))
         .build();
 ```
@@ -612,7 +617,7 @@ a `Supplier` can be provided instead. It is called before each request:
 ```java
 ChatModel model = OpenAiResponsesChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .customHeaders(() -> Map.of("Authorization", "Bearer " + tokenProvider.currentToken()))
         .build();
 ```
@@ -636,7 +641,7 @@ or passed per-request via `ChatRequest` (per-request parameters override the def
 ChatRequest chatRequest = ChatRequest.builder()
         .messages(UserMessage.from("Hello"))
         .parameters(OpenAiResponsesChatRequestParameters.builder()
-                .modelName("gpt-4o-mini")
+                .modelName("gpt-6-luna")
                 .previousResponseId("resp_abc123")
                 .store(true)
                 .build())
@@ -695,7 +700,7 @@ precedence and replaces the model-level `serverTools` for that request.
 should be provided as regular `Map` / `List` values.
 
 ### Thinking / Reasoning
-OpenAI reasoning models (e.g. `gpt-5.4`, `gpt-5-mini`) support
+OpenAI reasoning models (e.g. `gpt-5.4`, `gpt-6.1-terra`) support
 [reasoning summaries](https://developers.openai.com/api/docs/guides/reasoning#reasoning-summaries)
 that expose a summary of the model's internal reasoning.
 
@@ -706,15 +711,20 @@ You can also control how much effort the model puts into reasoning with `reasoni
 ```java
 ChatModel model = OpenAiResponsesChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-5-mini")
-        .reasoningEffort("low")
+        .modelName("gpt-6.1-terra")
+        .reasoningEffort("high")
         .reasoningSummary("auto")
         .build();
 
-ChatResponse response = model.chat("What is the capital of Germany?");
-response.aiMessage().text();     // "The capital of Germany is Berlin."
-response.aiMessage().thinking(); // reasoning summary text
+ChatResponse response = model.chat(UserMessage.from("A bat and a ball cost $1.10 in total. "
+        + "The bat costs $1.00 more than the ball. How much does the ball cost?"));
+response.aiMessage().text();     // "The ball costs $0.05. ..."
+response.aiMessage().thinking(); // reasoning summary text, or null
 ```
+
+The model decides how much to reason, and OpenAI decides whether to return a summary.
+For an easy question the model may answer without reasoning, and a short reasoning may come without a summary.
+In both cases `thinking()` returns `null`.
 
 When `reasoningSummary` is set for `OpenAiResponsesStreamingChatModel`,
 the `StreamingChatResponseHandler.onPartialThinking()` callback will be invoked
@@ -723,8 +733,8 @@ as reasoning summary tokens are streamed:
 ```java
 StreamingChatModel model = OpenAiResponsesStreamingChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-5-mini")
-        .reasoningEffort("low")
+        .modelName("gpt-6.1-terra")
+        .reasoningEffort("high")
         .reasoningSummary("auto")
         .build();
 ```
@@ -743,7 +753,7 @@ via the `include` parameter:
 ```java
 ChatModel model = OpenAiResponsesChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-5-mini")
+        .modelName("gpt-6.1-terra")
         .reasoningEffort("medium")
         .include(List.of("reasoning.encrypted_content"))
         .build();

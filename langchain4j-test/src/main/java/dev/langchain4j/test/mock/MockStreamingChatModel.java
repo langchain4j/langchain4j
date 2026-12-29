@@ -254,6 +254,17 @@ public class MockStreamingChatModel implements StreamingChatModel {
     }
 
     /**
+     * Answers with the tool calls exactly as scripted: a tool call without an id reaches the caller without an id, as
+     * from a provider that sends no tool call ids. By default, the mock gives such a call the next id of the mock, see
+     * {@link MockChatModel#toolCall(String, Map)}. Two calls of the same tool with the same arguments and no id are then
+     * equal, which lets a test check how the caller tells them apart.
+     */
+    public MockStreamingChatModel withToolCallIdsAsGiven() {
+        script.toolCallIdsAsGiven();
+        return this;
+    }
+
+    /**
      * Notifies the given listeners of each call, like a real model does.
      */
     public MockStreamingChatModel withListeners(ChatModelListener... listeners) {

@@ -16,21 +16,21 @@ For Maven project `pom.xml`
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j</artifactId>
-    <version>1.24.1</version>
+    <version>1.25.1</version>
 </dependency>
 
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-mistral-ai</artifactId>
-    <version>1.24.1</version>
+    <version>1.25.1</version>
 </dependency>
 ```
 
 For Gradle project `build.gradle`
 
 ```groovy
-implementation 'dev.langchain4j:langchain4j:1.24.1'
-implementation 'dev.langchain4j:langchain4j-mistral-ai:1.24.1'
+implementation 'dev.langchain4j:langchain4j:1.25.1'
+implementation 'dev.langchain4j:langchain4j-mistral-ai:1.25.1'
 ```
 ### API Key setup
 Add your MistralAI API key to your project, you can create a class ```ApiKeys.java``` with the following code
@@ -53,11 +53,6 @@ MistralAI updated a new selection and classification of models according to perf
 
 | Model  name           | Deployment or available from                                                                                                                  | Description                                                                                                                                                                                                                                                                                                              |
 |-----------------------|-----------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| open-mistral-7b       | - Mistral AI La Plateforme.<br/>- Cloud platforms (Azure, AWS, GCP).<br/>- Hugging Face.<br/>- Self-hosted (On-premise, IaaS, docker, local). | **OpenSource**<br/>The first dense model released by Mistral AI, <br/> perfect for experimentation, <br/> customization, and quick iteration. <br/><br/>Max tokens 32K<br/><br/>Java Enum<br/>`MistralAiChatModelName.OPEN_MISTRAL_7B`                                                                                   |
-| open-mixtral-8x7b     | - Mistral AI La Plateforme.<br/>- Cloud platforms (Azure, AWS, GCP).<br/>- Hugging Face.<br/>- Self-hosted (On-premise, IaaS, docker, local). | **OpenSource**<br/>Ideal to handle multi-languages operations, <br/> code generationand fine-tuned.<br/> Excellent cost/performance trade-offs. <br/><br/>Max tokens 32K<br/><br/>Java Enum<br/>`MistralAiChatModelName.OPEN_MIXTRAL_8x7B`                                                                               |
-| open-mixtral-8x22b    | - Mistral AI La Plateforme.<br/>- Cloud platforms (Azure, AWS, GCP).<br/>- Hugging Face.<br/>- Self-hosted (On-premise, IaaS, docker, local). | **OpenSource**<br/>It has all Mixtral-8x7B capabilities plus strong maths <br/> and coding natively capable of function calling <br/><br/>Max tokens 64K.<br/><br/>Java Enum<br/>`MistralAiChatModelName.OPEN_MIXTRAL_8X22B`                                                                                             |
-| open-mistral-nemo     | - Mistral AI La Plateforme.<br/>- Cloud platforms (Azure, AWS, GCP).<br/>- Hugging Face.<br/>- Self-hosted (On-premise, IaaS, docker, local). | **OpenSource**<br/>A 12B model built in collaboration with NVIDIA. <br/>Its reasoning, world knowledge, and coding accuracy are state-of-the-art in its size category.<br/><br/>Max tokens 128K.<br/><br/>Java Enum<br/>`MistralAiChatModelName.OPEN_MISTRAL_NEMO`                                                       |
-| open-codestral-mamba  | - Mistral AI La Plateforme.<br/>- Cloud platforms (Azure, AWS, GCP).<br/>- Hugging Face.<br/>- Self-hosted (On-premise, IaaS, docker, local). | **OpenSource**<br/>A Mamba2 language model specialised in code generation. <br/>It was trained with advanced code and reasoning capabilities, enabling it to perform on par with SOTA transformer-based models.<br/><br/>Max tokens 256K.<br/><br/>Java Enum<br/>`MistralAiFimModelName.OPEN_CODESTRAL_MAMBA`           |
 | mistral-small-latest  | - Mistral AI La Plateforme.<br/>- Cloud platforms (Azure, AWS, GCP).                                                                          | **Commercial**<br/>Suitable for simple tasks that one can do in bulk <br/>(Classification, Customer Support, or Text Generation).<br/><br/>Max tokens 32K<br/><br/>Java Enum<br/>`MistralAiChatModelName.MISTRAL_SMALL_LATEST`                                                                                           |
 | mistral-medium-latest | - Mistral AI La Plateforme.<br/>- Cloud platforms (Azure, AWS, GCP).                                                                          | **Commercial**<br/>Ideal for intermediate tasks that require moderate <br/> reasoning (Data extraction, Summarizing, <br/>Writing emails, Writing descriptions.<br/><br/>Max tokens 32K<br/><br/>Java Enum<br/>`MistralAiChatModelName.MISTRAL_MEDIUM_LATEST`                                                            |
 | mistral-large-latest  | - Mistral AI La Plateforme.<br/>- Cloud platforms (Azure, AWS, GCP).                                                                          | **Commercial**<br/>Ideal for complex tasks that require large reasoning <br/> capabilities or are highly specialized <br/>(Text Generation, Code Generation, RAG, or Agents).<br/><br/>Max tokens 128K<br/><br/>Java Enum<br/>`MistralAiChatModelName.MISTRAL_LARGE_LATEST`                                              |
@@ -148,12 +143,12 @@ You can see that output below is streamed in real-time.
 "Why do Java developers wear glasses? Because they can't C#"
 ```
 
-Of course, you can combine MistralAI chat completion with other features like [Set Model Parameters](/tutorials/model-parameters) and [Chat Memory](/tutorials/chat-memory) to get more accurate responses.
+Of course, you can combine MistralAI chat completion with other features like [Set Model Parameters](../../tutorials/model-parameters.md) and [Chat Memory](../../tutorials/chat-memory.md) to get more accurate responses.
 
-In [Chat Memory](/tutorials/chat-memory) you will learn how to pass along your chat history, so the LLM knows what has been said before. If you don't pass the chat history, like in this simple example, the LLM will not know what has been said before, so it won't be able to correctly answer the second question ('What did I just ask?').
+In [Chat Memory](../../tutorials/chat-memory.md) you will learn how to pass along your chat history, so the LLM knows what has been said before. If you don't pass the chat history, like in this simple example, the LLM will not know what has been said before, so it won't be able to correctly answer the second question ('What did I just ask?').
 
 A lot of parameters are set behind the scenes, such as timeout, model type and model parameters.
-In [Set Model Parameters](/tutorials/model-parameters) you will learn how to set these parameters explicitly.
+In [Set Model Parameters](../../tutorials/model-parameters.md) you will learn how to set these parameters explicitly.
 
 ### Function Calling
 Function calling allows Mistral chat models ([synchronous](#synchronous) and [streaming](#streaming)) to connect to external tools. For example, you can call a `Tool` to get the payment transaction status as shown in the Mistral AI function calling [tutorial](https://docs.mistral.ai/guides/function-calling/).
@@ -166,8 +161,6 @@ Currently, function calling is available for the following models:
 
 - Mistral Small `MistralAiChatModelName.MISTRAL_SMALL_LATEST`
 - Mistral Large `MistralAiChatModelName.MISTRAL_LARGE_LATEST`
-- Mixtral 8x22B `MistralAiChatModelName.OPEN_MIXTRAL_8X22B`
-- Mistral Nemo `MistralAiChatModelName.OPEN_MISTRAL_NEMO`
 :::
 </details>
 
@@ -216,7 +209,7 @@ private String getPaymentData(String transactionId, String data) {
     }
 }
 ```
-It uses a `@Tool` annotation to define the function description and `@P` annotation to define the parameter description of the package `dev.langchain4j.agent.tool.*`. More info [here](/tutorials/tools#high-level-tool-api)
+It uses a `@Tool` annotation to define the function description and `@P` annotation to define the parameter description of the package `dev.langchain4j.agent.tool.*`. More info [here](../../tutorials/tools.md#high-level-tool-api)
 
 #### 2. Define an interface as an `agent` to send chat messages.
 
@@ -247,7 +240,7 @@ public class PaymentDataAssistantApp {
 
     ChatModel mistralAiModel = MistralAiChatModel.builder()
             .apiKey(System.getenv("MISTRAL_AI_API_KEY")) // Please use your own Mistral AI API key
-            .modelName(MistralAiChatModelName.MISTRAL_LARGE_LATEST) // Also you can use MistralAiChatModelName.OPEN_MIXTRAL_8X22B as open source model
+            .modelName(MistralAiChatModelName.MISTRAL_LARGE_LATEST)
             .logRequests(true)
             .logResponses(true)
             .build();
@@ -333,7 +326,7 @@ System.out.println(json); // {"transactionId":"T123","status":"paid"}
 Structured Outputs ensure that a model's responses adhere to a JSON schema.
 
 :::note
-The documentation for using Structured Outputs in LangChain4j is available [here](/tutorials/structured-outputs), and in the section below you will find MistralAI-specific information.
+The documentation for using Structured Outputs in LangChain4j is available [here](../../tutorials/structured-outputs.md), and in the section below you will find MistralAI-specific information.
 :::
 
 If desired, the model may be configured with a default JSON Schema that will be used as fallback if no schema is provided in the request.
@@ -416,7 +409,8 @@ Always assist with care, respect, and truth. Respond with utmost utility yet sec
 
 ### Per-Request Parameters
 
-The Mistral-specific options (`safePrompt`, `randomSeed`, `sendThinking` and `returnThinking`) can also be
+The Mistral-specific options (`safePrompt`, `randomSeed`, `sendThinking`, `returnThinking`, `reasoningEffort`
+and `customParameters`) can also be
 set per request via `MistralAiChatRequestParameters`, overriding the values configured on the model builder.
 This lets a single shared model instance vary these options from one call to the next — for example, enabling
 `safePrompt` for one request but not another, or setting a `randomSeed` for a reproducible completion, without
@@ -444,9 +438,15 @@ ChatResponse chatResponse = model.chat(chatRequest);
 ## Thinking / Reasoning
 
 Both `MistralAiChatModel` and `MistralAiStreamingChatModel` support
-reasoning with [Magistral reasoning models](https://docs.mistral.ai/capabilities/reasoning/).
+[reasoning](https://docs.mistral.ai/capabilities/reasoning/) with Mistral models that can think before they answer,
+for example `mistral-medium-3-5`.
 
 Configured with the following parameters:
+- `reasoningEffort`: how much the model reasons before it answers, for example `"high"`.
+  It is sent as the `reasoning_effort` request parameter.
+  The supported values depend on the model; see the
+  [Mistral reasoning documentation](https://docs.mistral.ai/capabilities/reasoning/).
+  Not set by default: the parameter is not sent, and the model uses its own default.
 - `returnThinking`: when enabled, reasoning text produced by the model will be parsed from the API response
   and stored in `AiMessage.thinking()`. For streaming, `StreamingChatResponseHandler.onPartialThinking()`
   and `TokenStream.onPartialThinking()` callbacks will also be invoked.
@@ -459,11 +459,28 @@ Here is an example of how to configure reasoning:
 ```java
 ChatModel model = MistralAiChatModel.builder()
         .apiKey(System.getenv("MISTRAL_AI_API_KEY"))
-        .modelName(MistralAiChatModelName.MAGISTRAL_MEDIUM_LATEST)
+        .modelName("mistral-medium-3-5")
+        .reasoningEffort("high")
         .returnThinking(true)
         .sendThinking(true)
         .build();
 ```
+
+## Custom Parameters
+
+Use `customParameters` to send Mistral request parameters that LangChain4j does not support yet.
+Each entry is added as a top-level field to the JSON body of the chat completion request:
+
+```java
+ChatModel model = MistralAiChatModel.builder()
+        .apiKey(System.getenv("MISTRAL_AI_API_KEY"))
+        .modelName("mistral-small-latest")
+        .customParameters(Map.of("parallel_tool_calls", false))
+        .build();
+```
+
+`customParameters` can also be set per request with `MistralAiChatRequestParameters`.
+Per-request custom parameters replace the ones set on the model builder; the two maps are not merged.
 
 ## Moderation
 

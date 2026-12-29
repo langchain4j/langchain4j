@@ -16,13 +16,13 @@ For Maven project `pom.xml`
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j</artifactId>
-    <version>1.24.1</version>
+    <version>1.25.1</version>
 </dependency>
 
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-jlama</artifactId>
-    <version>1.24.1-beta34</version>
+    <version>1.25.1-beta35</version>
 </dependency>
 
 <dependency>
@@ -39,8 +39,8 @@ For Maven project `pom.xml`
 For Gradle project `build.gradle`
 
 ```groovy
-implementation 'dev.langchain4j:langchain4j:1.24.1'
-implementation 'dev.langchain4j:langchain4j-jlama:1.24.1-beta34'
+implementation 'dev.langchain4j:langchain4j:1.25.1'
+implementation 'dev.langchain4j:langchain4j-jlama:1.25.1-beta35'
 ```
 
 Jlama uses Java 21 preview features. You can enable the features globally with:
@@ -137,12 +137,12 @@ You can see that output below is streamed in real-time.
 "Why do Java developers wear glasses? Because they can't C#"
 ```
 
-Of course, you can combine Jlama chat completion with other features like [Set Model Parameters](/tutorials/model-parameters) and [Chat Memory](/tutorials/chat-memory) to get more accurate responses.
+Of course, you can combine Jlama chat completion with other features like [Set Model Parameters](../../tutorials/model-parameters.md) and [Chat Memory](../../tutorials/chat-memory.md) to get more accurate responses.
 
-In [Chat Memory](/tutorials/chat-memory) you will learn how to pass along your chat history, so the LLM knows what has been said before. If you don't pass the chat history, like in this simple example, the LLM will not know what has been said before, so it won't be able to correctly answer the second question ('What did I just ask?').
+In [Chat Memory](../../tutorials/chat-memory.md) you will learn how to pass along your chat history, so the LLM knows what has been said before. If you don't pass the chat history, like in this simple example, the LLM will not know what has been said before, so it won't be able to correctly answer the second question ('What did I just ask?').
 
 A lot of parameters are set behind the scenes, such as timeout, model type and model parameters.
-In [Set Model Parameters](/tutorials/model-parameters) you will learn how to set these parameters explicitly.
+In [Set Model Parameters](../../tutorials/model-parameters.md) you will learn how to set these parameters explicitly.
 
 
 Jlama has some special model parameters that you can set 

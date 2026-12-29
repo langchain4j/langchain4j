@@ -10,7 +10,7 @@ sidebar_position: 1
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-bedrock</artifactId>
-    <version>1.24.1</version>
+    <version>1.25.1</version>
 </dependency>
 ```
 
@@ -100,7 +100,7 @@ StreamingChatModel model = BedrockStreamingChatModel.builder()
 This integration sends images and PDF files to Bedrock as content: create it from a local file, for example with
 `ImageContent.from(Path.of("cat.png"), "image/png")` or `PdfFileContent.from(Path.of("report.pdf"))`, or from base64
 data. An image or PDF file given by URL is rejected with an `UnsupportedFeatureException`, see
-[Media given by URL](/tutorials/chat-and-language-models#media-given-by-url).
+[Media given by URL](../../tutorials/chat-and-language-models.md#media-given-by-url).
 
 Bedrock needs a name for each document, and the names in one request must be distinct. A PDF file created from a file
 or from base64 data is named `document-` followed by the first 12 hex digits of the SHA-256 hash of its content, so
@@ -111,7 +111,7 @@ request, the later ones get a suffix (`-2`, `-3`, and so on) that gives a name n
 ## Amazon Bedrock Guardrails
 
 `BedrockChatModel` and `BedrockStreamingChatModel` support [Amazon Bedrock Guardrails](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails.html).
-They are evaluated by Amazon Bedrock and are separate from LangChain4j [guardrails](/tutorials/guardrails); you can use both together.
+They are evaluated by Amazon Bedrock and are separate from LangChain4j [guardrails](../../tutorials/guardrails.md); you can use both together.
 
 Configure a guardrail through `BedrockChatRequestParameters` and set them as the model's `defaultRequestParameters`
 to apply the guardrail to every request, or pass them in a `ChatRequest` to apply it to a single request:
@@ -157,7 +157,7 @@ Depending on the policies the guardrail uses, Bedrock may still evaluate some co
 
 :::warning
 Content outside the selected messages is not checked.
-For example, with `LAST_USER_MESSAGE` and [chat memory](/tutorials/chat-memory), a user message that the guardrail blocked
+For example, with `LAST_USER_MESSAGE` and [chat memory](../../tutorials/chat-memory.md), a user message that the guardrail blocked
 is sent to the model without evaluation on later turns.
 If you use the guardrail as a security control rather than to reduce cost, prefer the default (no `guardContentPlacement`).
 :::
@@ -290,7 +290,7 @@ BedrockChatRequestParameters parameters = BedrockChatRequestParameters.builder()
         .build();
 
 ChatModel model = BedrockChatModel.builder()
-        .modelId("us.anthropic.claude-sonnet-4-20250514-v1:0")
+        .modelId("us.anthropic.claude-sonnet-4-6")
         .defaultRequestParameters(parameters)
         .returnThinking(true)
         .sendThinking(true)

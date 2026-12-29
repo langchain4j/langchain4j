@@ -25,12 +25,10 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -109,20 +107,7 @@ class StreamableHttpMcpTransportStatusCodeTest {
             builder.executor(responseExecutor);
         }
         transport = builder.build();
-        transport.start(new McpOperationHandler(
-                new ConcurrentHashMap<>(),
-                () -> Collections.emptyList(),
-                transport,
-                null,
-                () -> {},
-                null,
-                () -> {},
-                null,
-                null,
-                null,
-                null,
-                null,
-                null));
+        transport.start(McpOperationHandler.builder().transport(transport).build());
     }
 
     private static void respond(HttpExchange exchange, int statusCode, String body) throws IOException {
@@ -234,20 +219,7 @@ class StreamableHttpMcpTransportStatusCodeTest {
                             .url("http://localhost:" + serverSocket.getLocalPort() + "/mcp")
                             .maxMessageSize(1024))
                     .build();
-            transport.start(new McpOperationHandler(
-                    new ConcurrentHashMap<>(),
-                    () -> Collections.emptyList(),
-                    transport,
-                    null,
-                    () -> {},
-                    null,
-                    () -> {},
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                    null));
+            transport.start(McpOperationHandler.builder().transport(transport).build());
 
             CompletableFuture<String> response = listToolsWithModernProtocol();
 
@@ -446,7 +418,10 @@ class StreamableHttpMcpTransportStatusCodeTest {
                             + "Content-Length: 49\r\n"
                             + "Transfer-Encoding: chunked\r\n\r\n")
                     .getBytes(StandardCharsets.US_ASCII));
-            writeChunk(out, "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32601,\"message\":\"".getBytes(StandardCharsets.US_ASCII));
+            writeChunk(
+                    out,
+                    "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32601,\"message\":\""
+                            .getBytes(StandardCharsets.US_ASCII));
             byte[] padding = new byte[64 * 1024];
             Arrays.fill(padding, (byte) 'a');
             for (int i = 0; i < 64; i++) {
@@ -471,7 +446,8 @@ class StreamableHttpMcpTransportStatusCodeTest {
         String line;
         while (!(line = readLine(in)).isEmpty()) {
             if (line.toLowerCase(Locale.ROOT).startsWith("content-length:")) {
-                contentLength = Integer.parseInt(line.substring("content-length:".length()).trim());
+                contentLength = Integer.parseInt(
+                        line.substring("content-length:".length()).trim());
             }
         }
         return contentLength;

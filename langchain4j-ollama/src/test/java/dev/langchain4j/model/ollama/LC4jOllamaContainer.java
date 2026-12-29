@@ -19,6 +19,10 @@ public class LC4jOllamaContainer extends OllamaContainer {
 
     public LC4jOllamaContainer(DockerImageName dockerImageName) {
         super(dockerImageName);
+        // Several containers can run at the same time, and each one only sees its own models.
+        // To fit into the memory of a CI runner, each container holds one model and frees it soon after use.
+        withEnv("OLLAMA_MAX_LOADED_MODELS", "1");
+        withEnv("OLLAMA_KEEP_ALIVE", "30s");
         this.models = new ArrayList<>();
     }
 

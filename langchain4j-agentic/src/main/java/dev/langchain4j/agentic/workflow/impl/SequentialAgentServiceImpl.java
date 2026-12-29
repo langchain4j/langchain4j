@@ -14,7 +14,8 @@ import static dev.langchain4j.agentic.internal.AgentUtil.validateAgentClass;
 public class SequentialAgentServiceImpl<T> extends AbstractServiceBuilder<T, SequentialAgentService<T>> implements SequentialAgentService<T> {
 
     public SequentialAgentServiceImpl(Class<T> agentServiceClass, Method agenticMethod) {
-        this(agentServiceClass, agenticMethod, List.of());
+        super(agentServiceClass, agenticMethod);
+        configureSequential(AgentHelpers.staticOnly(agentServiceClass));
     }
 
     /**
@@ -22,8 +23,13 @@ public class SequentialAgentServiceImpl<T> extends AbstractServiceBuilder<T, Seq
      *        with the static methods of its type
      */
     public SequentialAgentServiceImpl(Class<T> agentServiceClass, Method agenticMethod, List<Object> helperObjects) {
-        super(agentServiceClass, agenticMethod);
-        configureSequential(AgentHelpers.of(agentServiceClass, helperObjects));
+        this(agentServiceClass, agenticMethod);
+        helperObjects(helperObjects);
+    }
+
+    @Override
+    protected void applyHelperObjects(List<Object> helperObjects) {
+        configureSequential(AgentHelpers.instanceOnly(agentServiceClass, helperObjects));
     }
 
     @Override

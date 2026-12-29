@@ -119,6 +119,10 @@ class AiServicesNonBlockingTest {
                 // exiting workers acquire the pool's lock to coordinate shutdown (processWorkerExit).
                 .allowBlockingCallsInside("java.util.concurrent.ThreadPoolExecutor", "getTask")
                 .allowBlockingCallsInside("java.util.concurrent.ThreadPoolExecutor", "processWorkerExit")
+                // Scheduler bookkeeping, not application blocking: on JDK 17 and 21, CompletableFuture.delayedExecutor
+                // (used by the stub models below) inserts into one JVM-wide ScheduledThreadPoolExecutor queue under a
+                // short lock, which can briefly park when another thread holds it.
+                .allowBlockingCallsInside("java.util.concurrent.ScheduledThreadPoolExecutor$DelayedWorkQueue", "offer")
                 // Record (don't throw): a thrown error on the delivery thread would fail the future, but
                 // recording gives a precise assertion message with the offending stack trace.
                 .blockingMethodCallback(method -> violations.add(new BlockingOperationError(method)))

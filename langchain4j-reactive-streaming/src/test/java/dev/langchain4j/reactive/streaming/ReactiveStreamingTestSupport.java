@@ -114,6 +114,12 @@ public final class ReactiveStreamingTestSupport {
                 // (WritingThread.add -> Object.notify()); the worker can briefly park on that handoff - the logging
                 // backend's internals, not our pipeline. Tolerate it so logging=true does not flake.
                 .allowBlockingCallsInside("org.tinylog.core.WritingThread", "add")
+                // JDK HttpClient bookkeeping, not application blocking: its selector thread
+                // ("HttpClient-<id>-SelectorManager", matched by the "HttpClient-" prefix) and the workers that
+                // register I/O events with it share a short lock (a ReentrantLock in recent JDKs), which can briefly
+                // park when the other side holds it.
+                .allowBlockingCallsInside("jdk.internal.net.http.HttpClientImpl$SelectorManager", "run")
+                .allowBlockingCallsInside("jdk.internal.net.http.HttpClientImpl$SelectorManager", "register")
                 .blockingMethodCallback(method -> violations.add(new BlockingOperationError(method)));
     }
 

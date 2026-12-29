@@ -15,6 +15,7 @@ import dev.langchain4j.agentic.internal.AgentHelpers;
 import dev.langchain4j.agentic.internal.Context;
 import dev.langchain4j.agentic.internal.CurrentPlanningContext;
 import dev.langchain4j.agentic.internal.ResolvedParameters;
+import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.AgenticService;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.memory.ChatMemory;
@@ -23,6 +24,7 @@ import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.service.IllegalConfigurationException;
 import java.lang.reflect.Method;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.List;
 import java.util.function.Function;
 
@@ -48,7 +50,10 @@ public class SupervisorAgentServiceImpl<T> extends AbstractServiceBuilder<T, Sup
     }
 
     public SupervisorAgentServiceImpl(Class<T> agentServiceClass, Method agenticMethod, ChatModel chatModel) {
-        this(agentServiceClass, agenticMethod, chatModel, List.of());
+        super(agentServiceClass, agenticMethod);
+        if (!configureSupervisor(AgentHelpers.staticOnly(agentServiceClass))) {
+            this.chatModel(chatModel);
+        }
     }
 
     /**
@@ -58,10 +63,13 @@ public class SupervisorAgentServiceImpl<T> extends AbstractServiceBuilder<T, Sup
      */
     public SupervisorAgentServiceImpl(
             Class<T> agentServiceClass, Method agenticMethod, ChatModel chatModel, List<Object> helperObjects) {
-        super(agentServiceClass, agenticMethod);
-        if (!configureSupervisor(AgentHelpers.of(agentServiceClass, helperObjects))) {
-            this.chatModel(chatModel);
-        }
+        this(agentServiceClass, agenticMethod, chatModel);
+        helperObjects(helperObjects);
+    }
+
+    @Override
+    protected void applyHelperObjects(List<Object> helperObjects) {
+        configureSupervisor(AgentHelpers.instanceOnly(agentServiceClass, helperObjects));
     }
 
     public T build() {
@@ -72,7 +80,10 @@ public class SupervisorAgentServiceImpl<T> extends AbstractServiceBuilder<T, Sup
 
         Context.ContextSummarizer summarizer = contextSummarizer();
         AtomicBoolean subagentsDescriptionsChecked = new AtomicBoolean();
-        return build(() -> new SupervisorPlanner(
+        // its planners are created before the supervisor itself, the first one while it is being built, and ask for
+        // its agent id later
+        AtomicReference<AgentInstance> supervisor = new AtomicReference<>();
+        T agent = build(() -> new SupervisorPlanner(
                 chatModel,
                 chatMemoryProvider,
                 maxAgentsInvocations,
@@ -82,7 +93,10 @@ public class SupervisorAgentServiceImpl<T> extends AbstractServiceBuilder<T, Sup
                 outputKey,
                 output,
                 summarizer,
-                subagentsDescriptionsChecked));
+                subagentsDescriptionsChecked,
+                () -> supervisor.get().agentId()));
+        supervisor.set((AgentInstance) agent);
+        return agent;
     }
 
     public static SupervisorAgentService<SupervisorAgent> builder() {

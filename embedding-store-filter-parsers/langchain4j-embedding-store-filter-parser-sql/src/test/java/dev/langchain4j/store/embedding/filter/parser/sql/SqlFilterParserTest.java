@@ -1606,6 +1606,46 @@ class SqlFilterParserTest {
                         .and(metadataKey("year").isLessThanOrEqualTo(1999L)));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"year", "Year", "month", "day", "hour", "minute", "second", "key", "value"})
+    void should_parse_words_that_are_also_SQL_keywords_as_keys(String key) {
+
+        assertThat(parser.parse(key + " = 1")).isEqualTo(metadataKey(key).isEqualTo(1L));
+        assertThat(parser.parse(key + " NOT BETWEEN 1 AND 2"))
+                .isEqualTo(not(metadataKey(key).isGreaterThanOrEqualTo(1L).and(metadataKey(key).isLessThanOrEqualTo(2L))));
+    }
+
+    @Test
+    void should_parse_IN_followed_by_other_conditions() {
+
+        assertThat(parser.parse("genre IN ('drama', 'comedy') AND rating > 7 OR id NOT IN (1, 2)"))
+                .isEqualTo(metadataKey("genre")
+                        .isIn("drama", "comedy")
+                        .and(metadataKey("rating").isGreaterThan(7L))
+                        .or(metadataKey("id").isNotIn(1L, 2L)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "id = 1; id = 2",
+                "id = 1; DROP TABLE movies",
+                "SELECT name FROM movies WHERE id = 1; DELETE FROM movies",
+                "id = 1 -- comment\n; id = 2"
+            })
+    void should_reject_more_than_one_statement(String sql) {
+
+        assertThatThrownBy(() -> parser.parse(sql))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("The SQL filter must contain a single statement");
+    }
+
+    @Test
+    void should_accept_single_statement_with_trailing_semicolon() {
+
+        assertThat(parser.parse("id = 1;")).isEqualTo(metadataKey("id").isEqualTo(1L));
+    }
+
     @Test
     void should_support_NOT_BETWEEN() {
 

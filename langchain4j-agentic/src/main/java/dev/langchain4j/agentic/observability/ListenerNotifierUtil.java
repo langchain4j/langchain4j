@@ -2,6 +2,7 @@ package dev.langchain4j.agentic.observability;
 
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.decision.response.DecisionResponse;
@@ -164,6 +165,17 @@ public class ListenerNotifierUtil {
                 listener.beforeAgenticScopeDestroyed(agenticScope);
             } catch (Exception e) {
                 LOG.error("beforeAgenticScopeDestroyed listener failed: " + e.getMessage(), e);
+            }
+        }
+    }
+
+    public static void afterAgenticScopeRolledBack(
+            AgentListener listener, AgenticScope agenticScope, AgenticScopeCheckpoint checkpoint) {
+        if (listener != null) {
+            try {
+                listener.afterAgenticScopeRolledBack(agenticScope, checkpoint);
+            } catch (Exception e) {
+                LOG.error("afterAgenticScopeRolledBack listener failed: " + e.getMessage(), e);
             }
         }
     }

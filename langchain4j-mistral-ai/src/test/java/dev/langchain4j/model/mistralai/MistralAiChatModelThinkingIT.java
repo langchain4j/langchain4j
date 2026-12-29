@@ -15,31 +15,33 @@ import dev.langchain4j.model.chat.ChatModel;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 @EnabledIfEnvironmentVariable(named = "MISTRAL_AI_API_KEY", matches = ".+")
 class MistralAiChatModelThinkingIT {
 
-    @ParameterizedTest
-    @EnumSource(
-            value = MistralAiChatModelName.class,
-            names = {"MAGISTRAL_SMALL_LATEST", "MAGISTRAL_MEDIUM_LATEST"})
-    void should_answer_correctly_with_reasoning_model(MistralAiChatModelName modelName) {
+    private static final String REASONING_MODEL = "mistral-medium-3-5";
+
+    @Test
+    void should_answer_correctly_and_return_thinking_with_reasoning_effort() {
         // given
         ChatModel model = MistralAiChatModel.builder()
                 .apiKey(System.getenv("MISTRAL_AI_API_KEY"))
-                .modelName(modelName)
+                .modelName(REASONING_MODEL)
+                .reasoningEffort("high")
+                .returnThinking(true)
                 .logRequests(true)
                 .logResponses(true)
                 .build();
 
         // when
-        String response = model.chat("What is the capital of Germany? Answer in one word.");
+        AiMessage aiMessage = model.chat(userMessage("What is the capital of Germany? Answer in one word."))
+                .aiMessage();
 
         // then
-        assertThat(response).containsIgnoringCase("Berlin");
+        assertThat(aiMessage.text()).containsIgnoringCase("Berlin");
+        assertThat(aiMessage.thinking()).isNotBlank();
     }
 
     @Test
@@ -51,7 +53,8 @@ class MistralAiChatModelThinkingIT {
         ChatModel model = MistralAiChatModel.builder()
                 .httpClientBuilder(new MockHttpClientBuilder(spyingHttpClient))
                 .apiKey(System.getenv("MISTRAL_AI_API_KEY"))
-                .modelName(MistralAiChatModelName.MAGISTRAL_MEDIUM_LATEST)
+                .modelName(REASONING_MODEL)
+                .reasoningEffort("high")
                 .sendThinking(true)
                 .build();
 
@@ -82,7 +85,8 @@ class MistralAiChatModelThinkingIT {
         ChatModel model = MistralAiChatModel.builder()
                 .httpClientBuilder(new MockHttpClientBuilder(spyingHttpClient))
                 .apiKey(System.getenv("MISTRAL_AI_API_KEY"))
-                .modelName(MistralAiChatModelName.MAGISTRAL_MEDIUM_LATEST)
+                .modelName(REASONING_MODEL)
+                .reasoningEffort("high")
                 .sendThinking(sendThinking)
                 .build();
 
@@ -111,7 +115,8 @@ class MistralAiChatModelThinkingIT {
         ChatModel model = MistralAiChatModel.builder()
                 .httpClientBuilder(new MockHttpClientBuilder(spyingHttpClient))
                 .apiKey(System.getenv("MISTRAL_AI_API_KEY"))
-                .modelName(MistralAiChatModelName.MAGISTRAL_MEDIUM_LATEST)
+                .modelName(REASONING_MODEL)
+                .reasoningEffort("high")
                 .sendThinking(true)
                 .build();
 
@@ -150,7 +155,8 @@ class MistralAiChatModelThinkingIT {
         ChatModel model = MistralAiChatModel.builder()
                 .httpClientBuilder(new MockHttpClientBuilder(spyingHttpClient))
                 .apiKey(System.getenv("MISTRAL_AI_API_KEY"))
-                .modelName(MistralAiChatModelName.MAGISTRAL_MEDIUM_LATEST)
+                .modelName(REASONING_MODEL)
+                .reasoningEffort("high")
                 .sendThinking(true)
                 .build();
 

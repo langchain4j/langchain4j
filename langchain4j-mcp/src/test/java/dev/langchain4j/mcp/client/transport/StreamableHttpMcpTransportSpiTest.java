@@ -834,19 +834,9 @@ class StreamableHttpMcpTransportSpiTest {
 
     private void start(StreamableHttpMcpTransport.Builder builder) {
         transport = builder.build();
-        transport.start(new McpOperationHandler(
-                pendingOperations,
-                List::of,
-                transport,
-                null,
-                () -> {},
-                null,
-                () -> {},
-                null,
-                null,
-                null,
-                null,
-                null,
-                null));
+        transport.start(McpOperationHandler.builder()
+                .pendingOperations(pendingOperations)
+                .transport(transport)
+                .build());
     }
 }

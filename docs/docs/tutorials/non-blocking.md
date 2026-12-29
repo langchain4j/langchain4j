@@ -85,9 +85,10 @@ information the callback-based `TokenStream` gives you:
 | `BeforeToolExecutionEvent`, `AfterToolExecutionEvent` | a tool about to run, and its result |
 | `IntermediateResponseEvent` | the response that closed one tool-calling round |
 | `RetrievedContentsEvent` | content retrieved by RAG |
-| `ToolCompensatedEvent` | a completed tool was compensated (rolled back), because another tool call failed (see [Compensating Tool Actions](/tutorials/tools#compensating-tool-actions)); `compensationError()` returns the error when the rollback failed. A rollback after a cancellation is not in the stream, because nothing is delivered after a cancel: register a `ToolCompensatedEventListener` for it (see [Observability](/tutorials/observability)) |
+| `ToolCompensatedEvent` | a completed tool was compensated (rolled back), because another tool call failed (see [Compensating Tool Actions](tools.md#compensating-tool-actions)) or a [tool guardrail](tool-guardrails.md#compensation) rejected a call or a result; `compensationError()` returns the error when the rollback failed. A rollback after a cancellation is not in the stream, because nothing is delivered after a cancel: register a `ToolCompensatedEventListener` for it (see [Observability](observability.md)) |
 | `RawEvent` | a provider-specific event LangChain4j does not map |
 | `FinalResponseEvent` | the final answer |
+| `ToolApprovalRequestedEvent` | the invocation suspended, because tool calls wait for approval: it is the last event, instead of `FinalResponseEvent` (see [Tool Approval](tool-approval.md)) |
 
 ```java
 assistant.chatEvents("What is the weather in Munich?").subscribe(new Flow.Subscriber<>() {
@@ -150,7 +151,7 @@ return type currently fails. Use `CompletableFuture` or `Flow.Publisher` and ada
 :::
 
 `Flux<String>` is served by the older `TokenStream`-based adapter in the same module — see
-[AI Services](/tutorials/ai-services#flux). It predates this feature, is not part of the non-blocking path
+[AI Services](ai-services.md#flux). It predates this feature, is not part of the non-blocking path
 described here, and works with every provider.
 
 ## What has to be non-blocking
@@ -179,8 +180,11 @@ future or publisher fails with an `AsyncNotSupportedException` naming the compon
 `AsyncNotSupportedException` is an `UnsupportedFeatureException`, so one catch clause covers both flavours of
 "not supported", and it is never retried.
 
-The asynchronous methods never throw: every failure, including an invalid request, completes the returned future
-exceptionally or reaches the subscriber's `onError`. So handle errors on the future (for example with
+The asynchronous methods never throw: every failure, including an invalid request, a configuration error of the
+AI Service method and an `Error` such as an `AssertionError`, completes the returned future exceptionally or reaches
+the subscriber's `onError`. Only a `VirtualMachineError`, such as an `OutOfMemoryError`, is thrown. The other
+exception is a `Flow.Publisher` method whose element type is not supported: no such publisher can be built, so the
+call throws an `IllegalConfigurationException`. So handle errors on the future (for example with
 `exceptionally(...)` or `whenComplete(...)`) or in `onError`, not with a `try`/`catch` around the call.
 
 ## Blocking code you cannot avoid
@@ -197,7 +201,7 @@ own bounded `Executor` (see below) if that matters to you.
 
 This applies to `@Tool`-annotated methods. A hand-written `ToolExecutor` that does not override `executeAsync`
 fails loudly with an `AsyncNotSupportedException` instead, like any other component that has not opted in.
-Compensating actions (see [Compensating Tool Actions](/tutorials/tools#compensating-tool-actions)) are not offloaded:
+Compensating actions (see [Compensating Tool Actions](tools.md#compensating-tool-actions)) are not offloaded:
 they run on the thread that starts the rollback, so a compensating action that blocks should do its work on its own
 executor and return a `CompletableFuture`.
 
@@ -226,14 +230,14 @@ deliberately different. If you are migrating an existing method, these are the o
 | Multiple tool calls | executed **sequentially** | executed **concurrently** |
 | Tool **execution** error | sent back to the LLM | **fails the invocation**, unless the exception implements `ToolErrorVisibleToLlm` |
 | Tool **argument-parse** error | **fails the invocation** | sent back to the LLM |
-| `@Moderate` | supported | rejected at AI Service creation |
+| `@Moderate` | supported | not supported: the invocation fails with an `IllegalConfigurationException` |
 
 ### Tool errors
 
 The two tool error defaults are reversed on purpose. Sending an *execution* failure to the LLM hides a bug in your
 tool from you and invites the model to invent an answer around it, so the asynchronous modes fail the invocation
 instead, unless the exception itself says what the LLM may be told
-(see [`ToolErrorVisibleToLlm`](/tutorials/tools#deciding-per-exception-what-the-llm-sees)). A malformed *argument* string, on the other hand, is something the model produced and can usually fix
+(see [`ToolErrorVisibleToLlm`](tools.md#deciding-per-exception-what-the-llm-sees)). A malformed *argument* string, on the other hand, is something the model produced and can usually fix
 when told, so it is sent back rather than failing the call.
 
 Both remain configurable, and an explicitly configured handler is used by every mode:
@@ -247,7 +251,10 @@ AiServices.builder(Assistant.class)
         .build();
 ```
 
-See [Error Handling](/tutorials/tools#error-handling) for what those handlers can do.
+See [Error Handling](tools.md#error-handling) for what those handlers can do.
+When a tool error ends the call, a result for every tool call of that LLM response is still saved in the
+`ChatMemory`, so that the next call in the same conversation sends a valid history
+(see [When a Tool Error Ends the Call](tools.md#when-a-tool-error-ends-the-call)).
 
 ### Tool concurrency
 
@@ -255,12 +262,19 @@ Because tools always run on an `Executor` in these modes, several tool calls in 
 time. If your tools are not safe to run concurrently, pass a single-threaded executor:
 `executeToolsConcurrently(Executors.newSingleThreadExecutor())`.
 If the executor rejects a tool call, the other tool calls of the response still run, and the invocation fails once
-all of them have finished (see [Executing Tools Concurrently](/tutorials/tools#executing-tools-concurrently)).
+all of them have finished (see [Executing Tools Concurrently](tools.md#executing-tools-concurrently)).
+
+If a streaming model announces a tool call but returns a text-only final response, the reactive publisher and a
+`TokenStream` with concurrent tool execution wait for the started tools and then fail the invocation.
+The same applies when only some calls were announced and an announced position falls outside the final response.
+With [compensation](tools.md#compensating-tool-actions) enabled, successful compensable calls are rolled
+back before the caller receives the error.
 
 ### Event ordering
 
-On the reactive path a tool starts as soon as its `CompleteToolCallEvent` is emitted, so it overlaps the rest of
-the round. A round's `BeforeToolExecutionEvent` / `AfterToolExecutionEvent` may therefore arrive **before** that
+On the reactive path a tool starts while the round is still streaming: once the `CompleteToolCallEvent` of the next
+tool call is emitted, or, for the last tool call, once the round's response is complete (the output token limit can
+still cut off the last call until then). So it overlaps the rest of the round. A round's `BeforeToolExecutionEvent` / `AfterToolExecutionEvent` may therefore arrive **before** that
 round's `IntermediateResponseEvent`. Treat `IntermediateResponseEvent` as a per-round marker, not as a barrier
 that all of the round's tool events precede. The callback-based `TokenStream` always reports the intermediate
 response first.
@@ -349,7 +363,11 @@ Some things to be aware of:
   and most offloaded work is submitted after the model has answered, from the thread that delivered the answer. It
   can be combined with `captureContext()`: tasks then run with the captured context.
 - Work that LangChain4j does not offload — guardrails, chat memory, listeners, streaming callbacks — runs on
-  whichever thread is current and does not get the captured context.
+  whichever thread is current and does not get the captured context. The exception is a tool call whose
+  [tool guardrails](tool-guardrails.md#non-blocking-and-reactive-modes) complete on another thread: the rest
+  of its round moves back to the executor of the tools, with the captured context, so adding an asynchronous tool
+  guardrail does not move your callbacks and the listeners of the tool events to a thread of the guardrail. The
+  listeners of the tool guardrail events themselves run on the thread that completes the guardrail.
 - Work offloaded outside an AI Service invocation does not get it either: retry backoff, threads that a model
   integration starts on its own (for example to read a streaming response), and the parallel and asynchronous agents
   of `langchain4j-agentic`. Combine `captureContext()` with a context-propagating executor if you need context
@@ -369,7 +387,7 @@ Some things to be aware of:
 
 `InvocationContext` is unaffected — it is passed explicitly as a parameter, never through a thread-local. Its
 `parentInvocationId()` is not carried by the captured context either, see
-[Linking nested invocations](/tutorials/observability#linking-nested-invocations).
+[Linking nested invocations](observability.md#linking-nested-invocations).
 :::
 
 ## Model listeners must not block
@@ -377,7 +395,7 @@ Some things to be aware of:
 `ChatModelListener` and `EmbeddingModelListener` callbacks are invoked synchronously on the model's own threads and
 are never offloaded. On the asynchronous and reactive APIs that means the transport's I/O worker. A listener that
 performs blocking I/O there stalls that worker and degrades throughput for every in-flight call — offload such work
-to your own executor from inside the callback. See [Observability](/tutorials/observability).
+to your own executor from inside the callback. See [Observability](observability.md).
 
 ## Provider support
 
@@ -402,10 +420,12 @@ Support is opt-in per provider and is being rolled out gradually. Today:
 
 Beyond chat models: OpenAI implements asynchronous embeddings (`embedAsync`), Cohere asynchronous scoring
 (`scoreAsync`) and Tavily asynchronous web search (`searchAsync`). The decision models of OpenAI, OpenAI Official,
-Ollama, TypeSafe, Google AI Gemini and Google GenAI implement asynchronous decisions (`decideAsync`).
+Ollama, TypeSafe, Jina, Elasticsearch, Google AI Gemini and Google GenAI implement asynchronous decisions
+(`decideAsync`).
 
 A provider that has not opted in is unaffected on the synchronous and `TokenStream` APIs — those keep working
-exactly as before.
+exactly as before. One exception: a `TokenStream` AI Service with a [tool call policy](tool-approval.md), or
+with a tool that requires approval, decides about the tool calls without blocking (see below).
 
 ### The same applies to everything else in the call
 
@@ -415,11 +435,19 @@ interaction fails the call the same way. In practice that means:
 | Component | What it must implement | Bundled implementations |
 |---|---|---|
 | Chat memory | `addAsync` / `messagesAsync` / `setAsync` | `MessageWindowChatMemory`, `InMemoryChatMemoryStore` and `InfinispanChatMemoryStore` already do |
-| Guardrails | `validateAsync` | none — a guardrail you write must override it, even if it does no I/O |
+| Guardrails, including [tool guardrails](tool-guardrails.md) | `validateAsync` | none — a guardrail you write must override it, even if it does no I/O |
 | Content retriever, query router, aggregator | `retrieveAsync`, `routeAsync`, `aggregateAsync` | opt into offloading instead with `offloadBlocking(true)` |
 | Embedding store | `searchAsync` | `InMemoryEmbeddingStore` and `InfinispanEmbeddingStore` already do; for other stores, use the retriever's `offloadBlocking(true)` |
 | Custom `ToolExecutor` | `executeAsync` | `@Tool`-annotated methods are offloaded for you |
-| Chat model router ([`RoutingChatModel`](/tutorials/model-routing)) | `routeAsync` | `DecisionModelChatModelRouter` does, if its decision model supports `decideAsync` |
+| Chat model router ([`RoutingChatModel`](model-routing.md)) | `routeAsync` | `DecisionModelChatModelRouter` does, if its decision model supports `decideAsync` |
+| [Tool call policy](tool-approval.md) | `decideAsync` | the built-in policies do; `DecisionModelToolCallPolicy` if its decision model supports `decideAsync`, and `ChatModelToolCallPolicy` if its chat model supports `chatAsync` |
+| [Tool call approver](tool-approval.md#tool-call-approvers) | `decideAsync` | `ToolCallApprover.forEachToolCall(...)` does; `DecisionModelToolCallApprover` if its decision model supports `decideAsync`, and `ChatModelToolCallApprover` if its chat model supports `chatAsync` |
+
+A `TokenStream` AI Service with a tool call policy, or with a tool that requires approval, decides about the tool
+calls of each response in the same way,
+without blocking the thread that streams the response of the model: its policy and its approver must implement
+`decideAsync`, and its tool input guardrails `validateAsync`, as in the table above. Its tools and its other guardrails run as usual for a
+`TokenStream`.
 
 A guardrail that does no blocking work can call `validate(...)` directly. Like every asynchronous method, it reports
 a failure through the returned future instead of throwing:
@@ -435,6 +463,8 @@ public CompletableFuture<InputGuardrailResult> validateAsync(InputGuardrailReque
 }
 ```
 
+[Tool guardrails](tool-guardrails.md) have the same contract, and `ToolInputGuardrail` and `ToolOutputGuardrail` have a `validateAsync` too. A tool guardrail that does not implement it fails the call with an `AsyncNotSupportedException`, reported as a fatal `ToolInputGuardrailException` or `ToolOutputGuardrailException`. In these modes, a fatal tool guardrail failure fails the future (or the publisher), it is never thrown from a callback thread, and the [compensable tools](tools.md#compensating-tool-actions) are rolled back before the `CompletableFuture` or the `Flow.Publisher` fails.
+
 ### Spring Boot
 
 `Flux<String>` keeps working with **every** provider, including those in the ❌ row: it is served by the
@@ -445,7 +475,7 @@ provider constraint as the JDK types — see [Third-party reactive types](#third
 
 With the OpenAI starter, the non-blocking modes are sent with Spring's `WebClient`, so they need it on the classpath
 (`spring-boot-starter-webclient` on Spring Boot 4, `spring-webflux` on Spring Boot 3). See
-[Spring Boot Integration](/tutorials/spring-boot-integration) for which dependency to add and which customizations
+[Spring Boot Integration](spring-boot-integration.md) for which dependency to add and which customizations
 apply.
 
 To make ambient context follow an asynchronous invocation, let LangChain4j offload to the application's own

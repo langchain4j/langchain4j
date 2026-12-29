@@ -64,6 +64,19 @@ function HomepageHeader() {
                             Introduction
                         </Link>
                     </div>
+                    <p className={styles.heroProof}>
+                        Quarkus, Helidon, Micronaut, Apache Camel, Camunda, Kestra and
+                        WildFly <Link to="https://github.com/langchain4j/langchain4j#built-on-langchain4j">build on LangChain4j</Link>.{' '}
+                        <Link to="https://github.com/langchain4j/langchain4j/releases">A new release about every three weeks</Link>.
+                    </p>
+                    <p className={styles.heroBadges}>
+                        <a href="https://github.com/langchain4j/langchain4j/stargazers">
+                            <img src="https://img.shields.io/github/stars/langchain4j/langchain4j?style=flat&label=GitHub%20stars" alt="GitHub stars"/>
+                        </a>
+                        <a href="https://github.com/langchain4j/langchain4j/graphs/contributors">
+                            <img src="https://img.shields.io/github/contributors/langchain4j/langchain4j?style=flat&label=contributors" alt="Contributors"/>
+                        </a>
+                    </p>
                 </div>
                 <div className={clsx('col col--7', styles.heroCode)}>
                     <CodeBlock language="java">{heroCode}</CodeBlock>

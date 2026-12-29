@@ -1,11 +1,14 @@
 package dev.langchain4j.agentic.agent;
 
+import static dev.langchain4j.agentic.internal.AgentUtil.untypedAgentMemoryId;
+
 import dev.langchain4j.agentic.UntypedAgent;
 import dev.langchain4j.agentic.planner.AgentArgument;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.service.AiServiceContext;
 import dev.langchain4j.service.AiServices;
 import java.util.Arrays;
+import java.util.Map;
 
 public class UntypedAgentBuilder extends AgentBuilder<UntypedAgent, UntypedAgentBuilder> {
 
@@ -48,5 +51,7 @@ public class UntypedAgentBuilder extends AgentBuilder<UntypedAgent, UntypedAgent
     @Override
     protected void build(DefaultAgenticScope agenticScope, AiServiceContext context, AiServices<UntypedAgent> aiServices) {
         context.returnType = returnType;
+        // the method of an untyped agent has no @MemoryId parameter: its memory id is an entry of its input
+        context.memoryIdResolver = args -> args[0] instanceof Map<?, ?> input ? untypedAgentMemoryId(input) : null;
     }
 }

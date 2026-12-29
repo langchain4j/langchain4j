@@ -31,7 +31,7 @@
             "minimumReleaseAgeBehaviour": "timestamp-optional"
         },
         {
-            // each workflow job pins its JDK major on purpose (the 17, 21 and 25 builds)
+            // each workflow job pins its JDK major on purpose (17, every newer LTS and the latest GA release)
             "matchPackageNames": ["java-jdk"],
             "matchUpdateTypes": ["major"],
             "enabled": false
@@ -253,6 +253,13 @@
             "matchFileNames": ["integration-tests/**/*-spring-boot3/pom.xml"],
             "matchPackageNames": ["org.springframework.boot:*"],
             "allowedVersions": "(,4)"
+        },
+        {
+            // later versions break metadata filters of SqlFilterParser: 5.3 reads "a IN (1, 2) AND b = 3" as one IN,
+            // 5.4 reads the keys year, month, day, hour, minute and second as date units (and loses their case) and
+            // fails on "key NOT BETWEEN ..."; lift this cap once SqlFilterParserTest passes on a later version
+            "matchPackageNames": ["com.github.jsqlparser:jsqlparser"],
+            "allowedVersions": "(,5.3)"
         },
         {
             // the Milvus tests pin one image per server major version; a new major gets its own entry instead

@@ -93,7 +93,7 @@ class OpenAiOfficialChatModelIT extends AbstractChatModelIT {
         OpenAiOfficialChatModel model = OpenAiOfficialChatModel.builder()
                 .baseUrl(System.getenv("OPENAI_BASE_URL"))
                 .apiKey(System.getenv("OPENAI_API_KEY"))
-                .modelName("gpt-5-nano")
+                .modelName("gpt-6-luna")
                 .build();
 
         Path file =

@@ -142,7 +142,8 @@ class SupervisorSubagentsDescriptionTest {
                 "output",
                 null,
                 null,
-                subagentsDescriptionsChecked);
+                subagentsDescriptionsChecked,
+                () -> "supervisor");
     }
 
     @Test

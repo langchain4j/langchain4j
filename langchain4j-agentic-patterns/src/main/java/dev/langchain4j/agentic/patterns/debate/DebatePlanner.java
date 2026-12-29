@@ -25,7 +25,8 @@ import org.slf4j.LoggerFactory;
  * is reached, at which point the judge agent (the last registered subagent) renders a final verdict.
  * <p>
  * A debate suspended while its judge is running, for example because the judge waits for a human, resumes at the
- * judge when it is invoked again, so that the verdict is not lost.
+ * judge when it is invoked again, so that the verdict is not lost. One interrupted in the middle of a round resumes
+ * that round: the debaters that already spoke in it are not invoked again, and the others see the same context.
  */
 public class DebatePlanner implements Planner {
 
@@ -45,6 +46,7 @@ public class DebatePlanner implements Planner {
     private int completedInRound = 0;
     private final Map<String, Object> lastDebatersMessages = new HashMap<>();
     private boolean judgePhase = false;
+    private boolean resumed = false;
 
     public DebatePlanner() {
         this(DEFAULT_MAX_ROUNDS, ConvergenceStrategy.unanimous());
@@ -82,6 +84,12 @@ public class DebatePlanner implements Planner {
             // before the judge has rendered its verdict
             LOG.info("Resuming the debate at the judge of round {}", currentRound);
             return call(judge);
+        }
+        if (resumed) {
+            // the context of the round in progress is the one saved in the scope, and the debaters that already
+            // completed in this round are removed from the action by the execution loop
+            LOG.info("Resuming debate round {} with {} of {} debaters done", currentRound, completedInRound, debaters.size());
+            return call(debaters);
         }
         planningContext.agenticScope().writeState(DEBATE_CONTEXT_KEY, "");
         LOG.info("Starting debate round 1 with {} debaters", debaters.size());
@@ -140,8 +148,9 @@ public class DebatePlanner implements Planner {
     public Map<String, Object> executionState() {
         return Map.of(
                 "currentRound", currentRound,
+                "completedInRound", completedInRound,
                 "judgePhase", judgePhase,
-                "lastDebatersMessages", lastDebatersMessages);
+                "lastDebatersMessages", new HashMap<>(lastDebatersMessages));
     }
 
     @Override
@@ -149,6 +158,10 @@ public class DebatePlanner implements Planner {
         Object savedRound = state.get("currentRound");
         if (savedRound instanceof Number n) {
             this.currentRound = n.intValue();
+            this.resumed = true;
+        }
+        if (state.get("completedInRound") instanceof Number completed) {
+            this.completedInRound = completed.intValue();
         }
         Object savedJudgePhase = state.get("judgePhase");
         if (savedJudgePhase instanceof Boolean savedJudge) {

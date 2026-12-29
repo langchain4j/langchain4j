@@ -5,7 +5,7 @@
     <parent>
         <groupId>dev.langchain4j</groupId>
         <artifactId>langchain4j-parent</artifactId>
-        <version>1.25.0-beta35-SNAPSHOT</version>
+        <version>1.26.0-beta36-SNAPSHOT</version>
         <relativePath>../langchain4j-parent/pom.xml</relativePath>
     </parent>
 
@@ -31,6 +31,7 @@
         <module>integration-tests-class-metadata-provider</module>
         <module>integration-tests-class-metadata-provider/integration-tests-class-metadata-provider-spring</module>
         <module>integration-tests-class-metadata-provider/integration-tests-class-metadata-provider-spring-boot3</module>
+        <module>integration-tests-class-metadata-provider/integration-tests-class-metadata-provider-string-keys</module>
         <module>integration-tests-decision-models</module>
         <module>integration-tests-guardrails</module>
         <module>integration-tests-jackson3</module>

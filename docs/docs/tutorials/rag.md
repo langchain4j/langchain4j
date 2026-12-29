@@ -1,22 +1,29 @@
 ---
 sidebar_position: 8
-description: "Retrieval-Augmented Generation in LangChain4j: load, split, embed and store documents, then retrieve relevant content to ground LLM answers."
+title: "RAG (Retrieval-Augmented Generation) in Java"
+sidebar_label: "RAG (Retrieval-Augmented Generation)"
+description: "RAG in Java with LangChain4j: load, split, embed and store your documents, then retrieve the relevant parts so the LLM answers from your own data."
 ---
 
 # RAG (Retrieval-Augmented Generation)
 
-LLM's knowledge is limited to the data it has been trained on.
-If you want to make an LLM aware of domain-specific knowledge or proprietary data, you can:
-- Use RAG, which we will cover in this section
+An LLM knows only the data it was trained on. It does not know your documents, your product data,
+or anything that happened after its training. To let it answer questions about such data, you can:
+- Use RAG, which this page covers
 - Fine-tune the LLM with your data
-- [Combine both RAG and fine-tuning](https://gorilla.cs.berkeley.edu/blogs/9_raft.html)
+- [Combine RAG and fine-tuning](https://gorilla.cs.berkeley.edu/blogs/9_raft.html)
+
+RAG is usually the easiest place to start: you do not train a model,
+and when your data changes, you only update what RAG searches.
 
 
 ## What is RAG?
-Simply put, RAG is the way to find and inject relevant pieces of information from your data
-into the prompt before sending it to the LLM.
-This way LLM will get (hopefully) relevant information and will be able to reply using this information,
-which should reduce the probability of hallucinations.
+With RAG, your application does not send the user's question to the LLM directly.
+It first searches your own data for the pieces of information that are relevant to the question,
+adds them to the prompt, and then sends the prompt to the LLM.
+The LLM answers with this information in front of it.
+This way it can answer questions about data it has never seen,
+and it is less likely to make up an answer (hallucinate), although RAG cannot rule this out completely.
 
 Relevant pieces of information can be found using various
 [information retrieval](https://en.wikipedia.org/wiki/Information_retrieval) methods.
@@ -32,11 +39,27 @@ or other similarity/distance measures between the query vector and document vect
 thus capturing deeper semantic meanings.
 - Hybrid. Combining multiple search methods (e.g., full-text + vector) usually improves the effectiveness of the search.
 
-Currently, this page focuses mostly on vector search.
-Full-text search is currently supported by the Azure AI Search, Elasticsearch and Infinispan integrations,
-and hybrid search by Azure AI Search and Elasticsearch,
-see `AzureAiSearchContentRetriever`, `ElasticsearchContentRetriever` and `InfinispanContentRetriever` for more details.
-We plan to expand the RAG toolbox to include full-text and hybrid search in the near future.
+This page focuses mostly on vector search, which works with every [embedding store](../integrations/embedding-stores/index.md).
+Full-text and hybrid search are done by the search engine or database itself,
+so they are available in the integrations whose backend supports them:
+
+| Integration | Full-text search | Hybrid search |
+|---|---|---|
+| [Azure AI Search](../integrations/embedding-stores/azure-ai-search.md) | ✅ `AzureAiSearchContentRetriever` | ✅ `AzureAiSearchContentRetriever`, optionally with re-ranking |
+| [Azure Cosmos DB for NoSQL](../integrations/embedding-stores/azure-cosmos-nosql.md) | ✅ `AzureCosmosDBNoSqlContentRetriever` | ✅ `AzureCosmosDBNoSqlContentRetriever` |
+| [Elasticsearch](../integrations/embedding-stores/elasticsearch.md) | ✅ `ElasticsearchContentRetriever` | ✅ `ElasticsearchContentRetriever` |
+| [Infinispan](../integrations/embedding-stores/infinispan.md) | ✅ `InfinispanContentRetriever` | |
+| [Milvus](../integrations/embedding-stores/milvus.md) (`langchain4j-milvus-v2`) | | ✅ dense and sparse vectors, including Milvus' built-in BM25 |
+| [Neo4j](../integrations/embedding-stores/neo4j.md) | | ✅ vector and full-text index |
+| [PGVector](../integrations/embedding-stores/pgvector.md) | | ✅ vector and PostgreSQL full-text search (`SearchMode.HYBRID`) |
+
+You can also combine search methods yourself: a `DefaultQueryRouter` sends each query to several content retrievers
+(for example, one for vector search and one for full-text search),
+and the `DefaultRetrievalAugmentor` merges their results with Reciprocal Rank Fusion
+(see [Query Router](#query-router) and [Content Aggregator](#content-aggregator)).
+And retrieval does not have to run for every message:
+you can [give a content retriever to the LLM as a tool](ai-services.md#rag-as-a-tool),
+so that the LLM decides when to search.
 
 
 ## RAG Stages
@@ -78,9 +101,9 @@ Here is a simplified diagram of the retrieval stage:
 ## RAG Flavours in LangChain4j
 
 LangChain4j offers three flavors of RAG:
-- [Easy RAG](/tutorials/rag/#easy-rag): the easiest way to start with RAG
-- [Naive RAG](/tutorials/rag/#naive-rag): a basic implementation of RAG using vector search
-- [Advanced RAG](/tutorials/rag/#advanced-rag): a modular RAG framework that allows for additional steps such as
+- [Easy RAG](rag.md#easy-rag): the easiest way to start with RAG
+- [Naive RAG](rag.md#naive-rag): a basic implementation of RAG using vector search
+- [Advanced RAG](rag.md#advanced-rag): a modular RAG framework that allows for additional steps such as
 query transformation, retrieval from multiple sources, and re-ranking
 
 
@@ -90,7 +113,7 @@ You don't have to learn about embeddings, choose a vector store, find the right 
 figure out how to parse and split documents, etc.
 Just point to your document(s), and LangChain4j will do its magic.
 
-If you need a customizable RAG, skip to the [next section](/tutorials/rag#core-rag-apis).
+If you need a customizable RAG, skip to the [next section](rag.md#core-rag-apis).
 
 If you are using Quarkus, there is an even easier way to do Easy RAG.
 Please read [Quarkus documentation](https://docs.quarkiverse.io/quarkus-langchain4j/dev/rag-easy-rag.html).
@@ -107,11 +130,11 @@ adjusting and customizing more and more aspects.
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-easy-rag</artifactId>
-    <version>1.24.1-beta34</version>
+    <version>1.25.1-beta35</version>
 </dependency>
 ```
 On Windows, Easy RAG needs a recent JDK, because it runs an in-process embedding model.
-See the Windows note on the [In-process (ONNX)](/integrations/embedding-models/in-process) page.
+See the Windows note on the [In-process (ONNX)](../integrations/embedding-models/1-in-process.md) page.
 
 2. Let's load your documents:
 ```java
@@ -136,7 +159,7 @@ List<Document> documents = FileSystemDocumentLoader.loadDocuments(
         "/home/langchain4j/documentation",
         ApacheTikaDocumentParser.builder().maxCharacters(-1).build());
 ```
-See [Apache Tika](/integrations/document-parsers/apache-tika) for more details.
+See [Apache Tika](../integrations/document-parsers/apache-tika.md) for more details.
 </details>
 
 <details>
@@ -160,7 +183,7 @@ in glob: `glob:**.pdf`.
 
 3. Now, we need to preprocess and store documents in a specialized embedding store, also known as vector database.
 This is necessary to quickly find relevant pieces of information when a user asks a question.
-We can use any of our 30+ [supported embedding stores](/integrations/embedding-stores),
+We can use any of our 30+ [supported embedding stores](../integrations/embedding-stores/index.md),
 but for simplicity, we will use an in-memory one:
 ```java
 InMemoryEmbeddingStore<TextSegment> embeddingStore = new InMemoryEmbeddingStore<>();
@@ -186,13 +209,13 @@ Therefore, we can easily load it into memory and run it in the same process usin
 Yes, that's right, you can convert text into embeddings entirely offline, without any external services,
 in the same JVM process.
 LangChain4j offers some popular embedding models
-[out-of-the-box](/integrations/embedding-models/in-process).
+[out-of-the-box](../integrations/embedding-models/1-in-process.md).
 :::
 
 3. All `TextSegment`-`Embedding` pairs are stored in the `EmbeddingStore`.
 </details>
 
-4. The last step is to create an [AI Service](/tutorials/ai-services) that will serve as our API to the LLM:
+4. The last step is to create an [AI Service](ai-services.md) that will serve as our API to the LLM:
 ```java
 interface Assistant {
 
@@ -371,7 +394,7 @@ The default implementation is `LLMGraphTransformer`, which uses a language model
 <dependency>
   <groupId>dev.langchain4j</groupId>
   <artifactId>langchain4j-community-llm-graph-transformer</artifactId>
-  <version>${latest version here}</version>
+  <version>1.25.0-beta35</version>
 </dependency>
 ```
 
@@ -542,7 +565,7 @@ Read more about vector embeddings here:
 ### Embedding Model
 The `EmbeddingModel` interface represents a special type of model that converts text into an `Embedding`.
 
-Currently supported embedding models can be found [here](/category/embedding-models).
+Currently supported embedding models can be found [here](../../category/embedding-models/).
 
 <details>
 <summary>Useful methods</summary>
@@ -587,14 +610,14 @@ EmbeddingResponse response = embeddingModel.embed(EmbeddingRequest.builder()
 
 A model declares its supported modalities via `supportedContentTypes()`; passing an image to a text-only model
 fails fast with `UnsupportedFeatureException`. `EmbeddingModel` observability (listeners) is described in the
-[Observability](/tutorials/observability) tutorial.
+[Observability](observability.md) tutorial.
 
 
 ### Embedding Store
 The `EmbeddingStore` interface represents a store for `Embedding`s, also known as vector database.
 It allows for the storage and efficient search of similar (close in the embedding space) `Embedding`s.
 
-Currently supported embedding stores can be found [here](/integrations/embedding-stores).
+Currently supported embedding stores can be found [here](../integrations/embedding-stores/index.md).
 
 `EmbeddingStore` can store `Embedding`s alone or together with the corresponding `TextSegment`:
 - It can store only `Embedding`, by ID. Original embedded data can be stored elsewhere and correlated using the ID.
@@ -666,7 +689,7 @@ Individual embedding stores may support only some of these value types.
 
 :::note
 Not all embedding stores support filtering by `Metadata`,
-please see the "Filtering by Metadata" column [here](https://docs.langchain4j.dev/integrations/embedding-stores/).
+please see the "Filtering by Metadata" column [here](../integrations/embedding-stores/index.md).
 
 Some stores that support filtering by `Metadata` do not support all possible `Filter` types/operations.
 For example, `ContainsString` is currently supported only by Milvus, PgVector and Qdrant.
@@ -682,7 +705,7 @@ It is in the `langchain4j-embedding-store-filter-parser-sql` module:
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-embedding-store-filter-parser-sql</artifactId>
-    <version>1.24.1-beta34</version>
+    <version>1.25.1-beta35</version>
 </dependency>
 ```
 
@@ -818,7 +841,7 @@ EmbeddingStoreIngestor ingestor = EmbeddingStoreIngestor.builder()
     })
 
     // splitting each Document into TextSegments of 1000 tokens each, with a 200-token overlap
-    .documentSplitter(DocumentSplitters.recursive(1000, 200, new OpenAiTokenCountEstimator("gpt-4o-mini")))
+    .documentSplitter(DocumentSplitters.recursive(1000, 200, new OpenAiTokenCountEstimator("gpt-6-luna")))
 
     // adding a name of the Document to each TextSegment to improve the quality of search
     .textSegmentTransformer(textSegment -> TextSegment.from(
@@ -856,7 +879,7 @@ support the input type parameter (see its `supportedParameters()`), otherwise em
 Once our documents are ingested (see previous sections), we can create
 an `EmbeddingStoreContentRetriever` to enable naive RAG functionality.
 
-When using [AI Services](/tutorials/ai-services), naive RAG can be configured as follows:
+When using [AI Services](ai-services.md), naive RAG can be configured as follows:
 ```java
 ContentRetriever contentRetriever = EmbeddingStoreContentRetriever.builder()
     .embeddingStore(embeddingStore)
@@ -903,7 +926,7 @@ Please refer to the Javadoc of each component for more details.
 It is responsible for augmenting a `ChatMessage` with relevant `Content`s
 retrieved from various sources.
 
-An instance of a `RetrievalAugmentor` can be specified during the creation of an [AI Service](/tutorials/ai-services):
+An instance of a `RetrievalAugmentor` can be specified during the creation of an [AI Service](ai-services.md):
 ```java
 Assistant assistant = AiServices.builder(Assistant.class)
     ...
@@ -932,7 +955,7 @@ It contains the text of the query and query metadata.
 The `Metadata` inside the `Query` contains information that might be useful in various components
 of the RAG pipeline, for example:
 - `Metadata.userMessage()` - the original `UserMessage` that should be augmented
-- `Metadata.chatMemoryId()` - the value of a `@MemoryId`-annotated method parameter. More details [here](/tutorials/ai-services/#chat-memory). This can be used to identify the user and apply access restrictions or filters during the retrieval.
+- `Metadata.chatMemoryId()` - the value of a `@MemoryId`-annotated method parameter. More details [here](ai-services.md#chat-memory). This can be used to identify the user and apply access restrictions or filters during the retrieval.
 - `Metadata.chatMemory()` - all previous `ChatMessage`s. This can help to understand the context in which the `Query` was asked.
 - `Metadata.invocationParameters()` - contains `InvocationParameters` that can be specified when invoking AI Service:
 
@@ -946,10 +969,10 @@ String response = assistant.chat("Hello", parameters);
 ```
 
 `InvocationParameters` can also be accessed within other AI Service components, such as:
-- [`@Tool`-annotated method](/tutorials/tools#invocationparameters)
-- [`ToolProvider`](/tutorials/tools#specifying-tools-dynamically): inside the `ToolProviderRequest`
-- [`ToolArgumentsErrorHandler`](/tutorials/tools#handling-tool-arguments-errors)
-  and [`ToolExecutionErrorHandler`](https://docs.langchain4j.dev/tutorials/tools#handling-tool-execution-errors):
+- [`@Tool`-annotated method](tools.md#invocationparameters)
+- [`ToolProvider`](tools.md#specifying-tools-dynamically): inside the `ToolProviderRequest`
+- [`ToolArgumentsErrorHandler`](tools.md#handling-tool-arguments-errors)
+  and [`ToolExecutionErrorHandler`](tools.md#handling-tool-execution-errors):
   inside the `ToolErrorContext`
 
 Parameters are stored in a mutable, thread safe `Map`.
@@ -971,7 +994,7 @@ Some known approaches to improve retrieval include:
 
 More details can be found [here](https://blog.langchain.dev/query-transformations/).
 
-LangChain4j also has an optional community [Prompt Repetition](/integrations/prompt-repetition/) module that provides `RepeatingQueryTransformer`. It repeats the retrieval query before content retrieval and should be used to transform the query itself, not the final augmented prompt sent to the model.
+LangChain4j also has an optional community [Prompt Repetition](../integrations/prompt-repetition/prompt-repetition.md) module that provides `RepeatingQueryTransformer`. It repeats the retrieval query before content retrieval and should be used to transform the query itself, not the final augmented prompt sent to the model.
 
 #### Default Query Transformer
 `DefaultQueryTransformer` is the default implementation used in `DefaultRetrievalAugmentor`.
@@ -1068,17 +1091,16 @@ The default is unchanged (no input type is sent). The `EmbeddingModel` must supp
 #### Web Search Content Retriever
 `WebSearchContentRetriever` retrieves relevant `Content` from the web using a `WebSearchEngine`.
 
-All supported `WebSearchEngine` integrations can be [found here](/category/web-search-engines).
+All supported `WebSearchEngine` integrations can be [found here](../../category/web-search-engines/).
 
 Here is an example:
 ```java
-WebSearchEngine googleSearchEngine = GoogleCustomWebSearchEngine.builder()
-        .apiKey(System.getenv("GOOGLE_API_KEY"))
-        .csi(System.getenv("GOOGLE_SEARCH_ENGINE_ID"))
+WebSearchEngine webSearchEngine = TavilyWebSearchEngine.builder()
+        .apiKey(System.getenv("TAVILY_API_KEY"))
         .build();
 
 ContentRetriever contentRetriever = WebSearchContentRetriever.builder()
-        .webSearchEngine(googleSearchEngine)
+        .webSearchEngine(webSearchEngine)
         .maxResults(3)
         .build();
 ```
@@ -1119,7 +1141,7 @@ Please refer to the `ElasticsearchContentRetriever` Javadoc for more information
 `InfinispanContentRetriever` is an integration with [Infinispan](https://infinispan.org/).
 It supports full-text search over the text stored by `InfinispanEmbeddingStore`.
 It can be found in the `langchain4j-infinispan` module.
-See the [Infinispan integration page](/integrations/embedding-stores/infinispan) for more details.
+See the [Infinispan integration page](../integrations/embedding-stores/infinispan.md) for more details.
 
 ### Query Router
 `QueryRouter` is responsible for routing `Query` to the appropriate `ContentRetriever`(s).
@@ -1131,13 +1153,13 @@ It routes each `Query` to all configured `ContentRetriever`s.
 #### Language Model Query Router
 `LanguageModelQueryRouter` uses the LLM to decide where to route the given `Query`.
 In an asynchronous or reactive AI Service, its chat model needs
-[native asynchronous support](/tutorials/non-blocking#provider-support);
+[native asynchronous support](non-blocking.md#provider-support);
 with any other chat model, set `offloadBlocking(true)` on the `DefaultRetrievalAugmentor`,
 otherwise the AI Service call fails with an `UnsupportedFeatureException` that tells you to do so.
 (Calling `routeAsync(...)` on the router directly returns a future failed with an `AsyncNotSupportedException`.)
 
 #### Decision Model Query Router
-`DecisionModelQueryRouter` uses a [decision model](/tutorials/decision-models) to decide which `ContentRetriever`s
+`DecisionModelQueryRouter` uses a [decision model](decision-models.md) to decide which `ContentRetriever`s
 can help answer the given `Query`. When none can, no retrieval is performed.
 
 ### Content Aggregator
@@ -1153,10 +1175,10 @@ Please see [`DefaultContentAggregator` Javadoc](https://javadoc.io/doc/dev.langc
 
 #### Re-Ranking Content Aggregator
 The `ReRankingContentAggregator` uses a `ScoringModel`, like Cohere, to perform re-ranking.
-A [decision model](/tutorials/decision-models#re-ranking-retrieved-content) can also be used, with `DecisionScoringModel`.
-The calls of a scoring model can be observed with [listeners](/tutorials/observability#scoringmodel-listener).
+A [decision model](decision-models.md#re-ranking-retrieved-content) can also be used, with `DecisionScoringModel`.
+The calls of a scoring model can be observed with [listeners](observability.md#scoringmodel-listener).
 The complete list of supported scoring (re-ranking) models can be found
-[here](https://docs.langchain4j.dev/category/scoring-reranking-models).
+[here](../../category/scoring-reranking-models/).
 Please see [`ReRankingContentAggregator` Javadoc](https://javadoc.io/doc/dev.langchain4j/langchain4j-core/latest/dev/langchain4j/rag/content/aggregator/ReRankingContentAggregator.html) for more details.
 
 ### Content Injector
@@ -1219,7 +1241,7 @@ DefaultRetrievalAugmentor.builder()
 ## Accessing Sources
 
 If you wish to access the sources (retrieved `Content`s used to augment the message)
-when using [AI Services](/tutorials/ai-services),
+when using [AI Services](ai-services.md),
 you can easily do so by wrapping the return type in the `Result` class:
 ```java
 interface Assistant {
@@ -1250,7 +1272,7 @@ assistant.chat("How to do Easy RAG with LangChain4j?")
 
 ## Controlling what is stored in chat memory
 
-When using a `RetrievalAugmentor` with [AI Services](/tutorials/ai-services),
+When using a `RetrievalAugmentor` with [AI Services](ai-services.md),
 you can control whether the **augmented** user message (with retrieved `Content` injected)
 or the **original** user message is stored in chat memory.
 
@@ -1310,7 +1332,7 @@ The whole retrieval graph has asynchronous counterparts (`augmentAsync`, `retrie
 `aggregateAsync`), so RAG does not have to block a thread. A component that has not implemented its counterpart
 fails loudly by default rather than silently blocking; opt in to offloading it instead with
 `offloadBlocking(true)` on `DefaultRetrievalAugmentor` or `EmbeddingStoreContentRetriever`.
-See [Non-blocking and Reactive](/tutorials/non-blocking).
+See [Non-blocking and Reactive](non-blocking.md).
 :::
 
 ## Examples

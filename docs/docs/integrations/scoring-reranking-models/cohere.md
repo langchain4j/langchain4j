@@ -10,7 +10,7 @@ sidebar_position: 2
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-cohere</artifactId>
-    <version>1.24.1-beta34</version>
+    <version>1.25.1-beta35</version>
 </dependency>
 ```
 
@@ -22,7 +22,7 @@ sidebar_position: 2
 
 ## Observability
 
-Attach [listeners](/tutorials/observability#scoringmodel-listener) with `CohereScoringModel.builder().listeners(...)` to observe
+Attach [listeners](../../tutorials/observability.md#scoringmodel-listener) with `CohereScoringModel.builder().listeners(...)` to observe
 requests, responses and errors.
 
 ## Examples

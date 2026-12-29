@@ -10,13 +10,13 @@ This is the documentation for the `Azure OpenAI` integration, that uses the Azur
 
 LangChain4j provides 3 different integrations with OpenAI for using chat models, and this is #3 :
 
-- [OpenAI](/integrations/language-models/open-ai) uses a custom Java implementation of the OpenAI REST API, that works best with Quarkus (as it uses the Quarkus REST client) and Spring (as it uses Spring's RestClient).
-- [OpenAI Official SDK](/integrations/language-models/open-ai-official) uses the official OpenAI Java SDK.
-- [Azure OpenAI](/integrations/language-models/azure-open-ai) uses the Azure SDK from Microsoft, and works best if you are using the Microsoft Java stack, including advanced Azure authentication mechanisms.
+- [OpenAI](open-ai.md) uses a custom Java implementation of the OpenAI REST API, that works best with Quarkus (as it uses the Quarkus REST client) and Spring (as it uses Spring's RestClient).
+- [OpenAI Official SDK](open-ai-official.md) uses the official OpenAI Java SDK.
+- [Azure OpenAI](azure-open-ai.md) uses the Azure SDK from Microsoft, and works best if you are using the Microsoft Java stack, including advanced Azure authentication mechanisms.
 
 :::
 
-Azure OpenAI provides language models from OpenAI (`gpt-4`, `gpt-4o`, etc.) hosted on Azure, using the [Azure OpenAI Java SDK](https://learn.microsoft.com/en-us/java/api/overview/azure/ai-openai-readme).
+Azure OpenAI provides language models from OpenAI (`gpt-6-luna`, `gpt-6-sol`, etc.) hosted on Azure, using the [Azure OpenAI Java SDK](https://learn.microsoft.com/en-us/java/api/overview/azure/ai-openai-readme).
 
 ## Azure OpenAI Documentation
 
@@ -32,7 +32,7 @@ The `langchain4j-azure-open-ai` library is available on Maven Central.
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-azure-open-ai</artifactId>
-    <version>1.24.1</version>
+    <version>1.25.1</version>
 </dependency>
 ```
 
@@ -44,13 +44,13 @@ A Spring Boot starter is available to configure the `langchain4j-azure-open-ai` 
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-azure-open-ai-spring-boot4-starter</artifactId>
-    <version>1.24.1-beta34</version>
+    <version>1.25.1-beta35</version>
 </dependency>
 ```
 
 :::note
 This starter requires **Spring Boot 4**. On **Spring Boot 3**, use `langchain4j-azure-open-ai-spring-boot-starter` instead.
-See [Spring Boot Integration](/tutorials/spring-boot-integration#supported-versions) for details.
+See [Spring Boot Integration](../../tutorials/spring-boot-integration.md#supported-versions) for details.
 :::
 
 :::note
@@ -65,7 +65,7 @@ Before using any of the Azure OpenAI models, you need to [deploy](https://learn.
 ChatModel model = AzureOpenAiChatModel.builder()
         .endpoint(System.getenv("AZURE_OPENAI_URL"))
         .apiKey(System.getenv("AZURE_OPENAI_KEY"))
-        .deploymentName("gpt-4o")
+        .deploymentName("gpt-6-luna")
         ...
         .build();
 ```
@@ -81,7 +81,7 @@ langchain4j.azure-open-ai.chat-model.endpoint=${AZURE_OPENAI_URL}
 langchain4j.azure-open-ai.chat-model.service-version=...
 langchain4j.azure-open-ai.chat-model.api-key=${AZURE_OPENAI_KEY}
 langchain4j.azure-open-ai.chat-model.non-azure-api-key=${OPENAI_API_KEY}
-langchain4j.azure-open-ai.chat-model.deployment-name=gpt-4o
+langchain4j.azure-open-ai.chat-model.deployment-name=gpt-6-luna
 langchain4j.azure-open-ai.chat-model.max-completion-tokens=...
 langchain4j.azure-open-ai.chat-model.max-tokens=...
 langchain4j.azure-open-ai.chat-model.temperature=...
@@ -103,7 +103,7 @@ langchain4j.azure-open-ai.chat-model.reasoningEffort=...
 See the description of some of the parameters above [here](https://learn.microsoft.com/en-us/azure/ai-services/openai/reference#completions).
 
 This configuration will create an `AzureOpenAiChatModel` bean (with default model parameters),
-which can be either used by an [AI Service](/tutorials/spring-boot-integration/#spring-boot-starter-for-declarative-ai-services)
+which can be either used by an [AI Service](../../tutorials/spring-boot-integration.md#spring-boot-starter-for-declarative-ai-services)
 or autowired where needed, for example:
 
 ```java
@@ -141,7 +141,7 @@ Then, you can create an `AzureOpenAiChatModel` using the [DefaultAzureCredential
 
 ```java
 ChatModel model = AzureOpenAiChatModel.builder()
-        .deploymentName("gpt-4o")
+        .deploymentName("gpt-6-luna")
         .endpoint(System.getenv("AZURE_OPENAI_URL"))
         .tokenCredential(new DefaultAzureCredentialBuilder().build())
         .build();
@@ -157,7 +157,7 @@ Tools, also known as "Function Calling", is supported an allows the model to cal
 "Function Calling" is described in the OpenAI documentation [here](https://platform.openai.com/docs/guides/function-calling).
 
 :::note
-There is a complete tutorial on how to use "Function Calling" in LangChain4j [here](/tutorials/tools/).
+There is a complete tutorial on how to use "Function Calling" in LangChain4j [here](../../tutorials/tools.md).
 :::
 
 Functions can be specified using the `ToolSpecification` class, or more easily using the `@Tool` annotation, like in the following example:
@@ -210,7 +210,7 @@ public class Demo {
 Structured Outputs ensure that a model's responses adhere to a JSON schema.
 
 :::note
-The documentation for using Structured Outputs in LangChain4j is available [here](/tutorials/structured-outputs), and in the section below you will find Azure OpenAI-specific information.
+The documentation for using Structured Outputs in LangChain4j is available [here](../../tutorials/structured-outputs.md), and in the section below you will find Azure OpenAI-specific information.
 :::
 
 The model needs to be configured with the `strictJsonSchema` parameter set to `true` in order to force the adherence to a JSON Schema:
@@ -219,7 +219,7 @@ The model needs to be configured with the `strictJsonSchema` parameter set to `t
 ChatModel model = AzureOpenAiChatModel.builder()
         .endpoint(System.getenv("AZURE_OPENAI_URL"))
         .apiKey(System.getenv("AZURE_OPENAI_KEY"))
-        .deploymentName("gpt-4o")
+        .deploymentName("gpt-6-luna")
         .strictJsonSchema(true)
         .supportedCapabilities(Set.of(RESPONSE_FORMAT_JSON_SCHEMA))
         .build();
@@ -320,7 +320,7 @@ This implementation is similar to the `AzureOpenAiChatModel` above, but it strea
 StreamingChatModel model = AzureOpenAiStreamingChatModel.builder()
         .endpoint(System.getenv("AZURE_OPENAI_URL"))
         .apiKey(System.getenv("AZURE_OPENAI_KEY"))
-        .deploymentName("gpt-4o")
+        .deploymentName("gpt-6-luna")
         ...
         .build();
 ```
@@ -331,7 +331,7 @@ Add to the `application.properties`:
 langchain4j.azure-open-ai.streaming-chat-model.endpoint=${AZURE_OPENAI_URL}
 langchain4j.azure-open-ai.streaming-chat-model.service-version=...
 langchain4j.azure-open-ai.streaming-chat-model.api-key=${AZURE_OPENAI_KEY}
-langchain4j.azure-open-ai.streaming-chat-model.deployment-name=gpt-4o
+langchain4j.azure-open-ai.streaming-chat-model.deployment-name=gpt-6-luna
 langchain4j.azure-open-ai.streaming-chat-model.max-completion-tokens=...
 langchain4j.azure-open-ai.streaming-chat-model.max-tokens=...
 langchain4j.azure-open-ai.streaming-chat-model.temperature=...
@@ -363,7 +363,7 @@ The audio transcription feature is included in the main `langchain4j-azure-open-
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-azure-open-ai</artifactId>
-    <version>1.24.1</version>
+    <version>1.25.1</version>
 </dependency>
 ```
 
@@ -375,6 +375,7 @@ You can transcribe audio files with the `AzureOpenAiAudioTranscriptionModel`:
 import dev.langchain4j.data.audio.Audio;
 import dev.langchain4j.model.audio.AudioTranscriptionRequest;
 import dev.langchain4j.model.audio.AudioTranscriptionResponse;
+import dev.langchain4j.model.azure.AzureOpenAiAudioTranscriptionModel;
 import java.io.File;
 import java.nio.file.Files;
 

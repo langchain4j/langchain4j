@@ -10,9 +10,9 @@ This is the documentation for the `OpenAI Official SDK` integration, that uses t
 
 LangChain4j provides 3 different integrations with OpenAI for using chat models, and this is #2 :
 
-- [OpenAI](/integrations/language-models/open-ai) uses a custom Java implementation of the OpenAI REST API, that works best with Quarkus (as it uses the Quarkus REST client) and Spring (as it uses Spring's RestClient).
-- [OpenAI Official SDK](/integrations/language-models/open-ai-official) uses the official OpenAI Java SDK.
-- [Azure OpenAI](/integrations/language-models/azure-open-ai) uses the Azure SDK from Microsoft, and works best if you are using the Microsoft Java stack, including advanced Azure authentication mechanisms.
+- [OpenAI](open-ai.md) uses a custom Java implementation of the OpenAI REST API, that works best with Quarkus (as it uses the Quarkus REST client) and Spring (as it uses Spring's RestClient).
+- [OpenAI Official SDK](open-ai-official.md) uses the official OpenAI Java SDK.
+- [Azure OpenAI](azure-open-ai.md) uses the Azure SDK from Microsoft, and works best if you are using the Microsoft Java stack, including advanced Azure authentication mechanisms.
 
 :::
 
@@ -38,7 +38,7 @@ It will also work with models supporting the OpenAI API, such as DeepSeek.
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai-official</artifactId>
-    <version>1.24.1-beta34</version>
+    <version>1.25.1-beta35</version>
 </dependency>
 ```
 
@@ -59,14 +59,14 @@ import com.openai.models.ChatModel;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.openaiofficial.OpenAiOfficialChatModel;
 
-import static com.openai.models.ChatModel.GPT_5_MINI;
+import static com.openai.models.ChatModel.GPT_6_LUNA;
 
 // ....
 
 ChatModel model = OpenAiOfficialChatModel.builder()
         .baseUrl(System.getenv("OPENAI_BASE_URL"))
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName(GPT_5_MINI)
+        .modelName(GPT_6_LUNA)
         .build();
 ```
 
@@ -77,7 +77,7 @@ The OpenAI `baseUrl` (`https://api.openai.com/v1`) is the default, so you can om
 ```java
 ChatModel model = OpenAiOfficialChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName(GPT_5_MINI)
+        .modelName(GPT_6_LUNA)
         .build();
 ```
 
@@ -91,7 +91,7 @@ For Azure OpenAI, setting a `baseUrl` is mandatory, and Azure OpenAI will be aut
 ChatModel model = OpenAiOfficialChatModel.builder()
         .baseUrl(System.getenv("AZURE_OPENAI_ENDPOINT"))
         .apiKey(System.getenv("AZURE_OPENAI_KEY"))
-        .modelName(GPT_5_MINI)
+        .modelName(GPT_6_LUNA)
         .build();
 ```
 
@@ -102,7 +102,7 @@ ChatModel model = OpenAiOfficialChatModel.builder()
         .baseUrl(System.getenv("AZURE_OPENAI_ENDPOINT"))
         .apiKey(System.getenv("AZURE_OPENAI_KEY"))
         .isAzure(true)
-        .modelName(GPT_5_MINI)
+        .modelName(GPT_6_LUNA)
         .build();
 ```
 
@@ -148,7 +148,7 @@ For GitHub Models, you can use the default `baseUrl` (`https://models.inference.
 ChatModel model = OpenAiOfficialChatModel.builder()
         .baseUrl("https://models.inference.ai.azure.com")
         .apiKey(System.getenv("GITHUB_TOKEN"))
-        .modelName(GPT_5_MINI)
+        .modelName(GPT_6_LUNA)
         .build();
 ```
 
@@ -157,7 +157,7 @@ Or you can use the `isGitHubModels()` method to force the usage of GitHub Models
 ```java
 ChatModel model = OpenAiOfficialChatModel.builder()
         .apiKey(System.getenv("GITHUB_TOKEN"))
-        .modelName(GPT_5_MINI)
+        .modelName(GPT_6_LUNA)
         .isGitHubModels(true)
         .build();
 ```
@@ -166,7 +166,7 @@ As GitHub Models are usually configured using the `GITHUB_TOKEN` environment var
 
 ```java
 ChatModel model = OpenAiOfficialChatModel.builder()
-        .modelName(GPT_5_MINI)
+        .modelName(GPT_6_LUNA)
         .isGitHubModels(true)
         .build();
 ```
@@ -177,7 +177,7 @@ This last configuration is easier to use, and more secure as the `GITHUB_TOKEN` 
 
 In the previous section, an `OpenAiOfficialChatModel` object was created, which implements the `ChatModel` interface.
 
-It can be either used by an [AI Service](https://docs.langchain4j.dev/tutorials/spring-boot-integration/#langchain4j-spring-boot-starter) or used directly in a Java application.
+It can be either used by an [AI Service](../../tutorials/spring-boot-integration.md#spring-boot-starter-for-declarative-ai-services) or used directly in a Java application.
 
 In this example, it is autowired as a Spring Bean:
 
@@ -200,9 +200,9 @@ class ChatModelController {
 
 ## Structured Outputs
 The [Structured Outputs](https://openai.com/index/introducing-structured-outputs-in-the-api/) feature is supported
-for both [tools](/tutorials/tools) and [response format](/tutorials/ai-services#json-mode).
+for both [tools](../../tutorials/tools.md) and [response format](../../tutorials/ai-services.md#json-mode).
 
-See more info on Structured Outputs [here](/tutorials/structured-outputs).
+See more info on Structured Outputs [here](../../tutorials/structured-outputs.md).
 
 ### Structured Outputs for Tools
 To enable Structured Outputs feature for tools, set `.strictTools(true)` when building the model:
@@ -248,7 +248,7 @@ This is similar to the non-streaming mode, but you need to use the `OpenAiOffici
 StreamingChatModel model = OpenAiOfficialStreamingChatModel.builder()
         .baseUrl(System.getenv("OPENAI_BASE_URL"))
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName(GPT_5_MINI)
+        .modelName(GPT_6_LUNA)
         .build();
 ```
 
@@ -381,7 +381,7 @@ ChatModel model = OpenAiOfficialResponsesChatModel.builder()
 ```java
 StreamingChatModel model = OpenAiOfficialResponsesStreamingChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName(GPT_5_MINI)
+        .modelName(GPT_6_LUNA)
         .build();
 ```
 
@@ -390,7 +390,7 @@ You can also use `OpenAiOfficialResponsesChatRequestParameters` to configure def
 StreamingChatModel model = OpenAiOfficialResponsesStreamingChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
         .defaultRequestParameters(OpenAiOfficialResponsesChatRequestParameters.builder()
-                .modelName("gpt-4o-mini")
+                .modelName("gpt-6-luna")
                 .previousResponseId("resp_abc123")
                 .reasoningEffort("medium")
                 .store(true)
@@ -412,7 +412,7 @@ or passed per-request via `ChatRequest` (per-request parameters override the def
 ChatRequest chatRequest = ChatRequest.builder()
         .messages(UserMessage.from("Hello"))
         .parameters(OpenAiOfficialResponsesChatRequestParameters.builder()
-                .modelName("gpt-4o-mini")
+                .modelName("gpt-6-luna")
                 .previousResponseId("resp_abc123")
                 .store(true)
                 .build())
@@ -420,7 +420,7 @@ ChatRequest chatRequest = ChatRequest.builder()
 ```
 
 ### Thinking / Reasoning
-OpenAI reasoning models (e.g. `gpt-5.4`, `gpt-5-mini`) support
+OpenAI reasoning models (e.g. `gpt-5.4`, `gpt-6.1-terra`) support
 [reasoning summaries](https://developers.openai.com/api/docs/guides/reasoning#reasoning-summaries)
 that expose a summary of the model's internal reasoning.
 
@@ -431,15 +431,20 @@ You can also control how much effort the model puts into reasoning with `reasoni
 ```java
 ChatModel model = OpenAiOfficialResponsesChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-5-mini")
-        .reasoningEffort(ReasoningEffort.LOW)
+        .modelName("gpt-6.1-terra")
+        .reasoningEffort(ReasoningEffort.HIGH)
         .reasoningSummary(Reasoning.Summary.AUTO)
         .build();
 
-ChatResponse response = model.chat("What is the capital of Germany?");
-response.aiMessage().text();     // "The capital of Germany is Berlin."
-response.aiMessage().thinking(); // reasoning summary text
+ChatResponse response = model.chat(UserMessage.from("A bat and a ball cost $1.10 in total. "
+        + "The bat costs $1.00 more than the ball. How much does the ball cost?"));
+response.aiMessage().text();     // "The ball costs $0.05. ..."
+response.aiMessage().thinking(); // reasoning summary text, or null
 ```
+
+The model decides how much to reason, and OpenAI decides whether to return a summary.
+For an easy question the model may answer without reasoning, and a short reasoning may come without a summary.
+In both cases `thinking()` returns `null`.
 
 When `reasoningSummary` is set for `OpenAiOfficialResponsesStreamingChatModel`,
 the `StreamingChatResponseHandler.onPartialThinking()` callback will be invoked
@@ -448,8 +453,8 @@ as reasoning summary tokens are streamed:
 ```java
 StreamingChatModel model = OpenAiOfficialResponsesStreamingChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-5-mini")
-        .reasoningEffort(ReasoningEffort.LOW)
+        .modelName("gpt-6.1-terra")
+        .reasoningEffort(ReasoningEffort.HIGH)
         .reasoningSummary(Reasoning.Summary.AUTO)
         .build();
 ```
@@ -468,7 +473,7 @@ via the `include` parameter:
 ```java
 ChatModel model = OpenAiOfficialResponsesChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-5-mini")
+        .modelName("gpt-6.1-terra")
         .reasoningEffort(ReasoningEffort.MEDIUM)
         .include(List.of("reasoning.encrypted_content"))
         .build();
@@ -539,7 +544,7 @@ or failed.
 ```java
 OpenAiOfficialBatchChatModel batchModel = OpenAiOfficialBatchChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .build();
 
 BatchResponse<ChatResponse> submitted = batchModel.submit(new BatchRequest<>(List.of(
@@ -578,7 +583,7 @@ Batch-specific options can be set on the builder:
 ```java
 OpenAiOfficialBatchChatModel batchModel = OpenAiOfficialBatchChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .completionWindow("24h")                          // defaults to 24h
         .batchMetadata(Map.of("owner", "nightly-job"))    // attached to the batch itself
         .inputFileExpiresAfter(Duration.ofDays(14))

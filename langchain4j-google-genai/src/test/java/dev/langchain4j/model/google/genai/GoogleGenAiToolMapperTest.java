@@ -26,6 +26,27 @@ import org.junit.jupiter.api.Test;
 class GoogleGenAiToolMapperTest {
 
     @Test
+    void should_preserve_boolean_enums_in_tool_parameters() {
+        ToolSpecification spec = ToolSpecification.builder()
+                .name("lookup")
+                .parameters(JsonObjectSchema.builder()
+                        .addProperty(
+                                "enabled",
+                                JsonBooleanSchema.builder()
+                                        .enumValues(List.of(true))
+                                        .build())
+                        .build())
+                .build();
+        FunctionDeclaration declaration = GoogleGenAiToolMapper.convertToGoogleFunction(spec);
+
+        assertThat(declaration.parameters()).isEmpty();
+        assertThat(declaration.parametersJsonSchema()).hasValueSatisfying(schema -> {
+            Map<?, ?> properties = (Map<?, ?>) ((Map<?, ?>) schema).get("properties");
+            assertThat(properties.get("enabled")).isEqualTo(Map.of("type", "boolean", "enum", List.of(true)));
+        });
+    }
+
+    @Test
     void should_convert_tool_specification_to_google_tool() {
         ToolSpecification spec = ToolSpecification.builder()
                 .name("getWeather")

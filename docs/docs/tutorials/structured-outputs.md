@@ -1,6 +1,8 @@
 ---
 sidebar_position: 11
-description: "Get structured data from an LLM as Java objects using JSON schema, JSON mode or prompting, with ChatModel or with AI Services."
+title: "Structured Outputs in Java"
+sidebar_label: "Structured Outputs"
+description: "Structured output in Java: get LLM answers as Java objects such as records, using JSON schema, JSON mode or prompting, with ChatModel or AI Services."
 ---
 
 # Structured Outputs
@@ -29,15 +31,15 @@ Currently unmarried, he devotes his time to studying ancient runes.
 
 Currently, depending on the LLM and the LLM provider, there are three ways how this can be achieved
 (from most to least reliable):
-- [JSON Schema](/tutorials/structured-outputs#json-schema)
-- [Prompting + JSON Mode](/tutorials/structured-outputs#prompting--json-mode)
-- [Prompting](/tutorials/structured-outputs#prompting)
+- [JSON Schema](structured-outputs.md#json-schema)
+- [Prompting + JSON Mode](structured-outputs.md#prompting--json-mode)
+- [Prompting](structured-outputs.md#prompting)
 
 
 ## JSON Schema
 Some LLM providers (currently Amazon Bedrock, Azure OpenAI, Google AI Gemini, Mistral, Ollama and OpenAI) allow
 specifying [JSON schema](https://json-schema.org/overview/what-is-jsonschema) for the desired output.
-You can view all supported LLM providers [here](/integrations/language-models) in the "JSON Schema" column.
+You can view all supported LLM providers [here](../integrations/language-models/index.md) in the "JSON Schema" column.
 
 When a JSON schema is specified in the request, the LLM is expected to generate an output that adheres to this schema.
 
@@ -81,7 +83,7 @@ ChatRequest chatRequest = ChatRequest.builder()
 
 ChatModel chatModel = OpenAiChatModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .logRequests(true)
         .logResponses(true)
         .build();
@@ -89,13 +91,13 @@ ChatModel chatModel = OpenAiChatModel.builder()
 ChatModel chatModel = AzureOpenAiChatModel.builder()
         .endpoint(System.getenv("AZURE_OPENAI_URL"))
         .apiKey(System.getenv("AZURE_OPENAI_API_KEY"))
-        .deploymentName("gpt-4o-mini")
+        .deploymentName("gpt-6-luna")
         .logRequestsAndResponses(true)
         .build();
 // OR
 ChatModel chatModel = GoogleAiGeminiChatModel.builder()
         .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
-        .modelName("gemini-1.5-flash")
+        .modelName("gemini-3.8-flash")
         .logRequestsAndResponses(true)
         .build();
 // OR
@@ -372,7 +374,7 @@ JsonRawSchema schema = JsonRawSchema.from(rawSchema);
 
 :::note
 The `JsonRawSchema` is currently supported only by Amazon Bedrock, Azure OpenAI, Mistral, Ollama, OpenAI, OpenAI Official and Google AI Gemini.
-For Google AI Gemini specifically, see the example in the [Raw Response Schema](/integrations/language-models/google-ai-gemini/#raw-response-schema).
+For Google AI Gemini specifically, see the example in the [Raw Response Schema](../integrations/language-models/google-ai-gemini.md#raw-response-schema).
 :::
 
 
@@ -390,15 +392,15 @@ JsonSchemaElement stringSchema = JsonStringSchema.builder()
 #### Limitations
 
 When using JSON Schema with `ChatModel`, there are some limitations:
-- It works only with models and integrations that support it: see the JSON Schema column of the [comparison table](/integrations/language-models/).
-- It does not work in the [streaming mode](/tutorials/ai-services#streaming) for OpenAI yet.
+- It works only with models and integrations that support it: see the JSON Schema column of the [comparison table](../integrations/language-models/index.md).
+- It does not work in the [streaming mode](ai-services.md#streaming) for OpenAI yet.
 For Google AI Gemini, Mistral and Ollama, JSON Schema can be specified via `responseSchema(...)` when creating/building the model.
 - `JsonReferenceSchema` and `JsonAnyOfSchema` are currently supported only by Azure OpenAI, Mistral and OpenAI.
 
 
 ### Using JSON Schema with AI Services
 
-When using [AI Services](/tutorials/ai-services), one can achieve the same much easier and with less code:
+When using [AI Services](ai-services.md), one can achieve the same much easier and with less code:
 ```java
 interface PersonExtractor {
     
@@ -407,7 +409,7 @@ interface PersonExtractor {
 
 ChatModel chatModel = OpenAiChatModel.builder() // see [1] below
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .supportedCapabilities(RESPONSE_FORMAT_JSON_SCHEMA) // see [2] below
         .strictJsonSchema(true) // see [2] below
         .logRequests(true)
@@ -417,7 +419,7 @@ ChatModel chatModel = OpenAiChatModel.builder() // see [1] below
 ChatModel chatModel = AzureOpenAiChatModel.builder() // see [1] below
         .endpoint(System.getenv("AZURE_OPENAI_URL"))
         .apiKey(System.getenv("AZURE_OPENAI_API_KEY"))
-        .deploymentName("gpt-4o-mini")
+        .deploymentName("gpt-6-luna")
         .strictJsonSchema(true)
         .supportedCapabilities(RESPONSE_FORMAT_JSON_SCHEMA) // see [3] below
         .logRequestsAndResponses(true)
@@ -425,7 +427,7 @@ ChatModel chatModel = AzureOpenAiChatModel.builder() // see [1] below
 // OR
 ChatModel chatModel = GoogleAiGeminiChatModel.builder() // see [1] below
         .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
-        .modelName("gemini-1.5-flash")
+        .modelName("gemini-3.8-flash")
         .supportedCapabilities(RESPONSE_FORMAT_JSON_SCHEMA) // see [4] below
         .logRequestsAndResponses(true)
         .build();
@@ -480,18 +482,18 @@ Notes:
 - [1] - In a Quarkus or a Spring Boot application, there is no need to explicitly create the `ChatModel` and the AI Service,
 as these beans are created automatically. More info on this:
 [for Quarkus](https://docs.quarkiverse.io/quarkus-langchain4j/dev/ai-services.html),
-[for Spring Boot](https://docs.langchain4j.dev/tutorials/spring-boot-integration#spring-boot-starter-for-declarative-ai-services).
-- [2] - This is required to enable the JSON Schema feature for OpenAI, see more details [here](/integrations/language-models/open-ai#structured-outputs-for-response-format).
-- [3] - This is required to enable the JSON Schema feature for [Azure OpenAI](/integrations/language-models/azure-open-ai).
-- [4] - This is required to enable the JSON Schema feature for [Google AI Gemini](/integrations/language-models/google-ai-gemini).
-- [5] - This is required to enable the JSON Schema feature for [Ollama](/integrations/language-models/ollama).
-- [6] - This is required to enable the JSON Schema feature for [Mistral](/integrations/language-models/mistral-ai).
-- [7] - This is required to enable the JSON Schema feature for [watsonx.ai](/integrations/language-models/watsonx).
-- [8] - This is required to enable the JSON Schema feature for [Amazon Bedrock](/integrations/language-models/amazon-bedrock).
+[for Spring Boot](spring-boot-integration.md#spring-boot-starter-for-declarative-ai-services).
+- [2] - This is required to enable the JSON Schema feature for OpenAI, see more details [here](../integrations/language-models/open-ai.md#structured-outputs-for-response-format).
+- [3] - This is required to enable the JSON Schema feature for [Azure OpenAI](../integrations/language-models/azure-open-ai.md).
+- [4] - This is required to enable the JSON Schema feature for [Google AI Gemini](../integrations/language-models/google-ai-gemini.md).
+- [5] - This is required to enable the JSON Schema feature for [Ollama](../integrations/language-models/ollama.md).
+- [6] - This is required to enable the JSON Schema feature for [Mistral](../integrations/language-models/mistral-ai.md).
+- [7] - This is required to enable the JSON Schema feature for [watsonx.ai](../integrations/language-models/watsonx.md).
+- [8] - This is required to enable the JSON Schema feature for [Amazon Bedrock](../integrations/language-models/amazon-bedrock.md).
 
 When all the following conditions are met:
 - AI Service method returns a POJO
-- The used `ChatModel` [supports](https://docs.langchain4j.dev/integrations/language-models/) the JSON Schema feature
+- The used `ChatModel` [supports](../integrations/language-models/index.md) the JSON Schema feature
 - The JSON Schema feature is enabled on the used `ChatModel`
 
 then the `ResponseFormat` with `JsonSchema` will be generated automatically based on the specified return type.
@@ -539,7 +541,7 @@ interface PersonExtractor {
 ```
 
 :::note
-Please note that when used with [tools](/tutorials/tools),
+Please note that when used with [tools](tools.md),
 all fields and sub-fields are considered **_required_** by default.
 :::
 
@@ -758,10 +760,10 @@ on a sealed-only base), schema generation fails with a clear message. Fix option
 #### Limitations
 
 When using JSON Schema with AI Services, there are some limitations:
-- It works only with models and integrations that support it: see the JSON Schema column of the [comparison table](/integrations/language-models/).
+- It works only with models and integrations that support it: see the JSON Schema column of the [comparison table](../integrations/language-models/index.md).
 - Support for JSON Schema needs to be enabled explicitly when configuring `ChatModel`.
-- It does not work in the [streaming mode](/tutorials/ai-services#streaming).
-- Not all types are supported. See the list of supported types [here](/tutorials/structured-outputs#supported-types).
+- It does not work in the [streaming mode](ai-services.md#streaming).
+- Not all types are supported. See the list of supported types [here](structured-outputs.md#supported-types).
 - POJOs can contain:
   - Scalar/simple types (e.g., `String`, `int`/`Integer`, `double`/`Double`, `boolean`/`Boolean`, etc.)
   - `enum`s
@@ -771,13 +773,13 @@ When using JSON Schema with AI Services, there are some limitations:
 - Recursion is currently supported only by Azure OpenAI, Mistral and OpenAI.
 - Polymorphic types require an LLM that supports `anyOf` in the JSON schema.
 - When LLM does not support JSON Schema feature, or it is not enabled, or type is not supported,
-  AI Service will fall back to [prompting](/tutorials/structured-outputs#prompting).
+  AI Service will fall back to [prompting](structured-outputs.md#prompting).
 
 
 ## Prompting + JSON Mode
 
 More info is coming soon.
-In the meantime, please read [this section](/tutorials/ai-services#json-mode)
+In the meantime, please read [this section](ai-services.md#json-mode)
 and [this article](https://glaforge.dev/posts/2024/11/18/data-extraction-the-many-ways-to-get-llms-to-spit-json-content/).
 
 
@@ -788,7 +790,7 @@ AI Service will automatically generate format instructions and append them to th
 indicating the format in which the LLM should respond.
 Before the method returns, the AI Service will parse the output of the LLM into the desired type.
 
-You can observe appended instructions by [enabling logging](/tutorials/logging).
+You can observe appended instructions by [enabling logging](logging.md).
 
 :::note
 This approach is quite unreliable.

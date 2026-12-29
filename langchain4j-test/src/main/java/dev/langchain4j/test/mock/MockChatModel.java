@@ -182,6 +182,17 @@ public class MockChatModel implements ChatModel {
     }
 
     /**
+     * Answers with the tool calls exactly as scripted: a tool call without an id reaches the caller without an id, as
+     * from a provider that sends no tool call ids. By default, the mock gives such a call the next id of the mock, see
+     * {@link MockChatModel#toolCall(String, Map)}. Two calls of the same tool with the same arguments and no id are then
+     * equal, which lets a test check how the caller tells them apart.
+     */
+    public MockChatModel withToolCallIdsAsGiven() {
+        script.toolCallIdsAsGiven();
+        return this;
+    }
+
+    /**
      * Notifies the given listeners of each call, like a real model does.
      */
     public MockChatModel withListeners(ChatModelListener... listeners) {
@@ -371,6 +382,7 @@ public class MockChatModel implements ChatModel {
      * {@code ToolExecutionRequest.builder()}. An answer with two calls that have the same fixed id is rejected, because
      * a provider never gives two calls of one answer the same id. The ids are unique within one mock only: when several
      * mocks answer into one chat memory, for example two AI Services that share it, give the calls fixed ids.
+     * To leave calls without an id, as from a provider that sends no ids, use {@link #withToolCallIdsAsGiven()}.
      *
      * @param toolName  the name of the tool
      * @param arguments the arguments of the tool, by name

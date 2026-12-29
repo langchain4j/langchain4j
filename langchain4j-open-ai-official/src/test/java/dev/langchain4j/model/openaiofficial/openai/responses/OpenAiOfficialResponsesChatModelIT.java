@@ -17,8 +17,9 @@ import dev.langchain4j.model.openaiofficial.OpenAiOfficialResponsesChatModel;
 import dev.langchain4j.model.openaiofficial.OpenAiOfficialResponsesChatResponseMetadata;
 import dev.langchain4j.model.openaiofficial.OpenAiOfficialTokenUsage;
 import dev.langchain4j.model.output.TokenUsage;
-import java.io.InputStream;
-import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.Base64;
 import java.util.List;
 import org.junit.jupiter.api.Disabled;
@@ -130,12 +131,9 @@ class OpenAiOfficialResponsesChatModelIT extends AbstractChatModelIT {
 
         // Reproduces https://github.com/langchain4j/langchain4j/issues/5462: a base64 PDF payload was
         // sent with a filename lacking a ".pdf" extension, so OpenAI could not parse the document.
-        byte[] pdfBytes;
-        try (InputStream inputStream =
-                URI.create("https://orimi.com/pdf-test.pdf").toURL().openStream()) {
-            pdfBytes = inputStream.readAllBytes();
-        }
-        String base64Data = Base64.getEncoder().encodeToString(pdfBytes);
+        Path file =
+                Paths.get(getClass().getClassLoader().getResource("sample.pdf").toURI());
+        String base64Data = Base64.getEncoder().encodeToString(Files.readAllBytes(file));
 
         UserMessage userMessage = UserMessage.builder()
                 .addContent(TextContent.from("What city appears in the attached PDF? Return only the city name."))
@@ -145,6 +143,6 @@ class OpenAiOfficialResponsesChatModelIT extends AbstractChatModelIT {
 
         ChatResponse response = model.chat(userMessage);
 
-        assertThat(response.aiMessage().text()).containsIgnoringCase("Whitehorse");
+        assertThat(response.aiMessage().text()).containsIgnoringCase("Berlin");
     }
 }

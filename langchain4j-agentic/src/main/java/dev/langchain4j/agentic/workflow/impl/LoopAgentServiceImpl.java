@@ -5,6 +5,7 @@ import static dev.langchain4j.agentic.declarative.DeclarativeUtil.configureOutpu
 import static dev.langchain4j.agentic.declarative.DeclarativeUtil.predicateHelper;
 import static dev.langchain4j.agentic.internal.AgentUtil.AGENTIC_SCOPE_ARG_NAME;
 import static dev.langchain4j.agentic.internal.AgentUtil.LOOP_COUNTER_ARG_NAME;
+import static dev.langchain4j.agentic.internal.AgentUtil.rethrowSuspension;
 import static dev.langchain4j.agentic.internal.AgentUtil.validateAgentClass;
 
 import dev.langchain4j.agentic.UntypedAgent;
@@ -31,7 +32,8 @@ public class LoopAgentServiceImpl<T> extends AbstractServiceBuilder<T, LoopAgent
     protected boolean testExitAtLoopEnd = false;
 
     public LoopAgentServiceImpl(Class<T> agentServiceClass, Method agenticMethod) {
-        this(agentServiceClass, agenticMethod, List.of());
+        super(agentServiceClass, agenticMethod);
+        configureLoop(AgentHelpers.staticOnly(agentServiceClass));
     }
 
     /**
@@ -39,8 +41,13 @@ public class LoopAgentServiceImpl<T> extends AbstractServiceBuilder<T, LoopAgent
      *        with the static methods of its type
      */
     public LoopAgentServiceImpl(Class<T> agentServiceClass, Method agenticMethod, List<Object> helperObjects) {
-        super(agentServiceClass, agenticMethod);
-        configureLoop(AgentHelpers.of(agentServiceClass, helperObjects));
+        this(agentServiceClass, agenticMethod);
+        helperObjects(helperObjects);
+    }
+
+    @Override
+    protected void applyHelperObjects(List<Object> helperObjects) {
+        configureLoop(AgentHelpers.instanceOnly(agentServiceClass, helperObjects));
     }
 
     @Override
@@ -135,6 +142,7 @@ public class LoopAgentServiceImpl<T> extends AbstractServiceBuilder<T, LoopAgent
                         .positionalArgs();
                 return (boolean) predicateMethod.invoke(predicateHelper.target(), args);
             } catch (Exception e) {
+                rethrowSuspension(e);
                 throw new RuntimeException("Error invoking exit predicate method: " + predicateMethod.getName(), e);
             }
         };

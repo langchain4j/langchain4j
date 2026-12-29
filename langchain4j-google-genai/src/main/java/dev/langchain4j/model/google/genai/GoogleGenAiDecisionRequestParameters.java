@@ -65,8 +65,9 @@ public class GoogleGenAiDecisionRequestParameters extends DefaultDecisionRequest
 
     @Override
     public String toString() {
+        // the values of the custom parameters are left out on purpose: they can contain personal data
         return "GoogleGenAiDecisionRequestParameters{modelName=" + modelName() + ", customParameters="
-                + customParameters + '}';
+                + customParameters.keySet() + '}';
     }
 
     public static Builder builder() {

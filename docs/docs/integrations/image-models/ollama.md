@@ -16,7 +16,7 @@ Ollama image generation is experimental. The Ollama API and LangChain4j integrat
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-ollama</artifactId>
-    <version>${latest version here}</version>
+    <version>1.25.1</version>
 </dependency>
 ```
 
@@ -53,7 +53,7 @@ Files.write(Path.of("ollama-image.png"), imageBytes);
 
 | Parameter           | Description                                                                                 | Type                  |
 |---------------------|---------------------------------------------------------------------------------------------|-----------------------|
-| `httpClientBuilder` | See [Customizable HTTP Client](https://docs.langchain4j.dev/tutorials/customizable-http-client) | `HttpClientBuilder`   |
+| `httpClientBuilder` | See [Customizable HTTP Client](../../tutorials/customizable-http-client.md) | `HttpClientBuilder`   |
 | `baseUrl`           | The base URL of the Ollama server.                                                          | `String`              |
 | `modelName`         | The image generation model to use from the Ollama server.                                    | `String`              |
 | `width`             | Width of the generated image in pixels. Use `0` or leave unset to use the Ollama/model default. Must be between 0 and 4096 when set. | `Integer`             |

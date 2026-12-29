@@ -17,8 +17,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import java.util.List;
 import java.util.Set;
 
-import static dev.langchain4j.internal.Utils.getOrDefault;
-import static dev.langchain4j.model.openai.OpenAiChatModelName.GPT_5_MINI;
+import static dev.langchain4j.model.openai.OpenAiChatModelName.GPT_6_LUNA;
 import static dev.langchain4j.model.openai.common.OpenAiChatModelIT.adjustForGpt5;
 import static dev.langchain4j.model.output.FinishReason.LENGTH;
 import static dev.langchain4j.model.output.FinishReason.STOP;
@@ -32,7 +31,8 @@ class OpenAiStreamingChatModelIT extends AbstractStreamingChatModelIT {
                 .baseUrl(System.getenv("OPENAI_BASE_URL"))
                 .apiKey(System.getenv("OPENAI_API_KEY"))
                 .organizationId(System.getenv("OPENAI_ORGANIZATION_ID"))
-                .modelName(GPT_5_MINI)
+                .modelName(GPT_6_LUNA)
+                .reasoningEffort("none") // gpt-6 models accept tools and temperature on Chat Completions only without reasoning
                 .logRequests(false) // base64-encoded images are huge in logs
                 .logResponses(true);
     }
@@ -62,10 +62,10 @@ class OpenAiStreamingChatModelIT extends AbstractStreamingChatModelIT {
     protected List<StreamingChatModel> baseModelsSupportingTools() {
         return List.of(
                 defaultStreamingModelBuilder()
-                        .modelName(GPT_5_MINI)
+                        .modelName(GPT_6_LUNA)
                         .build(),
                 defaultStreamingModelBuilder()
-                        .modelName(GPT_5_MINI)
+                        .modelName(GPT_6_LUNA)
                         .strictTools(true)
                         .build()
         );
@@ -73,15 +73,17 @@ class OpenAiStreamingChatModelIT extends AbstractStreamingChatModelIT {
 
     @Override
     protected StreamingChatModel createModelWith(ChatRequestParameters parameters) {
-        return OpenAiStreamingChatModel.builder()
+        OpenAiStreamingChatModel.OpenAiStreamingChatModelBuilder builder = OpenAiStreamingChatModel.builder()
                 .baseUrl(System.getenv("OPENAI_BASE_URL"))
                 .apiKey(System.getenv("OPENAI_API_KEY"))
                 .organizationId(System.getenv("OPENAI_ORGANIZATION_ID"))
                 .defaultRequestParameters(adjustForGpt5(parameters))
-                .modelName(getOrDefault(parameters.modelName(), GPT_5_MINI.toString()))
                 .logRequests(true)
-                .logResponses(true)
-                .build();
+                .logResponses(true);
+        if (parameters.modelName() == null) {
+            builder.modelName(GPT_6_LUNA).reasoningEffort("none");
+        }
+        return builder.build();
     }
 
     @Override
@@ -109,7 +111,7 @@ class OpenAiStreamingChatModelIT extends AbstractStreamingChatModelIT {
 
     @Override
     protected String customModelName() {
-        return "gpt-5-nano-2025-08-07";
+        return "gpt-6.1-terra";
     }
 
     @Override

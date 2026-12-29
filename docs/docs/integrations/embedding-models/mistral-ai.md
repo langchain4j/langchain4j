@@ -16,21 +16,21 @@ For Maven project `pom.xml`
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j</artifactId>
-    <version>1.24.1</version>
+    <version>1.25.1</version>
 </dependency>
 
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-mistral-ai</artifactId>
-    <version>1.24.1</version>
+    <version>1.25.1</version>
 </dependency>
 ```
 
 For Gradle project `build.gradle`
 
 ```groovy
-implementation 'dev.langchain4j:langchain4j:1.24.1'
-implementation 'dev.langchain4j:langchain4j-mistral-ai:1.24.1'
+implementation 'dev.langchain4j:langchain4j:1.25.1'
+implementation 'dev.langchain4j:langchain4j-mistral-ai:1.25.1'
 ```
 #### API Key setup
 Add your MistralAI API key to your project, you can create a class ```ApiKeys.java``` with the following code
@@ -109,10 +109,10 @@ Response: I like football.
 
 Of course, you can combine MistralAI Embeddings with RAG (Retrieval-Augmented Generation) techniques.
 
-In [RAG](/tutorials/rag) you will learn how to use RAG techniques for ingestion, retrieval and Advanced Retrieval with LangChain4j.
+In [RAG](../../tutorials/rag.md) you will learn how to use RAG techniques for ingestion, retrieval and Advanced Retrieval with LangChain4j.
 
 A lot of parameters are set behind the scenes, such as timeout, model type and model parameters.
-In [Set Model Parameters](/tutorials/model-parameters) you will learn how to set these parameters explicitly.
+In [Set Model Parameters](../../tutorials/model-parameters.md) you will learn how to set these parameters explicitly.
 
 ### More examples
 If you want to check more examples, you can find them in the [langchain4j-examples](https://github.com/langchain4j/langchain4j-examples) project.

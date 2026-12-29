@@ -12,6 +12,7 @@ import dev.langchain4j.store.embedding.filter.comparison.IsGreaterThanOrEqualTo;
 import dev.langchain4j.store.embedding.filter.comparison.IsLessThan;
 import dev.langchain4j.store.embedding.filter.comparison.IsLessThanOrEqualTo;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -21,6 +22,7 @@ import java.util.List;
 import java.util.stream.Stream;
 
 import static dev.langchain4j.internal.Utils.randomUUID;
+import static org.assertj.core.api.Assertions.assertThatNoException;
 
 @EnabledIfEnvironmentVariable(named = "PINECONE_API_KEY", matches = ".+")
 class PineconeEmbeddingStoreIT extends EmbeddingStoreWithFilteringIT {
@@ -31,7 +33,7 @@ class PineconeEmbeddingStoreIT extends EmbeddingStoreWithFilteringIT {
 
     static EmbeddingModel embeddingModel = new AllMiniLmL6V2QuantizedEmbeddingModel();
 
-    EmbeddingStore<TextSegment> embeddingStore = PineconeEmbeddingStore.builder()
+    PineconeEmbeddingStore embeddingStore = PineconeEmbeddingStore.builder()
             .apiKey(API_KEY)
             .index(INDEX)
             .nameSpace(namespace)
@@ -50,6 +52,14 @@ class PineconeEmbeddingStoreIT extends EmbeddingStoreWithFilteringIT {
             // ignore
         }
         PineconeNamespaceHelper.deleteNamespace(API_KEY, INDEX, namespace);
+        embeddingStore.close();
+    }
+
+    @Test
+    void should_ignore_repeated_close() {
+        embeddingStore.close();
+
+        assertThatNoException().isThrownBy(embeddingStore::close);
     }
 
     @Override

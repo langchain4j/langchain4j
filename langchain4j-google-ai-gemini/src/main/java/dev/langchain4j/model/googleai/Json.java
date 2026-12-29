@@ -4,6 +4,7 @@ import dev.langchain4j.Internal;
 import dev.langchain4j.internal.ProviderJson;
 import dev.langchain4j.internal.ProviderJsonSpec;
 import java.lang.reflect.Type;
+import java.util.Map;
 
 @Internal
 class Json {
@@ -26,6 +27,14 @@ class Json {
 
     static <T> T fromJson(String json, Class<T> type) {
         return CODEC.fromJson(json, type);
+    }
+
+    /**
+     * Reads a part of a Gemini response, kept as a map, as a {@link GeminiContent.GeminiPart}. Map entries with a
+     * {@code null} value are kept, so that a tool argument that Gemini set to {@code null} stays in the arguments.
+     */
+    static GeminiContent.GeminiPart toPart(Map<String, Object> part) {
+        return CODEC_WITHOUT_INDENT.fromJson(CODEC_WITHOUT_INDENT.toJson(part), GeminiContent.GeminiPart.class);
     }
 
     /**

@@ -139,6 +139,9 @@ public class BedrockStreamingChatModel extends AbstractBedrockChatModel implemen
 
                     @Override
                     public void onNext(ConverseStreamOutput output) {
+                        if (isCancelled(streamingHandle)) {
+                            return;
+                        }
                         handler.resetMappingTracking();
                         try {
                         if (output instanceof MessageStartEvent event) {
@@ -203,10 +206,17 @@ public class BedrockStreamingChatModel extends AbstractBedrockChatModel implemen
                             onCompleteResponse(handler, response);
                         }
 
+                        if (isCancelled(streamingHandle)) {
+                            return;
+                        }
+
                         if (!handler.wasMapped()) {
                             onUnmappedRawEvent(handler, output);
                         }
                         } catch (Exception e) {
+                            if (isCancelled(streamingHandle)) {
+                                return;
+                            }
                             RuntimeException mappedError = BedrockExceptionMapper.INSTANCE.mapException(e);
                             withLoggingExceptions(() -> handler.onError(mappedError));
                             subscription.cancel();
@@ -218,6 +228,9 @@ public class BedrockStreamingChatModel extends AbstractBedrockChatModel implemen
 
                     @Override
                     public void onError(Throwable error) {
+                        if (isCancelled(streamingHandle)) {
+                            return;
+                        }
                         RuntimeException mappedError = BedrockExceptionMapper.INSTANCE.mapException(error);
                         withLoggingExceptions(() -> handler.onError(mappedError));
                     }
@@ -230,10 +243,18 @@ public class BedrockStreamingChatModel extends AbstractBedrockChatModel implemen
         this.client
                 .converseStream(converseStreamRequest, converseStreamResponseHandler)
                 .exceptionally(ex -> {
+                    if (isCancelled(streamingHandle)) {
+                        return null;
+                    }
                     RuntimeException mappedError = BedrockExceptionMapper.INSTANCE.mapException(ex);
                     withLoggingExceptions(() -> targetHandler.onError(mappedError));
                     return null;
                 });
+    }
+
+    private static boolean isCancelled(AtomicReference<StreamingHandle> streamingHandle) {
+        StreamingHandle handle = streamingHandle.get();
+        return handle != null && handle.isCancelled();
     }
 
     @Override
