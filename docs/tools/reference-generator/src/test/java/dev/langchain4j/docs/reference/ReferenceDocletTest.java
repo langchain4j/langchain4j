@@ -78,6 +78,10 @@ class ReferenceDocletTest {
                             this.logRequests = logRequests;
                             return (B) this;
                         }
+
+                        public B self() {
+                            return (B) this;
+                        }
                     }
                 }
                 """);
@@ -114,6 +118,7 @@ class ReferenceDocletTest {
                         Integer topK = getOrDefault(builder.topK, 1);
                         Integer otherTopK = getOrDefault(builder.topK, 2);
                         Integer notAnOption = getOrDefault(other.seed, 42);
+                        Object fromAMap = Map.of().getOrDefault(builder.seed, 7);
                     }
 
                     public static Builder builder() {
@@ -628,6 +633,60 @@ class ReferenceDocletTest {
                 .asString()
                 .endsWith("class FixtureChatModel: option maxRetry does not exist");
         assertThat(output.resolve(ARTIFACT + ".json")).doesNotExist();
+    }
+
+    @Test
+    void fails_when_an_override_description_is_not_a_string() throws IOException {
+        Path overrides = folder.resolve("overrides-description");
+        write(overrides, ARTIFACT + ".json", """
+                {"classes": {"FixtureChatModel": {"options": {"timeout": {"description": 123}}}}}
+                """);
+        Path output = folder.resolve("output-description");
+        Result failed = generate(output, overrides);
+
+        assertThat(failed.success()).isFalse();
+        assertThat(failed.problems())
+                .singleElement()
+                .asString()
+                .endsWith("class FixtureChatModel: option timeout: \"description\" must be a string");
+        assertThat(output.resolve(ARTIFACT + ".json")).doesNotExist();
+    }
+
+    @Test
+    void fails_with_the_file_and_line_of_a_syntax_error_in_a_source_file() throws IOException {
+        Path broken = folder.resolve("broken/src/main/java");
+        write(broken, "dev/langchain4j/model/broken/BrokenChatModel.java", """
+                package dev.langchain4j.model.broken;
+
+                import dev.langchain4j.model.chat.ChatModel;
+
+                public class BrokenChatModel implements ChatModel {
+
+                    public BrokenChatModel(Builder builder) {
+                        Integer value = getOrDefault(builder.value, 1;
+                    }
+
+                    public static Builder builder() {
+                        return new Builder();
+                    }
+
+                    public static class Builder {
+                        Integer value;
+
+                        public Builder value(Integer value) {
+                            return this;
+                        }
+                    }
+                }
+                """);
+        Result failed = ReferenceGenerator.generate(
+                List.of(new Module(broken, "dev.langchain4j", "langchain4j-broken", "beta")),
+                List.of(core),
+                folder.resolve("output-broken"),
+                folder.resolve("overrides-broken"));
+
+        assertThat(failed.success()).isFalse();
+        assertThat(failed.problems()).anySatisfy(problem -> assertThat(problem).contains("BrokenChatModel.java:8: "));
     }
 
     @Test

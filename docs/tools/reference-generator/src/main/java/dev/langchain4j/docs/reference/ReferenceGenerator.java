@@ -60,6 +60,7 @@ public final class ReferenceGenerator {
     private static final Pattern DEPENDENCY = Pattern.compile("<dependency>(.*?)</dependency>", Pattern.DOTALL);
     private static final Map<String, String> BOM_LINES =
             Map.of("${langchain4j.stable.version}", "core", "${langchain4j.beta.version}", "beta");
+    private static final int MAX_SOURCE_ERRORS = 20;
     private static final Set<String> SKIPPED_FOLDERS = Set.of(".git", "target", "node_modules", "docs");
 
     private ReferenceGenerator() {}
@@ -243,13 +244,19 @@ public final class ReferenceGenerator {
                     reportFile.toString());
 
             List<Diagnostic<? extends JavaFileObject>> toolErrors = new ArrayList<>();
+            List<Diagnostic<? extends JavaFileObject>> sourceErrors = new ArrayList<>();
             DocumentationTool tool = ToolProvider.getSystemDocumentationTool();
             DocumentationTool.DocumentationTask task = tool.getTask(
                     new StringWriter(),
                     null,
                     diagnostic -> {
-                        if (diagnostic.getKind() == Diagnostic.Kind.ERROR && diagnostic.getSource() == null) {
+                        if (diagnostic.getKind() != Diagnostic.Kind.ERROR) {
+                            return;
+                        }
+                        if (diagnostic.getSource() == null) {
                             toolErrors.add(diagnostic);
+                        } else if (sourceErrors.size() < MAX_SOURCE_ERRORS) {
+                            sourceErrors.add(diagnostic);
                         }
                     },
                     ReferenceDoclet.class,
@@ -261,6 +268,11 @@ public final class ReferenceGenerator {
                 List<String> problems = new ArrayList<>();
                 problems.add("the Javadoc tool stopped before the reference doclet ran");
                 toolErrors.forEach(error -> problems.add(error.getMessage(null)));
+                if (!sourceErrors.isEmpty()) {
+                    problems.add("the first errors in the sources (classes that are not on the class path are expected):");
+                }
+                sourceErrors.forEach(error -> problems.add(
+                        error.getSource().getName() + ":" + error.getLineNumber() + ": " + error.getMessage(null)));
                 return new Result(false, problems, List.of(), List.of(), List.of(), Map.of());
             }
             @SuppressWarnings("unchecked")

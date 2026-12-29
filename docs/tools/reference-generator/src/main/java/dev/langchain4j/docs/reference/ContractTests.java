@@ -48,6 +48,8 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import javax.lang.model.element.Modifier;
 import javax.lang.model.type.TypeKind;
+import javax.tools.Diagnostic;
+import javax.tools.DiagnosticCollector;
 import javax.tools.JavaCompiler;
 import javax.tools.JavaFileObject;
 import javax.tools.StandardJavaFileManager;
@@ -265,10 +267,15 @@ final class ContractTests {
             return;
         }
         Iterable<? extends JavaFileObject> objects = fileManager.getJavaFileObjectsFromPaths(toParse);
-        JavacTask task =
-                (JavacTask) compiler.getTask(null, fileManager, diagnostic -> {}, List.of("-proc:none"), null, objects);
+        DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
+        JavacTask task = (JavacTask) compiler.getTask(null, fileManager, diagnostics, List.of("-proc:none"), null, objects);
         try {
-            for (CompilationUnitTree unit : task.parse()) {
+            Iterable<? extends CompilationUnitTree> units = task.parse();
+            List<String> errors = syntaxErrors(diagnostics);
+            if (!errors.isEmpty()) {
+                throw new IllegalStateException("cannot parse the test sources: " + String.join("; ", errors));
+            }
+            for (CompilationUnitTree unit : units) {
                 Path file = Path.of(unit.getSourceFile().toUri()).toAbsolutePath().normalize();
                 Path root = roots.stream()
                         .map(path -> path.toAbsolutePath().normalize())
@@ -286,6 +293,15 @@ final class ContractTests {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    /** The syntax errors that javac found while parsing, as {@code <file>:<line>: <message>}. */
+    static List<String> syntaxErrors(DiagnosticCollector<JavaFileObject> diagnostics) {
+        return diagnostics.getDiagnostics().stream()
+                .filter(diagnostic -> diagnostic.getKind() == Diagnostic.Kind.ERROR)
+                .map(diagnostic -> (diagnostic.getSource() == null ? "" : diagnostic.getSource().getName() + ":")
+                        + diagnostic.getLineNumber() + ": " + diagnostic.getMessage(Locale.ROOT))
+                .toList();
     }
 
     /** The class and its superclasses, as far as they are found in the test sources. */

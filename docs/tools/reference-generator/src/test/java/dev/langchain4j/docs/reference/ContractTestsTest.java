@@ -2,6 +2,7 @@ package dev.langchain4j.docs.reference;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.langchain4j.docs.reference.ContractTests.Result;
 import java.io.IOException;
@@ -503,6 +504,28 @@ class ContractTestsTest {
                 .filter(test -> test.name().endsWith("." + simpleName))
                 .findFirst()
                 .orElseThrow();
+    }
+
+    @Test
+    void fails_with_the_file_and_line_of_a_syntax_error_in_a_test_file(@TempDir Path brokenFolder) throws IOException {
+        Path brokenTests = brokenFolder.resolve("broken/src/test/java");
+        write(brokenTests, "dev/langchain4j/model/broken/BrokenChatModelIT.java", """
+                package dev.langchain4j.model.broken;
+
+                import dev.langchain4j.model.chat.common.AbstractChatModelIT;
+
+                class BrokenChatModelIT extends AbstractChatModelIT {
+
+                    @Override
+                    protected boolean supportsTools() {
+                        return false
+                    }
+                }
+                """);
+
+        assertThatThrownBy(() -> ContractTests.read(List.of(coreTests, brokenTests), Set.of(CHAT_MODEL)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("BrokenChatModelIT.java:9: ");
     }
 
     private static void write(Path root, String file, String content) throws IOException {

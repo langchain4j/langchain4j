@@ -55,7 +55,9 @@ import javax.lang.model.util.ElementFilter;
 import jdk.javadoc.doclet.Doclet;
 import jdk.javadoc.doclet.DocletEnvironment;
 import jdk.javadoc.doclet.Reporter;
+import javax.tools.DiagnosticCollector;
 import javax.tools.JavaCompiler;
+import javax.tools.JavaFileObject;
 import javax.tools.StandardJavaFileManager;
 import javax.tools.ToolProvider;
 
@@ -476,7 +478,7 @@ public class ReferenceDoclet implements Doclet {
     }
 
     private static boolean isNotAnOption(String name, int parameters) {
-        return NOT_OPTIONS.contains(name);
+        return NOT_OPTIONS.contains(name) || (name.equals("self") && parameters == 0);
     }
 
     private Optional<TypeElement> superclass(TypeElement type) {
@@ -738,22 +740,29 @@ public class ReferenceDoclet implements Doclet {
     private CompilationUnitTree parse(Path file) {
         return parsedFiles.computeIfAbsent(file, path -> {
             try {
+                DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
                 JavacTask task = (JavacTask) compiler.getTask(
-                        null, fileManager, diagnostic -> {}, List.of("-proc:none"), null,
+                        null, fileManager, diagnostics, List.of("-proc:none"), null,
                         fileManager.getJavaFileObjects(path));
-                return task.parse().iterator().next();
+                CompilationUnitTree unit = task.parse().iterator().next();
+                ContractTests.syntaxErrors(diagnostics).forEach(error -> problems.add("cannot parse " + error));
+                return unit;
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             }
         });
     }
 
+    /** {@code getOrDefault(...)} or {@code Utils.getOrDefault(...)}, never {@code map.getOrDefault(...)}. */
     private static boolean isGetOrDefault(MethodInvocationTree invocation) {
         ExpressionTree select = invocation.getMethodSelect();
         if (select instanceof IdentifierTree identifier) {
             return identifier.getName().contentEquals("getOrDefault");
         }
-        return select instanceof MemberSelectTree member && member.getIdentifier().contentEquals("getOrDefault");
+        return select instanceof MemberSelectTree member
+                && member.getIdentifier().contentEquals("getOrDefault")
+                && (member.getExpression().toString().equals("Utils")
+                        || member.getExpression().toString().equals("dev.langchain4j.internal.Utils"));
     }
 
     private static Optional<String> builderField(ExpressionTree argument) {
@@ -960,6 +969,11 @@ public class ReferenceDoclet implements Doclet {
                         || !OVERRIDE_OPTION_KEYS.containsAll(values.keySet())) {
                     problems.add(where + ": class " + className + ": option " + optionName
                             + ": only \"default\" and \"description\" can be set");
+                    continue;
+                }
+                if (values.containsKey("description") && !(values.get("description") instanceof String)) {
+                    problems.add(where + ": class " + className + ": option " + optionName
+                            + ": \"description\" must be a string");
                     continue;
                 }
                 if (values.containsKey("default")) {
