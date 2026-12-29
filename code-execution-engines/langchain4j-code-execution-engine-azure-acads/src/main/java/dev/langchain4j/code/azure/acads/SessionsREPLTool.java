@@ -21,10 +21,6 @@ import dev.langchain4j.internal.Json;
 import dev.langchain4j.internal.ProviderJson;
 import dev.langchain4j.internal.ProviderJsonSpec;
 import dev.langchain4j.internal.Utils;
-import java.io.ByteArrayOutputStream;
-import java.io.File;
-import java.io.IOException;
-import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -57,8 +53,7 @@ import org.slf4j.LoggerFactory;
  *   sanitizeInput:  A boolean flag indicating whether to sanitize the input code before execution.
  *   poolManagementEndpoint:  The URL of the pool management endpoint for the ACA dynamic sessions.
  *   sessionId:  The unique identifier for the ACA dynamic session.
- *   nativeHttpClient:  A standard Java HttpClient instance for multipart form data operations.
- *   langchainHttpClient:  A langchain4j HttpClient abstraction for standard HTTP operations.
+ *   langchainHttpClient:  The langchain4j HttpClient that sends all requests (code execution and file operations).
  *   credential:  A TokenCredential (by default a DefaultAzureCredential) for authenticating with Azure services.
  *   accessTokenRef:  An AtomicReference to store and manage the access token.
  *   FileUploader, FileDownloader, FileLister:  Interfaces defining file management operations.
@@ -101,7 +96,6 @@ public class SessionsREPLTool implements CodeExecutionEngine {
     private final boolean sanitizeInput;
     private final String poolManagementEndpoint;
     private final String sessionId;
-    private final java.net.http.HttpClient nativeHttpClient;
     private final HttpClient langchainHttpClient;
     private final TokenCredential credential;
     private final AtomicReference<AccessToken> accessTokenRef = new AtomicReference<>();
@@ -216,7 +210,6 @@ public class SessionsREPLTool implements CodeExecutionEngine {
         this.poolManagementEndpoint = poolManagementEndpoint;
         this.sessionId = sessionId;
         this.sanitizeInput = sanitizeInput;
-        this.nativeHttpClient = java.net.http.HttpClient.newBuilder().build();
         this.langchainHttpClient = httpClient;
         this.credential = credential;
     }
@@ -379,43 +372,16 @@ public class SessionsREPLTool implements CodeExecutionEngine {
             String apiUrl = buildUrl("files/upload");
             log.debug("Uploading: API URL:" + apiUrl);
 
-            File file = localFilePath.toFile(); // Convert Path to File
-
             try {
-                // Prepare multipart form data
-
-                String boundary = "----" + System.currentTimeMillis();
-                String contentDisposition =
-                        "Content-Disposition: form-data; name=\"file\"; filename=\"" + file.getName() + "\"";
-
-                byte[] fileBytes = Files.readAllBytes(localFilePath);
-                String separator = "--" + boundary + "\r\n";
-                String contentType = "Content-Type: application/json\r\n\r\n";
-                String end = "\r\n--" + boundary + "--\r\n";
-
-                byte[] formDataBytes =
-                        (separator + contentDisposition + "\r\n" + contentType).getBytes(StandardCharsets.UTF_8);
-                byte[] endBytes = end.getBytes(StandardCharsets.UTF_8);
-
-                ByteArrayOutputStream outputStream = new ByteArrayOutputStream();
-                outputStream.write(formDataBytes);
-                outputStream.write(fileBytes);
-                outputStream.write(endBytes);
-                byte[] requestBody = outputStream.toByteArray();
-
-                java.net.http.HttpRequest request = java.net.http.HttpRequest.newBuilder()
-                        .uri(URI.create(apiUrl))
-                        .header("Authorization", "Bearer " + accessToken)
-                        .header("Content-Type", "multipart/form-data; boundary=" + boundary)
-                        .POST(java.net.http.HttpRequest.BodyPublishers.ofByteArray(requestBody))
+                HttpRequest request = HttpRequest.builder()
+                        .method(HttpMethod.POST)
+                        .url(apiUrl)
+                        .addHeader("Authorization", "Bearer " + accessToken)
+                        .addFormDataFile(
+                                "file", remoteFilePath, "application/json", Files.readAllBytes(localFilePath))
                         .build();
 
-                java.net.http.HttpResponse<String> response =
-                        nativeHttpClient.send(request, java.net.http.HttpResponse.BodyHandlers.ofString());
-
-                if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                    throw new IOException("Unexpected code " + response);
-                }
+                SuccessfulHttpResponse response = langchainHttpClient.execute(request);
 
                 Map<String, Object> responseJson = CODEC.fromJson(response.body(), Map.class);
                 List<?> valueList = (List<?>) responseJson.get("value");
@@ -664,9 +630,9 @@ public class SessionsREPLTool implements CodeExecutionEngine {
         }
 
         /**
-         * Sets the builder of the HTTP client that sends the requests to run code and to download and list files.
+         * Sets the builder of the HTTP client that sends all requests: to run code, and to upload, download and list
+         * files.
          * Default: the HTTP client found on the classpath (for example {@code langchain4j-http-client-jdk}).
-         * File uploads use a separate {@code java.net.http.HttpClient}.
          *
          * @param httpClientBuilder the HTTP client builder, or {@code null} for the default
          * @return this builder
