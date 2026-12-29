@@ -6,15 +6,18 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.mcp.client.transport.McpOperationHandler;
 import dev.langchain4j.mcp.client.transport.McpTransport;
+import dev.langchain4j.mcp.protocol.McpCallToolRequest;
 import dev.langchain4j.mcp.protocol.McpClientMessage;
 import dev.langchain4j.mcp.protocol.McpListPromptsRequest;
 import dev.langchain4j.mcp.protocol.McpListResourceTemplatesRequest;
 import dev.langchain4j.mcp.protocol.McpListResourcesRequest;
 import dev.langchain4j.mcp.protocol.McpListToolsRequest;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -24,6 +27,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -221,6 +225,151 @@ class DefaultMcpClientListCacheRaceTest {
         } finally {
             executor.shutdownNow();
         }
+    }
+
+    @ParameterizedTest
+    @EnumSource(ListOperation.class)
+    void should_not_hang_when_a_listener_lists_again_from_the_after_list_callback(ListOperation operation)
+            throws Exception {
+        AtomicReference<McpOperationHandler> handlerRef = new AtomicReference<>();
+        AtomicInteger requests = new AtomicInteger();
+        McpTransport transport = mockTransport(handlerRef, message -> {
+            if (operation.requestType.isInstance(message)) {
+                requests.incrementAndGet();
+                return CompletableFuture.completedFuture(operation.response("v1"));
+            }
+            return CompletableFuture.completedFuture("{\"jsonrpc\":\"2.0\",\"result\":{}}");
+        });
+
+        AtomicReference<DefaultMcpClient> clientRef = new AtomicReference<>();
+        AtomicReference<List<?>> listedByListener = new AtomicReference<>();
+        McpClientListener listener = new McpClientListener() {
+            private void listAgain() {
+                listedByListener.set(operation.list.apply(clientRef.get()));
+            }
+
+            @Override
+            public void afterToolsList(McpCallContext context, List<ToolSpecification> tools) {
+                listAgain();
+            }
+
+            @Override
+            public void afterResourcesList(McpCallContext context, List<McpResource> resources) {
+                listAgain();
+            }
+
+            @Override
+            public void afterResourceTemplatesList(McpCallContext context, List<McpResourceTemplate> templates) {
+                listAgain();
+            }
+
+            @Override
+            public void afterPromptsList(McpCallContext context, List<McpPrompt> prompts) {
+                listAgain();
+            }
+        };
+
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try (DefaultMcpClient client =
+                clientBuilder(transport).addListener(listener).build()) {
+            clientRef.set(client);
+            Future<List<?>> call = executor.submit(() -> operation.list.apply(client));
+
+            assertThat(call.get(5, TimeUnit.SECONDS))
+                    .extracting(operation.itemName)
+                    .containsExactly("v1");
+            assertThat(listedByListener.get()).extracting(operation.itemName).containsExactly("v1");
+            assertThat(requests).hasValue(1);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void should_send_mcp_param_headers_when_tool_list_caching_is_disabled() throws Exception {
+        AtomicReference<Map<String, String>> sentHeaders = new AtomicReference<>();
+        McpTransport transport =
+                modernTransport(sentHeaders, () -> CompletableFuture.completedFuture(TOOLS_WITH_HEADER));
+
+        try (DefaultMcpClient client =
+                modernClientBuilder(transport).cacheToolList(false).build()) {
+            client.listTools();
+            client.executeTool(queryRequest());
+
+            assertThat(sentHeaders.get()).isEqualTo(Map.of("Region", "eu"));
+        }
+    }
+
+    @Test
+    void should_send_mcp_param_headers_when_the_tool_list_fetch_raced_with_an_invalidation() throws Exception {
+        AtomicReference<Map<String, String>> sentHeaders = new AtomicReference<>();
+        CountDownLatch listRequestStarted = new CountDownLatch(1);
+        CompletableFuture<String> listResponse = new CompletableFuture<>();
+        McpTransport transport = modernTransport(sentHeaders, () -> {
+            listRequestStarted.countDown();
+            return listResponse;
+        });
+
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try (DefaultMcpClient client =
+                modernClientBuilder(transport).cacheToolList(true).build()) {
+            Future<List<ToolSpecification>> inFlight = executor.submit(() -> client.listTools());
+            assertThat(listRequestStarted.await(5, TimeUnit.SECONDS)).isTrue();
+
+            // the invalidation keeps the result of the in-flight fetch out of the cache
+            client.evictToolListCache();
+            listResponse.complete(TOOLS_WITH_HEADER);
+            assertThat(inFlight.get(5, TimeUnit.SECONDS))
+                    .extracting(ToolSpecification::name)
+                    .containsExactly("query");
+
+            client.executeTool(queryRequest());
+
+            assertThat(sentHeaders.get()).isEqualTo(Map.of("Region", "eu"));
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    private static final String TOOLS_WITH_HEADER = "{\"jsonrpc\":\"2.0\",\"result\":{\"resultType\":\"complete\","
+            + "\"tools\":[{\"name\":\"query\",\"description\":\"d\",\"inputSchema\":{\"type\":\"object\","
+            + "\"properties\":{\"region\":{\"type\":\"string\",\"x-mcp-header\":\"Region\"}}}}]}}";
+
+    private static ToolExecutionRequest queryRequest() {
+        return ToolExecutionRequest.builder()
+                .name("query")
+                .arguments("{\"region\":\"eu\"}")
+                .build();
+    }
+
+    private static DefaultMcpClient.Builder modernClientBuilder(McpTransport transport) {
+        return new DefaultMcpClient.Builder()
+                .transport(transport)
+                .protocolVersion(DefaultMcpClient.PROTOCOL_VERSION_MODERN)
+                .subscribeToToolListChanges(false)
+                .subscribeToPromptListChanges(false)
+                .subscribeToResourceListChanges(false);
+    }
+
+    private static McpTransport modernTransport(
+            AtomicReference<Map<String, String>> sentHeaders, Supplier<CompletableFuture<String>> toolListResponse) {
+        McpTransport transport = mock(McpTransport.class);
+        when(transport.requiresCancellationNotification()).thenReturn(false);
+        when(transport.sendRequest(any(McpCallContext.class))).thenAnswer(invocation -> {
+            McpCallContext context = invocation.getArgument(0, McpCallContext.class);
+            if (context.message() instanceof McpListToolsRequest) {
+                return toolListResponse.get();
+            }
+            if (context.message() instanceof McpCallToolRequest) {
+                sentHeaders.set(context.mcpParamHeaders());
+                return CompletableFuture.completedFuture("{\"jsonrpc\":\"2.0\",\"result\":{\"resultType\":\"complete\","
+                        + "\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}}");
+            }
+            return CompletableFuture.completedFuture("{\"jsonrpc\":\"2.0\",\"result\":{\"resultType\":\"complete\","
+                    + "\"supportedVersions\":[\"" + DefaultMcpClient.PROTOCOL_VERSION_MODERN
+                    + "\"],\"capabilities\":{}}}");
+        });
+        return transport;
     }
 
     private static DefaultMcpClient.Builder clientBuilder(McpTransport transport) {

@@ -136,6 +136,9 @@ public class DefaultMcpClient implements McpClient {
     private final ListCache<McpResourceTemplate> resourceTemplateCache = new ListCache<>();
     private final ListCache<McpPrompt> promptCache = new ListCache<>();
     private final ListCache<ToolSpecification> toolListCache = new ListCache<>();
+    // The tool list of the last successful fetch, kept even when it was not cached (caching is off, or the
+    // cache was invalidated while the fetch was in flight). Only used to build Mcp-Param headers.
+    private volatile List<ToolSpecification> lastFetchedToolList;
     private final BiConsumer<McpClient, String> onResourceUpdated;
     private final Duration reconnectInterval;
     private volatile boolean closed = false;
@@ -172,7 +175,8 @@ public class DefaultMcpClient implements McpClient {
         maxToolSchemaSize = ensureGreaterThanZero(
                 getOrDefault(builder.maxToolSchemaSize, ToolSpecificationHelper.DEFAULT_MAX_TOOL_SCHEMA_SIZE),
                 "maxToolSchemaSize");
-        maxListPages = ensureGreaterThanZero(getOrDefault(builder.maxListPages, DEFAULT_MAX_LIST_PAGES), "maxListPages");
+        maxListPages =
+                ensureGreaterThanZero(getOrDefault(builder.maxListPages, DEFAULT_MAX_LIST_PAGES), "maxListPages");
         maxListSize = ensureGreaterThanZero(getOrDefault(builder.maxListSize, DEFAULT_MAX_LIST_SIZE), "maxListSize");
         try {
             key = getOrDefault(builder.key, () -> UUID.randomUUID().toString());
@@ -1641,11 +1645,11 @@ public class DefaultMcpClient implements McpClient {
      */
     private <T> List<T> retrieveWithPossibleCaching(
             boolean useCache,
-            Function<InvocationContext, List<T>> retriever,
+            BiFunction<InvocationContext, Consumer<List<T>>, List<T>> retriever,
             ListCache<T> cache,
             InvocationContext invocationContext) {
         if (!useCache) {
-            return retriever.apply(invocationContext);
+            return retriever.apply(invocationContext, result -> {});
         }
         StartOrJoin<T> action = cache.getOrStartFetch();
         if (action.cached() != null) {
@@ -1654,10 +1658,14 @@ public class DefaultMcpClient implements McpClient {
         if (action.owner()) {
             CompletableFuture<List<T>> newUpdate = action.inFlight();
             try {
-                List<T> result = retriever.apply(invocationContext);
-                cache.putIfCurrent(action.generation(), result);
-                newUpdate.complete(result);
-                return result;
+                // The retriever publishes the result before it notifies the after-list listeners, so that a
+                // listener calling the same list operation finds the result (or starts a fetch of its own if
+                // the cache was invalidated meanwhile) instead of waiting for the fetch it is running in.
+                return retriever.apply(invocationContext, result -> {
+                    cache.putIfCurrent(action.generation(), result);
+                    newUpdate.complete(result);
+                    cache.clearInFlight(newUpdate);
+                });
             } catch (Throwable t) {
                 newUpdate.completeExceptionally(t);
                 throw t;
@@ -1718,13 +1726,15 @@ public class DefaultMcpClient implements McpClient {
         }
     }
 
-    private List<ToolSpecification> obtainToolList(InvocationContext invocationContext) {
+    private List<ToolSpecification> obtainToolList(
+            InvocationContext invocationContext, Consumer<List<ToolSpecification>> publisher) {
         McpCallContext listenerContext =
                 new McpCallContext(invocationContext, new McpListToolsRequest(idGenerator.getAndIncrement(), null));
         notifyListeners(l -> l.beforeToolsList(listenerContext));
         try {
             // all pages of the list share one limit, so that many pages cannot add up to more than maxToolSchemaSize
-            ToolSpecificationHelper.RefInlining schemaBudget = new ToolSpecificationHelper.RefInlining(maxToolSchemaSize);
+            ToolSpecificationHelper.RefInlining schemaBudget =
+                    new ToolSpecificationHelper.RefInlining(maxToolSchemaSize);
             List<ToolSpecification> list = fetchPaginatedList(
                     "tools/list",
                     (id, cursor) -> new McpListToolsRequest(id, cursor),
@@ -1746,6 +1756,8 @@ public class DefaultMcpClient implements McpClient {
                                         parsed.getTools(), schemaBudget),
                                 parsed.getNextCursor());
                     });
+            lastFetchedToolList = list;
+            publisher.accept(list);
             notifyListeners(l -> l.afterToolsList(listenerContext, list));
             return list;
         } catch (RuntimeException e) {
@@ -1754,7 +1766,8 @@ public class DefaultMcpClient implements McpClient {
         }
     }
 
-    private List<McpResource> obtainResourceList(InvocationContext invocationContext) {
+    private List<McpResource> obtainResourceList(
+            InvocationContext invocationContext, Consumer<List<McpResource>> publisher) {
         McpCallContext listenerContext =
                 new McpCallContext(invocationContext, new McpListResourcesRequest(idGenerator.getAndIncrement(), null));
         notifyListeners(l -> l.beforeResourcesList(listenerContext));
@@ -1765,6 +1778,7 @@ public class DefaultMcpClient implements McpClient {
                     resourcesTimeout,
                     invocationContext,
                     ResourcesHelper::parseResourceRefs);
+            publisher.accept(list);
             notifyListeners(l -> l.afterResourcesList(listenerContext, list));
             return list;
         } catch (RuntimeException e) {
@@ -1773,7 +1787,8 @@ public class DefaultMcpClient implements McpClient {
         }
     }
 
-    private List<McpResourceTemplate> obtainResourceTemplateList(InvocationContext invocationContext) {
+    private List<McpResourceTemplate> obtainResourceTemplateList(
+            InvocationContext invocationContext, Consumer<List<McpResourceTemplate>> publisher) {
         McpCallContext listenerContext = new McpCallContext(
                 invocationContext, new McpListResourceTemplatesRequest(idGenerator.getAndIncrement(), null));
         notifyListeners(l -> l.beforeResourceTemplatesList(listenerContext));
@@ -1784,6 +1799,7 @@ public class DefaultMcpClient implements McpClient {
                     resourcesTimeout,
                     invocationContext,
                     ResourcesHelper::parseResourceTemplateRefs);
+            publisher.accept(list);
             notifyListeners(l -> l.afterResourceTemplatesList(listenerContext, list));
             return list;
         } catch (RuntimeException e) {
@@ -1792,7 +1808,7 @@ public class DefaultMcpClient implements McpClient {
         }
     }
 
-    private List<McpPrompt> obtainPromptList(InvocationContext invocationContext) {
+    private List<McpPrompt> obtainPromptList(InvocationContext invocationContext, Consumer<List<McpPrompt>> publisher) {
         McpCallContext listenerContext =
                 new McpCallContext(invocationContext, new McpListPromptsRequest(idGenerator.getAndIncrement(), null));
         notifyListeners(l -> l.beforePromptsList(listenerContext));
@@ -1803,6 +1819,7 @@ public class DefaultMcpClient implements McpClient {
                     promptsTimeout,
                     invocationContext,
                     PromptsHelper::parsePromptRefs);
+            publisher.accept(list);
             notifyListeners(l -> l.afterPromptsList(listenerContext, list));
             return list;
         } catch (RuntimeException e) {
@@ -2034,6 +2051,10 @@ public class DefaultMcpClient implements McpClient {
     @SuppressWarnings("unchecked")
     private Map<String, String> buildMcpParamHeaders(String toolName, Map<String, Object> arguments) {
         List<ToolSpecification> tools = toolListCache.get();
+        if (tools == null) {
+            // nothing cached: fall back to the list of the last fetch, which is all the caller can know about
+            tools = lastFetchedToolList;
+        }
         if (tools == null) {
             log.warn(
                     "Executing tool '{}' before the tool list is known, so no Mcp-Param headers can be sent."
