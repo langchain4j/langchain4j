@@ -115,9 +115,7 @@ public interface AgentInvoker extends AgentInstance, InternalAgent {
             return method().invoke(agent, args.positionalArgs());
         } catch (Exception e) {
             Throwable cause = e instanceof java.lang.reflect.InvocationTargetException ? e.getCause() : e;
-            if (cause instanceof AgenticSystemSuspendedException suspended) {
-                throw suspended;
-            }
+            AgentUtil.rethrowSuspension(cause);
             if (cause instanceof AgenticScopeConflictException conflict) {
                 // a nested agentic system could not save the scope, which another instance saved in the meantime:
                 // the call stops, and this is no failure of the agent for an error handler to recover from. The

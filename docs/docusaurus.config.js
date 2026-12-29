@@ -53,13 +53,12 @@ const config = {
             /** @type {import('@docusaurus/preset-classic').Options} */
             ({
                 docs: {
-                    path: 'docs',
+                    path: '.generated/next',
                     routeBasePath: '', // change this to any URL route you'd want. For example: `home` - if you want /home/intro.
                     sidebarPath: './sidebars.js',
                     // Please change this to your repo.
                     // Remove this to remove the "edit this page" links.
-                    editUrl:
-                        'https://github.com/langchain4j/langchain4j/blob/main/docs',
+                    editUrl: ({docPath}) => `https://github.com/langchain4j/langchain4j/blob/main/docs/docs/${docPath}`,
                 },
                 blog: {
                     blogTitle: 'LangChain4j Blog',
@@ -260,6 +259,7 @@ const config = {
                     '',
                     ...LLMS_GUIDANCE,
                 ].join('\n'),
+                docsDir: '.generated/next',
                 generateMarkdownFiles: true,
                 excludeImports: true,
                 removeDuplicateHeadings: true,

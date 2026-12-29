@@ -15,7 +15,7 @@ RAG, and more.
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-hibernate</artifactId>
-    <version>1.25.0-beta35</version>
+    <version>1.25.1-beta35</version>
 </dependency>
 ```
 
@@ -27,17 +27,17 @@ It already includes `langchain4j-hibernate`:
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-hibernate-milvus</artifactId>
-    <version>1.25.0-beta35</version>
+    <version>1.25.1-beta35</version>
 </dependency>
 ```
 
 ## Gradle Dependency
 
-```implementation 'dev.langchain4j:langchain4j-hibernate:1.25.0-beta35'```
+```implementation 'dev.langchain4j:langchain4j-hibernate:1.25.1-beta35'```
 
 and for Milvus
 
-```implementation 'dev.langchain4j:langchain4j-hibernate-milvus:1.25.0-beta35'```
+```implementation 'dev.langchain4j:langchain4j-hibernate-milvus:1.25.1-beta35'```
 
 ## Requirements
 
@@ -275,7 +275,7 @@ or
 MetadataFilterBuilder.metadataKey("author.id").isEqualTo(2L)
 ```
 
-A filter value must be one of the [supported comparison value types](/tutorials/rag#filter).
+A filter value must be one of the [supported comparison value types](../../tutorials/rag.md#filter).
 An enum or date/time attribute can be filtered by the value itself, or by its text form,
 which the store converts to the type of the attribute:
 the name of an enum constant, or the ISO-8601 text of a `LocalDate` or an `Instant`.

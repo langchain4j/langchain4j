@@ -152,12 +152,22 @@ public @interface Agent {
 
     /**
      * If true, the agent will be invoked in an asynchronous manner, allowing the workflow to continue without waiting for the agent's result.
-     * The result is awaited only where it is read: by another agent taking it as an argument, or by the output
-     * function or output key of the agentic system.
+     * The result is awaited only where it is read: by another agent taking it as an argument, by the output
+     * function or output key of the agentic system, or by a planner that needs it to decide, like the supervisor
+     * and the voting one. The thread that reads it waits for the agent, so it must not be one that the agent needs
+     * in order to run, as it can be when the default executor of LangChain4j is replaced by one with a limited
+     * number of threads.
      * <p>
      * When nothing reads the result, the call to the agentic system returns while the agent is still running, and
      * the result or the failure of the agent is then reported only to its {@link AgentListener}. The next call on
      * the same memory id waits for these agents to complete before it starts.
+     * <p>
+     * When the result of the agent is a response that suspends the agentic system until somebody completes it, like
+     * the question of a human-in-the-loop step, the system suspends once that response is there, and at the latest
+     * where the result is read: the agents that do not read it can still be invoked before.
+     * <p>
+     * When the agent itself reads from the scope such a response, left by another agent and still to be completed,
+     * it is interrupted, and the next call on the same memory id invokes it again.
      *
      * @return true if the agent should be invoked in an asynchronous manner, false otherwise.
      */

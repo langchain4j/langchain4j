@@ -67,7 +67,7 @@ Use `FileSystemSkillLoader` from the `langchain4j-skills` module to load skills 
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-skills</artifactId>
-    <version>1.25.0-beta35</version>
+    <version>1.25.1-beta35</version>
 </dependency>
 ```
 
@@ -162,7 +162,7 @@ This corresponds to the **Tool-based agents** integration approach described in 
 [Agent Skills specification](https://agentskills.io/integrate-skills).
 
 In this mode, the LLM activates a skill to receive step-by-step instructions, then carries
-them out by calling the [tools](/tutorials/tools) you have explicitly registered.
+them out by calling the [tools](tools.md) you have explicitly registered.
 **The LLM has no access to the file system at inference time** — all skill content and
 resources are loaded into memory upfront (e.g. via `FileSystemSkillLoader`), and the `activate_skill`
 and `read_skill_resource` tools returns that preloaded content rather than reading from disk.
@@ -177,7 +177,7 @@ Because only your pre-defined tools can be invoked, **there is no risk of arbitr
 | Skill-scoped tools    | After the skill is activated.                                                                 |
 
 `activate_skill` and `read_skill_resource` only read skills, so they have the
-[tool hint](/tutorials/tool-approval#approval-by-what-a-tool-does-tool-hints) `READ_ONLY`.
+[tool hint](tool-approval.md#approval-by-what-a-tool-does-tool-hints) `READ_ONLY`.
 `ToolCallPolicy.requireApprovalForSideEffects()` lets them run without approval. They have no `CLOSED_WORLD` hint,
 because a `Skill` or `SkillResource` of your own may read its content from outside your application. So a policy that
 requires `CLOSED_WORLD`, such as `ToolCallPolicy.requireApprovalUnlessAll(ToolHint.NON_DESTRUCTIVE, ToolHint.CLOSED_WORLD)`,
@@ -415,7 +415,7 @@ MyAiService service = AiServices.builder(MyAiService.class)
 
 ##### Using Skills with Tool Search
 
-Skills work alongside [Tool Search](/tutorials/tools#tool-search). When both are configured,
+Skills work alongside [Tool Search](tools.md#tool-search). When both are configured,
 they operate independently:
 
 - **Skill-scoped tools are never searchable.** They don't appear in the searchable tool pool
@@ -482,7 +482,7 @@ Shell execution lives in a separate experimental artifact — add it to your bui
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-experimental-skills-shell</artifactId>
-    <version>1.25.0-beta35</version>
+    <version>1.25.1-beta35</version>
 </dependency>
 ```
 

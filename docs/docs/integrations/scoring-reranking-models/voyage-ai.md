@@ -10,7 +10,7 @@ sidebar_position: 5
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-voyage-ai</artifactId>
-    <version>1.25.0-beta35</version>
+    <version>1.25.1-beta35</version>
 </dependency>
 ```
 
@@ -22,7 +22,7 @@ sidebar_position: 5
 
 ## Observability
 
-Attach [listeners](/tutorials/observability#scoringmodel-listener) with `VoyageAiScoringModel.builder().listeners(...)` to observe
+Attach [listeners](../../tutorials/observability.md#scoringmodel-listener) with `VoyageAiScoringModel.builder().listeners(...)` to observe
 requests, responses and errors.
 
 ## Examples

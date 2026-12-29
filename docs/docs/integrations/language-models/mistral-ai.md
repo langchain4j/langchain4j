@@ -16,21 +16,21 @@ For Maven project `pom.xml`
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j</artifactId>
-    <version>1.25.0</version>
+    <version>1.25.1</version>
 </dependency>
 
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-mistral-ai</artifactId>
-    <version>1.25.0</version>
+    <version>1.25.1</version>
 </dependency>
 ```
 
 For Gradle project `build.gradle`
 
 ```groovy
-implementation 'dev.langchain4j:langchain4j:1.25.0'
-implementation 'dev.langchain4j:langchain4j-mistral-ai:1.25.0'
+implementation 'dev.langchain4j:langchain4j:1.25.1'
+implementation 'dev.langchain4j:langchain4j-mistral-ai:1.25.1'
 ```
 ### API Key setup
 Add your MistralAI API key to your project, you can create a class ```ApiKeys.java``` with the following code
@@ -143,12 +143,12 @@ You can see that output below is streamed in real-time.
 "Why do Java developers wear glasses? Because they can't C#"
 ```
 
-Of course, you can combine MistralAI chat completion with other features like [Set Model Parameters](/tutorials/model-parameters) and [Chat Memory](/tutorials/chat-memory) to get more accurate responses.
+Of course, you can combine MistralAI chat completion with other features like [Set Model Parameters](../../tutorials/model-parameters.md) and [Chat Memory](../../tutorials/chat-memory.md) to get more accurate responses.
 
-In [Chat Memory](/tutorials/chat-memory) you will learn how to pass along your chat history, so the LLM knows what has been said before. If you don't pass the chat history, like in this simple example, the LLM will not know what has been said before, so it won't be able to correctly answer the second question ('What did I just ask?').
+In [Chat Memory](../../tutorials/chat-memory.md) you will learn how to pass along your chat history, so the LLM knows what has been said before. If you don't pass the chat history, like in this simple example, the LLM will not know what has been said before, so it won't be able to correctly answer the second question ('What did I just ask?').
 
 A lot of parameters are set behind the scenes, such as timeout, model type and model parameters.
-In [Set Model Parameters](/tutorials/model-parameters) you will learn how to set these parameters explicitly.
+In [Set Model Parameters](../../tutorials/model-parameters.md) you will learn how to set these parameters explicitly.
 
 ### Function Calling
 Function calling allows Mistral chat models ([synchronous](#synchronous) and [streaming](#streaming)) to connect to external tools. For example, you can call a `Tool` to get the payment transaction status as shown in the Mistral AI function calling [tutorial](https://docs.mistral.ai/guides/function-calling/).
@@ -209,7 +209,7 @@ private String getPaymentData(String transactionId, String data) {
     }
 }
 ```
-It uses a `@Tool` annotation to define the function description and `@P` annotation to define the parameter description of the package `dev.langchain4j.agent.tool.*`. More info [here](/tutorials/tools#high-level-tool-api)
+It uses a `@Tool` annotation to define the function description and `@P` annotation to define the parameter description of the package `dev.langchain4j.agent.tool.*`. More info [here](../../tutorials/tools.md#high-level-tool-api)
 
 #### 2. Define an interface as an `agent` to send chat messages.
 
@@ -326,7 +326,7 @@ System.out.println(json); // {"transactionId":"T123","status":"paid"}
 Structured Outputs ensure that a model's responses adhere to a JSON schema.
 
 :::note
-The documentation for using Structured Outputs in LangChain4j is available [here](/tutorials/structured-outputs), and in the section below you will find MistralAI-specific information.
+The documentation for using Structured Outputs in LangChain4j is available [here](../../tutorials/structured-outputs.md), and in the section below you will find MistralAI-specific information.
 :::
 
 If desired, the model may be configured with a default JSON Schema that will be used as fallback if no schema is provided in the request.

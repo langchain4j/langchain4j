@@ -12,6 +12,7 @@ import dev.langchain4j.agentic.planner.InitPlanningContext;
 import dev.langchain4j.agentic.planner.PlanningContext;
 import dev.langchain4j.agentic.planner.Planner;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
 import dev.langchain4j.agentic.workflow.LoopAgentInstance;
 
 public class LoopPlanner implements Planner {
@@ -58,14 +59,24 @@ public class LoopPlanner implements Planner {
             pending = true;
             return suspend();
         }
+        int completedAgentCursor = agentCursor;
         agentCursor = (agentCursor+1) % agents.size();
-        if (agentCursor == 0) {
-            if (iterationsCounter >= maxIterations || exitCondition.test(planningContext.agenticScope(), iterationsCounter)) {
+        try {
+            if (agentCursor == 0) {
+                if (iterationsCounter >= maxIterations || exitCondition.test(planningContext.agenticScope(), iterationsCounter)) {
+                    return done();
+                }
+                iterationsCounter++;
+            } else if (!testExitAtLoopEnd && exitCondition.test(planningContext.agenticScope(), iterationsCounter)) {
                 return done();
             }
-            iterationsCounter++;
-        } else if (!testExitAtLoopEnd && exitCondition.test(planningContext.agenticScope(), iterationsCounter)) {
-            return done();
+        } catch (AgenticSystemSuspendedException e) {
+            // the exit condition read a response that is still to be completed, which was not in the scope when it
+            // was checked above, like the question that an asynchronous agent leaves when it completes: the loop
+            // waits for the answer as it does there
+            agentCursor = completedAgentCursor;
+            pending = true;
+            return suspend();
         }
         return call(agents.get(agentCursor));
     }

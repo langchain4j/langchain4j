@@ -45,6 +45,7 @@ public abstract class AbstractServiceBuilder<T, S> {
     protected Consumer<AgenticScope> beforeCall = DEFAULT_INIT_FUNCTION;
 
     protected String name;
+    private boolean nameGiven;
     protected String description;
     protected String outputKey;
     protected Function<AgenticScope, Object> output;
@@ -111,7 +112,16 @@ public abstract class AbstractServiceBuilder<T, S> {
 
     public S name(String name) {
         this.name = name;
+        this.nameGiven = true;
         return (S) this;
+    }
+
+    /**
+     * @return whether the name of this service was set with {@link #name(String)}, and not taken from its kind or
+     *         from its agent method
+     */
+    boolean nameGiven() {
+        return nameGiven;
     }
 
     public S description(String description) {

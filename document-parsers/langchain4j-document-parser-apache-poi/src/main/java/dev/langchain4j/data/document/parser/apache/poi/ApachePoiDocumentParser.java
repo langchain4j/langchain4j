@@ -171,7 +171,7 @@ public class ApachePoiDocumentParser implements DocumentParser {
      *
      * @param builder the builder with the options of the parser
      * @throws IllegalArgumentException if the options are not valid, see {@link Builder#build()}
-     * @since 1.26.0
+     * @since 1.25.1
      */
     protected ApachePoiDocumentParser(Builder builder) {
         int maxCharacters = getOrDefault(builder.maxCharacters, DEFAULT_MAX_CHARACTERS);
@@ -623,7 +623,7 @@ public class ApachePoiDocumentParser implements DocumentParser {
      * Every option is optional: options that are not set (or set to {@code null}) use their default values.
      *
      * @return a new builder
-     * @since 1.26.0
+     * @since 1.25.1
      */
     public static Builder builder() {
         return new Builder();
@@ -633,7 +633,7 @@ public class ApachePoiDocumentParser implements DocumentParser {
      * Builder for {@link ApachePoiDocumentParser}.
      * Options that are not set (or set to {@code null}) use their default values.
      *
-     * @since 1.26.0
+     * @since 1.25.1
      */
     public static final class Builder {
 
@@ -651,7 +651,7 @@ public class ApachePoiDocumentParser implements DocumentParser {
          * @param maxCharacters the maximum number of characters, a positive number, or {@code -1} for no limit;
          *                      {@code null} means the default, 10,000,000
          * @return this builder
-         * @since 1.26.0
+         * @since 1.25.1
          */
         public Builder maxCharacters(@Nullable Integer maxCharacters) {
             this.maxCharacters = maxCharacters;
@@ -667,7 +667,7 @@ public class ApachePoiDocumentParser implements DocumentParser {
          * @param maxUncompressedGrowth the maximum growth in bytes, a positive number, or {@code -1} for no limit;
          *                              {@code null} means the default, 50,000,000
          * @return this builder
-         * @since 1.26.0
+         * @since 1.25.1
          */
         public Builder maxUncompressedGrowth(@Nullable Integer maxUncompressedGrowth) {
             this.maxUncompressedGrowth = maxUncompressedGrowth;
@@ -680,7 +680,7 @@ public class ApachePoiDocumentParser implements DocumentParser {
          * @return a new {@link ApachePoiDocumentParser}
          * @throws IllegalArgumentException if {@link #maxCharacters(Integer)} or
          *                                  {@link #maxUncompressedGrowth(Integer)} is not a positive number or {@code -1}
-         * @since 1.26.0
+         * @since 1.25.1
          */
         public ApachePoiDocumentParser build() {
             return new ApachePoiDocumentParser(this);

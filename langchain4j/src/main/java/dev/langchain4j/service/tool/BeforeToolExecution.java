@@ -3,14 +3,18 @@ package dev.langchain4j.service.tool;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 import java.util.Objects;
-import dev.langchain4j.Experimental;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.invocation.InvocationContext;
 
 /**
+ * Describes a tool call that an AI Service is about to process.
+ * <p>
+ * It is created before the tool input guardrails run, so {@link #request()} contains the arguments
+ * exactly as the LLM generated them. A guardrail can still rewrite the arguments. It can also reject the call,
+ * and then the tool is not executed.
+ *
  * @since 1.2.0
  */
-@Experimental
 public class BeforeToolExecution {
 
     private final ToolExecutionRequest request;
@@ -22,7 +26,7 @@ public class BeforeToolExecution {
     }
 
     /**
-     * Returns the tool execution request that is about to be executed.
+     * Returns the tool execution request as the LLM generated it, before any tool input guardrail runs.
      *
      * @return the tool execution request
      */
@@ -31,7 +35,7 @@ public class BeforeToolExecution {
     }
 
     /**
-     * Returns the invocation context of the tool request that is about to be executed.
+     * Returns the invocation context of the AI Service invocation in which the tool is called.
      */
     public InvocationContext invocationContext() {
         return invocationContext;

@@ -781,9 +781,13 @@ public abstract class AiServices<T> {
 
     /**
      * Configures a callback to be invoked before each tool execution.
+     * <p>
+     * It is invoked before the tool input guardrails run, so it sees the arguments exactly as the LLM generated them.
+     * A guardrail can still rewrite the arguments. It can also reject the call, and then the tool is not executed.
+     * When tools are executed concurrently, the callback can be invoked from several threads at the same time.
      *
      * @param beforeToolExecution A {@link Consumer} that accepts a {@link BeforeToolExecution}
-     *                            representing the tool execution request about to be executed.
+     *                            representing the tool execution request.
      * @return builder
      * @since 1.11.0
      */

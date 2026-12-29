@@ -14,9 +14,9 @@ If you are using Quarkus, please refer to the
 
 LangChain4j provides 3 different integrations with OpenAI for using chat models, and this is #1 :
 
-- [OpenAI](/integrations/language-models/open-ai) uses a custom Java implementation of the OpenAI REST API, that works best with Quarkus (as it uses the Quarkus REST client) and Spring (as it uses Spring's RestClient).
-- [OpenAI Official SDK](/integrations/language-models/open-ai-official) uses the official OpenAI Java SDK.
-- [Azure OpenAI](/integrations/language-models/azure-open-ai) uses the Azure SDK from Microsoft, and works best if you are using the Microsoft Java stack, including advanced Azure authentication mechanisms.
+- [OpenAI](open-ai.md) uses a custom Java implementation of the OpenAI REST API, that works best with Quarkus (as it uses the Quarkus REST client) and Spring (as it uses Spring's RestClient).
+- [OpenAI Official SDK](open-ai-official.md) uses the official OpenAI Java SDK.
+- [Azure OpenAI](azure-open-ai.md) uses the Azure SDK from Microsoft, and works best if you are using the Microsoft Java stack, including advanced Azure authentication mechanisms.
 
 :::
 
@@ -32,7 +32,7 @@ LangChain4j provides 3 different integrations with OpenAI for using chat models,
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai</artifactId>
-    <version>1.25.0</version>
+    <version>1.25.1</version>
 </dependency>
 ```
 
@@ -41,13 +41,13 @@ LangChain4j provides 3 different integrations with OpenAI for using chat models,
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai-spring-boot4-starter</artifactId>
-    <version>1.25.0-beta35</version>
+    <version>1.25.1-beta35</version>
 </dependency>
 ```
 
 :::note
 This starter requires **Spring Boot 4**. On **Spring Boot 3**, use `langchain4j-open-ai-spring-boot-starter` instead.
-See [Spring Boot Integration](/tutorials/spring-boot-integration#supported-versions) for details.
+See [Spring Boot Integration](../../tutorials/spring-boot-integration.md#supported-versions) for details.
 :::
 
 ## API Key
@@ -118,7 +118,7 @@ langchain4j.open-ai.chat-model.custom-parameters.<key>=<value>
 See the description of most of the parameters above [here](https://platform.openai.com/docs/api-reference/chat/create).
 
 This configuration will create an `OpenAiChatModel` bean,
-which can be either used by an [AI Service](https://docs.langchain4j.dev/tutorials/spring-boot-integration/#langchain4j-spring-boot-starter)
+which can be either used by an [AI Service](../../tutorials/spring-boot-integration.md#spring-boot-starter-for-declarative-ai-services)
 or autowired where needed, for example:
 
 ```java
@@ -140,9 +140,9 @@ class ChatModelController {
 
 ## Structured Outputs
 The [Structured Outputs](https://openai.com/index/introducing-structured-outputs-in-the-api/) feature is supported
-for both [tools](/tutorials/tools) and [response format](/tutorials/ai-services#json-mode).
+for both [tools](../../tutorials/tools.md) and [response format](../../tutorials/ai-services.md#json-mode).
 
-See more info on Structured Outputs [here](/tutorials/structured-outputs).
+See more info on Structured Outputs [here](../../tutorials/structured-outputs.md).
 
 ### Structured Outputs for Tools
 To enable Structured Outputs feature for tools, set `.strictTools(true)` when building the model:
@@ -560,15 +560,15 @@ When using the `langchain4j-open-ai` module,
 the JDK's `java.net.http.HttpClient` is used as the default HTTP client.
 
 You can customize it or use any other HTTP client of your choice.
-More information can be found [here](/tutorials/customizable-http-client).
+More information can be found [here](../../tutorials/customizable-http-client.md).
 
 ### Spring Boot
 When using the `langchain4j-open-ai-spring-boot4-starter`/`langchain4j-open-ai-spring-boot-starter` Spring Boot starter,
 the Spring's `RestClient` is used as the default HTTP client. It is configured with Spring Boot's HTTP client settings,
-see [Spring Boot Integration](/tutorials/spring-boot-integration#http-client).
+see [Spring Boot Integration](../../tutorials/spring-boot-integration.md#http-client).
 
 You can customize it or use any other HTTP client of your choice.
-More information can be found [here](/tutorials/customizable-http-client).
+More information can be found [here](../../tutorials/customizable-http-client.md).
 
 ## OpenAI Responses API
 

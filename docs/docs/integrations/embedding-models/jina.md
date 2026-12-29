@@ -13,13 +13,16 @@ https://jina.ai/
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-jina</artifactId>
-    <version>1.25.0-beta35</version>
+    <version>1.25.1-beta35</version>
 </dependency>
 ```
 
 ## APIs
 
 - `JinaEmbeddingModel`
+
+The `langchain4j-jina` module also provides `JinaScoringModel` (see [Jina reranking](../scoring-reranking-models/jina-ai.md))
+and `JinaDecisionModel` (see [Jina decision model](../decision-models/jina.md)).
 
 ## Capabilities
 
@@ -33,7 +36,7 @@ https://jina.ai/
   `jina-clip-v2`) reject the parameter instead of silently ignoring it.
 - **Listeners**: configure via `JinaEmbeddingModel.builder().listeners(...)`.
 
-See [Embedding Model](/tutorials/rag#embedding-model) for the request/response API and multimodal usage.
+See [Embedding Model](../../tutorials/rag.md#embedding-model) for the request/response API and multimodal usage.
 
 ## Examples
 

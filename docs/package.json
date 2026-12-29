@@ -4,14 +4,16 @@
   "private": true,
   "scripts": {
     "docusaurus": "docusaurus",
-    "start": "docusaurus start",
-    "build": "docusaurus build",
+    "start": "node scripts/start.mjs",
+    "build": "npm run expand && docusaurus build",
     "swizzle": "docusaurus swizzle",
-    "deploy": "docusaurus deploy",
+    "deploy": "npm run expand && docusaurus deploy",
     "clear": "docusaurus clear",
     "serve": "docusaurus serve",
     "write-translations": "docusaurus write-translations",
-    "write-heading-ids": "docusaurus write-heading-ids"
+    "write-heading-ids": "docusaurus write-heading-ids . \"docs/**/*.{md,mdx}\"",
+    "expand": "node scripts/expand.mjs",
+    "test:scripts": "node --test scripts/expand.test.mjs"
   },
   "dependencies": {
     "@docusaurus/core": "^3.10.0",

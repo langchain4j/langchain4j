@@ -30,6 +30,7 @@ import dev.langchain4j.agentic.planner.AgenticSystemConfigurationException;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.agentic.scope.AgenticScopeAccess;
+import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
 import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
 import dev.langchain4j.data.image.Image;
 import dev.langchain4j.data.message.ImageContent;
@@ -51,7 +52,9 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -63,7 +66,7 @@ import java.util.stream.Stream;
 
 public class AgentUtil {
 
-    public static final String MEMORY_ID_ARG_NAME = "@MemoryId";
+    public static final String MEMORY_ID_ARG_NAME = UntypedAgent.MEMORY_ID_KEY;
     public static final String AGENTIC_SCOPE_ARG_NAME = "@AgenticScope";
     public static final String LOOP_COUNTER_ARG_NAME = "@LoopCounter";
     public static final String INVOCATION_PARAMETERS_ARG_NAME = "@InvocationParameters";
@@ -421,13 +424,48 @@ public class AgentUtil {
 
     /**
      * Whether the scope holds a response that is not completed yet and suspends the agentic system, for example an
-     * answer that a human has still to give. While this is true, a planner must not test a condition given by its
-     * user, since the condition could read that response and block the calling thread: the planner returns
-     * {@code suspend()} instead, and tests the condition when the system is resumed.
+     * answer that a human has still to give. While this is true, a planner does not test a condition given by its
+     * user, since the condition could read that response, which throws an
+     * {@link AgenticSystemSuspendedException}:
+     * the planner returns {@code suspend()} instead, and tests the condition when the system is resumed. Such a
+     * response can still arrive after this check, from an agent running in parallel or asynchronously, so a planner
+     * also takes that exception, thrown by its condition, as this method returning {@code true}.
      */
     public static boolean hasSuspendedResponses(AgenticScope agenticScope) {
         return agenticScope.state().values().stream()
                 .anyMatch(value -> value instanceof SuspendedResponse<?> response && !response.isDone());
+    }
+
+    /**
+     * @return the memory id that the input of an untyped agent gives it, under {@link UntypedAgent#MEMORY_ID_KEY}, or
+     *         {@code null} when the input has no such entry
+     * @throws IllegalArgumentException when the entry is there with a {@code null} value, as for a {@code null}
+     *         argument of a {@code @MemoryId} parameter: a caller that lost the id of its user would otherwise work
+     *         on the scope, or on the chat memory, of the invocations without a memory id
+     */
+    public static Object untypedAgentMemoryId(Map<?, ?> input) {
+        Object memoryId = input.get(UntypedAgent.MEMORY_ID_KEY);
+        if (memoryId == null && input.containsKey(UntypedAgent.MEMORY_ID_KEY)) {
+            throw new IllegalArgumentException("The value of the '" + UntypedAgent.MEMORY_ID_KEY
+                    + "' entry in the input of an untyped agent must not be null: leave the entry out to invoke the"
+                    + " agent without a memory id");
+        }
+        return memoryId;
+    }
+
+    /**
+     * Throws the suspension of the agentic system that the given failure is, or is caused by, if any, so that it is
+     * not wrapped like other failures. An agent or a condition can read from the scope a response that is still to be
+     * completed, which suspends the system, from inside a function that wraps what it throws, like the one of an
+     * {@code agentAction} or a method invoked by reflection.
+     */
+    public static void rethrowSuspension(Throwable failure) {
+        Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>()); // a cause chain can have a cycle
+        for (Throwable cause = failure; cause != null && seen.add(cause); cause = cause.getCause()) {
+            if (cause instanceof AgenticSystemSuspendedException suspended) {
+                throw suspended;
+            }
+        }
     }
 
     /**
@@ -440,15 +478,22 @@ public class AgentUtil {
      * and does not know of the others. The execution states of the planners, which the framework keeps in the
      * scope for itself, are left out too: they are no input of an agent, and they would otherwise be recorded again
      * with each invocation, and stay in the scope after the call that they belong to.
+     * <p>
+     * The entry of the map under {@link UntypedAgent#MEMORY_ID_KEY} is the memory id of the scope, when the scope
+     * was created for one, and never what the state holds under that key, which any agent can write.
      */
     public static AgentInvocationArguments untypedAgentInvocationArguments(AgenticScope agenticScope) {
         Map<String, Object> args = new HashMap<>();
         for (var entry : agenticScope.state().entrySet()) {
             if (!entry.getKey().startsWith(PlannerBasedInvocationHandler.EXECUTION_STATE_PREFIX)
+                    && !entry.getKey().equals(UntypedAgent.MEMORY_ID_KEY)
                     && !(entry.getValue() instanceof AsyncResponse)
                     && isSerializable(entry.getValue())) {
                 args.put(entry.getKey(), entry.getValue());
             }
+        }
+        if (agenticScope instanceof DefaultAgenticScope scope && scope.hasMemoryId()) {
+            args.put(UntypedAgent.MEMORY_ID_KEY, agenticScope.memoryId());
         }
         return new AgentInvocationArguments(args, new Object[] {args});
     }

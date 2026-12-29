@@ -10,9 +10,11 @@ import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.beforeA
 import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.beforeAgentToolExecution;
 import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.onAgentAiServiceEvent;
 import static dev.langchain4j.agentic.scope.DefaultAgenticScope.ephemeralAgenticScope;
+import static dev.langchain4j.service.TypeUtils.typeHasRawClass;
 
 import dev.langchain4j.Internal;
 import dev.langchain4j.agentic.internal.AgentModelResponse;
+import dev.langchain4j.agentic.internal.AgentUtil;
 import dev.langchain4j.agentic.internal.AgenticScopeOwner;
 import dev.langchain4j.agentic.internal.ChatMemoryRestorer;
 import dev.langchain4j.agentic.internal.CrossAgentCompensation;
@@ -29,6 +31,7 @@ import dev.langchain4j.agentic.planner.AgenticSystemConfigurationException;
 import dev.langchain4j.agentic.planner.AgenticSystemTopology;
 import dev.langchain4j.agentic.planner.Planner;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.agentic.scope.RecordedChatMemory;
 import dev.langchain4j.memory.ChatMemory;
@@ -46,12 +49,19 @@ import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.ParameterNameResolver;
 import dev.langchain4j.service.memory.ChatMemoryAccess;
 import dev.langchain4j.service.memory.ChatMemoryService;
+import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Type;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import org.slf4j.Logger;
@@ -74,6 +84,8 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent,
     private boolean crossAgentCompensationEnabled;
     // whether the warning about a chat memory shared by all the scopes was logged for this agent
     private final AtomicBoolean sharedChatMemoryReported = new AtomicBoolean();
+    // the invocations that one of their tools suspended, until the tool service reports them as failed by a tool
+    private final Set<UUID> invocationsSuspendedByATool = ConcurrentHashMap.newKeySet();
 
     public AgentInvocationHandler(
             AiServiceContext context, Object agent, AgentBuilder<?, ?> builder, boolean agenticScopeDependent) {
@@ -87,6 +99,44 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent,
         this.chatModelProvider = builder.chatModelProvider;
         this.streamingChatModelProvider = builder.streamingChatModelProvider;
         context.eventListenerRegistrar = new ForwardingRegistrar(context.eventListenerRegistrar);
+        suspendWhenAToolReadsAPendingResponse();
+    }
+
+    /**
+     * A tool that reads from the scope a response that is still to be completed, like the answer that a human has
+     * still to give, suspends the agentic system: that is no failure of the tool for its error handler, which can
+     * tell it to the model and let the agent go on. So the suspension is thrown before the handler of the AI service
+     * is asked, whether it was configured or it is the default one, which is why it is wrapped here, once the AI
+     * service is built and has warned about the handlers that were not configured.
+     * <p>
+     * The tool service takes the wrapper for a handler that was configured, and so gives it to every method of the
+     * agent. When none was, the default handler is not the same for all of them: the methods returning a future or
+     * a publisher have one of their own, so the wrapper asks the handler that the method being invoked would have
+     * had. A return type that is one of those through an adapter is not recognized, and gets the handler of the
+     * blocking methods.
+     */
+    private void suspendWhenAToolReadsAPendingResponse() {
+        ToolExecutionErrorHandler errorHandler = context.toolService.executionErrorHandler();
+        ToolExecutionErrorHandler asyncErrorHandler = context.toolService.asyncExecutionErrorHandler();
+        context.toolService.executionErrorHandler((error, errorContext) -> {
+            try {
+                AgentUtil.rethrowSuspension(error);
+            } catch (AgenticSystemSuspendedException suspension) {
+                if (crossAgentCompensationEnabled) {
+                    invocationsSuspendedByATool.add(errorContext.invocationContext().invocationId());
+                }
+                throw suspension;
+            }
+            Type returnType = errorContext.invocationContext().methodReturnType();
+            return (returnsAFutureOrAPublisher(returnType) ? asyncErrorHandler : errorHandler)
+                    .handle(error, errorContext);
+        });
+    }
+
+    private static boolean returnsAFutureOrAPublisher(Type returnType) {
+        return typeHasRawClass(returnType, CompletableFuture.class)
+                || typeHasRawClass(returnType, CompletionStage.class)
+                || typeHasRawClass(returnType, Flow.Publisher.class);
     }
 
     /**
@@ -293,6 +343,11 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent,
         });
 
         context.toolService.onToolExecutionError(invocationContext -> {
+            if (invocationsSuspendedByATool.remove(invocationContext.invocationId())) {
+                // the invocation is interrupted, and done again when the system is resumed: what the tools of the
+                // agents that completed before it did stays
+                return;
+            }
             var managed = invocationContext.managedParameters();
             if (compensates(managed)) {
                 var scopeManaged = managed.get(AgenticScope.class);
@@ -348,7 +403,7 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent,
                 || !modelResponse.isOwnedBy(this)
                 || !(managedParameters.get(AgenticScope.class) instanceof DefaultAgenticScope agenticScope)
                 || !agenticScope.recordsChatMemories()
-                || isSharedByAllScopes(chatMemoryId)) {
+                || isSharedByAllScopes(chatMemoryId, agenticScope)) {
             return;
         }
         ChatMemory chatMemory = context.chatMemoryService.getChatMemory(chatMemoryId);
@@ -370,7 +425,9 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent,
         // a chat memory shared by all the memory ids, as the agent may have been configured since it was recorded,
         // is never given the conversation of one of them
         Object chatMemoryId = recorded == null ? null : recorded.chatMemoryIdIn(agenticScope);
-        if (recorded != null && context.chatMemoryService.hasChatMemoryProvider() && !isSharedByAllScopes(chatMemoryId)) {
+        if (recorded != null
+                && context.chatMemoryService.hasChatMemoryProvider()
+                && !isSharedByAllScopes(chatMemoryId, agenticScope)) {
             ChatMemory chatMemory = context.chatMemoryService.getOrCreateChatMemory(chatMemoryId);
             if (recorded.messages().isEmpty()) {
                 chatMemory.clear();
@@ -407,20 +464,26 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent,
 
     /**
      * @return whether the chat memory under this id is the one of the invocations without a memory id, which all the
-     *         scopes share: that id is a word that can also be the memory id of a scope, so it does not tell by itself
+     *         scopes share: that id is a word that can also be the memory id of a scope, so it does not tell by
+     *         itself. It is the chat memory of the given scope only when this agent keeps one for each scope and that
+     *         word is the memory id of the scope. An untyped agent is given the memory id with its input, which an
+     *         integration computing the chat memory ids by itself does not read: there it uses the shared one.
      */
-    private boolean isSharedByAllScopes(Object chatMemoryId) {
-        return ChatMemoryService.DEFAULT.equals(chatMemoryId) && !keepsAChatMemoryForEachScope();
+    private boolean isSharedByAllScopes(Object chatMemoryId, AgenticScope agenticScope) {
+        return ChatMemoryService.DEFAULT.equals(chatMemoryId)
+                && !(keepsAChatMemoryForEachScope() && chatMemoryId.equals(agenticScope.memoryId()));
     }
 
     /**
      * @return whether the chat memory of this agent is another one for each scope, under the memory id of the scope:
-     *         its method has a {@code @MemoryId} parameter, which is given that id, and a provider creates it
+     *         its method has a {@code @MemoryId} parameter, which is given that id, or it is an untyped agent, which
+     *         is given that id with its input, and a provider creates it
      */
     private boolean keepsAChatMemoryForEachScope() {
         // asked of the AI service and not of the builder, which an integration providing the chat memories leaves out
         return context.chatMemoryService.hasChatMemoryProvider()
-                && arguments().stream().anyMatch(argument -> MEMORY_ID_ARG_NAME.equals(argument.name()));
+                && (context.memoryIdResolver != null
+                        || arguments().stream().anyMatch(argument -> MEMORY_ID_ARG_NAME.equals(argument.name())));
     }
 
     @Override

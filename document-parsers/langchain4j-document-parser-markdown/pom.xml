@@ -10,6 +10,7 @@
     </parent>
 
     <artifactId>langchain4j-document-parser-markdown</artifactId>
+    <version>1.26.0-SNAPSHOT</version>
     <name>LangChain4j :: Document Parser :: Markdown</name>
 
     <properties>

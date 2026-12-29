@@ -1,5 +1,7 @@
 package dev.langchain4j.agentic.planner;
 
+import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
 import java.util.List;
 import java.util.Map;
 
@@ -27,7 +29,7 @@ public interface Planner {
 
     /**
      * Returns the planner's current execution state as a map of serializable values.
-     * This state is persisted to the {@link dev.langchain4j.agentic.scope.AgenticScope} after each
+     * This state is persisted to the {@link AgenticScope} after each
      * agent invocation, enabling the planner to resume from the correct position after a crash.
      * It is also read right after {@link #firstAction(PlanningContext)} of a new invocation, before any agent
      * completed, so that an agentic system among the agents of that first action, which saves the scope at each of
@@ -83,15 +85,18 @@ public interface Planner {
     /**
      * Determines the next action to execute based on the result of the previous agent invocation.
      * <p>
-     * The agent that just completed can have left in the scope a response that suspends the agentic system until
-     * somebody completes it, like the question of a human-in-the-loop step that is not answered yet: a
-     * {@link dev.langchain4j.agentic.internal.SuspendedResponse} that is not done, among the values of the state.
-     * While the scope holds one, a planner must not evaluate a condition given by its user, like the exit condition
-     * of a loop or the goal of a goal oriented pattern: the condition can read that response, which blocks the
-     * calling thread until the answer arrives instead of suspending the agentic system. The planner returns
-     * {@link #suspend()} instead, and evaluates the condition once it is resumed and the answer is there. A planner
-     * that reads nothing of the state to decide has nothing to check: the execution loop suspends the agentic system
-     * by itself before it invokes another agent.
+     * An agent can leave in the scope a response that suspends the agentic system until somebody completes it with
+     * {@link AgenticScope#completePendingResponse(String, Object) completePendingResponse}, like the question of a human-in-the-loop step that is not answered yet. Reading such
+     * a response from the scope, with one of its {@code readState} methods, throws an
+     * {@link AgenticSystemSuspendedException} instead
+     * of waiting for the answer, also inside a condition given by the user of the planner, like the exit condition
+     * of a loop or the goal of a goal oriented pattern.
+     * A planner that evaluates such a condition, or that reads the state itself to decide, catches that exception
+     * and returns {@link #suspend()}, with its own state as it was before the evaluation, and evaluates the
+     * condition again once it is resumed and the answer is there. A planner that lets the exception out of this
+     * method is suspended too, in the state that it then returns from {@link #executionState()}, so the agent that
+     * just completed can be invoked again when it is resumed. A planner that reads nothing of the state to decide
+     * has nothing to do: the execution loop suspends the agentic system by itself before it invokes another agent.
      *
      * @param planningContext the current planning context, including the previous agent's result
      * @return the next action to execute

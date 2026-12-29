@@ -116,11 +116,15 @@ public class AiMessage implements ChatMessage {
 
     /**
      * Get the thinking/reasoning text of the message.
+     * <p>
+     * Depending on the LLM provider, this is the full thinking text or only a summary of it.
+     * To send the thinking back to the LLM, keep the whole {@link AiMessage}: some providers also need the data
+     * stored in {@link #attributes()}, for example a signature.
      *
-     * @return the thinking/reasoning text of the message.
+     * @return the thinking/reasoning text of the message, or {@code null} if there is none,
+     * for example because the LLM did not think or its thinking was not returned.
      * @since 1.2.0
      */
-    @Experimental
     public String thinking() {
         return thinking;
     }
@@ -246,9 +250,12 @@ public class AiMessage implements ChatMessage {
         }
 
         /**
+         * Sets the thinking/reasoning text of the message.
+         *
+         * @param thinking the thinking/reasoning text, or {@code null} if there is none.
+         * @return {@code this}
          * @since 1.2.0
          */
-        @Experimental
         public Builder thinking(String thinking) {
             this.thinking = thinking;
             return this;

@@ -14,7 +14,7 @@ Add `langchain4j-kotlin` module to your project dependencies:
  <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-kotlin</artifactId>
-    <version>1.25.0-beta35</version>
+    <version>1.25.1-beta35</version>
 </dependency>
 ```
 
@@ -32,7 +32,7 @@ If you want to use data classes, make sure you have [Jackson module kotlin](http
 
 ## ChatModel Extensions
 
-This Kotlin code demonstrates how to use [coroutines and suspend functions](https://kotlinlang.org/docs/coroutines-basics.html) and [type-safe builders](https://kotlinlang.org/docs/type-safe-builders.html) to interact with a [`ChatModel`](https://docs.langchain4j.dev/tutorials/chat-and-language-models) in LangChain4j.
+This Kotlin code demonstrates how to use [coroutines and suspend functions](https://kotlinlang.org/docs/coroutines-basics.html) and [type-safe builders](https://kotlinlang.org/docs/type-safe-builders.html) to interact with a [`ChatModel`](chat-and-language-models.md) in LangChain4j.
 
 ```kotlin
 val model = OpenAiChatModel.builder()

@@ -47,7 +47,7 @@ https://github.com/googleapis/java-genai
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-google-genai</artifactId>
-    <version>1.25.0-beta35</version>
+    <version>1.25.1-beta35</version>
 </dependency>
 ```
 
@@ -772,7 +772,7 @@ DecisionResponse response = decisionModel.decide(DecisionRequest.builder()
 double probability = response.yesNo("urgent").probability();
 ```
 
-See [Google Gen AI Decision Models](/integrations/decision-models/google-genai) for full details.
+See [Google Gen AI Decision Models](../decision-models/google-genai.md) for full details.
 
 ## Batch API
 
@@ -1056,16 +1056,17 @@ System.out.println("Tokens: " + tokenCount);
 
 ## Model Catalog
 
-You can query the list of available Gemini models programmatically using the `GoogleGenAiModelCatalog`. This is helpful for discovering model capabilities, context windows, and supported methods dynamically.
+You can query the list of available Gemini models programmatically using the `GoogleGenAiModelCatalog`. This is helpful for discovering model types and token limits dynamically.
 
 ```java
 GoogleGenAiModelCatalog catalog = GoogleGenAiModelCatalog.builder()
     .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
     .build();
 
-List<Model> availableModels = catalog.listModels();
+List<ModelDescription> availableModels = catalog.listModels();
 availableModels.forEach(model -> {
     System.out.println("Model Name: " + model.name());
-    System.out.println("Supported Generation Methods: " + model.supportedGenerationMethods());
+    System.out.println("Type: " + model.type());
+    System.out.println("Max Input Tokens: " + model.maxInputTokens());
 });
 ```

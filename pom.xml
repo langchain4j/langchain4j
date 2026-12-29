@@ -301,6 +301,15 @@
         </profile>
 
         <profile>
+            <id>docs</id>
+            <!-- The code snippets of the documentation. They are compiled to check the documentation and are never
+                 published: no release workflow turns this profile on, and the docs parent has guards against publishing. -->
+            <modules>
+                <module>docs</module>
+            </modules>
+        </profile>
+
+        <profile>
             <id>openrewrite</id>
             <!-- `mvn -Popenrewrite -Dspotless.check.skip=true org.openrewrite.maven:rewrite-maven-plugin:run` -->
             <build>

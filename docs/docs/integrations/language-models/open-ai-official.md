@@ -10,9 +10,9 @@ This is the documentation for the `OpenAI Official SDK` integration, that uses t
 
 LangChain4j provides 3 different integrations with OpenAI for using chat models, and this is #2 :
 
-- [OpenAI](/integrations/language-models/open-ai) uses a custom Java implementation of the OpenAI REST API, that works best with Quarkus (as it uses the Quarkus REST client) and Spring (as it uses Spring's RestClient).
-- [OpenAI Official SDK](/integrations/language-models/open-ai-official) uses the official OpenAI Java SDK.
-- [Azure OpenAI](/integrations/language-models/azure-open-ai) uses the Azure SDK from Microsoft, and works best if you are using the Microsoft Java stack, including advanced Azure authentication mechanisms.
+- [OpenAI](open-ai.md) uses a custom Java implementation of the OpenAI REST API, that works best with Quarkus (as it uses the Quarkus REST client) and Spring (as it uses Spring's RestClient).
+- [OpenAI Official SDK](open-ai-official.md) uses the official OpenAI Java SDK.
+- [Azure OpenAI](azure-open-ai.md) uses the Azure SDK from Microsoft, and works best if you are using the Microsoft Java stack, including advanced Azure authentication mechanisms.
 
 :::
 
@@ -38,7 +38,7 @@ It will also work with models supporting the OpenAI API, such as DeepSeek.
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai-official</artifactId>
-    <version>1.25.0-beta35</version>
+    <version>1.25.1-beta35</version>
 </dependency>
 ```
 
@@ -177,7 +177,7 @@ This last configuration is easier to use, and more secure as the `GITHUB_TOKEN` 
 
 In the previous section, an `OpenAiOfficialChatModel` object was created, which implements the `ChatModel` interface.
 
-It can be either used by an [AI Service](https://docs.langchain4j.dev/tutorials/spring-boot-integration/#langchain4j-spring-boot-starter) or used directly in a Java application.
+It can be either used by an [AI Service](../../tutorials/spring-boot-integration.md#spring-boot-starter-for-declarative-ai-services) or used directly in a Java application.
 
 In this example, it is autowired as a Spring Bean:
 
@@ -200,9 +200,9 @@ class ChatModelController {
 
 ## Structured Outputs
 The [Structured Outputs](https://openai.com/index/introducing-structured-outputs-in-the-api/) feature is supported
-for both [tools](/tutorials/tools) and [response format](/tutorials/ai-services#json-mode).
+for both [tools](../../tutorials/tools.md) and [response format](../../tutorials/ai-services.md#json-mode).
 
-See more info on Structured Outputs [here](/tutorials/structured-outputs).
+See more info on Structured Outputs [here](../../tutorials/structured-outputs.md).
 
 ### Structured Outputs for Tools
 To enable Structured Outputs feature for tools, set `.strictTools(true)` when building the model:

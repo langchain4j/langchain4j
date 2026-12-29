@@ -168,7 +168,11 @@ public interface TokenStream {
     }
 
     /**
-     * The provided consumer will be invoked right before a tool is executed.
+     * The provided consumer will be invoked before each tool execution.
+     * <p>
+     * It is invoked before the tool input guardrails run, so it sees the arguments exactly as the LLM generated them.
+     * A guardrail can still rewrite the arguments. It can also reject the call, and then the tool is not executed.
+     * When tools are executed concurrently, the consumer can be invoked from several threads at the same time.
      *
      * @param beforeToolExecutionHandler lambda that consumes {@link BeforeToolExecution}
      * @return token stream instance used to configure or start stream processing

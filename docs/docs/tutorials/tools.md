@@ -10,7 +10,7 @@ description: "Tool calling (function calling) in Java: let the LLM call your Jav
 Some LLMs, in addition to generating text, can also trigger actions.
 
 :::note
-All LLMs supporting tools can be found [here](/integrations/language-models) (see the "Tools" column).
+All LLMs supporting tools can be found [here](../integrations/language-models/index.md) (see the "Tools" column).
 :::
 
 :::note
@@ -122,18 +122,18 @@ Some models can even call multiple tools at once, for example,
 
 :::note
 Please note that not all models support tools.
-To see which models support tools, refer to the "Tools" column on [this](https://docs.langchain4j.dev/integrations/language-models/) page.
+To see which models support tools, refer to the "Tools" column on [this](../integrations/language-models/index.md) page.
 :::
 
 :::note
-Please note that tools/function calling is not the same as [JSON mode](/tutorials/ai-services#json-mode).
+Please note that tools/function calling is not the same as [JSON mode](ai-services.md#json-mode).
 :::
 
 # 2 levels of abstraction
 
 LangChain4j provides two levels of abstraction for using tools:
 - Low-level, using the `ChatModel` and `ToolSpecification` APIs
-- High-level, using [AI Services](/tutorials/ai-services) and `@Tool`-annotated Java methods
+- High-level, using [AI Services](ai-services.md) and `@Tool`-annotated Java methods
 
 ## Low Level Tool API
 
@@ -150,7 +150,7 @@ You can specify one or more `ToolSpecification`s when creating the `ChatRequest`
 By default, it is not sent to the LLM provider, you must explicitly specify which metadata keys should be sent
 when creating a `ChatModel`.
 Currently, tool metadata is supported only by the `langchain4j-anthropic` module.
-When tools are provided by the [McpToolProvider](/tutorials/mcp#mcp-tool-provider),
+When tools are provided by the [McpToolProvider](mcp.md#mcp-tool-provider),
 `metadata` can contain MCP-specific entries.
 
 It is recommended to provide as much information about the tool as possible:
@@ -173,7 +173,7 @@ ToolSpecification toolSpecification = ToolSpecification.builder()
     .build();
 ```
 
-You can find more information on `JsonObjectSchema` [here](/tutorials/structured-outputs#jsonobjectschema).
+You can find more information on `JsonObjectSchema` [here](structured-outputs.md#jsonobjectschema).
 
 2. Using helper methods:
 - `ToolSpecifications.toolSpecificationsFrom(Class)`
@@ -270,7 +270,7 @@ ToolExecutionResultMessage toolExecutionResultMessage = ToolExecutionResultMessa
 
 :::note
 Not all LLM providers support multimodal tool results.
-See [Returning Images and Multimodal Content](/tutorials/tools#returning-images-and-multimodal-content) for details on provider support.
+See [Returning Images and Multimodal Content](tools.md#returning-images-and-multimodal-content) for details on provider support.
 :::
 
 ### Using `StreamingChatModel`
@@ -339,7 +339,7 @@ the `AiMessage` inside the `ChatResponse` will contain all the tool calls that o
 
 ## High Level Tool API
 At a high level of abstraction, you can annotate any Java method with the `@Tool` annotation
-and specify them when creating [AI Service](/tutorials/ai-services#tools-function-calling).
+and specify them when creating [AI Service](ai-services.md#tools-function-calling).
 
 AI Service will automatically convert such methods into `ToolSpecification`s
 and include them in the request for each interaction with the LLM.
@@ -437,7 +437,7 @@ void add(User user) {
 ```
 
 :::note
-Please note that when used with [structured outputs](/tutorials/structured-outputs),
+Please note that when used with [structured outputs](structured-outputs.md),
 all fields and sub-fields are considered **_optional_** by default.
 :::
 
@@ -584,7 +584,7 @@ class ShapeRegistry {
 
 The set of supported `@JsonTypeInfo` options, the discriminator-name resolution order,
 `defaultImpl` behavior, the `visible` flag, and field-collision detection are described in
-detail in [Polymorphic Types](/tutorials/structured-outputs#polymorphic-types) under
+detail in [Polymorphic Types](structured-outputs.md#polymorphic-types) under
 Structured Outputs — they apply identically to tool parameters.
 
 #### Recursive Parameters
@@ -780,15 +780,15 @@ The `@Tool` annotation has these fields:
 - `description`: the tool's description.
 - `value`: alias of `description`, convenient for the shorthand form `@Tool("...")`.
   Use one or the other, but not both: setting both causes an `IllegalArgumentException` at AI Service creation time.
-- `returnBehavior`: see [this](/tutorials/tools#returning-immediately-the-result-of-a-tool-execution-request) for more details
+- `returnBehavior`: see [this](tools.md#returning-immediately-the-result-of-a-tool-execution-request) for more details
 - `executionMode`: `SYSTEM` invokes the annotated method by default.
   `USER` delegates the call to an application-supplied executor registered with `toolsWithUserExecutor`.
 - `requiresApproval`: when `true`, each call of the tool must be approved, for example by the user, before it runs;
-see [Tool Approval](/tutorials/tool-approval). It is enforced by AI Services built with `AiServices`; the Quarkus
+see [Tool Approval](tool-approval.md). It is enforced by AI Services built with `AiServices`; the Quarkus
 extension does not support it yet and runs such tools without approval.
 - `hints`: safe claims about what the tool does, such as `ToolHint.READ_ONLY` (the tool only reads),
 `ToolHint.NON_DESTRUCTIVE` (it only adds data) and `ToolHint.CLOSED_WORLD` (it does not reach the outside world).
-A [tool call policy](/tutorials/tool-approval#approval-by-what-a-tool-does-tool-hints) such as
+A [tool call policy](tool-approval.md#approval-by-what-a-tool-does-tool-hints) such as
 `ToolCallPolicy.requireApprovalForSideEffects()` uses them to decide which calls run without approval. A tool without
 hints is treated as the worst case. This is the other way round from `requiresApproval`: `requiresApproval` marks
 the tools that must be approved, and hints mark the tools that are safe. Without such a policy, the hints change
@@ -1013,11 +1013,11 @@ In this case, the LLM is not aware of these parameters;
 they are only visible to LangChain4j and user code.
 
 `InvocationParameters` can also be accessed within other AI Service components, such as:
-- [`ToolProvider`](/tutorials/tools#specifying-tools-dynamically): inside the `ToolProviderRequest`
-- [`ToolArgumentsErrorHandler`](/tutorials/tools#handling-tool-arguments-errors)
-and [`ToolExecutionErrorHandler`](https://docs.langchain4j.dev/tutorials/tools#handling-tool-execution-errors):
+- [`ToolProvider`](tools.md#specifying-tools-dynamically): inside the `ToolProviderRequest`
+- [`ToolArgumentsErrorHandler`](tools.md#handling-tool-arguments-errors)
+and [`ToolExecutionErrorHandler`](#handling-tool-execution-errors):
 inside the `ToolErrorContext`
-- [RAG components](/tutorials/rag/): inside the `Query` -> `Metadata`
+- [RAG components](rag.md): inside the `Query` -> `Metadata`
 
 Parameters are stored in a mutable, thread safe `Map`.
 
@@ -1047,7 +1047,7 @@ they are only visible to LangChain4j and user code.
 
 If a tool calls another AI Service, the `InvocationContext` of that inner invocation
 returns the `invocationId` of the calling invocation from `parentInvocationId()`,
-see [Linking nested invocations](/tutorials/observability#linking-nested-invocations).
+see [Linking nested invocations](observability.md#linking-nested-invocations).
 
 ### `@ToolMemoryId`
 If your AI Service method has a parameter annotated with `@MemoryId`,
@@ -1102,7 +1102,7 @@ If the `Executor` rejects a tool call (it throws a `RejectedExecutionException`,
 is full or it has been shut down), the rejected tool call counts as a tool call that failed.
 The other tool calls of the same response still run, also the ones that the LLM requested after the rejected one.
 The AI Service waits for all of them, fires a `ToolExecutedEvent`
-(see [Observability](/tutorials/observability)) for each of them and for the rejected one,
+(see [Observability](observability.md)) for each of them and for the rejected one,
 and then fails with the `RejectedExecutionException`.
 If a tool call that the LLM requested before the rejected one failed with an error that ends the call,
 the AI Service fails with that error instead.
@@ -1161,15 +1161,15 @@ ToolExecutor toolExecutor = (toolExecutionRequest, context) -> ToolExecutionResu
         .attributes(Map.of("widget", weatherWidget)) // not sent to the LLM
         .build();
 ```
-For [MCP](/tutorials/mcp) tools, they originate from the `_meta` field of the tool call response.
+For [MCP](mcp.md) tools, they originate from the `_meta` field of the tool call response.
 For those, the tool provider needs to be configured with
-[`returnToolResultAttributes(true)`](/tutorials/mcp#mcp-tool-result-metadata).
+[`returnToolResultAttributes(true)`](mcp.md#mcp-tool-result-metadata).
 
 Attributes can be read from the `ToolExecution` (see [Accessing Executed Tools](#accessing-executed-tools) above).
 They are also propagated into `ToolExecutionResultMessage.attributes()`,
-so they are stored in the [`ChatMemory`](/tutorials/chat-memory) together with the message.
+so they are stored in the [`ChatMemory`](chat-memory.md) together with the message.
 
-A [tool output guardrail](/tutorials/tool-guardrails#tool-output-guardrails) that rewrites the result of a tool keeps the attributes, and drops the raw `ToolExecution.resultObject()`, which belongs to the original result. `ToolExecution.isResultReplaced()` then returns `true`, which tells a dropped object from a tool that returned `null`.
+A [tool output guardrail](tool-guardrails.md#tool-output-guardrails) that rewrites the result of a tool keeps the attributes, and drops the raw `ToolExecution.resultObject()`, which belongs to the original result. `ToolExecution.isResultReplaced()` then returns `true`, which tells a dropped object from a tool that returned `null`.
 
 :::note
 If you use a `ChatMemoryStore` that persists messages, they are serialized to JSON.
@@ -1184,10 +1184,10 @@ if the conversation is persisted.
 
 ### Guarding Tools
 
-[Tool guardrails](/tutorials/tool-guardrails) validate or rewrite the arguments of a tool call before the tool runs
+[Tool guardrails](tool-guardrails.md) validate or rewrite the arguments of a tool call before the tool runs
 (`ToolInputGuardrail`), and the result of a tool before the LLM sees it (`ToolOutputGuardrail`). They protect
 against [indirect prompt injection](https://genai.owasp.org/llmrisk/llm01-prompt-injection/) through tool results,
-and they apply to `@Tool` methods, programmatic tools, `ToolProvider` tools and [MCP](/tutorials/mcp#guarding-mcp-tools)
+and they apply to `@Tool` methods, programmatic tools, `ToolProvider` tools and [MCP](mcp.md#guarding-mcp-tools)
 tools alike:
 
 ```java
@@ -1203,7 +1203,7 @@ class WebTools {
 
 ### Approving Tool Calls
 
-[Tool approval](/tutorials/tool-approval) lets your application decide, before a tool call runs, whether it may run,
+[Tool approval](tool-approval.md) lets your application decide, before a tool call runs, whether it may run,
 must not run, or must first be approved, for example by the user. Mark a tool with `@Tool(requiresApproval = true)`,
 or configure a `ToolCallPolicy`. When a call must be approved, an automatic tool call approver (`ToolCallApprover`), if
 the AI Service has one, can approve or reject it first. For the calls left to your application, the AI Service suspends
@@ -1277,7 +1277,7 @@ Declare the list as a `List<AiServiceTool>` before you pass it, as above. Writte
 `.tools(List.of(tool))` does not compile: the call is ambiguous, because `tools(...)` also accepts a collection of
 objects with `@Tool` methods.
 
-To guard a programmatic tool, set its [tool guardrails](/tutorials/tool-guardrails#aiservicetool) on the
+To guard a programmatic tool, set its [tool guardrails](tool-guardrails.md#aiservicetool) on the
 `AiServiceTool` builder:
 
 ```java
@@ -1290,7 +1290,7 @@ AiServiceTool tool = AiServiceTool.builder()
 
 When each call of a programmatic tool must be approved before it runs, for example by the user, mark it with
 `requiresApproval(true)` on the `AiServiceTool` builder, the same as `@Tool(requiresApproval = true)` (see
-[Tool Approval](/tutorials/tool-approval)):
+[Tool Approval](tool-approval.md)):
 
 ```java
 AiServiceTool tool = AiServiceTool.builder()
@@ -1300,10 +1300,10 @@ AiServiceTool tool = AiServiceTool.builder()
         .build();
 ```
 
-The [hints](/tutorials/tool-approval#approval-by-what-a-tool-does-tool-hints) of a programmatic tool, the same as
+The [hints](tool-approval.md#approval-by-what-a-tool-does-tool-hints) of a programmatic tool, the same as
 `@Tool(hints = ...)`, are set with `hints(...)` on the builder, for example `hints(ToolHint.READ_ONLY)`.
 
-When no source is set, the [`ToolSource`](/tutorials/tool-guardrails#telling-the-tools-apart-toolsource) of a
+When no source is set, the [`ToolSource`](tool-guardrails.md#telling-the-tools-apart-toolsource) of a
 programmatic tool depends on its executor. A tool whose executor is a `DefaultToolExecutor` gets
 `ToolSource.local(...)`, with the tool method of your class (the `originalMethod()` of the executor). Any other
 programmatic tool gets `ToolSource.programmatic()`, the same for all of them, so a global guardrail tells such tools
@@ -1311,12 +1311,12 @@ apart by `toolName()`. When a programmatic tool runs a local method or calls an 
 source (`ToolSource.local(...)` or `ToolSource.mcp(...)`) with `toolSource(...)` on the `AiServiceTool` builder. Your
 application can also define a kind of source of its own, for example `record A2aToolSource(String agentUrl) implements
 ToolSource {}`, and set it the same way (see
-[Telling the tools apart](/tutorials/tool-guardrails#telling-the-tools-apart-toolsource)).
+[Telling the tools apart](tool-guardrails.md#telling-the-tools-apart-toolsource)).
 
 #### Configuring Immediate Return for Programmatic Tools
 
 In case you need to specify
-[immediate return behavior](/tutorials/tools#returning-immediately-the-result-of-a-tool-execution-request)
+[immediate return behavior](tools.md#returning-immediately-the-result-of-a-tool-execution-request)
 for a tool, set its `ReturnBehavior` on the `AiServiceTool` builder:
 
 ```java
@@ -1352,7 +1352,7 @@ When using AI services, tools can also be specified dynamically for each invocat
 One can configure a `ToolProvider` that will be called each time the AI service is invoked
 and will provide the tools that should be included in the current request to the LLM.
 The `ToolProvider` accepts a `ToolProviderRequest`
-(that contains the `UserMessage`, chat memory ID and [`InvocationParameters`](/tutorials/tools#invocationparameters))
+(that contains the `UserMessage`, chat memory ID and [`InvocationParameters`](tools.md#invocationparameters))
 and returns a `ToolProviderResult` that contains tools for the current AI Service invocation.
 
 Here is an example of how to add the `get_booking_details` tool only when the user's message contains the word "booking":
@@ -1386,7 +1386,7 @@ In this case all static and dynamic tools are merged together.
 
 #### Approving Calls of Dynamic Tools
 
-To make each call of a dynamic tool wait for approval (see [Tool Approval](/tutorials/tool-approval)), wrap it in an
+To make each call of a dynamic tool wait for approval (see [Tool Approval](tool-approval.md)), wrap it in an
 `AiServiceTool` marked with `requiresApproval(true)`, and add it to the `ToolProviderResult`:
 
 ```java
@@ -1410,7 +1410,7 @@ Assistant assistant = AiServices.builder(Assistant.class)
 ```
 
 The AI Service needs everything that tool approval needs, such as a chat memory and a resume method in the
-`Assistant` interface (see [Requirements and limitations](/tutorials/tool-approval#requirements-and-limitations)).
+`Assistant` interface (see [Requirements and limitations](tool-approval.md#requirements-and-limitations)).
 Since the tools of a tool provider are known only when the AI Service runs, the AI Service is built for tool approval
 only when something it has when it is built can require approval: a tool call policy that can require approval, an
 automatic tool call approver, or a tool of its own that requires approval. Otherwise, the invocation fails with an
@@ -1421,7 +1421,7 @@ can name them instead: `ToolCallPolicy.requireApprovalFor("sendEmail")`.
 #### Configuring Immediate Return for Dynamic Tools
 
 When building `ToolProviderResult`, you can mark tools for
-[immediate return](/tutorials/tools#returning-immediately-the-result-of-a-tool-execution-request)
+[immediate return](tools.md#returning-immediately-the-result-of-a-tool-execution-request)
 using `ToolProviderResult.builder()`. The `add(ToolSpecification, ToolExecutor, ReturnBehavior)` overload
 accepts any of `TO_LLM`, `IMMEDIATE`, or `IMMEDIATE_IF_LAST`:
 
@@ -1495,7 +1495,7 @@ A `ToolSearchStrategy` is responsible for:
 LangChain4j currently provides 3 out-of-the-box implementations:
 - `SimpleToolSearchStrategy` – keyword-based matching
 - `VectorToolSearchStrategy` – semantic search using embeddings
-- `DecisionModelToolSearchStrategy` – a [decision model](/tutorials/decision-models#selecting-tools) decides which tools match the search
+- `DecisionModelToolSearchStrategy` – a [decision model](decision-models.md#selecting-tools) decides which tools match the search
 
 See Javadoc of these classes for more details.
 
@@ -1600,7 +1600,7 @@ Tool search is currently marked as experimental and may evolve in future release
 :::
 
 :::note
-[Tool guardrails](/tutorials/tool-guardrails#which-tools-are-guarded) check the calls and the results of the tool search
+[Tool guardrails](tool-guardrails.md#which-tools-are-guarded) check the calls and the results of the tool search
 tool, like those of any other tool. They do not check the specifications of the tools it finds, which are added to the
 tools the LLM sees.
 :::
@@ -1658,7 +1658,7 @@ tool, whatever the return type of the AI Service method. No final `AiMessage` is
 again. The stored result is sent to the LLM on later calls that use the same memory, so it counts towards the tokens
 of those calls, and an immediate return does not keep sensitive data away from the LLM.
 
-Output guardrails (`@OutputGuardrails`) do not run on an immediate return, because the LLM has not produced a final answer to check. [Tool guardrails](/tutorials/tool-guardrails) do run: the guarded result is what the `Result` holds, and a call that a tool input or output guardrail rejects does not return immediately (the LLM gets the failure message instead).
+Output guardrails (`@OutputGuardrails`) do not run on an immediate return, because the LLM has not produced a final answer to check. [Tool guardrails](tool-guardrails.md) do run: the guarded result is what the `Result` holds, and a call that a tool input or output guardrail rejects does not return immediately (the LLM gets the failure message instead).
 
 :::note
 A tool choice of `ToolChoice.REQUIRED`, set in the default request parameters of the model or in the
@@ -1666,7 +1666,7 @@ A tool choice of `ToolChoice.REQUIRED`, set in the default request parameters of
 requests that follow the tool calls. The LLM is then forced to call a tool again after each tool call, until the
 invocation fails because `maxToolCallingRoundTrips` is exceeded. Such an AI Service needs a tool that returns
 immediately, which ends the invocation without another request, or a
-[`chatRequestTransformer`](/tutorials/ai-services#programmatic-chatrequest-rewriting) that sets the tool choice to
+[`chatRequestTransformer`](ai-services.md#programmatic-chatrequest-rewriting) that sets the tool choice to
 `AUTO` once the request has tool results.
 :::
 
@@ -1697,7 +1697,7 @@ a tool with `IMMEDIATE_IF_LAST` together with ordinary tools, or several immedia
 The tool execution result in these rules is the Java object that a `@Tool` method returned
 (`ToolExecution.resultObject()`), not the text the LLM would see. A programmatic `ToolExecutor` or an MCP tool usually
 has no such object, so its result counts as `null`. A
-[tool output guardrail](/tutorials/tool-guardrails#tool-output-guardrails) that rewrote the result drops the object:
+[tool output guardrail](tool-guardrails.md#tool-output-guardrails) that rewrote the result drops the object:
 a `String` method then gets the text of the rewritten result, and any other return type fails with an
 `IllegalConfigurationException`. Return a `Result` to get the text or contents of such a result.
 
@@ -1775,7 +1775,7 @@ The defaults below apply to the synchronous and `TokenStream` modes. The asynchr
 already behave the way the defaults are planned to behave: a tool *execution* error fails the invocation
 unless the exception says what the LLM may be told, and a tool *argument-parse* error is sent to the LLM
 instead of failing the invocation. A handler you configure explicitly is used by every mode.
-See [Non-blocking and Reactive](/tutorials/non-blocking#tool-errors).
+See [Non-blocking and Reactive](non-blocking.md#tool-errors).
 :::
 
 #### Ready-Made Handlers
@@ -1885,7 +1885,7 @@ interface Assistant {
 }
 ```
 
-See [Spring Boot Integration](/tutorials/spring-boot-integration#explicit-component-wiring) for more details
+See [Spring Boot Integration](spring-boot-integration.md#explicit-component-wiring) for more details
 on the wiring modes.
 
 
@@ -2125,8 +2125,8 @@ Now `OrderNotFoundException` reaches the LLM as "There is no order with ID ...",
 `NullPointerException` or a failing database connection fails the AI Service invocation,
 so you find out about it instead of the LLM quietly apologizing to your user.
 
-The tools that LangChain4j provides, such as [skills](/tutorials/skills), tool search and
-[MCP](/tutorials/mcp) tools, report the errors the LLM can do something about (for example, a missing
+The tools that LangChain4j provides, such as [skills](skills.md), tool search and
+[MCP](mcp.md) tools, report the errors the LLM can do something about (for example, a missing
 argument or an unknown skill name) with `LlmVisibleToolExecutionException`, which implements
 `ToolErrorVisibleToLlm`, so the LLM keeps seeing them with this handler too.
 
@@ -2157,18 +2157,18 @@ release. Configuring it explicitly today means the change will not affect your a
 A tool error ends the AI Service call when its error handler rethrows it: with `failInvocation()`, and also by default,
 for argument errors in the synchronous and `TokenStream` modes, and for execution errors (unless the exception
 implements `ToolErrorVisibleToLlm`) in the `CompletableFuture` and `Flow.Publisher` modes
-(see [Tool errors](/tutorials/non-blocking#tool-errors)). The call also ends when the LLM calls a tool that does not
+(see [Tool errors](non-blocking.md#tool-errors)). The call also ends when the LLM calls a tool that does not
 exist and the strategy set with `hallucinatedToolNameStrategy(...)` throws, which it does by default
 (see [Handling Tool Name Errors](#handling-tool-name-errors)), when the executor set with
 `.executeToolsConcurrently(executor)` rejects a tool call, and when a tool guardrail fails the call with `fatal(..)`
-(see [Fatal failures](/tutorials/tool-guardrails#fatal-failures)).
+(see [Fatal failures](tool-guardrails.md#fatal-failures)).
 
 In these cases, the tool calls the LLM asked for do not get their usual results. Most LLM providers reject a
 conversation in which a tool call has no result, so before the error reaches your code, LangChain4j saves a result
 for every tool call of that LLM response in the `ChatMemory`:
 - a tool that ran keeps its result, including an error message that its error handler chose to send to the LLM
   (or a message saying that it was rolled back, when [compensation](#compensating-tool-actions) is enabled);
-- a call that a [tool call policy or approver](/tutorials/tool-approval) denied or rejected keeps the result it got
+- a call that a [tool call policy or approver](tool-approval.md) denied or rejected keeps the result it got
   for that;
 - each tool that failed, or that a tool guardrail stopped with `fatal(..)`, gets a message like
   _"Tool 'chargeCard' failed, so the request was stopped"_.
@@ -2183,7 +2183,7 @@ This way, the next call in the same conversation sends a valid history. A tool t
 before it failed, for example when a tool output guardrail stops it with `fatal(..)`, so the LLM cannot tell from
 that message whether the tool had any effect.
 When the call ends before the LLM response is stored in the `ChatMemory` (for example when a
-[tool call policy](/tutorials/tool-approval) fails while it decides about the calls), neither that response nor any
+[tool call policy](tool-approval.md) fails while it decides about the calls), neither that response nor any
 result is stored.
 If saving these results fails, the error from the `ChatMemory` is added as a suppressed exception to the tool error,
 and some or all of these tool calls are left without a result, so the LLM provider can reject the next call in that
@@ -2301,7 +2301,7 @@ When the AI Service method returns a plain value or a `TokenStream`, the AI Serv
 action.
 LangChain4j does not run compensating actions with the context that the `captureContext()` method of an
 `ExecutorProvider` captures for the tools that run on the executor
-(see [Controlling the executor and propagating context](/tutorials/non-blocking#controlling-the-executor-and-propagating-context)).
+(see [Controlling the executor and propagating context](non-blocking.md#controlling-the-executor-and-propagating-context)).
 A compensating action has that context only when the thread it runs on already has it: the thread that starts the
 rollback, or the thread that completes the asynchronous result of the compensating action before it.
 
@@ -2364,7 +2364,7 @@ method is used.
 
 A tool registered with `tools(Map<ToolSpecification, ToolExecutor>)` has no compensating action, so it is never undone.
 A `ToolProvider` can return `AiServiceTool`s with a compensating action in its `ToolProviderResult`.
-This also works for MCP tools (see [MCP](/tutorials/mcp)). For example, this tool provider takes the tools of an
+This also works for MCP tools (see [MCP](mcp.md)). For example, this tool provider takes the tools of an
 `McpToolProvider` and sets a compensating action on the tool that creates a ticket:
 
 ```java
@@ -2426,7 +2426,7 @@ Whether a tool error is sent to the LLM or ends the call is decided by the error
   and an error in the tool arguments ends the call;
 - for `CompletableFuture` and `Flow.Publisher`, an error in the tool arguments is sent to the LLM,
   and an error thrown by a tool ends the call, unless the exception implements `ToolErrorVisibleToLlm`
-  (see [Tool errors](/tutorials/non-blocking#tool-errors)).
+  (see [Tool errors](non-blocking.md#tool-errors)).
 
 So in the example above, the error of `withdraw` is sent to the LLM when the method returns a plain value
 or a `TokenStream`, and it ends the call when the method returns a `CompletableFuture` or a `Flow.Publisher`.
@@ -2448,7 +2448,7 @@ The rollback also happens when you cancel the call: when you cancel the returned
 cancel the subscription to the `Flow.Publisher`, or call `cancel()` on the `TokenStream` or on the
 `StreamingHandle` that a `TokenStream` callback receives in its context, for example in
 `onPartialResponseWithContext`
-(see [Streaming Cancellation](/tutorials/ai-services#streaming-cancellation)).
+(see [Streaming Cancellation](ai-services.md#streaming-cancellation)).
 This also applies to a "stop" button that cancels the call while the final answer is streaming:
 the tool calls that already ran are undone, even though only the answer was stopped.
 Tool calls that are already running are allowed to finish, and then every successful tool call that has a
@@ -2470,7 +2470,7 @@ undone as for any other cancellation. Once the answer is delivered to `onComplet
 and cancelling does nothing.
 If the rollback fails, the error is logged at WARN level (see also the notes below).
 To find out when a tool call has been rolled back,
-listen for the `ToolCompensatedEvent` (see [Observability](/tutorials/observability)):
+listen for the `ToolCompensatedEvent` (see [Observability](observability.md)):
 its `compensationError()` returns the error of the compensating action when the rollback failed, and `null` otherwise.
 For example, to find out about tool calls that could not be undone:
 
@@ -2490,7 +2490,7 @@ Assistant assistant = AiServices.builder(Assistant.class)
 Without `.compensateOnToolErrors(true)`, nothing is rolled back, even if the tools have `@CompensateFor` methods or
 compensating actions on their `AiServiceTool`s: tool errors are handled by the error handlers as usual, and a
 cancellation only stops the call. (In `langchain4j-agentic`,
-[cross-agent compensation](/tutorials/agents#cross-agent-compensation) can still undo the tools of an agent.)
+[cross-agent compensation](agents.md#cross-agent-compensation) can still undo the tools of an agent.)
 
 A `beforeToolExecution` or `afterToolExecution` callback that throws fails the invocation like a tool that throws, in
 every mode of the AI Service. When `afterToolExecution` throws, its tool has already run, so that call ended as a
@@ -2499,7 +2499,7 @@ together with the other compensable tools that ran.
 
 #### Compensation and tool guardrails
 
-[Tool guardrails](/tutorials/tool-guardrails) follow the same rule as tool errors: **an error result that the LLM
+[Tool guardrails](tool-guardrails.md) follow the same rule as tool errors: **an error result that the LLM
 sees means a failed step**, whatever produced it.
 
 - A tool **input** guardrail that rejects a call (`failure(..)`) is a failed step. The rejected tool never ran, so
@@ -2513,13 +2513,13 @@ sees means a failed step**, whatever produced it.
   undone first, with the rules above, and then the AI Service fails with the guardrail's exception.
 
 A failure rolls back every compensable tool of the **whole invocation**, not only the ones of the current
-tool-calling round, and, with [cross-agent compensation](/tutorials/agents#cross-agent-compensation), also the
+tool-calling round, and, with [cross-agent compensation](agents.md#cross-agent-compensation), also the
 compensable tools that other agents ran earlier. The LLM sees the message of the guardrail verbatim for the rejected
 tool (after an input rewrite, with the note about the changed arguments in front of it), and the usual rolled-back
 text for the others. The events carry the `CompensationReason` constants
 `TOOL_INPUT_GUARDRAIL_FAILED` and `TOOL_OUTPUT_GUARDRAIL_FAILED`. A guardrail on a read-only tool that only wants to
 sanitize should use `successWith(..)`, which does not roll back. The table of all the cases is in
-[Tool Guardrails](/tutorials/tool-guardrails#compensation).
+[Tool Guardrails](tool-guardrails.md#compensation).
 
 #### Validation
 
@@ -2583,7 +2583,7 @@ in future releases.
 ## Model Context Protocol (MCP)
 
 You can also import [tools from MCP server](https://modelcontextprotocol.io/docs/concepts/tools).
-More information on this can be found [here](/tutorials/mcp/#creating-an-mcp-tool-provider).
+More information on this can be found [here](mcp.md#creating-an-mcp-tool-provider).
 
 :::note
 In the asynchronous and reactive AI Service modes, tools behave differently: they always run on an `Executor`
@@ -2591,7 +2591,7 @@ and therefore **execute concurrently by default** (pass a single-threaded `Execu
 `executeToolsConcurrently(Executor)` to serialize them), a tool **execution** error fails the invocation while a
 tool **argument-parse** error is sent back to the LLM, and a hand-written `ToolExecutor` should implement
 `executeAsync(...)` or it will fail loudly rather than block a thread.
-See [Non-blocking and Reactive](/tutorials/non-blocking).
+See [Non-blocking and Reactive](non-blocking.md).
 :::
 
 ## Related Tutorials

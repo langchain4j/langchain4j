@@ -26,9 +26,9 @@ class JSONFilterMapperTest {
         // Every injected single quote is doubled, so the crafted key stays inside the JSON path
         // string literal and the "OR 1=1" never becomes a standalone SQL boolean.
         assertThat(whereClause.sql())
-                .isEqualTo("JSON_VALUE(metadata, '$.nonexistent'') OR 1=1 OR JSON_VALUE(metadata, ''$.x')"
-                        + " is not null and JSON_VALUE(metadata, '$.nonexistent'') OR 1=1 OR"
-                        + " JSON_VALUE(metadata, ''$.x') = ?");
+                .isEqualTo("JSON_VALUE(metadata, '$.\"nonexistent'') OR 1=1 OR JSON_VALUE(metadata, ''$.x\"')"
+                        + " is not null and JSON_VALUE(metadata, '$.\"nonexistent'') OR 1=1 OR"
+                        + " JSON_VALUE(metadata, ''$.x\"') = ?");
         assertThat(whereClause.parameters()).containsExactly("no-such-value");
     }
 
@@ -38,10 +38,46 @@ class JSONFilterMapperTest {
 
         WhereClause whereClause = mapper.map(filter);
 
-        // A trailing backslash is doubled so it cannot escape the closing quote of the literal.
+        // The backslash is escaped once for the JSON path and once more for the SQL string literal,
+        // so it can neither end the quoted member name nor the closing quote of the literal.
         assertThat(whereClause.sql())
-                .isEqualTo("JSON_VALUE(metadata, '$.a\\\\') is not null and JSON_VALUE(metadata, '$.a\\\\') = ?");
+                .isEqualTo("JSON_VALUE(metadata, '$.\"a\\\\\\\\\"') is not null"
+                        + " and JSON_VALUE(metadata, '$.\"a\\\\\\\\\"') = ?");
         assertThat(whereClause.parameters()).containsExactly("b");
+    }
+
+    @Test
+    void should_quote_key_as_json_path_member() {
+        Filter filter = metadataKey("file.name").isEqualTo("a.pdf");
+
+        WhereClause whereClause = mapper.map(filter);
+
+        // A quoted member name makes "." part of the key instead of a step into a nested object.
+        assertThat(whereClause.sql())
+                .isEqualTo("JSON_VALUE(metadata, '$.\"file.name\"') is not null"
+                        + " and JSON_VALUE(metadata, '$.\"file.name\"') = ?");
+    }
+
+    @Test
+    void should_keep_json_path_wildcard_in_key_as_literal_character() {
+        Filter filter = metadataKey("*").isEqualTo("x");
+
+        WhereClause whereClause = mapper.map(filter);
+
+        assertThat(whereClause.sql())
+                .isEqualTo("JSON_VALUE(metadata, '$.\"*\"') is not null and JSON_VALUE(metadata, '$.\"*\"') = ?");
+    }
+
+    @Test
+    void should_escape_double_quote_in_key() {
+        Filter filter = metadataKey("a\"b").isEqualTo("x");
+
+        WhereClause whereClause = mapper.map(filter);
+
+        // The double quote is escaped for the JSON path (\"), and that backslash once more for the SQL literal.
+        assertThat(whereClause.sql())
+                .isEqualTo("JSON_VALUE(metadata, '$.\"a\\\\\"b\"') is not null"
+                        + " and JSON_VALUE(metadata, '$.\"a\\\\\"b\"') = ?");
     }
 
     @Test
@@ -51,8 +87,8 @@ class JSONFilterMapperTest {
         WhereClause whereClause = mapper.map(filter);
 
         assertThat(whereClause.sql())
-                .isEqualTo("JSON_VALUE(metadata, '$.category') is not null and"
-                        + " JSON_VALUE(metadata, '$.category') = ?");
+                .isEqualTo("JSON_VALUE(metadata, '$.\"category\"') is not null and"
+                        + " JSON_VALUE(metadata, '$.\"category\"') = ?");
         assertThat(whereClause.parameters()).containsExactly("x\\' OR 1=1 -- ");
     }
 
@@ -65,7 +101,7 @@ class JSONFilterMapperTest {
         WhereClause whereClause = mapper.map(filter);
 
         assertThat(whereClause.sql())
-                .isEqualTo("JSON_VALUE(metadata, '$.tenant') is not null and JSON_VALUE(metadata, '$.tenant') = ?");
+                .isEqualTo("JSON_VALUE(metadata, '$.\"tenant\"') is not null and JSON_VALUE(metadata, '$.\"tenant\"') = ?");
         assertThat(whereClause.parameters()).containsExactly("{fn 1} or 1=1 -- =}");
     }
 
@@ -76,7 +112,7 @@ class JSONFilterMapperTest {
         WhereClause whereClause = mapper.map(filter);
 
         assertThat(whereClause.sql())
-                .isEqualTo("(JSON_VALUE(metadata, '$.tag') is null or JSON_VALUE(metadata, '$.tag') not in (?,?))");
+                .isEqualTo("(JSON_VALUE(metadata, '$.\"tag\"') is null or JSON_VALUE(metadata, '$.\"tag\"') not in (?,?))");
         assertThat(whereClause.parameters())
                 .containsExactlyInAnyOrder("{fn 1}) or 1=1 -- =}", "[x') or 1=1 --]");
     }
@@ -114,11 +150,11 @@ class JSONFilterMapperTest {
         WhereClause whereClause = mapper.map(filter);
 
         assertThat(whereClause.sql())
-                .isEqualTo("JSON_VALUE(metadata, '$.a') is not null and JSON_VALUE(metadata, '$.a') = ?"
-                        + " and (JSON_VALUE(metadata, '$.b') > ?"
-                        + " or (JSON_VALUE(metadata, '$.c') is null or JSON_VALUE(metadata, '$.c') != ?))"
-                        + " and not (JSON_VALUE(metadata, '$.d') in (?,?))"
-                        + " and JSON_VALUE(metadata, '$.e') is not null and JSON_VALUE(metadata, '$.e') = ?");
+                .isEqualTo("JSON_VALUE(metadata, '$.\"a\"') is not null and JSON_VALUE(metadata, '$.\"a\"') = ?"
+                        + " and (JSON_VALUE(metadata, '$.\"b\"') > ?"
+                        + " or (JSON_VALUE(metadata, '$.\"c\"') is null or JSON_VALUE(metadata, '$.\"c\"') != ?))"
+                        + " and not (JSON_VALUE(metadata, '$.\"d\"') in (?,?))"
+                        + " and JSON_VALUE(metadata, '$.\"e\"') is not null and JSON_VALUE(metadata, '$.\"e\"') = ?");
         assertThat(whereClause.parameters().subList(0, 3)).containsExactly("1", 2L, 3.5);
         assertThat(whereClause.parameters().subList(3, 5)).containsExactlyInAnyOrder(4, 5);
         assertThat(whereClause.parameters().get(5)).isEqualTo(true);
