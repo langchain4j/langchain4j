@@ -1,5 +1,9 @@
 package dev.langchain4j.exception;
 
+import static dev.langchain4j.internal.Utils.copy;
+
+import java.util.Map;
+
 /**
  * Indicates that something went wrong while executing the tool.
  *
@@ -8,6 +12,7 @@ package dev.langchain4j.exception;
 public class ToolExecutionException extends LangChain4jException {
 
     private final Integer errorCode;
+    private final Map<String, Object> attributes;
 
     public ToolExecutionException(String message) {
         this(message, (Integer) null);
@@ -28,14 +33,35 @@ public class ToolExecutionException extends LangChain4jException {
     public ToolExecutionException(Throwable cause, Integer errorCode) {
         super(cause);
         this.errorCode = errorCode;
+        this.attributes = Map.of();
     }
 
     public ToolExecutionException(String message, Throwable cause, Integer errorCode) {
+        this(message, cause, errorCode, Map.of());
+    }
+
+    /**
+     * Creates a tool execution failure with application-specific attributes.
+     *
+     * @since 1.26.0
+     */
+    public ToolExecutionException(String message, Throwable cause, Integer errorCode, Map<String, Object> attributes) {
         super(message, cause);
         this.errorCode = errorCode;
+        this.attributes = copy(attributes);
     }
 
     public Integer errorCode() {
         return errorCode;
+    }
+
+    /**
+     * Returns an unmodifiable map of attributes associated with the failed tool execution,
+     * or an empty map if none were set. These attributes are for the application, not the LLM.
+     *
+     * @since 1.26.0
+     */
+    public Map<String, Object> attributes() {
+        return attributes;
     }
 }

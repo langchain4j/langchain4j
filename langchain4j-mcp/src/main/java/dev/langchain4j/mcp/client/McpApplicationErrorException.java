@@ -3,6 +3,7 @@ package dev.langchain4j.mcp.client;
 import dev.langchain4j.exception.LlmVisibleToolExecutionException;
 import dev.langchain4j.exception.ToolErrorVisibleToLlm;
 import dev.langchain4j.exception.ToolExecutionException;
+import java.util.Map;
 
 /**
  * An error that an MCP server reported inside an otherwise successful tool result, by setting
@@ -23,5 +24,14 @@ public class McpApplicationErrorException extends LlmVisibleToolExecutionExcepti
 
     public McpApplicationErrorException(String message) {
         super(message);
+    }
+
+    /**
+     * Creates an error with server-provided text and application-specific attributes.
+     *
+     * @since 1.26.0
+     */
+    public McpApplicationErrorException(String message, Map<String, Object> attributes) {
+        super(message, null, attributes);
     }
 }
