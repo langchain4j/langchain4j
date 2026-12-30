@@ -629,7 +629,7 @@ URL does: it changes nothing, but its arguments can carry data from the conversa
 approval for these calls too, use the stricter policy:
 
 ```java
-ToolCallPolicy policy = ToolCallPolicy.requireApprovalUnlessAll(ToolHint.NON_DESTRUCTIVE, ToolHint.CLOSED_WORLD);
+ToolCallPolicy policy = ToolCallPolicy.requireApprovalUnlessAll(NON_DESTRUCTIVE, CLOSED_WORLD);
 ```
 
 Also, even a trusted server can describe a tool wrongly. Then require approval by tool name as well:

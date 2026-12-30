@@ -174,7 +174,7 @@ Image sourceImage = Image.builder()
 
 Response<Image> edited = imageModel.edit(
     sourceImage,
-    "Add a small wizard hat on the cat's head. " +
+    "Add a small party hat on the cat's head. " +
     "Make it look natural with matching lighting."
 );
 ```

@@ -494,7 +494,7 @@ checked either.
 | `ToolCallPolicy.forEachToolCall((call, request) -> ...)` | Your own decision for each call (see [below](#your-own-policy)). |
 | `ToolCallPolicy.strictest(p1, p2, ...)` | Combines policies: for each call, the strictest decision wins (deny, then require approval by the application only, then require approval, then allow). When several policies give the strictest decision for a call, the decision of the first of them (in the order given) is used, with its tool result text or approval reason and its attributes. |
 | `ToolCallPolicy.requireApprovalForSideEffects()` | Calls must be approved unless the [hints](#approval-by-what-a-tool-does-tool-hints) of the tool say that it only reads, or that it only adds data and stays inside a closed world. A tool without hints is the worst case, so its calls must be approved. |
-| `ToolCallPolicy.requireApprovalUnlessAll(ToolHint.READ_ONLY, ToolHint.CLOSED_WORLD)` | Calls must be approved unless the tool has **all** the given [hints](#approval-by-what-a-tool-does-tool-hints). |
+| `ToolCallPolicy.requireApprovalUnlessAll(READ_ONLY, CLOSED_WORLD)` | Calls must be approved unless the tool has **all** the given [hints](#approval-by-what-a-tool-does-tool-hints). |
 
 For example, to ask before transfers and allow at most 5 web searches per question:
 
@@ -519,12 +519,12 @@ class BankTools {
         this.bank = bank;
     }
 
-    @Tool(description = "Returns the balance of an account", hints = {ToolHint.READ_ONLY, ToolHint.CLOSED_WORLD})
+    @Tool(description = "Returns the balance of an account", hints = {READ_ONLY, CLOSED_WORLD})
     double getBalance(String accountId) {
         return bank.balance(accountId);
     }
 
-    @Tool(description = "Adds a note to an account", hints = {ToolHint.NON_DESTRUCTIVE, ToolHint.CLOSED_WORLD})
+    @Tool(description = "Adds a note to an account", hints = {NON_DESTRUCTIVE, CLOSED_WORLD})
     void addNote(String accountId, String note) {
         bank.addNote(accountId, note);
     }
@@ -588,7 +588,7 @@ For a tool that is not a `@Tool` method, set the hints on the builder. Hints set
 AiServiceTool tool = AiServiceTool.builder()
         .toolSpecification(toolSpecification)
         .toolExecutor(toolExecutor)
-        .hints(ToolHint.READ_ONLY)
+        .hints(READ_ONLY)
         .build();
 ```
 
@@ -602,7 +602,7 @@ Two policies decide by the hints:
   annotations: a read-only tool changes nothing, and a non-destructive tool of a closed world only adds to data inside
   its own domain.
 - `ToolCallPolicy.requireApprovalUnlessAll(hints...)`: a call runs without approval only when its tool has **all** the
-  given hints. For example, `requireApprovalUnlessAll(ToolHint.READ_ONLY, ToolHint.CLOSED_WORLD)` lets only the tools
+  given hints. For example, `requireApprovalUnlessAll(READ_ONLY, CLOSED_WORLD)` lets only the tools
   that read and stay inside a closed world run. Each hint in the list makes the policy stricter: removing one lets more
   calls run without approval. The list cannot be empty.
 
@@ -624,7 +624,7 @@ conversation to a third party, and what it returns can contain instructions for 
 calls too, use the stricter policy:
 
 ```java
-ToolCallPolicy policy = ToolCallPolicy.requireApprovalUnlessAll(ToolHint.NON_DESTRUCTIVE, ToolHint.CLOSED_WORLD);
+ToolCallPolicy policy = ToolCallPolicy.requireApprovalUnlessAll(NON_DESTRUCTIVE, CLOSED_WORLD);
 ```
 
 Or add the tool by name:
@@ -645,7 +645,7 @@ is **missing** before you require approval:
 ```java
 ToolCallPolicy policy = ToolCallPolicy.forEachToolCall((call, request) -> {
     AiServiceTool tool = call.tool();
-    if (tool == null || tool.hints().contains(ToolHint.CLOSED_WORLD)) {
+    if (tool == null || tool.hints().contains(CLOSED_WORLD)) {
         return ToolCallPolicyDecision.allow();
     }
     return ToolCallPolicyDecision.requireApproval("The tool may reach the outside world");
