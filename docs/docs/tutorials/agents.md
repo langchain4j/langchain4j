@@ -4436,7 +4436,7 @@ Everything else is as for a call, with what follows from having no arguments:
 - the `beforeCall` function of the root agent runs, so an edit survives it only when the function leaves that key alone, or initializes it with `writeStateIfAbsent`;
 - the listeners of the root agent are given, as its inputs, what the scope holds under the names of its arguments, and the state of the scope for an untyped agentic system, whose arguments are not told from the rest;
 - an agent that needs a value that the scope does not hold fails, or is skipped if it is optional, as when the caller passes no value for it;
-- an `InvocationParameters` argument is not saved with the scope, so the agentic system runs without one.
+- the `InvocationParameters` of a call stay with the scope that the call was made on, in memory, and are not saved with it. So a scope resumed in the JVM where its agentic system was called gives its agents the ones of its last call that had some, also after a rollback. A fork, and a scope loaded from its store, have none, and their agents are given empty ones, unless the scope is given some before it is resumed, with `scope.writeExecutionContext(InvocationParameters.class, parameters)`.
 
 Every scope with a memory id can be resumed, whatever the store of its agentic system, and also when it has none. `resume` is refused with an `IllegalStateException` while a call of the root agent is running on the scope, so an agent, a tool or a listener cannot resume the scope it is working on, and for a scope that was evicted or that belongs to no agentic system, like one read from its JSON by hand. A resume and a call that start at the same time on the same scope are not excluded from each other: start one once the other has returned.
 

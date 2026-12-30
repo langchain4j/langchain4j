@@ -415,8 +415,13 @@ public interface AgenticScope extends LangChain4jManaged {
      * that it writes whatever the scope holds cannot be edited in this way. The listeners of the root agent are
      * given, as its inputs, what the scope holds under the names of its arguments, and for an untyped agentic
      * system, whose arguments are not told from the rest, the state of the scope. An agent that needs a value that
-     * the scope does not hold fails, or is skipped if it is optional, as when the caller gives no value for it. An
-     * {@code InvocationParameters} argument is not saved with the scope, so the agentic system runs without one.
+     * the scope does not hold fails, or is skipped if it is optional, as when the caller gives no value for it.
+     * <p>
+     * The {@code InvocationParameters} of a call stay with the scope that the call was made on, in memory, and are
+     * not saved with it. So a scope resumed in the JVM where its agentic system was called gives its agents the ones
+     * of its last call that had some, also after a rollback, while a fork, and a scope loaded from its store, have
+     * none, and their agents are given empty ones. A scope is given the ones to resume with by
+     * {@link #writeExecutionContext(Class, Object) writeExecutionContext(InvocationParameters.class, parameters)}.
      * <p>
      * It cannot be asked for while a call of the root agent is running on this scope, so not by an agent, a tool or
      * a listener of that call either. A resume and a call of the root agent that start at the same time are not

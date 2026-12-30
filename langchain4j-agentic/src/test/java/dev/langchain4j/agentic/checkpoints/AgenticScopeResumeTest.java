@@ -24,6 +24,7 @@ import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.agentic.scope.InMemoryAgenticScopeStore;
 import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
+import dev.langchain4j.invocation.InvocationParameters;
 import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.TokenStream;
 import dev.langchain4j.service.UserMessage;
@@ -316,6 +317,52 @@ class AgenticScopeResumeTest {
         assertThat(callsOfBeforeCall).hasValue(3);
         assertThat(monitor.successfulExecutions()).hasSize(3);
         assertThat(monitor.ongoingExecutions()).isEmpty();
+    }
+
+    public interface Tenanted extends AgenticScopeAccess {
+
+        @Agent
+        String run(@MemoryId String memoryId, @V("input") String input, InvocationParameters parameters);
+    }
+
+    public static class TenantReader {
+
+        @Agent(name = "tenantReader", outputKey = "tenant")
+        public String tenant(InvocationParameters parameters) {
+            return parameters.getOrDefault("tenant", "none");
+        }
+    }
+
+    /**
+     * The parameters of a call stay with the instance of the scope that the call was made on, and are not saved
+     * with it.
+     */
+    @Test
+    void invocation_parameters_of_the_last_call_are_kept_by_the_scope_it_was_made_on() {
+        InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore();
+        Supplier<Tenanted> system = () -> AgenticServices.sequenceBuilder(Tenanted.class)
+                .subAgents(new TenantReader())
+                .outputKey("tenant")
+                .agenticScopeStore(store)
+                .build();
+        Tenanted workflow = system.get();
+        assertThat(workflow.run(MEMORY_ID, "in", InvocationParameters.from("tenant", "acme")))
+                .isEqualTo("acme");
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+
+        // also once it was rolled back
+        scope.rollback(1);
+        assertThat(scope.resume(String.class)).isEqualTo("acme");
+
+        // a fork is another scope, and so is the one that another instance of the system loads from the store
+        AgenticScope fork = scope.fork(1, "fork");
+        assertThat(fork.resume(String.class)).isEqualTo("none");
+        AgenticScope loaded = system.get().getAgenticScope(MEMORY_ID);
+        assertThat(loaded.resume(String.class)).isEqualTo("none");
+
+        // unless it is given some
+        fork.writeExecutionContext(InvocationParameters.class, InvocationParameters.from("tenant", "globex"));
+        assertThat(fork.resume(String.class)).isEqualTo("globex");
     }
 
     // ---- the type of the result
