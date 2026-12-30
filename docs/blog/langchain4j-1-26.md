@@ -55,32 +55,32 @@ on personal data: `InMemoryAgenticScopeStore.builder().recordsChatMemories(false
 A rollback does not undo what the tools of the agents did outside the scope, for example an email that was sent.
 
 ```java
-interface StoryWriter extends AgenticScopeAccess {
+interface ReportWriter extends AgenticScopeAccess {
 
     @Agent
     String write(@MemoryId String memoryId, @V("topic") String topic);
 }
 
-StoryWriter storyWriter = AgenticServices.sequenceBuilder(StoryWriter.class)
-        .subAgents(writer, editor) // two agents, named "writer" and "editor"
-        .outputKey("story")
+ReportWriter reportWriter = AgenticServices.sequenceBuilder(ReportWriter.class)
+        .subAgents(researcher, writer) // two agents, named "researcher" and "writer"
+        .outputKey("report")
         .agenticScopeStore(new InMemoryAgenticScopeStore())
         .build();
 
-storyWriter.write("story-1", "dragons and wizards");
+reportWriter.write("report-1", "customer churn in the last quarter");
 
-AgenticScope scope = storyWriter.getAgenticScope("story-1");
-AgenticScopeCheckpoint afterTheWriter = scope.checkpoints().stream()
-        .filter(checkpoint -> "writer".equals(checkpoint.agentName()))
+AgenticScope scope = reportWriter.getAgenticScope("report-1");
+AgenticScopeCheckpoint afterTheResearch = scope.checkpoints().stream()
+        .filter(checkpoint -> "researcher".equals(checkpoint.agentName()))
         .findFirst().orElseThrow();
 
-// go back: a new call with "story-1" goes on after the writer, so only the editor runs again
-scope.rollback(afterTheWriter.id());
-storyWriter.write("story-1", "dragons and wizards");
+// go back: a new call with "report-1" goes on after the researcher, so only the writer runs again
+scope.rollback(afterTheResearch.id());
+reportWriter.write("report-1", "customer churn in the last quarter");
 
-// or, instead of the rollback: keep "story-1" as it is, and go on from the same point in another scope
-scope.fork(afterTheWriter.id(), "story-2");
-storyWriter.write("story-2", "dragons and wizards");
+// or, instead of the rollback: keep "report-1" as it is, and go on from the same point in another scope
+scope.fork(afterTheResearch.id(), "report-2");
+reportWriter.write("report-2", "customer churn in the last quarter");
 ```
 
 `InMemoryAgenticScopeStore` keeps at most 100 checkpoints for each scope by default, and loses them when the JVM stops.
