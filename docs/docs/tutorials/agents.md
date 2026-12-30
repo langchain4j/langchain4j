@@ -185,8 +185,8 @@ UntypedAgent novelCreator = AgenticServices
         .build();
 
 Map<String, Object> input = Map.of(
-        "topic", "dragons and wizards",
-        "style", "fantasy",
+        "topic", "a family bakery that opens an online shop",
+        "style", "humorous",
         "audience", "young adults"
 );
 
@@ -242,7 +242,7 @@ NovelCreator novelCreator = AgenticServices
         .outputKey("story")
         .build();
 
-String story = novelCreator.createNovel("dragons and wizards", "young adults", "fantasy");
+String story = novelCreator.createNovel("a family bakery that opens an online shop", "young adults", "humorous");
 ```
 
 ### Loop workflow
@@ -334,7 +334,7 @@ StyledWriter styledWriter = AgenticServices
         .outputKey("story")
         .build();
 
-String story = styledWriter.writeStoryWithStyle("dragons and wizards", "comedy");
+String story = styledWriter.writeStoryWithStyle("a family bakery that opens an online shop", "comedy");
 ```
 
 ### Parallel workflow
@@ -597,8 +597,8 @@ UntypedAgent novelCreator = AgenticServices
 
 // No "audience" key is provided, so the audienceEditor will be skipped
 Map<String, Object> input = Map.of(
-        "topic", "dragons and wizards",
-        "style", "fantasy"
+        "topic", "a family bakery that opens an online shop",
+        "style", "humorous"
 );
 
 String story = (String) novelCreator.invoke(input);
@@ -817,7 +817,7 @@ StreamingCreativeWriter creativeWriter = AgenticServices.agentBuilder(StreamingC
         .outputKey("story")
         .build();
 
-TokenStream tokenStream = creativeWriter.generateStory("dragons and wizards");
+TokenStream tokenStream = creativeWriter.generateStory("a family bakery that opens an online shop");
 ```
 
 When used inside an agentic system, a streaming agent can propagate its streaming response to the whole system only if it is the last agent to be invoked. In all other cases it behaves like an asynchronous agent, so that the subsequent agents would need to wait for the completion of its streaming response to get and use its result.
@@ -858,7 +858,7 @@ StreamingReviewedWriter novelCreator = AgenticServices.sequenceBuilder(Streaming
 When this `novelCreator` agent is invoked
 
 ```java
-TokenStream tokenStream = novelCreator.writeStory("dragons and wizards", "young adults", "fantasy");
+TokenStream tokenStream = novelCreator.writeStory("a family bakery that opens an online shop", "young adults", "humorous");
 ```
 
 the streaming responses of the first two agents are internally fully consumed before the invocation of the subsequent agents can start, and only the streaming response of the last `StyleEditor` agent is propagated as the streaming response of the whole `novelCreator` agent.
@@ -910,8 +910,8 @@ UntypedAgent novelCreator = AgenticServices
 
 Map<String, Object> input = Map.of(
         // missing "topic" entry to trigger an error
-        // "topic", "dragons and wizards",
-        "style", "fantasy",
+        // "topic", "a family bakery that opens an online shop",
+        "style", "humorous",
         "audience", "young adults"
 );
 ```
@@ -930,7 +930,7 @@ UntypedAgent novelCreator = AgenticServices.sequenceBuilder()
         .errorHandler(errorContext -> {
             if (errorContext.agentName().equals("generateStory") &&
                     errorContext.exception() instanceof MissingArgumentException mEx && mEx.argumentName().equals("topic")) {
-                errorContext.agenticScope().writeState("topic", "dragons and wizards");
+                errorContext.agenticScope().writeState("topic", "a family bakery that opens an online shop");
                 errorRecoveryCalled.set(true);
                 return ErrorRecoveryResult.retry();
             }
@@ -1190,7 +1190,7 @@ When invoking the `styledWriter` agent as follows:
 
 ```java
 Map<String, Object> input = Map.of(
-        "topic", "dragons and wizards",
+        "topic", "a family bakery that opens an online shop",
         "style", "comedy");
 String story = styledWriter.invoke(input);
 ```
@@ -1209,12 +1209,12 @@ System.out.println(execution);
 so it will reveal the nested sequence of agents invocations necessary to generate and refine the story, like it follows:
 
 ```
-AgentInvocation{agent=Sequential, startTime=2026-03-18T17:27:28.099439515, finishTime=2026-03-18T17:27:38.683498783, duration=10584 ms, tokens=0, inputs={topic=dragons and wiz..., style=comedy}, output=In a realm wher...}
-|=> AgentInvocation{agent=generateStory, startTime=2026-03-18T17:27:28.101252287, finishTime=2026-03-18T17:27:31.033561726, duration=2932 ms, tokens=127, inputs={topic=dragons and wiz...}, output=In a realm wher...}
-|=> AgentInvocation{agent=reviewLoop, startTime=2026-03-18T17:27:31.035952285, finishTime=2026-03-18T17:27:38.683438433, duration=7647 ms, tokens=0, inputs={score=0.8, topic=dragons and wiz..., style=comedy, story=In a realm wher...}, output=null}
-    |=> AgentInvocation{agent=scoreStyle, iteration=0, startTime=2026-03-18T17:27:31.036155107, finishTime=2026-03-18T17:27:31.671478699, duration=635 ms, tokens=152, inputs={style=comedy, story=In a realm wher...}, output=0.2}
-    |=> AgentInvocation{agent=editStory, iteration=0, startTime=2026-03-18T17:27:31.671711250, finishTime=2026-03-18T17:27:38.182881941, duration=6511 ms, tokens=491, inputs={style=comedy, story=In a realm wher...}, output=In a realm wher...}
-    |=> AgentInvocation{agent=scoreStyle, iteration=1, startTime=2026-03-18T17:27:38.183021641, finishTime=2026-03-18T17:27:38.683085876, duration=500 ms, tokens=439, inputs={style=comedy, story=In a realm wher...}, output=0.8}
+AgentInvocation{agent=Sequential, startTime=2026-03-18T17:27:28.099439515, finishTime=2026-03-18T17:27:38.683498783, duration=10584 ms, tokens=0, inputs={topic=a family bakery..., style=comedy}, output=When the Novak f...}
+|=> AgentInvocation{agent=generateStory, startTime=2026-03-18T17:27:28.101252287, finishTime=2026-03-18T17:27:31.033561726, duration=2932 ms, tokens=127, inputs={topic=a family bakery...}, output=When the Novak f...}
+|=> AgentInvocation{agent=reviewLoop, startTime=2026-03-18T17:27:31.035952285, finishTime=2026-03-18T17:27:38.683438433, duration=7647 ms, tokens=0, inputs={score=0.8, topic=a family bakery..., style=comedy, story=When the Novak f...}, output=null}
+    |=> AgentInvocation{agent=scoreStyle, iteration=0, startTime=2026-03-18T17:27:31.036155107, finishTime=2026-03-18T17:27:31.671478699, duration=635 ms, tokens=152, inputs={style=comedy, story=When the Novak f...}, output=0.2}
+    |=> AgentInvocation{agent=editStory, iteration=0, startTime=2026-03-18T17:27:31.671711250, finishTime=2026-03-18T17:27:38.182881941, duration=6511 ms, tokens=491, inputs={style=comedy, story=When the Novak f...}, output=When the Novak f...}
+    |=> AgentInvocation{agent=scoreStyle, iteration=1, startTime=2026-03-18T17:27:38.183021641, finishTime=2026-03-18T17:27:38.683085876, duration=500 ms, tokens=439, inputs={style=comedy, story=When the Novak f...}, output=0.8}
 ```
 
 Finally, using the static `generateReport` method exposed by `HtmlReportGenerator` class, it is also possible to generate a visual HTML report of the data collected by the `AgentMonitor` for both the topology of the agentic system and the recorded executions. For instance, generating this report for the former execution: 
@@ -1491,7 +1491,7 @@ UntypedAgent novelCreator = AgenticServices.sequenceBuilder()
         .build();
 
 Map<String, Object> input = Map.of(
-        "topic", "dragons and wizards",
+        "topic", "a family bakery that opens an online shop",
         "audience", "young adults"
 );
 
@@ -4283,7 +4283,7 @@ Only such a scope has a history. For a scope without one, or whose store keeps n
 After a call, the history of its scope tells what happened, step by step:
 
 ```java
-String story = styledWriter.writeStoryWithStyle("story-1", "dragons and wizards", "comedy");
+String story = styledWriter.writeStoryWithStyle("story-1", "a family bakery that opens an online shop", "comedy");
 
 AgenticScope scope = styledWriter.getAgenticScope("story-1");
 for (AgenticScopeCheckpoint checkpoint : scope.history()) {
@@ -4360,10 +4360,10 @@ AgenticScopeCheckpoint afterTheDraft = scope.checkpoints().stream()
         .findFirst().orElseThrow();
 
 scope.rollback(afterTheDraft.id());
-scope.writeState("story", "Ember the dragon filed a formal complaint with the wizards' guild: "
-        + "the wizard next door kept borrowing her fire to toast marshmallows, and never once offered her one.");
+scope.writeState("story", "The Novak family bakery put its bread online, and on the first morning "
+        + "the oven timer and the order notifications went off at exactly the same moment.");
 
-String reviewed = styledWriter.writeStoryWithStyle("story-1", "dragons and wizards", "comedy");
+String reviewed = styledWriter.writeStoryWithStyle("story-1", "a family bakery that opens an online shop", "comedy");
 ```
 
 The second call does not invoke the writer: it resumes inside the sequence, with the review loop, which scores the new draft. Nothing is removed from the history. The rollback is recorded in it, followed by the steps of the second call, and the discarded steps are still there, so a rollback can be undone by rolling back to the checkpoint that was the last one before it, here the number 7:
@@ -4513,17 +4513,17 @@ It can also be called by an agent while it runs. That agent had not completed at
 A fork answers the question of what would have happened with other inputs, without losing what did happen. It creates a new `AgenticScope` with the content of a checkpoint, registered under the memory id it is given, so that a call with that memory id goes on from the checkpoint. In the following example a story is written and edited as a comedy, then three forks of the checkpoint taken after the draft are edited in three other styles, at the same time. The draft is written once:
 
 ```java
-String comedy = styledWriter.writeStoryWithStyle("comedy", "dragons and wizards", "comedy");
+String comedy = styledWriter.writeStoryWithStyle("comedy", "a family bakery that opens an online shop", "comedy");
 
 AgenticScope origin = styledWriter.getAgenticScope("comedy");
 AgenticScopeCheckpoint afterTheDraft = origin.checkpoints().stream()
         .filter(checkpoint -> "writer".equals(checkpoint.agentName()))
         .findFirst().orElseThrow();
 
-List<CompletableFuture<String>> stories = Stream.of("horror", "noir", "fairy tale")
+List<CompletableFuture<String>> stories = Stream.of("formal", "casual", "poetic")
         .map(style -> CompletableFuture.supplyAsync(() -> {
             origin.fork(afterTheDraft.id(), style);
-            return styledWriter.writeStoryWithStyle(style, "dragons and wizards", style);
+            return styledWriter.writeStoryWithStyle(style, "a family bakery that opens an online shop", style);
         }))
         .toList();
 
@@ -4647,8 +4647,8 @@ UntypedAgent novelCreator = AgenticServices.sequenceBuilder()
         .build();
 
 String story = (String) novelCreator.invoke(Map.of(
-        "topic", "dragons and wizards",
-        "style", "fantasy",
+        "topic", "a family bakery that opens an online shop",
+        "style", "humorous",
         "audience", "young adults"));
 ```
 
@@ -4689,7 +4689,7 @@ and instantiated as usual with `AgenticServices.createAgenticSystem()`:
 ```java
 DeclarativeStoryCreator storyCreator = AgenticServices.createAgenticSystem(DeclarativeStoryCreator.class);
 
-String story = storyCreator.write("dragons and wizards", "fantasy", "young adults");
+String story = storyCreator.write("a family bakery that opens an online shop", "humorous", "young adults");
 ```
 
 When the declarative system encounters a `@RegistryAgent` annotation, it automatically loads the corresponding agent from the registry by name and wires it into the agentic system. This allows mixing locally defined agents (like `CreativeWriter` with its `@ChatModelSupplier`) and registry-provided agents in the same declarative workflow.
@@ -5142,7 +5142,7 @@ UntypedAgent storyGenerator = McpAgent.builder(mcpClient)
         .outputKey("story")
         .build();
 
-String story = (String) storyGenerator.invoke(Map.of("topic", "dragons and wizards"));
+String story = (String) storyGenerator.invoke(Map.of("topic", "a family bakery that opens an online shop"));
 ```
 
 The `toolName` specifies which tool to bind when the MCP server exposes multiple tools. If the server exposes only one tool, `toolName` can be omitted and the single available tool will be selected automatically. The `inputKeys` specify the names of the tool's input parameters. They are mandatory for an untyped agent, which could not report any argument without them until its tool is resolved, so building one without them fails with an `IllegalArgumentException`; a typed agent takes them from the parameters of its method when they are not set.
@@ -5177,7 +5177,7 @@ StoryGenerator storyGenerator = McpAgent.builder(mcpClient, StoryGenerator.class
         .outputKey("story")
         .build();
 
-String story = storyGenerator.generateStory("dragons and wizards");
+String story = storyGenerator.generateStory("a family bakery that opens an online shop");
 ```
 
 In this case, the input parameter names are derived from the method parameters (or their `@V` annotations), and the return type determines how the tool's text result is parsed.

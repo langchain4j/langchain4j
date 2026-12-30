@@ -766,8 +766,8 @@ The `@Tool` annotation has these fields:
 - `requiresApproval`: when `true`, each call of the tool must be approved, for example by the user, before it runs;
 see [Tool Approval](tool-approval.md). It is enforced by AI Services built with `AiServices`; the Quarkus
 extension does not support it yet and runs such tools without approval.
-- `hints`: safe claims about what the tool does, such as `ToolHint.READ_ONLY` (the tool only reads),
-`ToolHint.NON_DESTRUCTIVE` (it only adds data) and `ToolHint.CLOSED_WORLD` (it does not reach the outside world).
+- `hints`: safe claims about what the tool does, as constants of `ToolHint`: `READ_ONLY` (the tool only reads),
+`NON_DESTRUCTIVE` (it only adds data) and `CLOSED_WORLD` (it does not reach the outside world).
 A [tool call policy](tool-approval.md#approval-by-what-a-tool-does-tool-hints) such as
 `ToolCallPolicy.requireApprovalForSideEffects()` uses them to decide which calls run without approval. A tool without
 hints is treated as the worst case. This is the other way round from `requiresApproval`: `requiresApproval` marks
@@ -1293,7 +1293,7 @@ AiServiceTool tool = AiServiceTool.builder()
 ```
 
 The [hints](tool-approval.md#approval-by-what-a-tool-does-tool-hints) of a programmatic tool, the same as
-`@Tool(hints = ...)`, are set with `hints(...)` on the builder, for example `hints(ToolHint.READ_ONLY)`.
+`@Tool(hints = ...)`, are set with `hints(...)` on the builder, for example `hints(READ_ONLY)`.
 
 When no source is set, the [`ToolSource`](tool-guardrails.md#telling-the-tools-apart-toolsource) of a
 programmatic tool depends on its executor. A tool whose executor is a `DefaultToolExecutor` gets
