@@ -94,8 +94,8 @@ Read more: [Checkpoints, rollback and fork](/tutorials/agents#checkpoints-rollba
 
 [Tool approval](/tutorials/tool-approval), added in 1.25, lets a person or your code decide whether a tool call may
 run. The built-in policies chose the tools that need approval by name. Now a tool can say what it does, and a policy
-decides by that, the same way for your own tools and for MCP tools. A hint is a claim of the tool author that the tool
-is safe in one way:
+decides by that, the same way for your own tools and for MCP tools. A hint (a constant of `ToolHint`) is a claim of the
+tool author that the tool is safe in one way:
 
 - `READ_ONLY`: the tool only reads or computes, and changes nothing;
 - `NON_DESTRUCTIVE`: the tool may add data, but never deletes or overwrites anything;
@@ -106,10 +106,6 @@ call that skips approval. LangChain4j does not check the hints. `ToolCallPolicy.
 a call run when its tool is read-only, or both non-destructive and closed-world, and asks for approval otherwise:
 
 ```java
-import static dev.langchain4j.agent.tool.ToolHint.CLOSED_WORLD;
-import static dev.langchain4j.agent.tool.ToolHint.NON_DESTRUCTIVE;
-import static dev.langchain4j.agent.tool.ToolHint.READ_ONLY;
-
 class BankTools {
 
     @Tool(description = "Returns the balance of an account", hints = READ_ONLY)
