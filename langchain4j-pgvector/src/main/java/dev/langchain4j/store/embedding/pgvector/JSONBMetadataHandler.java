@@ -30,7 +30,8 @@ class JSONBMetadataHandler extends JSONMetadataHandler {
             String index = str.trim();
             String indexName = formatIndex(index);
             try {
-                String indexSql = String.format("create index if not exists %s_%s on %s %s (%s)",
+                String indexSql = String.format(
+                        "create index if not exists %s_%s on %s %s (%s)",
                         cleanTableName, indexName, table, indexTypeSql, index);
                 statement.executeUpdate(indexSql);
             } catch (SQLException e) {
@@ -43,8 +44,10 @@ class JSONBMetadataHandler extends JSONMetadataHandler {
         // (metadata_b->'name')
         String indexName;
         if (index.contains("->")) {
-            indexName = columnName + "_" + index.substring(index.indexOf("->") + 2, index.length() - 1)
-                    .trim().replaceAll("'", "");
+            indexName = columnName + "_"
+                    + index.substring(index.indexOf("->") + 2, index.length() - 1)
+                            .trim()
+                            .replaceAll("'", "");
         } else {
             indexName = index.replaceAll(" ", "_");
         }
