@@ -693,6 +693,13 @@ Image results require a model integration that supports native images in tool re
 
 Embedded binary resources, audio and other unsupported content types fail explicitly. Applications that need them can set a custom converter with `DefaultMcpClient.Builder.toolResultConverter(...)`. Responses with `structuredContent` are handled separately and do not invoke this converter.
 
+### Interrupting a blocking tool call
+
+If a thread waiting in `DefaultMcpClient.executeTool(...)` is interrupted, the client cancels the
+in-flight transport request and restores the thread's interrupt flag. On a shared channel such as
+stdio it also sends a cancellation notification for that request. Cancellation is best effort.
+Check the outcome of a tool with side effects before retrying it.
+
 ### MCP tool result metadata
 
 Besides the actual result, an MCP server can attach a `_meta` object to the response of a tool call.
