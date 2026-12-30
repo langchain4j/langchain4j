@@ -106,14 +106,18 @@ call that skips approval. LangChain4j does not check the hints. `ToolCallPolicy.
 a call run when its tool is read-only, or both non-destructive and closed-world, and asks for approval otherwise:
 
 ```java
+import static dev.langchain4j.agent.tool.ToolHint.CLOSED_WORLD;
+import static dev.langchain4j.agent.tool.ToolHint.NON_DESTRUCTIVE;
+import static dev.langchain4j.agent.tool.ToolHint.READ_ONLY;
+
 class BankTools {
 
-    @Tool(description = "Returns the balance of an account", hints = ToolHint.READ_ONLY)
+    @Tool(description = "Returns the balance of an account", hints = READ_ONLY)
     String balance(String accountId) {
         return "1,250.00 EUR";
     }
 
-    @Tool(description = "Adds a note to a customer", hints = {ToolHint.NON_DESTRUCTIVE, ToolHint.CLOSED_WORLD})
+    @Tool(description = "Adds a note to a customer", hints = {NON_DESTRUCTIVE, CLOSED_WORLD})
     String addNote(String customerId, String text) {
         return "Note added";
     }
@@ -143,7 +147,7 @@ Assistant assistant = AiServices.builder(Assistant.class)
 waits for approval, whatever its hints are. A read-only tool that reaches the outside world, such as a web search,
 also runs without approval under this policy: its arguments can carry data from the conversation to a third party. To
 ask for approval for these calls too, use
-`ToolCallPolicy.requireApprovalUnlessAll(ToolHint.NON_DESTRUCTIVE, ToolHint.CLOSED_WORLD)`: a call runs only if its
+`ToolCallPolicy.requireApprovalUnlessAll(NON_DESTRUCTIVE, CLOSED_WORLD)`: a call runs only if its
 tool has all the hints you name. Tools from an MCP server get hints from their MCP
 tool annotations, when the MCP client is built with `trustToolHints(true)`. `McpToolCallPolicy` is deprecated for
 removal: use `ToolCallPolicy.requireApprovalForSideEffects()` instead. Unlike `McpToolCallPolicy`, it applies to every
