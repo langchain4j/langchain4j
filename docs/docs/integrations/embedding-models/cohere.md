@@ -10,7 +10,7 @@ sidebar_position: 4
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-cohere</artifactId>
-    <version>1.25.1-beta35</version>
+    <version>1.26.0-beta36</version>
 </dependency>
 ```
 

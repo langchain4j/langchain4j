@@ -67,7 +67,7 @@ Use `FileSystemSkillLoader` from the `langchain4j-skills` module to load skills 
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-skills</artifactId>
-    <version>1.25.1-beta35</version>
+    <version>1.26.0-beta36</version>
 </dependency>
 ```
 
@@ -482,7 +482,7 @@ Shell execution lives in a separate experimental artifact — add it to your bui
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-experimental-skills-shell</artifactId>
-    <version>1.25.1-beta35</version>
+    <version>1.26.0-beta36</version>
 </dependency>
 ```
 

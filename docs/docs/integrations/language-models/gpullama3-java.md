@@ -25,13 +25,13 @@ For Maven project `pom.xml`
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j</artifactId>
-    <version>1.25.1</version>
+    <version>1.26.0</version>
 </dependency>
 
 <dependency>
 <groupId>dev.langchain4j</groupId>
 <artifactId>langchain4j-gpu-llama3</artifactId>
-<version>1.25.1-beta35</version>
+<version>1.26.0-beta36</version>
 </dependency>
 
 ```
@@ -39,8 +39,8 @@ For Maven project `pom.xml`
 For Gradle project `build.gradle`
 
 ```groovy
-implementation 'dev.langchain4j:langchain4j:1.25.1'
-implementation 'dev.langchain4j:langchain4j-gpu-llama3:1.25.1-beta35'
+implementation 'dev.langchain4j:langchain4j:1.26.0'
+implementation 'dev.langchain4j:langchain4j-gpu-llama3:1.26.0-beta36'
 ```
 ---
 ## Model Compatibility
@@ -181,7 +181,7 @@ mvn clean package
 
 Your main JAR will be located at:
 ```bash
-target/gpullama3.java-example-1.25.1-beta35.jar
+target/gpullama3.java-example-1.26.0-beta36.jar
 ```
 
 #### **Step 4 — Run the program directly with Java**
@@ -189,7 +189,7 @@ You can now run the example with all JVM and Tornado flags:
 
 ```bash
 JAVA_BIN=/home/mikepapadim/.sdkman/candidates/java/current/bin/java
-CP="target/gpullama3.java-example-1.25.1-beta35.jar:$(cat cp.txt)"
+CP="target/gpullama3.java-example-1.26.0-beta36.jar:$(cat cp.txt)"
 
 $JAVA_BIN \
   -server \

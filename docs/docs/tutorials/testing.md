@@ -56,7 +56,7 @@ Add `langchain4j-test` to your test dependencies. Its version comes from the `la
         <dependency>
           <groupId>dev.langchain4j</groupId>
           <artifactId>langchain4j-bom</artifactId>
-          <version>1.25.1</version>
+          <version>1.26.0</version>
           <type>pom</type>
           <scope>import</scope>
         </dependency>
@@ -74,19 +74,19 @@ Add `langchain4j-test` to your test dependencies. Its version comes from the `la
   </TabItem>
   <TabItem value="gradleGroovy" label="Gradle (Groovy)">
     ```groovy
-    testImplementation platform('dev.langchain4j:langchain4j-bom:1.25.1')
+    testImplementation platform('dev.langchain4j:langchain4j-bom:1.26.0')
     testImplementation 'dev.langchain4j:langchain4j-test'
     ```
   </TabItem>
   <TabItem value="gradleKotlin" label="Gradle (Kotlin)">
     ```kotlin
-    testImplementation(platform("dev.langchain4j:langchain4j-bom:1.25.1"))
+    testImplementation(platform("dev.langchain4j:langchain4j-bom:1.26.0"))
     testImplementation("dev.langchain4j:langchain4j-test")
     ```
   </TabItem>
 </Tabs>
 
-Without the BOM, note that `langchain4j-test` has a beta version: `1.25.1-beta35` goes with LangChain4j `1.25.1`.
+Without the BOM, note that `langchain4j-test` has a beta version: `1.26.0-beta36` goes with LangChain4j `1.26.0`.
 The examples also use JUnit and the `langchain4j` module, which provides [AI Services](ai-services.md).
 
 All assertions on this page, including the AssertJ ones, come with a single static import:
