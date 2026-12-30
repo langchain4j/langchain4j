@@ -58,6 +58,7 @@ import org.slf4j.LoggerFactory;
 public class StreamableHttpMcpTransport implements McpTransport {
     private static final Logger LOG = LoggerFactory.getLogger(StreamableHttpMcpTransport.class);
     private static final long DEFAULT_SUBSIDIARY_RETRY_MS = 5000;
+    private static final long MIN_SUBSIDIARY_RETRY_MS = 100;
     private static final int DEFAULT_MAX_MESSAGE_SIZE = 20 * 1024 * 1024;
     private static final int SSE_DATA_FIELD_NAME_LENGTH = "data:".length();
     private static final String HTTP_CLIENT_FACTORY_PROPERTY = "langchain4j.http.clientBuilderFactory";
@@ -844,10 +845,15 @@ public class StreamableHttpMcpTransport implements McpTransport {
             } else if (opened != null && line.startsWith("id:")) {
                 subsidiaryLastEventId.set(line.substring(3).trim());
             } else if (opened != null && line.startsWith("retry:")) {
-                try {
-                    subsidiaryRetryMs.set(Long.parseLong(line.substring(6).trim()));
-                } catch (NumberFormatException e) {
-                    trafficLog.warn("Failed to parse SSE retry value: " + line, e);
+                String value = line.substring(6).trim();
+                if (!value.isEmpty() && value.chars().allMatch(ch -> ch >= '0' && ch <= '9')) {
+                    try {
+                        subsidiaryRetryMs.set(Math.max(Long.parseLong(value), MIN_SUBSIDIARY_RETRY_MS));
+                    } catch (NumberFormatException e) {
+                        trafficLog.warn("Failed to parse SSE retry value: " + line, e);
+                    }
+                } else {
+                    trafficLog.warn("Ignoring invalid SSE retry value: " + line);
                 }
             }
         }
