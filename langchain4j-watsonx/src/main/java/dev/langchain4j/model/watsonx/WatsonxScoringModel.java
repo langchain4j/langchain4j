@@ -63,7 +63,8 @@ public class WatsonxScoringModel implements ScoringModel {
                 .verifySsl(builder.verifySsl)
                 .build();
         modelName = builder.modelName;
-        defaultRequestParameters = ScoringRequestParameters.builder().modelName(modelName).build();
+        defaultRequestParameters =
+                ScoringRequestParameters.builder().modelName(modelName).build();
         listeners = copy(builder.listeners);
     }
 
@@ -85,7 +86,10 @@ public class WatsonxScoringModel implements ScoringModel {
     @Override
     public Response<List<Double>> scoreAll(List<TextSegment> segments, String query) {
         ScoringResponse response = score(ScoringRequest.builder()
-                .documents(isNull(segments) ? List.of() : segments.stream().map(TextSegment::text).toList())
+                .documents(
+                        isNull(segments)
+                                ? List.of()
+                                : segments.stream().map(TextSegment::text).toList())
                 .query(getOrDefault(query, ""))
                 .build());
         return Response.from(response.scores(), response.tokenUsage());
@@ -127,7 +131,8 @@ public class WatsonxScoringModel implements ScoringModel {
 
         if (isNull(query) || query.isBlank()) return Response.from(List.of());
 
-        RerankResponse response = rerank(segments.stream().map(TextSegment::text).toList(), query, parameters);
+        RerankResponse response =
+                rerank(segments.stream().map(TextSegment::text).toList(), query, parameters);
         return Response.from(scores(response), new TokenUsage(response.inputTokenCount()));
     }
 
