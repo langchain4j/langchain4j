@@ -195,12 +195,7 @@ class ShellCommandRunner {
             sb.append("[truncated: showing last ").append(lines.size())
                     .append(" of ").append(totalLines).append(" lines]\n");
         }
-        for (String line : lines) {
-            if (!sb.isEmpty() && sb.charAt(sb.length() - 1) != '\n') {
-                sb.append('\n');
-            }
-            sb.append(line);
-        }
+        sb.append(String.join("\n", lines));
         return sb.toString();
     }
 
