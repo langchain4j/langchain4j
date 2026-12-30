@@ -1011,6 +1011,25 @@ class AgenticScopeRollbackChatMemoryTest {
                 .id();
     }
 
+    /** A supervisor has its own builder, and a planner agent that keeps a conversation. */
+    @Test
+    void supervisor_resumed_from_its_scope_sends_its_model_the_conversation_up_to_that_point() {
+        MockChatModel model = plannerModel();
+        Supervisor supervisor = supervisor(model, null, new InMemoryAgenticScopeStore());
+        supervisor.invoke(MEMORY_ID, "do the work");
+        List<String> conversationOfTheLastDecision = conversation(model.requests().get(2));
+        AgenticScope scope = supervisor.getAgenticScope(MEMORY_ID);
+        runs.clear();
+
+        // the supervisor had chosen the second agent, which had not run yet
+        scope.rollback(checkpointAfter(scope, "first"));
+
+        assertThat(scope.resume(String.class)).isEqualTo(supervisor.getAgenticScope(MEMORY_ID).readState("secondOut"));
+        assertThat(runs).containsExactly("second");
+        assertThat(model.requests()).hasSize(4);
+        assertThat(conversation(model.requests().get(3))).isEqualTo(conversationOfTheLastDecision);
+    }
+
     @Test
     void supervisor_rolled_back_to_the_middle_of_its_plan_sends_its_model_the_conversation_up_to_that_point() {
         MockChatModel model = plannerModel();

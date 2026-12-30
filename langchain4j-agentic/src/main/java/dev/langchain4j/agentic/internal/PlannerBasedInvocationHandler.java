@@ -5,6 +5,7 @@ import static dev.langchain4j.agentic.internal.AgentUtil.argToMap;
 import static dev.langchain4j.agentic.internal.AgentUtil.argumentsFromMethod;
 import static dev.langchain4j.agentic.internal.AgentUtil.hasSuspendedResponses;
 import static dev.langchain4j.agentic.internal.AgentUtil.rawType;
+import static dev.langchain4j.agentic.internal.AgentUtil.untypedAgentInvocationArguments;
 import static dev.langchain4j.agentic.internal.AgentUtil.untypedAgentMemoryId;
 import static dev.langchain4j.agentic.internal.AgentUtil.withDescendants;
 import static dev.langchain4j.agentic.observability.ComposedAgentListener.composeWithInherited;
@@ -52,6 +53,7 @@ import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.TokenStream;
 import dev.langchain4j.service.memory.ChatMemoryAccess;
+import java.lang.invoke.MethodType;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
@@ -445,7 +447,13 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         }
     }
 
-    private Object executeAgentMethod(Method method, Object[] args, DefaultAgenticScope currentScope) {
+    /**
+     * @param method the method that was called, or {@code null} for the root agent resumed from its scope, see
+     *        {@link #resume}: it has no arguments, so nothing is written to the scope, and it returns the plain
+     *        output of the agentic system
+     */
+    private Object executeAgentMethod(@Nullable Method method, Object[] args, DefaultAgenticScope currentScope) {
+        boolean resumedFromScope = method == null;
         // a call finding the state of its planner in the scope resumes one that was interrupted or suspended
         boolean interruptedCall = currentScope.hasState(EXECUTION_STATE_PREFIX + agentId());
         List<PendingAsyncInvocation> lostAsyncInvocations = List.of();
@@ -453,9 +461,11 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
             // before writing the inputs of this call to the scope, which the asynchronous agents of the previous
             // call could read: the ones still running, and the ones that were lost and are invoked again
             currentScope.rootCallStarted();
-            // again, for the question that an asynchronous agent of the previous call left while this one waited
-            // for it
-            checkNoArgumentAnswersAPendingResponse(currentScope, method, args);
+            if (!resumedFromScope) {
+                // again, for the question that an asynchronous agent of the previous call left while this one
+                // waited for it
+                checkNoArgumentAnswersAPendingResponse(currentScope, method, args);
+            }
             if (interruptedCall) {
                 // the ones of the interrupted call are found before its inputs are written again, since one of them
                 // can be under the output key of an agent that was lost, which would look completed
@@ -464,7 +474,9 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                 invokeAgainAsyncAgentsOfThePreviousCall(currentScope);
             }
         }
-        writeAgenticScope(currentScope, method, args);
+        if (!resumedFromScope) {
+            writeAgenticScope(currentScope, method, args);
+        }
         boolean suspendedBeforeCall = false;
         try {
             beforeCall.accept(currentScope);
@@ -474,7 +486,8 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
             suspendedBeforeCall = true;
         }
 
-        Map<String, Object> namedArgs = isRootCall() ? argToMap(method, args) : null;
+        Map<String, Object> namedArgs =
+                !isRootCall() ? null : resumedFromScope ? inputsHeldBy(currentScope) : argToMap(method, args);
         if (isRootCall()) {
             beforeAgentInvocation(agentListener, currentScope, this, namedArgs);
         }
@@ -523,7 +536,7 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
             } else {
                 onAgenticSystemSuspended(agentListener, currentScope);
             }
-            if (isRootCall() && method.getReturnType().equals(ResultWithAgenticScope.class)) {
+            if (isRootCall() && returnsItsResultWithTheScope(method)) {
                 return new ResultWithAgenticScope<>(currentScope, null, true, () ->
                         (ResultWithAgenticScope) executeAgentMethod(method, args));
             }
@@ -537,9 +550,78 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
             currentScope.rootCallEnded(agentListener, false);
         }
 
-        return method.getReturnType().equals(ResultWithAgenticScope.class)
-                ? new ResultWithAgenticScope<>(currentScope, output)
-                : output;
+        return returnsItsResultWithTheScope(method) ? new ResultWithAgenticScope<>(currentScope, output) : output;
+    }
+
+    private static boolean returnsItsResultWithTheScope(@Nullable Method method) {
+        return method != null && method.getReturnType().equals(ResultWithAgenticScope.class);
+    }
+
+    /**
+     * Runs the next call of the root agent on the given scope, with the inputs that the scope holds in place of the
+     * arguments of a call. The type asked for is checked first, so that a wrong one fails before anything runs.
+     */
+    @Override
+    public <T> T resume(DefaultAgenticScope agenticScope, Class<T> resultType) {
+        Class<T> boxedResultType = boxed(resultType);
+        checkResultType(agenticScope, resultType);
+        try {
+            return boxedResultType.cast(executeAgentMethod(null, null, agenticScope));
+        } finally {
+            agenticScope.rootCallOver();
+        }
+    }
+
+    /**
+     * Refuses a type that the result of this agentic system cannot be returned as: its agentic method returns
+     * another one, which is not a subtype of it. An untyped agentic system, and a method declared to return an
+     * {@code Object} or nothing, tell nothing about the result, which is then cast once the system ran.
+     */
+    private void checkResultType(DefaultAgenticScope agenticScope, Class<?> resultType) {
+        Class<?> declaredType;
+        try {
+            declaredType = rawType(outputType());
+        } catch (IllegalArgumentException e) {
+            // known only when the system runs, like a type variable
+            return;
+        }
+        if (declaredType != Object.class
+                && declaredType != void.class
+                && declaredType != ResultWithAgenticScope.class
+                && !boxed(resultType).isAssignableFrom(boxed(declaredType))) {
+            throw new IllegalArgumentException("Cannot resume the AgenticScope '" + agenticScope.memoryId()
+                    + "' for a result of type " + resultType.getName() + ": the agentic system '" + name
+                    + "' returns " + declaredType.getName() + ". Ask for that type, or for a supertype of it.");
+        }
+    }
+
+    /**
+     * @return the wrapper of a primitive type, and any other type as it is
+     */
+    @SuppressWarnings("unchecked")
+    private static <T> Class<T> boxed(Class<T> type) {
+        return (Class<T>) MethodType.methodType(type).wrap().returnType();
+    }
+
+    /**
+     * What the listeners of the root agent are given as its inputs when it is resumed from its scope: what the
+     * scope holds under the names of the arguments of its agentic method, where a call writes them. An untyped
+     * agentic system is called with a map that is merged into the state, so nothing tells its arguments from the
+     * rest: its inputs are the state, as for an untyped agent invoked by a planner.
+     */
+    private Map<String, Object> inputsHeldBy(DefaultAgenticScope agenticScope) {
+        Method agenticMethod = service.agenticMethod;
+        if (agenticMethod == null || UntypedAgent.class.isAssignableFrom(type())) {
+            return untypedAgentInvocationArguments(agenticScope).namedArgs();
+        }
+        Map<String, Object> inputs = new HashMap<>();
+        for (Parameter parameter : agenticMethod.getParameters()) {
+            if (!InvocationParameters.class.isAssignableFrom(parameter.getType())) {
+                AgentInvoker.optionalParameterName(parameter)
+                        .ifPresent(name -> inputs.put(name, agenticScope.state().get(name)));
+            }
+        }
+        return inputs;
     }
 
     /**

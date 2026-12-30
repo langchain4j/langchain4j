@@ -1,0 +1,592 @@
+package dev.langchain4j.agentic.checkpoints;
+
+import static dev.langchain4j.agentic.UntypedAgent.MEMORY_ID_KEY;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import dev.langchain4j.agentic.Agent;
+import dev.langchain4j.agentic.AgenticServices;
+import dev.langchain4j.agentic.JsonInMemoryAgenticScopeStore;
+import dev.langchain4j.agentic.UntypedAgent;
+import dev.langchain4j.agentic.agent.MissingArgumentException;
+import dev.langchain4j.agentic.internal.SuspendedResponse;
+import dev.langchain4j.agentic.observability.AgentListener;
+import dev.langchain4j.agentic.observability.AgentMonitor;
+import dev.langchain4j.agentic.observability.AgentRequest;
+import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticScopeAccess;
+import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint;
+import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint.Event;
+import dev.langchain4j.agentic.scope.AgenticScopeKey;
+import dev.langchain4j.agentic.scope.AgenticScopeSerializer;
+import dev.langchain4j.agentic.scope.AgenticScopeStore;
+import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
+import dev.langchain4j.agentic.scope.DefaultAgenticScope;
+import dev.langchain4j.agentic.scope.InMemoryAgenticScopeStore;
+import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
+import dev.langchain4j.service.MemoryId;
+import dev.langchain4j.service.TokenStream;
+import dev.langchain4j.service.UserMessage;
+import dev.langchain4j.service.V;
+import dev.langchain4j.test.mock.MockStreamingChatModel;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+/**
+ * A scope resumes its agentic system from what it holds: the system does what the next call of its root agent would
+ * do, with the inputs found in the scope in place of the arguments of a call.
+ */
+class AgenticScopeResumeTest {
+
+    private static final String MEMORY_ID = "resume";
+
+    public interface Workflow extends AgenticScopeAccess {
+
+        @Agent
+        String run(@MemoryId String memoryId, @V("input") String input);
+    }
+
+    /** The agents that ran, in order. */
+    private final List<String> runs = new CopyOnWriteArrayList<>();
+
+    /** An agent that writes, under its name, its name applied to the value it reads. */
+    private Object step(String name, String reads) {
+        return AgenticServices.<Object>nonAiAgentBuilder(scope -> {
+                    runs.add(name);
+                    return name + "(" + scope.readState(reads) + ")";
+                })
+                .name(name)
+                .outputKey(name)
+                .build();
+    }
+
+    private Workflow threeSteps(AgenticScopeStore store) {
+        var builder = AgenticServices.sequenceBuilder(Workflow.class)
+                .subAgents(step("a", "input"), step("b", "a"), step("c", "b"))
+                .outputKey("c");
+        if (store != null) {
+            builder.agenticScopeStore(store);
+        }
+        return builder.build();
+    }
+
+    private Object humanStep() {
+        return AgenticServices.humanInTheLoopBuilder()
+                .description("Asks for an approval")
+                .outputKey("approval")
+                .responseProvider(scope -> {
+                    runs.add("human");
+                    return new SuspendedResponse<>("approval");
+                })
+                .build();
+    }
+
+    private Workflow approval(AgenticScopeStore store) {
+        return AgenticServices.sequenceBuilder(Workflow.class)
+                .subAgents(step("a", "input"), humanStep(), step("c", "approval"))
+                .outputKey("c")
+                .agenticScopeStore(store)
+                .build();
+    }
+
+    /** The id of the last checkpoint taken after the given agent completed. */
+    private static long checkpointAfter(AgenticScope scope, String agentName) {
+        return scope.history().stream()
+                .filter(checkpoint -> checkpoint.event() == Event.AGENT_COMPLETED
+                        && agentName.equals(checkpoint.agentName()))
+                .reduce((first, second) -> second)
+                .orElseThrow()
+                .id();
+    }
+
+    private static List<String> described(List<AgenticScopeCheckpoint> checkpoints) {
+        return checkpoints.stream()
+                .map(checkpoint -> checkpoint.id() + " " + checkpoint.event()
+                        + (checkpoint.agentName() == null ? "" : " " + checkpoint.agentName()))
+                .toList();
+    }
+
+    // ---- where the scope is
+
+    @Test
+    void scope_rolled_back_to_a_checkpoint_goes_on_from_there_with_what_was_written_to_it() {
+        Workflow workflow = threeSteps(new InMemoryAgenticScopeStore());
+        assertThat(workflow.run(MEMORY_ID, "in")).isEqualTo("c(b(a(in)))");
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+        runs.clear();
+
+        scope.rollback(checkpointAfter(scope, "a"));
+        scope.writeState("a", "edited");
+
+        assertThat(scope.resume(String.class)).isEqualTo("c(b(edited))");
+        assertThat(runs).containsExactly("b", "c");
+        assertThat(described(scope.history()))
+                .endsWith("6 ROLLED_BACK", "7 AGENT_COMPLETED b", "8 AGENT_COMPLETED c", "9 CALL_ENDED");
+    }
+
+    /** A call of the root agent writes its arguments over what the scope holds under their names. */
+    @Test
+    void argument_of_the_root_agent_edited_in_the_scope_is_the_one_that_the_agents_read() {
+        Workflow workflow = AgenticServices.sequenceBuilder(Workflow.class)
+                .subAgents(step("a", "input"), step("b", "input"))
+                .outputKey("b")
+                .agenticScopeStore(new InMemoryAgenticScopeStore())
+                .build();
+        assertThat(workflow.run(MEMORY_ID, "in")).isEqualTo("b(in)");
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+        runs.clear();
+
+        scope.rollback(checkpointAfter(scope, "a"));
+        scope.writeState("input", "edited");
+
+        assertThat(scope.resume(String.class)).isEqualTo("b(edited)");
+        assertThat(runs).containsExactly("b");
+        assertThat(scope.readState("input")).isEqualTo("edited");
+    }
+
+    @Test
+    void fork_is_resumed_without_going_back_to_the_agentic_system() {
+        Workflow workflow = threeSteps(new InMemoryAgenticScopeStore());
+        workflow.run(MEMORY_ID, "in");
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+        runs.clear();
+
+        AgenticScope whatIf = scope.fork(checkpointAfter(scope, "a"), "what-if");
+        whatIf.writeState("a", "what if");
+
+        assertThat(whatIf.resume(String.class)).isEqualTo("c(b(what if))");
+        assertThat(runs).containsExactly("b", "c");
+        assertThat(scope.readState("c")).as("the origin is not touched").isEqualTo("c(b(a(in)))");
+        assertThat(whatIf.readState(MEMORY_ID_KEY)).isEqualTo("what-if");
+    }
+
+    static Stream<AgenticScopeStore> stores() {
+        return Stream.of(new InMemoryAgenticScopeStore(), new JsonInMemoryAgenticScopeStore(), null);
+    }
+
+    /** Whatever its store, also without one: a scope with a memory id stays with its agentic system. */
+    @ParameterizedTest
+    @MethodSource("stores")
+    void scope_between_two_calls_starts_a_new_call_with_the_inputs_it_holds(AgenticScopeStore store) {
+        Workflow workflow = threeSteps(store);
+        workflow.run(MEMORY_ID, "in");
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+        runs.clear();
+
+        scope.writeState("input", "other");
+
+        assertThat(scope.resume(String.class)).isEqualTo("c(b(a(other)))");
+        assertThat(runs).containsExactly("a", "b", "c");
+    }
+
+    @Test
+    void scope_rolled_back_to_its_creation_starts_over_with_the_inputs_written_to_it() {
+        Workflow workflow = threeSteps(new InMemoryAgenticScopeStore());
+        workflow.run(MEMORY_ID, "in");
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+        runs.clear();
+
+        scope.rollback(1);
+        assertThat(scope.hasState("input")).isFalse();
+        scope.writeState("input", "again");
+
+        assertThat(scope.resume(String.class)).isEqualTo("c(b(a(again)))");
+        assertThat(runs).containsExactly("a", "b", "c");
+    }
+
+    public static class Shouter {
+
+        @Agent(name = "shouter", outputKey = "shouted")
+        public String shout(@V("input") String input) {
+            return input.toUpperCase();
+        }
+    }
+
+    /** As when the caller passes no value for it: the root agent does not check the inputs of its agents. */
+    @Test
+    void scope_lacking_an_input_fails_the_agent_that_needs_it() {
+        Workflow workflow = AgenticServices.sequenceBuilder(Workflow.class)
+                .subAgents(new Shouter())
+                .outputKey("shouted")
+                .agenticScopeStore(new InMemoryAgenticScopeStore())
+                .build();
+        assertThat(workflow.run(MEMORY_ID, "in")).isEqualTo("IN");
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+
+        scope.rollback(1);
+
+        assertThatThrownBy(() -> scope.resume(String.class))
+                .isInstanceOf(MissingArgumentException.class)
+                .hasMessageContaining("input");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void suspended_scope_goes_on_from_the_answer(boolean restarted) {
+        JsonInMemoryAgenticScopeStore store = new JsonInMemoryAgenticScopeStore();
+        Workflow workflow = approval(store);
+        assertThatThrownBy(() -> workflow.run(MEMORY_ID, "in")).isInstanceOf(AgenticSystemSuspendedException.class);
+
+        // after a restart nobody has the arguments of the call that was suspended
+        AgenticScope scope = (restarted ? approval(store) : workflow).getAgenticScope(MEMORY_ID);
+        scope.completePendingResponse("approval", "yes");
+
+        assertThat(scope.resume(String.class)).isEqualTo("c(yes)");
+        assertThat(runs).containsExactly("a", "human", "c");
+    }
+
+    /** The job that recovers the calls interrupted by a crash has their scopes, and not their arguments. */
+    @Test
+    void scope_of_an_interrupted_call_goes_on_from_its_last_saved_step() {
+        AtomicBoolean crashing = new AtomicBoolean(true);
+        InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore() {
+            @Override
+            public void saveCheckpoint(
+                    AgenticScopeKey key, AgenticScopeCheckpoint checkpoint, DefaultAgenticScope agenticScope) {
+                if (crashing.get() && "b".equals(checkpoint.agentName())) {
+                    throw new Error("the JVM gave up");
+                }
+                super.saveCheckpoint(key, checkpoint, agenticScope);
+            }
+        };
+        assertThatThrownBy(() -> threeSteps(store).run(MEMORY_ID, "in")).isInstanceOf(Error.class);
+        crashing.set(false);
+        runs.clear();
+
+        AgenticScope scope = threeSteps(store).getAgenticScope(MEMORY_ID);
+
+        assertThat(scope.resume(String.class)).isEqualTo("c(b(a(in)))");
+        assertThat(runs).containsExactly("b", "c");
+    }
+
+    @Test
+    void scope_still_waiting_for_an_answer_suspends_again() {
+        Workflow workflow = approval(new InMemoryAgenticScopeStore());
+        assertThatThrownBy(() -> workflow.run(MEMORY_ID, "in")).isInstanceOf(AgenticSystemSuspendedException.class);
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+
+        assertThatThrownBy(() -> scope.resume(String.class)).isInstanceOf(AgenticSystemSuspendedException.class);
+
+        assertThat(runs).as("asked once").containsExactly("a", "human");
+        assertThat(scope.pendingResponseIds()).containsExactly("approval");
+    }
+
+    // ---- what a call does besides invoking its agents
+
+    @Test
+    void listener_of_the_root_agent_is_given_the_inputs_that_the_scope_holds() {
+        List<Map<String, Object>> inputs = new CopyOnWriteArrayList<>();
+        AtomicInteger callsOfBeforeCall = new AtomicInteger();
+        AgentMonitor monitor = new AgentMonitor();
+        Workflow workflow = AgenticServices.sequenceBuilder(Workflow.class)
+                .subAgents(step("a", "input"))
+                .outputKey("a")
+                .beforeCall(scope -> callsOfBeforeCall.incrementAndGet())
+                .listener(new AgentListener() {
+                    @Override
+                    public void beforeAgentInvocation(AgentRequest agentRequest) {
+                        inputs.add(Map.copyOf(agentRequest.inputs()));
+                    }
+                })
+                .listener(monitor)
+                .agenticScopeStore(new InMemoryAgenticScopeStore())
+                .build();
+        workflow.run(MEMORY_ID, "in");
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+
+        assertThat(scope.resume(String.class)).isEqualTo("a(in)");
+        scope.writeState("input", "edited");
+        assertThat(scope.resume(String.class)).isEqualTo("a(edited)");
+
+        assertThat(inputs).hasSize(3);
+        assertThat(inputs.get(1)).as("as for the call").isEqualTo(inputs.get(0)).containsEntry("input", "in");
+        assertThat(inputs.get(2)).containsEntry("input", "edited").hasSameSizeAs(inputs.get(0));
+        assertThat(callsOfBeforeCall).hasValue(3);
+        assertThat(monitor.successfulExecutions()).hasSize(3);
+        assertThat(monitor.ongoingExecutions()).isEmpty();
+    }
+
+    // ---- the type of the result
+
+    @Test
+    void result_is_asked_for_with_the_type_that_the_agentic_method_returns_or_a_supertype() {
+        Workflow workflow = threeSteps(new InMemoryAgenticScopeStore());
+        workflow.run(MEMORY_ID, "in");
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+
+        Object asObject = scope.resume(Object.class);
+        CharSequence asCharSequence = scope.resume(CharSequence.class);
+
+        assertThat(asObject).isEqualTo("c(b(a(in)))");
+        assertThat(asCharSequence).isEqualTo("c(b(a(in)))");
+    }
+
+    @Test
+    void type_that_the_agentic_method_does_not_return_is_refused_before_anything_runs() {
+        Workflow workflow = threeSteps(new InMemoryAgenticScopeStore());
+        workflow.run(MEMORY_ID, "in");
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+        List<AgenticScopeCheckpoint> history = scope.history();
+        runs.clear();
+
+        assertThatThrownBy(() -> scope.resume(Integer.class))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Cannot resume the AgenticScope '" + MEMORY_ID + "'")
+                .hasMessageContaining("java.lang.Integer")
+                .hasMessageContaining("java.lang.String");
+
+        assertThat(runs).isEmpty();
+        assertThat(scope.history()).isEqualTo(history);
+    }
+
+    public interface Check extends AgenticScopeAccess {
+
+        @Agent
+        boolean check(@MemoryId String memoryId, @V("input") String input);
+    }
+
+    @Test
+    void primitive_result_is_asked_for_with_its_type_or_with_its_wrapper() {
+        Check check = AgenticServices.sequenceBuilder(Check.class)
+                .subAgents(AgenticServices.<Object>nonAiAgentBuilder(scope -> "yes".equals(scope.readState("input")))
+                        .name("checker")
+                        .outputKey("checked")
+                        .build())
+                .outputKey("checked")
+                .agenticScopeStore(new InMemoryAgenticScopeStore())
+                .build();
+        assertThat(check.check(MEMORY_ID, "yes")).isTrue();
+        AgenticScope scope = check.getAgenticScope(MEMORY_ID);
+
+        Boolean wrapped = scope.resume(Boolean.class);
+        boolean primitive = scope.resume(boolean.class);
+
+        assertThat(wrapped).isTrue();
+        assertThat(primitive).isTrue();
+        assertThatThrownBy(() -> scope.resume(String.class)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    public interface WorkflowWithScope extends AgenticScopeAccess {
+
+        @Agent
+        ResultWithAgenticScope<String> run(@MemoryId String memoryId, @V("input") String input);
+    }
+
+    /** The caller has the scope already. */
+    @Test
+    void agentic_method_returning_its_result_with_the_scope_is_resumed_for_the_result_alone() {
+        WorkflowWithScope workflow = AgenticServices.sequenceBuilder(WorkflowWithScope.class)
+                .subAgents(step("a", "input"), humanStep(), step("c", "approval"))
+                .outputKey("c")
+                .agenticScopeStore(new InMemoryAgenticScopeStore())
+                .build();
+        ResultWithAgenticScope<String> suspended = workflow.run(MEMORY_ID, "in");
+        assertThat(suspended.suspended()).isTrue();
+        AgenticScope scope = suspended.agenticScope();
+
+        assertThatThrownBy(() -> scope.resume(ResultWithAgenticScope.class))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("java.lang.String");
+        assertThatThrownBy(() -> scope.resume(String.class)).isInstanceOf(AgenticSystemSuspendedException.class);
+        scope.completePendingResponse("approval", "yes");
+
+        String result = scope.resume(String.class);
+
+        assertThat(result).isEqualTo("c(yes)");
+    }
+
+    public interface StreamingWriter {
+
+        @UserMessage("Write a story about {{topic}}")
+        @Agent(outputKey = "story")
+        TokenStream write(@V("topic") String topic);
+    }
+
+    public interface StreamingWorkflow extends AgenticScopeAccess {
+
+        @Agent
+        TokenStream run(@MemoryId String memoryId, @V("topic") String topic);
+    }
+
+    private static String consume(TokenStream tokenStream) throws Exception {
+        CompletableFuture<String> answer = new CompletableFuture<>();
+        tokenStream
+                .onPartialResponse(token -> {})
+                .onCompleteResponse(response -> answer.complete(response.aiMessage().text()))
+                .onError(answer::completeExceptionally)
+                .start();
+        return answer.get(10, TimeUnit.SECONDS);
+    }
+
+    @Test
+    void streaming_agentic_system_returns_its_stream() throws Exception {
+        MockStreamingChatModel model =
+                MockStreamingChatModel.thatStreams("Once ", "upon ", "a time").thenRepeats();
+        StreamingWorkflow workflow = AgenticServices.sequenceBuilder(StreamingWorkflow.class)
+                .subAgents(AgenticServices.agentBuilder(StreamingWriter.class)
+                        .streamingChatModel(model)
+                        .build())
+                .outputKey("story")
+                .agenticScopeStore(new InMemoryAgenticScopeStore())
+                .build();
+        assertThat(consume(workflow.run(MEMORY_ID, "dragons"))).isEqualTo("Once upon a time");
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+        scope.writeState("topic", "wizards");
+
+        TokenStream resumed = scope.resume(TokenStream.class);
+
+        assertThat(consume(resumed)).isEqualTo("Once upon a time");
+        assertThat(model.requests()).hasSize(2);
+        assertThat(model.requests().get(1).messages().toString()).contains("wizards");
+    }
+
+    // ---- untyped agentic systems
+
+    private UntypedAgent untyped(AgentListener listener) {
+        var builder = AgenticServices.sequenceBuilder()
+                .name("untypedSteps")
+                .subAgents(step("a", "input"), step("b", "a"))
+                .outputKey("b")
+                .agenticScopeStore(new InMemoryAgenticScopeStore());
+        if (listener != null) {
+            builder.listener(listener);
+        }
+        return builder.build();
+    }
+
+    @Test
+    void untyped_agentic_system_is_resumed_from_the_state_of_its_scope() {
+        AtomicReference<Map<String, Object>> inputs = new AtomicReference<>();
+        UntypedAgent workflow = untyped(new AgentListener() {
+            @Override
+            public void beforeAgentInvocation(AgentRequest agentRequest) {
+                inputs.set(Map.copyOf(agentRequest.inputs()));
+            }
+        });
+        assertThat(workflow.invoke(Map.of(MEMORY_ID_KEY, MEMORY_ID, "input", "in")))
+                .isEqualTo("b(a(in))");
+        AgenticScope scope = ((AgenticScopeAccess) workflow).getAgenticScope(MEMORY_ID);
+        scope.rollback(checkpointAfter(scope, "a"));
+        scope.writeState("a", "edited");
+        runs.clear();
+
+        assertThat(scope.resume(Object.class)).isEqualTo("b(edited)");
+
+        assertThat(runs).containsExactly("b");
+        // it was given no arguments to tell from the rest of its state
+        assertThat(inputs.get())
+                .containsEntry("input", "in")
+                .containsEntry("a", "edited")
+                .containsEntry(MEMORY_ID_KEY, MEMORY_ID);
+    }
+
+    /** It declares no type for its result, so there is nothing to check before it runs. */
+    @Test
+    void result_of_an_untyped_agentic_system_is_cast_once_it_ran() {
+        UntypedAgent workflow = untyped(null);
+        workflow.invoke(Map.of(MEMORY_ID_KEY, MEMORY_ID, "input", "in"));
+        AgenticScope scope = ((AgenticScopeAccess) workflow).getAgenticScope(MEMORY_ID);
+        runs.clear();
+
+        String result = scope.resume(String.class);
+        assertThat(result).isEqualTo("b(a(in))");
+        assertThatThrownBy(() -> scope.resume(Integer.class)).isInstanceOf(ClassCastException.class);
+
+        assertThat(runs).containsExactly("a", "b", "a", "b");
+    }
+
+    // ---- scopes that cannot be resumed
+
+    @Test
+    void scope_is_not_resumed_by_an_agent_of_the_call_running_on_it() {
+        AtomicReference<Throwable> refusal = new AtomicReference<>();
+        Workflow workflow = AgenticServices.sequenceBuilder(Workflow.class)
+                .subAgents(
+                        step("a", "input"),
+                        AgenticServices.agentAction(scope -> {
+                            runs.add("resuming");
+                            try {
+                                scope.resume(String.class);
+                            } catch (RuntimeException e) {
+                                refusal.set(e);
+                            }
+                        }))
+                .outputKey("a")
+                .agenticScopeStore(new InMemoryAgenticScopeStore())
+                .build();
+
+        assertThat(workflow.run(MEMORY_ID, "in")).isEqualTo("a(in)");
+
+        assertThat(refusal.get())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Cannot resume the AgenticScope '" + MEMORY_ID
+                        + "' while a call of the root agent is running on it");
+        assertThat(runs).containsExactly("a", "resuming");
+    }
+
+    @Test
+    void scope_of_a_call_without_a_memory_id_is_not_resumed() {
+        AtomicReference<Throwable> refusal = new AtomicReference<>();
+        UntypedAgent workflow = AgenticServices.sequenceBuilder()
+                .subAgents(AgenticServices.agentAction(scope -> {
+                    try {
+                        scope.resume(Object.class);
+                    } catch (RuntimeException e) {
+                        refusal.set(e);
+                    }
+                }))
+                .build();
+
+        workflow.invoke(Map.of("input", "in"));
+
+        assertThat(refusal.get()).isInstanceOf(IllegalStateException.class).hasMessageContaining("no memory id");
+    }
+
+    @Test
+    void evicted_scope_is_not_resumed() {
+        Workflow workflow = threeSteps(new InMemoryAgenticScopeStore());
+        workflow.run(MEMORY_ID, "in");
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+        workflow.evictAgenticScope(MEMORY_ID);
+        runs.clear();
+
+        assertThatThrownBy(() -> scope.resume(String.class))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Cannot resume the AgenticScope '" + MEMORY_ID + "': it was evicted");
+        assertThat(runs).isEmpty();
+    }
+
+    @Test
+    void scope_that_belongs_to_no_agentic_system_is_not_resumed() {
+        Workflow workflow = threeSteps(new InMemoryAgenticScopeStore());
+        workflow.run(MEMORY_ID, "in");
+        DefaultAgenticScope readByHand = AgenticScopeSerializer.fromJson(
+                AgenticScopeSerializer.toJson((DefaultAgenticScope) workflow.getAgenticScope(MEMORY_ID)));
+
+        assertThatThrownBy(() -> readByHand.resume(String.class))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Cannot resume the AgenticScope '" + MEMORY_ID + "'")
+                .hasMessageContaining("belongs to no agentic system");
+    }
+
+    @Test
+    void type_of_the_result_is_required() {
+        Workflow workflow = threeSteps(new InMemoryAgenticScopeStore());
+        workflow.run(MEMORY_ID, "in");
+        Supplier<AgenticScope> scope = () -> workflow.getAgenticScope(MEMORY_ID);
+
+        assertThatThrownBy(() -> scope.get().resume(null)).isInstanceOf(IllegalArgumentException.class);
+    }
+}

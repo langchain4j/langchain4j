@@ -28,7 +28,8 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 /**
  * Time travel: a story is written and reviewed, then the caller goes back to the checkpoint taken after the draft,
- * replaces the draft with one written by hand, and has only the review run again.
+ * replaces the draft with one written by hand, or the style it is reviewed against, and has only the review run
+ * again.
  */
 @EnabledIfEnvironmentVariable(named = "OPENAI_API_KEY", matches = ".+")
 class TimeTravelIT {
@@ -39,10 +40,7 @@ class TimeTravelIT {
         String writeStoryWithStyle(@MemoryId String memoryId, @V("topic") String topic, @V("style") String style);
     }
 
-    @Test
-    void edit_the_draft_and_run_the_review_again() {
-        AgentMonitor monitor = new AgentMonitor();
-
+    private static StyledWriter styledWriter(AgentMonitor monitor) {
         CreativeWriter writer = AgenticServices.agentBuilder(CreativeWriter.class)
                 .chatModel(baseModel())
                 .name("writer")
@@ -64,12 +62,49 @@ class TimeTravelIT {
                 .exitCondition(scope -> scope.readState("score", 0.0) >= 0.8)
                 .build();
 
-        StyledWriter styledWriter = AgenticServices.sequenceBuilder(StyledWriter.class)
+        return AgenticServices.sequenceBuilder(StyledWriter.class)
                 .subAgents(writer, review)
                 .outputKey("story")
                 .agenticScopeStore(new InMemoryAgenticScopeStore())
                 .listener(monitor)
                 .build();
+    }
+
+    /**
+     * The scope is resumed in place of calling the agent again: the style, which is an argument of the root agent,
+     * is the one written to the scope, and the draft is reviewed against it.
+     */
+    @Test
+    void go_back_to_the_draft_and_have_it_reviewed_in_another_style() {
+        AgentMonitor monitor = new AgentMonitor();
+        StyledWriter styledWriter = styledWriter(monitor);
+
+        String story = styledWriter.writeStoryWithStyle("story-2", "dragons and wizards", "comedy");
+        System.out.println("Comedy: " + story);
+
+        AgenticScope scope = styledWriter.getAgenticScope("story-2");
+        scope.rollback(checkpointAfter(scope, "writer").id());
+        scope.writeState("style", "noir");
+
+        String reviewed = scope.resume(String.class);
+        System.out.println("Noir: " + reviewed);
+
+        assertThat(reviewed).isNotBlank();
+        assertThat(scope.readState("style")).isEqualTo("noir");
+        List<MonitoredExecution> executions = monitor.successfulExecutionsFor("story-2");
+        assertThat(executions).hasSize(2);
+        assertThat(agentsOf(executions.get(1))).contains("scorer").doesNotContain("writer");
+        assertThat(executions.get(1).topLevelInvocations().inputs())
+                .containsEntry("style", "noir")
+                .containsEntry("topic", "dragons and wizards");
+        System.out.println("Tokens of the first execution: " + tokensOf(executions.get(0))
+                + ", of the one resumed from the scope: " + tokensOf(executions.get(1)));
+    }
+
+    @Test
+    void edit_the_draft_and_run_the_review_again() {
+        AgentMonitor monitor = new AgentMonitor();
+        StyledWriter styledWriter = styledWriter(monitor);
 
         String story = styledWriter.writeStoryWithStyle("story-1", "dragons and wizards", "comedy");
         System.out.println("First story: " + story);

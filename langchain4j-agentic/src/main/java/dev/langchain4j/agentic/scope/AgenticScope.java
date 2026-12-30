@@ -304,7 +304,9 @@ public interface AgenticScope extends LangChain4jManaged {
      * its context become the ones of that checkpoint, and the chat memories of its agents the ones they had then.
      * The next call of the root agent with the memory id of this scope goes on from there, as a call resuming on a
      * scope saved at that point does after a restart: the agents that had completed by then are not invoked again,
-     * and the others are. A value written to the scope between the rollback and that call is the one they read.
+     * and the others are. A value written to the scope between the rollback and that call is the one they read,
+     * unless it is under the name of an argument of the root agent, which the call writes: {@link #resume(Class)}
+     * goes on from there too, and writes nothing.
      * After a rollback to a checkpoint that is not in the middle of a call, like the
      * {@link AgenticScopeCheckpoint.Event#CALL_ENDED} one of a previous call, there is nothing to resume, so the
      * next call is a new one: this is how the last answer of a conversation is asked again.
@@ -364,8 +366,8 @@ public interface AgenticScope extends LangChain4jManaged {
      * is, and can even have a call of the root agent running.
      * <p>
      * A call of the root agent with the new memory id goes on from the checkpoint, as described for
-     * {@link #rollback(long)}, independently from this scope: the two can then be given different inputs and their
-     * results compared. The new scope has its own history, which starts with a
+     * {@link #rollback(long)}, and so does the new scope when it is {@link #resume(Class) resumed}, independently
+     * from this scope: the two can then be given different inputs and their results compared. The new scope has its own history, which starts with a
      * {@link AgenticScopeCheckpoint.Event#FORKED} checkpoint. A checkpoint that a rollback refuses, because the tools
      * of the agents whose results it holds were compensated, is refused here too, also while the call that
      * compensated them is still running.
@@ -393,6 +395,50 @@ public interface AgenticScope extends LangChain4jManaged {
      */
     default AgenticScope fork(long checkpointId, Object newMemoryId) {
         throw new UnsupportedOperationException(getClass().getName() + " does not support checkpoints");
+    }
+
+    /**
+     * Resumes the agentic system that this scope belongs to, from what the scope holds: the system does what the
+     * next call of its root agent with the memory id of this scope would do, except for its inputs. A call writes
+     * its arguments to the scope, over what the scope holds under their names. Here nothing is written, and the
+     * agents read what the scope holds: a value written to the scope beforehand is the one they read, also under the
+     * name of an argument of the root agent.
+     * <p>
+     * A scope that is in the middle of a call goes on from there: one that was {@link #rollback(long) rolled back}
+     * to a checkpoint or {@link #fork(long, Object) forked} from one, one loaded from its store after its call was
+     * interrupted, and one that was suspended and whose pending response was completed. A scope that is between two
+     * calls, like one rolled back to the {@link AgenticScopeCheckpoint.Event#CALL_ENDED} checkpoint of a call,
+     * starts a new call, from the first agent and with the inputs it holds. A scope that is still waiting for a
+     * response suspends again.
+     * <p>
+     * Everything else is as for a call. The function given to {@code beforeCall} for the root agent runs, so a key
+     * that it writes whatever the scope holds cannot be edited in this way. The listeners of the root agent are
+     * given, as its inputs, what the scope holds under the names of its arguments, and for an untyped agentic
+     * system, whose arguments are not told from the rest, the state of the scope. An agent that needs a value that
+     * the scope does not hold fails, or is skipped if it is optional, as when the caller gives no value for it. An
+     * {@code InvocationParameters} argument is not saved with the scope, so the agentic system runs without one.
+     * <p>
+     * It cannot be asked for while a call of the root agent is running on this scope, so not by an agent, a tool or
+     * a listener of that call either. A resume and a call of the root agent that start at the same time are not
+     * excluded from each other: the caller has to start one once the other has returned.
+     *
+     * @param resultType the type of the result: the one that the agentic method of the root agent returns, or a
+     *        supertype of it, like {@code Object.class}. For a method returning a {@link ResultWithAgenticScope} it
+     *        is the type of the result held there, and for a primitive either that type or its wrapper. It is
+     *        checked before anything runs, except for an untyped agentic system, which declares no type for its
+     *        result
+     * @return the result of the agentic system: what its agentic method returns, without the scope when that method
+     *         returns its result together with it
+     * @throws IllegalArgumentException if the type is {@code null}, or is not one that the agentic method returns
+     * @throws IllegalStateException if this scope belongs to no agentic system, like one read from its JSON by hand
+     *         and the one of a call made without a memory id, was evicted, or has a call of its root agent running
+     * @throws AgenticSystemSuspendedException if the agentic system suspends, whatever its agentic method returns
+     * @throws ClassCastException if the result of an untyped agentic system is not of the given type
+     * @throws UnsupportedOperationException if this implementation of {@code AgenticScope} cannot be resumed, which
+     *         is what this default method throws
+     */
+    default <T> T resume(Class<T> resultType) {
+        throw new UnsupportedOperationException(getClass().getName() + " does not support being resumed");
     }
 
     /**

@@ -6,6 +6,7 @@ import static dev.langchain4j.agentic.internal.AgentUtil.keyDefaultValue;
 import static dev.langchain4j.agentic.internal.AgentUtil.keyName;
 import static dev.langchain4j.agentic.internal.AgentUtil.withDescendants;
 import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.onAgenticSystemSuspended;
+import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
@@ -1097,6 +1098,30 @@ public class DefaultAgenticScope implements AgenticScope {
     public AgenticScope fork(long checkpointId, Object newMemoryId) {
         requireHistory("fork");
         return registry.fork(this, checkpointId, newMemoryId);
+    }
+
+    @Override
+    public <T> T resume(Class<T> resultType) {
+        ensureNotNull(resultType, "resultType");
+        if (evicted) {
+            throw new IllegalStateException("Cannot resume the AgenticScope '" + memoryId + "': it was evicted");
+        }
+        if (!hasMemoryId()) {
+            throw new IllegalStateException("Cannot resume the AgenticScope '" + memoryId + "': it has no memory id."
+                    + " The scope of a call made without one lasts as long as that call, and its agentic system"
+                    + " does not keep it.");
+        }
+        AgenticScopeRegistry registry = this.registry;
+        if (registry == null || !registry.hasOwner()) {
+            throw new IllegalStateException("Cannot resume the AgenticScope '" + memoryId + "': it belongs to no"
+                    + " agentic system. Resume the scope that an agentic system returns from"
+                    + " getAgenticScope(memoryId), or a fork of it.");
+        }
+        if (rootCallsRunning.get() > 0) {
+            throw new IllegalStateException("Cannot resume the AgenticScope '" + memoryId
+                    + "' while a call of the root agent is running on it");
+        }
+        return registry.resume(this, resultType);
     }
 
     /**

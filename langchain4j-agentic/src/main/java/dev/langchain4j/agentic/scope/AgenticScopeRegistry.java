@@ -57,6 +57,12 @@ public class AgenticScopeRegistry {
          */
         @Nullable
         Function<ErrorContext, ErrorRecoveryResult> errorHandler();
+
+        /**
+         * Runs the next call of the root agent on the given scope, with the inputs that the scope holds in place of
+         * the arguments of a call: see {@link AgenticScope#resume(Class)}.
+         */
+        <T> T resume(DefaultAgenticScope agenticScope, Class<T> resultType);
     }
 
     private final String agentId;
@@ -91,6 +97,21 @@ public class AgenticScopeRegistry {
         this.agentId = agentId;
         this.store = store != null ? store : AgenticScopePersister.store;
         this.owner = owner;
+    }
+
+    /**
+     * @return whether this registry belongs to an agentic system, which its scopes can be resumed on
+     */
+    boolean hasOwner() {
+        return owner != null;
+    }
+
+    /**
+     * Resumes the agentic system of this registry from the given scope, see {@link AgenticScope#resume(Class)}. The
+     * caller checked that the registry belongs to one.
+     */
+    <T> T resume(DefaultAgenticScope agenticScope, Class<T> resultType) {
+        return owner.resume(agenticScope, resultType);
     }
 
     /**
