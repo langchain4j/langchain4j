@@ -76,16 +76,19 @@ class StreamableHttpMcpTransportContextTest {
         identity.remove();
         onOtherThread(() -> initialization.respond(200, INITIALIZE_RESULT));
 
+        StreamExchange notification = httpClient.nextExchange();
+        assertThat(notification.request().body()).contains("notifications/initialized");
+        assertScope(notification, "connection");
+        assertThat(httpClient.hasNoPendingExchanges()).isTrue();
+        onOtherThread(() -> notification.respond(202, null));
+
         List<StreamExchange> followUps = new ArrayList<>();
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < 2; i++) {
             followUps.add(httpClient.nextExchange());
         }
         for (StreamExchange exchange : followUps) {
             String body = exchange.request().body();
-            if (body.contains("notifications/initialized")) {
-                assertScope(exchange, "connection");
-                onOtherThread(() -> exchange.respond(202, null));
-            } else if (body.contains("\"id\":1")) {
+            if (body.contains("\"id\":1")) {
                 assertScope(exchange, "user-a");
                 onOtherThread(() -> exchange.respond(200, toolsResult(1)));
             } else {

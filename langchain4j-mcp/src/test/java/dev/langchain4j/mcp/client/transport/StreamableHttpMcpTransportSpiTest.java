@@ -479,20 +479,23 @@ class StreamableHttpMcpTransportSpiTest {
                 })
                 .get(5, TimeUnit.SECONDS);
 
-        for (int i = 0; i < 3; i++) {
+        StreamExchange notification = httpClient.nextExchange();
+        assertThat(notification.request().headers()).containsEntry("Mcp-Session-Id", List.of("new-session"));
+        assertThat(McpJson.toMap(notification.request().body()).get("method")).isEqualTo("notifications/initialized");
+        assertThat(httpClient.hasNoPendingExchanges()).isTrue();
+        notification.open(202, Map.of());
+        notification.complete();
+
+        for (int i = 0; i < 2; i++) {
             StreamExchange exchange = httpClient.nextExchange();
             assertThat(exchange.request().headers()).containsEntry("Mcp-Session-Id", List.of("new-session"));
             var message = McpJson.toMap(exchange.request().body());
-            if ("notifications/initialized".equals(message.get("method"))) {
-                exchange.open(202, Map.of());
-            } else {
-                long id = ((Number) message.get("id")).longValue();
-                assertThat(id).isIn(1L, 2L);
-                assertThat(exchange.request().headers())
-                        .containsEntry("Authorization", List.of(id == 1L ? "Bearer user-a" : "Bearer user-b"));
-                exchange.open(200, Map.of("Content-Type", List.of("application/json")));
-                exchange.body("{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":{\"tools\":[]}}");
-            }
+            long id = ((Number) message.get("id")).longValue();
+            assertThat(id).isIn(1L, 2L);
+            assertThat(exchange.request().headers())
+                    .containsEntry("Authorization", List.of(id == 1L ? "Bearer user-a" : "Bearer user-b"));
+            exchange.open(200, Map.of("Content-Type", List.of("application/json")));
+            exchange.body("{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":{\"tools\":[]}}");
             exchange.complete();
         }
         assertThat(initialized.get(5, TimeUnit.SECONDS)).isEqualTo(INITIALIZE_RESULT);
@@ -514,18 +517,17 @@ class StreamableHttpMcpTransportSpiTest {
         initialization.body(INITIALIZE_RESULT);
         initialization.complete();
 
-        for (int i = 0; i < 2; i++) {
-            StreamExchange exchange = httpClient.nextExchange();
-            if ("notifications/initialized"
-                    .equals(McpJson.toMap(exchange.request().body()).get("method"))) {
-                exchange.open(202, Map.of());
-            } else {
-                assertThat(exchange.request().headers()).containsEntry("Authorization", List.of("Bearer original"));
-                exchange.open(200, Map.of("Content-Type", List.of("application/json")));
-                exchange.body(TOOLS_RESULT);
-            }
-            exchange.complete();
-        }
+        StreamExchange notification = httpClient.nextExchange();
+        assertThat(McpJson.toMap(notification.request().body()).get("method")).isEqualTo("notifications/initialized");
+        assertThat(httpClient.hasNoPendingExchanges()).isTrue();
+        notification.open(202, Map.of());
+        notification.complete();
+
+        StreamExchange exchange = httpClient.nextExchange();
+        assertThat(exchange.request().headers()).containsEntry("Authorization", List.of("Bearer original"));
+        exchange.open(200, Map.of("Content-Type", List.of("application/json")));
+        exchange.body(TOOLS_RESULT);
+        exchange.complete();
         assertThat(initialized.get(5, TimeUnit.SECONDS)).isEqualTo(INITIALIZE_RESULT);
         assertThat(queued.get(5, TimeUnit.SECONDS)).isEqualTo(TOOLS_RESULT);
     }
