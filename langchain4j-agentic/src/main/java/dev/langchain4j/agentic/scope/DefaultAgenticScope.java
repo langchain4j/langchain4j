@@ -1121,7 +1121,18 @@ public class DefaultAgenticScope implements AgenticScope {
             throw new IllegalStateException("Cannot resume the AgenticScope '" + memoryId
                     + "' while a call of the root agent is running on it");
         }
+        if (!registry.hasCallInProgress(this)) {
+            throw new IllegalStateException("Cannot resume the AgenticScope '" + memoryId + "': no call of its root"
+                    + " agent is in progress on it, so there is nothing to go on from. Its last call ended, or the"
+                    + " scope was rolled back to where none had started. Call the root agent to start a new call.");
+        }
         return registry.resume(this, resultType);
+    }
+
+    @Override
+    public boolean hasCallInProgress() {
+        AgenticScopeRegistry registry = this.registry;
+        return !evicted && registry != null && registry.hasCallInProgress(this);
     }
 
     /**

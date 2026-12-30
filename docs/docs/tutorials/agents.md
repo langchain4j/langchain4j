@@ -4091,7 +4091,7 @@ A scope that was suspended and is resumed in the same JVM still holds the respon
 
 Only a call that was interrupted, by a crash or a restart, or [suspended](#human-in-the-loop) is resumed. A call that fails with an exception is over: the [compensating actions](#cross-agent-compensation) of the tools that its agents called, when they are enabled, have run, and the position of its planners is discarded. The next call with the same memory id is then a new call, which starts from the first subagent with its own arguments, also when they are the ones of the failed call, and so does a nested agentic system retried by the [error handler](#error-handling). To retry only the agent that failed, without invoking again the ones before it, use the error handler. What the failed call wrote stays in the `AgenticScope`, as after a call that completed.
 
-After a crash, instead, the saved scope is all that is left of the interrupted call, and nothing tells whether the next call with that memory id is meant to continue it. That call resumes it, whatever its arguments: they are written to the scope, and the subagents that had completed are not invoked again on them. A caller that does not have those arguments anymore can [resume the scope](#resuming-from-the-scope) itself, which goes on with the ones that the scope holds. A caller that wants a new call instead has to [evict](#agenticscope-registry-and-persistence) the `AgenticScope` first, or to use another memory id.
+After a crash, instead, the saved scope is all that is left of the interrupted call, and nothing tells whether the next call with that memory id is meant to continue it. That call resumes it, whatever its arguments: they are written to the scope, and the subagents that had completed are not invoked again on them. A caller that does not have those arguments anymore can [resume the scope](#resuming-from-the-scope) itself, which goes on with the ones that the scope holds, and can ask the scope whether it has a call in progress before doing so. A caller that wants a new call instead has to [evict](#agenticscope-registry-and-persistence) the `AgenticScope` first, or to use another memory id.
 
 A call interrupted before an upgrade of LangChain4j may not resume after it, and an `AgenticScope` saved by an earlier version is not guaranteed to be loaded by a later one. For instance, a scope saved by 1.25.0 while asynchronous agents were running only names them, without the arguments they were invoked with: the call that is resumed does not invoke them again, and a warning names the ones whose results are missing. Let the calls in progress complete before upgrading, or [evict](#agenticscope-registry-and-persistence) the `AgenticScope` of the ones that were interrupted, so that they start again.
 
@@ -4237,7 +4237,7 @@ The copy of the `AgenticScope` that is saved after each agent, as described in t
 - `checkpoint(name)` saves one on request, in addition to the ones saved by the framework;
 - `rollback(checkpointId)` gives the scope the content it had at a checkpoint, so that the next call goes on from there;
 - `fork(checkpointId, newMemoryId)` creates another `AgenticScope` of the same agentic system from a checkpoint, under another memory id, and leaves the first one as it is;
-- `resume(resultType)` makes the agentic system go on from what the scope holds, without calling the agentic method of its root agent again.
+- `resume(resultType)` makes the call that is in progress on the scope go on from what the scope holds, without calling the agentic method of its root agent again, and `hasCallInProgress()` tells whether there is one.
 
 The `InMemoryAgenticScopeStore` is a store of this kind, so setting it on the root agent of an agentic system is all it takes. The examples of this section use the styled writer, a writer followed by a loop that scores and edits the story until its style is good enough. It is built from the `CreativeWriter`, `StyleScorer` and `StyleEditor` agents of the [first sections](#sequential-workflow), with a name for each, and its interface has a `@MemoryId` parameter, since only a scope with a memory id is saved:
 
@@ -4277,7 +4277,7 @@ StyledWriter styledWriter = AgenticServices.sequenceBuilder(StyledWriter.class)
         .build();
 ```
 
-Only such a scope has a history. For a scope without one, or whose store keeps no checkpoints, `history()` and `checkpoints()` return an empty list, and `checkpoint`, `rollback` and `fork` throw an `IllegalStateException`. Only `resume` needs no history.
+Only such a scope has a history. For a scope without one, or whose store keeps no checkpoints, `history()` and `checkpoints()` return an empty list, and `checkpoint`, `rollback` and `fork` throw an `IllegalStateException`. Only `resume` and `hasCallInProgress` need no history.
 
 #### The history of an AgenticScope
 
@@ -4423,11 +4423,27 @@ String reviewed = scope.resume(String.class);
 
 The review loop goes on from the draft, as in the previous example, and this time it scores and edits the story as a noir: `style` is an argument of the root agent, and since nothing is written to the scope when it is resumed, the value written by hand is the one that the scorer and the editor read.
 
-What happens depends on where the scope is, exactly as for the next call:
+`resume` goes on with the call that is in progress on the scope, from where the scope is:
 
-- a scope in the middle of a call goes on from there. This is the case of a scope rolled back to a checkpoint of an agent or [forked](#forking-what-if) from one, of a scope loaded from its store after its call was [interrupted](#agenticscope-and-agentic-systems-recoverability), and of a [suspended](#human-in-the-loop) scope whose pending response was completed;
-- a scope between two calls, like one rolled back to where a call ended, starts a new call, from the first agent and with the inputs it holds. After a rollback to the `CREATED` checkpoint the scope holds none, so the values written to it are the inputs of a call that starts over;
-- a scope that is still waiting for its pending response suspends again.
+- a scope rolled back to a checkpoint taken in the middle of a call, like the ones of an agent, or [forked](#forking-what-if) from one;
+- a scope loaded from its store after its call was [interrupted](#agenticscope-and-agentic-systems-recoverability);
+- a [suspended](#human-in-the-loop) scope whose pending response was completed, while one that is still waiting for it suspends again.
+
+A scope with no call in progress has nothing to go on from, and `resume` refuses it with an `IllegalStateException`: one whose last call ended, with a result or with a failure, and one rolled back to where no call had started, like the `CALL_ENDED` and `CREATED` checkpoints. Another call is started by calling the agent, never by resuming. So whoever resumes the scopes of an agentic system does not run again the calls that completed, with their costs and the effects of their tools, and `hasCallInProgress()` tells which scopes to resume. This is all that a job recovering the calls interrupted by a crash needs, given the store of the agentic system:
+
+```java
+for (AgenticScopeKey key : store.getAllKeys()) {
+    // a store can hold the scopes of several agentic systems: the key names the type of the root agent of each
+    if (key.agentId().equals(StyledWriter.class.getName())) {
+        AgenticScope scope = styledWriter.getAgenticScope(key.memoryId());
+        if (scope.hasCallInProgress()) {
+            scope.resume(String.class);
+        }
+    }
+}
+```
+
+A scope waiting for the answer of a human has a call in progress too: resuming it before the answer suspends it again, without asking the question again. And so has a scope whose call is still running, which cannot be resumed: such a job is for an application that starts, before it takes other calls.
 
 The argument of `resume` is the type of its result: the type that the agentic method of the root agent returns, or a supertype of it, like `Object.class` for a caller that does not know it. It is checked before anything runs, so another type is refused with an `IllegalArgumentException` instead of failing once the agents have run. `resume` returns the result alone also when the agentic method returns a `ResultWithAgenticScope`, whose result type is then the one to ask for, and it throws an `AgenticSystemSuspendedException` when the agentic system suspends. A streaming agentic system returns its `TokenStream`. An untyped agentic system declares no type for its result, which is cast once it has run.
 
@@ -4438,7 +4454,7 @@ Everything else is as for a call, with what follows from having no arguments:
 - an agent that needs a value that the scope does not hold fails, or is skipped if it is optional, as when the caller passes no value for it;
 - the `InvocationParameters` of a call stay with the scope that the call was made on, in memory, and are not saved with it. So a scope resumed in the JVM where its agentic system was called gives its agents the ones of its last call that had some, also after a rollback. A fork, and a scope loaded from its store, have none, and their agents are given empty ones, unless the scope is given some before it is resumed, with `scope.writeExecutionContext(InvocationParameters.class, parameters)`.
 
-Every scope with a memory id can be resumed, whatever the store of its agentic system, and also when it has none. `resume` is refused with an `IllegalStateException` while a call of the root agent is running on the scope, so an agent, a tool or a listener cannot resume the scope it is working on, and for a scope that was evicted or that belongs to no agentic system, like one read from its JSON by hand. A resume and a call that start at the same time on the same scope are not excluded from each other: start one once the other has returned.
+A call in progress is resumed whatever the store of its agentic system, and also when it has none, as long as its scope has a memory id. `resume` is also refused with an `IllegalStateException` while a call of the root agent is running on the scope, so an agent, a tool or a listener cannot resume the scope it is working on, and for a scope that was evicted or that belongs to no agentic system, like one read from its JSON by hand. A resume and a call that start at the same time on the same scope are not excluded from each other: start one once the other has returned.
 
 #### Chat memories
 

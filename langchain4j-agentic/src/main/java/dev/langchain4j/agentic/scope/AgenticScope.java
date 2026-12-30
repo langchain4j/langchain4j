@@ -398,18 +398,23 @@ public interface AgenticScope extends LangChain4jManaged {
     }
 
     /**
-     * Resumes the agentic system that this scope belongs to, from what the scope holds: the system does what the
-     * next call of its root agent with the memory id of this scope would do, except for its inputs. A call writes
-     * its arguments to the scope, over what the scope holds under their names. Here nothing is written, and the
-     * agents read what the scope holds: a value written to the scope beforehand is the one they read, also under the
-     * name of an argument of the root agent.
+     * Resumes the call of the root agent that is in progress on this scope, from what the scope holds: the agentic
+     * system does what the next call of its root agent with the memory id of this scope would do, except for its
+     * inputs. A call writes its arguments to the scope, over what the scope holds under their names. Here nothing is
+     * written, and the agents read what the scope holds: a value written to the scope beforehand is the one they
+     * read, also under the name of an argument of the root agent.
      * <p>
-     * A scope that is in the middle of a call goes on from there: one that was {@link #rollback(long) rolled back}
-     * to a checkpoint or {@link #fork(long, Object) forked} from one, one loaded from its store after its call was
-     * interrupted, and one that was suspended and whose pending response was completed. A scope that is between two
-     * calls, like one rolled back to the {@link AgenticScopeCheckpoint.Event#CALL_ENDED} checkpoint of a call,
-     * starts a new call, from the first agent and with the inputs it holds. A scope that is still waiting for a
-     * response suspends again.
+     * The call goes on from where the scope is. This is the case of a scope that was {@link #rollback(long) rolled
+     * back} to a checkpoint taken in the middle of a call or {@link #fork(long, Object) forked} from one, of one
+     * loaded from its store after its call was interrupted, and of one that was suspended and whose pending response
+     * was completed. A scope that is still waiting for a response suspends again.
+     * <p>
+     * A scope with no call in progress has nothing to go on from, and is refused: one whose last call ended, with a
+     * result or with a failure, and one rolled back to where no call had started, like a
+     * {@link AgenticScopeCheckpoint.Event#CALL_ENDED} checkpoint. Another call is started by calling the root agent,
+     * and never by resuming, so that whoever resumes the scopes of an agentic system, like a job recovering the calls
+     * interrupted by a crash, does not run again the ones that completed: {@link #hasCallInProgress()} tells them
+     * apart.
      * <p>
      * Everything else is as for a call. The function given to {@code beforeCall} for the root agent runs, so a key
      * that it writes whatever the scope holds cannot be edited in this way. The listeners of the root agent are
@@ -435,8 +440,9 @@ public interface AgenticScope extends LangChain4jManaged {
      * @return the result of the agentic system: what its agentic method returns, without the scope when that method
      *         returns its result together with it
      * @throws IllegalArgumentException if the type is {@code null}, or is not one that the agentic method returns
-     * @throws IllegalStateException if this scope belongs to no agentic system, like one read from its JSON by hand
-     *         and the one of a call made without a memory id, was evicted, or has a call of its root agent running
+     * @throws IllegalStateException if this scope has no call in progress, belongs to no agentic system, like one
+     *         read from its JSON by hand and the one of a call made without a memory id, was evicted, or has a call
+     *         of its root agent running
      * @throws AgenticSystemSuspendedException if the agentic system suspends, whatever its agentic method returns
      * @throws ClassCastException if the result of an untyped agentic system is not of the given type
      * @throws UnsupportedOperationException if this implementation of {@code AgenticScope} cannot be resumed, which
@@ -444,6 +450,26 @@ public interface AgenticScope extends LangChain4jManaged {
      */
     default <T> T resume(Class<T> resultType) {
         throw new UnsupportedOperationException(getClass().getName() + " does not support being resumed");
+    }
+
+    /**
+     * Tells whether a call of the root agent is in progress on this scope: one that started and did not end. It is
+     * what {@link #resume(Class)} goes on with, and what a call of the root agent with the memory id of this scope
+     * resumes instead of starting a new one.
+     * <p>
+     * A call is in progress on the scope of a call that was interrupted, like one loaded from its store after a
+     * crash, on a suspended scope, whether its pending response was completed or not, and on a scope
+     * {@link #rollback(long) rolled back} to a checkpoint taken in the middle of a call or
+     * {@link #fork(long, Object) forked} from one. It is also while the call is still running, when resuming is
+     * refused. None is in progress once a call ended, with a result or with a failure, nor on a scope that was just
+     * created or was rolled back to where no call had started.
+     *
+     * @return whether a call of the root agent is in progress on this scope. Always {@code false} for a scope that
+     *         belongs to no agentic system or was evicted, and for an implementation of {@code AgenticScope} that
+     *         cannot be resumed, which is what this default method returns
+     */
+    default boolean hasCallInProgress() {
+        return false;
     }
 
     /**

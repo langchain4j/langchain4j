@@ -455,7 +455,7 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
     private Object executeAgentMethod(@Nullable Method method, Object[] args, DefaultAgenticScope currentScope) {
         boolean resumedFromScope = method == null;
         // a call finding the state of its planner in the scope resumes one that was interrupted or suspended
-        boolean interruptedCall = currentScope.hasState(EXECUTION_STATE_PREFIX + agentId());
+        boolean interruptedCall = hasCallInProgress(currentScope);
         List<PendingAsyncInvocation> lostAsyncInvocations = List.of();
         if (isRootCall()) {
             // before writing the inputs of this call to the scope, which the asynchronous agents of the previous
@@ -558,8 +558,18 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
     }
 
     /**
-     * Runs the next call of the root agent on the given scope, with the inputs that the scope holds in place of the
-     * arguments of a call. The type asked for is checked first, so that a wrong one fails before anything runs.
+     * A call of this agentic system is in progress on a scope from when the state of its planner is written there,
+     * which is before its first agent is invoked, until the call ends or fails, which removes it.
+     */
+    @Override
+    public boolean hasCallInProgress(DefaultAgenticScope agenticScope) {
+        return agenticScope.hasState(EXECUTION_STATE_PREFIX + agentId());
+    }
+
+    /**
+     * Makes the call of the root agent that is in progress on the given scope go on, with the inputs that the scope
+     * holds in place of the arguments of a call. The type asked for is checked first, so that a wrong one fails
+     * before anything runs.
      */
     @Override
     public <T> T resume(DefaultAgenticScope agenticScope, Class<T> resultType) {

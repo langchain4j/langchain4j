@@ -59,8 +59,14 @@ public class AgenticScopeRegistry {
         Function<ErrorContext, ErrorRecoveryResult> errorHandler();
 
         /**
-         * Runs the next call of the root agent on the given scope, with the inputs that the scope holds in place of
-         * the arguments of a call: see {@link AgenticScope#resume(Class)}.
+         * @return whether the given scope holds the position of a call of the root agent that did not end, see
+         *         {@link AgenticScope#hasCallInProgress()}
+         */
+        boolean hasCallInProgress(DefaultAgenticScope agenticScope);
+
+        /**
+         * Makes the call of the root agent that is in progress on the given scope go on, with the inputs that the
+         * scope holds in place of the arguments of a call: see {@link AgenticScope#resume(Class)}.
          */
         <T> T resume(DefaultAgenticScope agenticScope, Class<T> resultType);
     }
@@ -104,6 +110,14 @@ public class AgenticScopeRegistry {
      */
     boolean hasOwner() {
         return owner != null;
+    }
+
+    /**
+     * @return whether a call of the root agent is in progress on the given scope, see
+     *         {@link AgenticScope#hasCallInProgress()}: never for a registry that belongs to no agentic system
+     */
+    boolean hasCallInProgress(DefaultAgenticScope agenticScope) {
+        return owner != null && owner.hasCallInProgress(agenticScope);
     }
 
     /**
