@@ -109,7 +109,7 @@ public class WatsonxScoringModel implements ScoringModel {
                 : RerankParameters.builder().modelId(requestModelName).build();
         RerankResponse response = rerank(scoringRequest.documents(), scoringRequest.query(), parameters);
         return ScoringResponse.builder()
-                .scores(scores(response))
+                .scores(scores(response, scoringRequest.documents().size()))
                 .modelName(getOrDefault(response.modelId(), requestModelName))
                 .tokenUsage(new TokenUsage(response.inputTokenCount()))
                 .build();
@@ -124,6 +124,7 @@ public class WatsonxScoringModel implements ScoringModel {
      * @param query The query against which to score the segments.
      * @param parameters the rerank parameters to use.
      * @return the list of scores. The order of scores corresponds to the order of {@link TextSegment}s.
+     *         When {@code parameters} set {@code topN}, the segments outside the top N have a {@code null} score.
      */
     public Response<List<Double>> scoreAll(List<TextSegment> segments, String query, RerankParameters parameters) {
 
@@ -133,7 +134,7 @@ public class WatsonxScoringModel implements ScoringModel {
 
         RerankResponse response =
                 rerank(segments.stream().map(TextSegment::text).toList(), query, parameters);
-        return Response.from(scores(response), new TokenUsage(response.inputTokenCount()));
+        return Response.from(scores(response, segments.size()), new TokenUsage(response.inputTokenCount()));
     }
 
     private RerankResponse rerank(List<String> inputs, String query, RerankParameters parameters) {
@@ -141,8 +142,8 @@ public class WatsonxScoringModel implements ScoringModel {
                 () -> rerankService.rerank(query, inputs, parameters));
     }
 
-    private static List<Double> scores(RerankResponse response) {
-        var content = new Double[response.results().size()];
+    private static List<Double> scores(RerankResponse response, int numberOfSegments) {
+        var content = new Double[numberOfSegments];
         for (RerankResult rerankResult : response.results()) content[rerankResult.index()] = rerankResult.score();
         return Arrays.asList(content);
     }

@@ -1,5 +1,6 @@
 package dev.langchain4j.model.watsonx;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -207,6 +208,37 @@ public class WatsonxScoringModelTest {
                             .scoreAll(List.of(TextSegment.from("test1")), "")
                             .content()
                             .size());
+        });
+    }
+
+    @Test
+    void scoreAll_with_top_n_should_keep_the_order_of_the_segments() {
+
+        // the API returns only the top N results, sorted by score
+        List<RerankResult> rerankResults = List.of(
+                new RerankResult(2, 0.9, new RerankInputResult("test3")),
+                new RerankResult(0, 0.5, new RerankInputResult("test1")));
+        RerankResponse rerankResponse =
+                new RerankResponse("modelId", rerankResults, "createdAt", 10, "modelVersion", "query");
+        RerankParameters parameters = RerankParameters.builder().topN(2).build();
+
+        withRerankServiceMock(() -> {
+            WatsonxScoringModel scoringModel = WatsonxScoringModel.builder()
+                    .baseUrl("https://test.com")
+                    .modelName("model-name")
+                    .apiKey("api-key-test")
+                    .projectId("project-id")
+                    .build();
+
+            when(mockRerankService.rerank("query", List.of("test1", "test2", "test3"), parameters))
+                    .thenReturn(rerankResponse);
+
+            var result = scoringModel.scoreAll(
+                    List.of(TextSegment.from("test1"), TextSegment.from("test2"), TextSegment.from("test3")),
+                    "query",
+                    parameters);
+
+            assertThat(result.content()).containsExactly(0.5, null, 0.9);
         });
     }
 
