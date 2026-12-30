@@ -28,7 +28,7 @@ Assistant assistant = AiServices.create(Assistant.class, chatModel);
 ```
 
 `smallModel` and `largeModel` are any `ChatModel`s, and `decisionModel` is any `DecisionModel`, for example
-`TypeSafeDecisionModel` (see [Decision Models](/tutorials/decision-models)). Routers that need no model are shown
+`TypeSafeDecisionModel` (see [Decision Models](decision-models.md)). Routers that need no model are shown
 below.
 
 For streaming, use `RoutingStreamingChatModel` with `StreamingChatModel`s; it works the same way.
@@ -42,7 +42,7 @@ calls a model is unsure or fails.
 
 ### Decision model router
 
-`DecisionModelChatModelRouter` uses a [decision model](/tutorials/decision-models) to choose the route whose
+`DecisionModelChatModelRouter` uses a [decision model](decision-models.md) to choose the route whose
 description fits the request best. It sends the system message and the last 10 messages of the conversation,
 including tool calls and tool results (`maxMessages`), plus the last user message if it is older, so that short
 follow-ups such as "yes, go ahead" are understood. Messages longer than 2,000 characters are shortened in the middle
@@ -58,7 +58,7 @@ about to the larger model. `minProbability` requires a decision model that repor
 fails. When the decision model fails, the default route is used and a warning is logged; set
 `fallbackStrategy(FAIL)` to fail the request instead. An error in the configuration of the decision model, such as an
 invalid API key, an unknown model or a missing model name, always fails the request, so that it does not go unnoticed
-(see [which errors](/tutorials/decision-models#when-the-decision-model-fails)).
+(see [which errors](decision-models.md#when-the-decision-model-fails)).
 
 ```java
 ChatModelRouter router = DecisionModelChatModelRouter.builder()

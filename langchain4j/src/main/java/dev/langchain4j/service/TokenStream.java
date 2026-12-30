@@ -168,7 +168,11 @@ public interface TokenStream {
     }
 
     /**
-     * The provided consumer will be invoked right before a tool is executed.
+     * The provided consumer will be invoked before each tool execution.
+     * <p>
+     * It is invoked before the tool input guardrails run, so it sees the arguments exactly as the LLM generated them.
+     * A guardrail can still rewrite the arguments. It can also reject the call, and then the tool is not executed.
+     * When tools are executed concurrently, the consumer can be invoked from several threads at the same time.
      *
      * @param beforeToolExecutionHandler lambda that consumes {@link BeforeToolExecution}
      * @return token stream instance used to configure or start stream processing
@@ -184,19 +188,29 @@ public interface TokenStream {
      * {@link #onPartialThinking(Consumer)} or {@link #onToolExecuted(Consumer)}).
      * <p>
      * This acts as an escape hatch for provider-specific events that langchain4j does not model, such as
-     * server-tool lifecycle events (e.g., OpenAI's {@code web_search_call.in_progress}). Events that are already
-     * delivered as partial responses, thinking or tool calls are not repeated here.
+     * server-tool lifecycle events (e.g., OpenAI's {@code response.web_search_call.in_progress}).
      * <p>
+     * An event that causes a typed callback is not repeated here. This is decided for each event separately, so another
+     * event can still contain data that a typed callback has already delivered: for example, OpenAI sends the complete
+     * text and the complete tool call once more at the end. The events delivered here can also change between releases,
+     * when more of them get a typed callback.
+     * <p>
+     * Raw events are unfiltered provider data. They can contain, for example, thinking that the model is configured
+     * not to return.
+     * They are delivered immediately, also when output guardrails hold back the partial responses,
+     * so they can contain text that the output guardrails have not checked yet.
+     * <p>
+     * Not all model integrations deliver raw events.
      * The event type depends on the provider implementation. Implementations using the
      * {@code dev.langchain4j.http.client.HttpClient} abstraction (e.g., OpenAI, Anthropic, Google AI Gemini)
      * typically expose {@code ServerSentEvent}; other implementations can expose provider-specific event objects
      * (e.g., the OpenAI official Responses model exposes the SDK's {@code ResponseStreamEvent}).
      *
-     * @param rawEventHandler lambda that consumes raw provider streaming events
+     * @param rawEventHandler lambda that consumes raw provider streaming events. It can be set at most once.
      * @return token stream instance used to configure or start stream processing
+     * @throws UnsupportedOperationException if this implementation of {@code TokenStream} does not support raw events
      * @since 1.17.0
      */
-    @Experimental
     default TokenStream onUnmappedRawEvent(Consumer<Object> rawEventHandler) {
         throw new UnsupportedOperationException("not implemented");
     }

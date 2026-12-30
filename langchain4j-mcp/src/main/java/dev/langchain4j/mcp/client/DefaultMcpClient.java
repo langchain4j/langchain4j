@@ -1708,6 +1708,8 @@ public class DefaultMcpClient implements McpClient {
                 new McpCallContext(invocationContext, new McpListToolsRequest(idGenerator.getAndIncrement(), null));
         notifyListeners(l -> l.beforeToolsList(listenerContext));
         try {
+            // all pages of the list share one limit, so that many pages cannot add up to more than maxToolSchemaSize
+            ToolSpecificationHelper.RefInlining schemaBudget = new ToolSpecificationHelper.RefInlining(maxToolSchemaSize);
             List<ToolSpecification> list = fetchPaginatedList(
                     "tools/list",
                     (id, cursor) -> new McpListToolsRequest(id, cursor),
@@ -1726,7 +1728,7 @@ public class DefaultMcpClient implements McpClient {
                         }
                         return new McpPage<>(
                                 ToolSpecificationHelper.toolSpecificationListFromMcpResponse(
-                                        parsed.getTools(), maxToolSchemaSize),
+                                        parsed.getTools(), schemaBudget),
                                 parsed.getNextCursor());
                     });
             toolListRefs.set(list);
@@ -1851,8 +1853,8 @@ public class DefaultMcpClient implements McpClient {
                         + " pages for " + listMethod + ". If the server really has that many entries, raise the limit"
                         + " with DefaultMcpClient.Builder.maxListPages(...)");
             }
-            long remainingMillis = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
-            if (remainingMillis <= 0) {
+            long remainingNanos = deadline - System.nanoTime();
+            if (remainingNanos <= 0) {
                 throw new RuntimeException(new TimeoutException(
                         "The MCP server did not return all pages for " + listMethod + " within " + timeout));
             }
@@ -1864,7 +1866,7 @@ public class DefaultMcpClient implements McpClient {
             CompletableFuture<String> resultFuture = null;
             try {
                 resultFuture = executeViaTransport(context);
-                result = resultFuture.get(remainingMillis, TimeUnit.MILLISECONDS);
+                result = resultFuture.get(remainingNanos, TimeUnit.NANOSECONDS);
             } catch (TimeoutException e) {
                 cancelTimedOutOperation(e, operation.getId(), resultFuture, invocationContext);
                 throw new RuntimeException(e);
@@ -1876,7 +1878,7 @@ public class DefaultMcpClient implements McpClient {
             } finally {
                 pendingOperations.remove(operation.getId());
             }
-            totalSize += result.length();
+            totalSize += result == null ? 0 : result.length();
             if (totalSize > maxListSize) {
                 throw new IllegalResponseException("The responses of the MCP server for " + listMethod
                         + " are larger than " + maxListSize + " characters in total. If the server really has that"
@@ -2540,14 +2542,14 @@ public class DefaultMcpClient implements McpClient {
         }
 
         /**
-         * The maximum size, in characters, that the client adds to the tool input schemas of one tools/list
-         * response (one page of the tool list) when it inlines the {@code $ref} definitions inside {@code allOf}.
+         * The maximum size, in characters, that the client adds to the tool input schemas of one tool list
+         * (all its pages together) when it inlines the {@code $ref} definitions inside {@code allOf}.
          * Inlining copies the referenced definition each time it is used, so a small schema can expand into
          * millions of schema nodes, use up memory and CPU, and make every request to the model very large.
          * The size is an estimate of the JSON text of the copies: each schema node, its description, property
          * names, required names and enum values.
-         * The tools of one response share this limit, in the order the server lists them.
-         * When the limit is reached, the tool that goes over it, and every later tool in the same response
+         * All tools of the list share this limit, in the order the server lists them, also across pages.
+         * When the limit is reached, the tool that goes over it, and every later tool of the list
          * that inlines {@code $ref} definitions, is left out of the tool list with a warning in the log.
          * Schemas without such {@code $ref} definitions are not counted.
          * Defaults to 10,000,000.
@@ -2582,7 +2584,7 @@ public class DefaultMcpClient implements McpClient {
          *                     {@link IllegalArgumentException} for zero or a negative value.
          * @return this builder
          * @see #maxListSize(Integer)
-         * @since 1.26.0
+         * @since 1.25.1
          */
         public Builder maxListPages(Integer maxListPages) {
             this.maxListPages = maxListPages;
@@ -2593,7 +2595,9 @@ public class DefaultMcpClient implements McpClient {
          * The maximum total size, in characters, of the server responses for one list operation: listing the tools,
          * resources, resource templates or prompts of the server.
          * The size of all pages of the list operation is added up.
-         * This limit protects your application from a server that returns more data than fits in memory.
+         * This limit protects your application from a server that keeps returning pages until it runs out of memory.
+         * Each response counts once the client has received all of it, so this limit does not limit the size of
+         * one response.
          * When the responses are larger, the list operation fails with an {@link IllegalResponseException}.
          * Defaults to 50,000,000.
          *
@@ -2602,7 +2606,7 @@ public class DefaultMcpClient implements McpClient {
          *                    {@link IllegalArgumentException} for zero or a negative value.
          * @return this builder
          * @see #maxListPages(Integer)
-         * @since 1.26.0
+         * @since 1.25.1
          */
         public Builder maxListSize(Integer maxListSize) {
             this.maxListSize = maxListSize;

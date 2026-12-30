@@ -55,3 +55,6 @@ CLAUDE.md
 /jdk/
 /.tasks/
 /.explyt/
+
+### Documentation: pages written by docs/scripts/expand.mjs ###
+/docs/.generated/

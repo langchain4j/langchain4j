@@ -11,10 +11,10 @@ This is the documentation for the `OpenAI` integration, that uses a custom Java 
 
 LangChain4j provides 3 different integrations with OpenAI for generating images, and this is #1 :
 
-- [OpenAI](/integrations/language-models/open-ai) uses a custom Java implementation of the OpenAI REST API, that works best with Quarkus (as it uses the Quarkus REST client) and Spring (as it uses Spring's RestClient).
+- [OpenAI](../language-models/open-ai.md) uses a custom Java implementation of the OpenAI REST API, that works best with Quarkus (as it uses the Quarkus REST client) and Spring (as it uses Spring's RestClient).
 
-- [OpenAI Official SDK](/integrations/language-models/open-ai-official) uses the official OpenAI Java SDK.
-- [Azure OpenAI](/integrations/language-models/azure-open-ai) uses the Azure SDK from Microsoft, and works best if you are using the Microsoft Java stack, including advanced Azure authentication mechanisms.
+- [OpenAI Official SDK](../language-models/open-ai-official.md) uses the official OpenAI Java SDK.
+- [Azure OpenAI](../language-models/azure-open-ai.md) uses the Azure SDK from Microsoft, and works best if you are using the Microsoft Java stack, including advanced Azure authentication mechanisms.
 
 :::
 
@@ -25,7 +25,7 @@ LangChain4j provides 3 different integrations with OpenAI for generating images,
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai</artifactId>
-    <version>1.25.0</version>
+    <version>1.25.1</version>
 </dependency>
 ```
 
@@ -34,13 +34,13 @@ LangChain4j provides 3 different integrations with OpenAI for generating images,
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai-spring-boot4-starter</artifactId>
-    <version>1.25.0-beta35</version>
+    <version>1.25.1-beta35</version>
 </dependency>
 ```
 
 :::note
 This starter requires **Spring Boot 4**. On **Spring Boot 3**, use `langchain4j-open-ai-spring-boot-starter` instead.
-See [Spring Boot Integration](/tutorials/spring-boot-integration#supported-versions) for details.
+See [Spring Boot Integration](../../tutorials/spring-boot-integration.md#supported-versions) for details.
 :::
 
 

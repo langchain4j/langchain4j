@@ -66,8 +66,9 @@ public class GoogleAiGeminiDecisionRequestParameters extends DefaultDecisionRequ
 
     @Override
     public String toString() {
+        // the values of the custom parameters are left out on purpose: they can contain personal data
         return "GoogleAiGeminiDecisionRequestParameters{modelName=" + modelName() + ", customParameters="
-                + customParameters + '}';
+                + customParameters.keySet() + '}';
     }
 
     public static Builder builder() {

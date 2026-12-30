@@ -1468,6 +1468,43 @@ class TypeSafeDecisionModelTest {
         assertThat(httpClient.requests()).isEmpty();
     }
 
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {"not json", "[1, 2]"})
+    void should_reject_unreadable_responses_without_retrying(String body) {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok(body));
+        TypeSafeDecisionModel model = model(httpClient);
+
+        // when-then
+        assertThatThrownBy(() -> model.decide(REQUEST))
+                .isExactlyInstanceOf(InvalidDecisionResponseException.class)
+                .hasMessageContaining("cannot be read");
+        assertThat(model.decideAsync(REQUEST))
+                .failsWithin(Duration.ofSeconds(5))
+                .withThrowableOfType(ExecutionException.class)
+                .withCauseExactlyInstanceOf(InvalidDecisionResponseException.class);
+        assertThat(httpClient.requests()).hasSize(2);
+    }
+
+    @Test
+    void should_reject_empty_response_without_retrying() {
+
+        // given
+        MockHttpClient httpClient = MockHttpClient.thatAlwaysResponds(ok("null"));
+        TypeSafeDecisionModel model = model(httpClient);
+
+        // when-then
+        assertThatThrownBy(() -> model.decide(REQUEST))
+                .isExactlyInstanceOf(InvalidDecisionResponseException.class)
+                .hasMessageContaining("empty");
+        assertThat(model.decideAsync(REQUEST))
+                .failsWithin(Duration.ofSeconds(5))
+                .withThrowableOfType(ExecutionException.class)
+                .withCauseExactlyInstanceOf(InvalidDecisionResponseException.class);
+        assertThat(httpClient.requests()).hasSize(2);
+    }
+
     private static TypeSafeDecisionModel model(MockHttpClient httpClient) {
         return TypeSafeDecisionModel.builder()
                 .httpClientBuilder(new MockHttpClientBuilder(httpClient))
@@ -1512,5 +1549,14 @@ class TypeSafeDecisionModelTest {
         OtherModelParameters() {
             super(DefaultDecisionRequestParameters.builder().modelName("other-model"));
         }
+    }
+
+    @Test
+    void should_leave_custom_parameter_values_out_of_to_string() {
+        TypeSafeDecisionRequestParameters parameters = TypeSafeDecisionRequestParameters.builder()
+                .customParameters(Map.of("input", "Patient John Doe"))
+                .build();
+
+        assertThat(parameters.toString()).contains("input").doesNotContain("John Doe");
     }
 }

@@ -24,7 +24,7 @@ From 15.2 Infinispan Server and above, metadata filtering is supported.
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-infinispan</artifactId>
-    <version>1.25.0-beta35</version>
+    <version>1.25.1-beta35</version>
 </dependency>
 ```
 
@@ -40,7 +40,7 @@ interfaces: `searchAsync` on `InfinispanEmbeddingStore`, and `getMessagesAsync`,
 `deleteMessagesAsync` on `InfinispanChatMemoryStore`. They use the asynchronous API of the Infinispan Hot Rod
 client, so you can use them in asynchronous and reactive AI Services and RAG without blocking a thread.
 The returned futures complete on the I/O threads of the Hot Rod client, so do not block in code that you chain to them.
-See [Non-blocking and Reactive](/tutorials/non-blocking).
+See [Non-blocking and Reactive](../../tutorials/non-blocking.md).
 
 ### InfinispanChatMemoryStore
 
@@ -140,7 +140,7 @@ For Spring Boot 3:
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-infinispan-spring-boot-starter</artifactId>
-    <version>1.25.0-beta35</version>
+    <version>1.25.1-beta35</version>
 </dependency>
 ```
 
@@ -150,7 +150,7 @@ For Spring Boot 4:
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-infinispan-spring-boot4-starter</artifactId>
-    <version>1.25.0-beta35</version>
+    <version>1.25.1-beta35</version>
 </dependency>
 ```
 

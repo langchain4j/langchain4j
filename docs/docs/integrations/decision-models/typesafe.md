@@ -8,7 +8,7 @@ sidebar_position: 1
 - [System One API Reference](https://docs.typesafe.ai/api)
 
 [TypeSafe](https://typesafe.ai) provides decision models, such as Jev, through its System One API.
-`TypeSafeDecisionModel` implements the [`DecisionModel`](/tutorials/decision-models) API on top of it.
+`TypeSafeDecisionModel` implements the [`DecisionModel`](../../tutorials/decision-models.md) API on top of it.
 
 The same API is also implemented by other servers, for example
 [OpenRouter](https://openrouter.ai/docs/guides/community/jev) and inference servers such as
@@ -25,7 +25,7 @@ This integration is experimental and may change in future releases.
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-typesafe</artifactId>
-    <version>1.25.0-beta35</version>
+    <version>1.25.1-beta35</version>
 </dependency>
 ```
 
@@ -53,7 +53,7 @@ ChoiceAnswer team = response.choice("team");
 YesNoAnswer urgent = response.yesNo("urgent");
 ```
 
-See the [Decision Models](/tutorials/decision-models) tutorial for all question types and how to use the answers.
+See the [Decision Models](../../tutorials/decision-models.md) tutorial for all question types and how to use the answers.
 
 ## Configuration
 
@@ -78,7 +78,7 @@ TypeSafeDecisionModel decisionModel = TypeSafeDecisionModel.builder()
 The available models are listed in the [TypeSafe documentation](https://docs.typesafe.ai/models).
 Aliases such as `jev-latest` can move to a new version at any time; in production, use a fixed version.
 
-The HTTP client can be customized with `httpClientBuilder(...)`, see [Customizable HTTP Client](/tutorials/customizable-http-client).
+The HTTP client can be customized with `httpClientBuilder(...)`, see [Customizable HTTP Client](../../tutorials/customizable-http-client.md).
 
 Both `decide()` and `decideAsync()` are supported.
 
@@ -87,7 +87,7 @@ In the TypeSafe documentation, yes/no questions are called "noul" questions, sca
 questions, and the input is called the "state". A scale level with a description (`level(label, description)`) is
 sent as an object with a `label` and a `description`.
 Text contents are sent as their text, and images as described in [Images](#images). A conversation
-(`inputMessages(...)`) is sent as a [transcript](/tutorials/decision-models#conversations), as `{"messages": [...]}`;
+(`inputMessages(...)`) is sent as a [transcript](../../tutorials/decision-models.md#conversations), as `{"messages": [...]}`;
 images in it throw an `UnsupportedFeatureException`.
 The confidence of choice and scale answers is computed by the server.
 
@@ -115,12 +115,12 @@ Only PNG and JPEG images given as base64 data are supported: other formats and i
 image can be at most 16 MiB and the request body at most 32 MiB.
 Like all models, decision models answer less reliably about images than about text, so keep the questions simple.
 
-Answers are validated against the request: a missing answer, an answer of the wrong type, an option that was not
-offered, a probability outside of 0 to 1, or a scale mean outside of the levels throws
-`InvalidDecisionResponseException`. Levels of a scale answer without a reported probability get a probability of 0.
+Answers are validated against the request: a response that cannot be read, a missing answer, an answer of the wrong
+type, an option that was not offered, a probability outside of 0 to 1, or a scale mean outside of the levels throws
+`InvalidDecisionResponseException`. Such a response is not retried. Levels of a scale answer without a reported probability get a probability of 0.
 
 The input and the questions are sent to the server you configure. When using a hosted service, check its data
-processing and retention terms, and see [Data protection](/tutorials/decision-models#data-protection).
+processing and retention terms, and see [Data protection](../../tutorials/decision-models.md#data-protection).
 
 ## Response metadata
 
@@ -193,8 +193,12 @@ DecisionModel decisionModel = TypeSafeDecisionModel.builder()
 ```
 
 For [Ollama](https://docs.ollama.com/capabilities/decision), which also implements this API, use
-[`OllamaDecisionModel`](/integrations/decision-models/ollama) instead: it supports images, and reports Ollama as the
+[`OllamaDecisionModel`](ollama.md) instead: it supports images, and reports Ollama as the
 provider.
+
+For the [Jina](https://jina.ai/decision/) decision models, such as `jina-decision-v1`, use
+[`JinaDecisionModel`](jina.md) instead: it has the defaults of the Jina API, and reports Jina
+as the provider.
 
 Local and self-hosted servers usually need no API key. Without a GPU, a request can take several seconds, so consider
 a longer `timeout(...)`.
@@ -221,7 +225,7 @@ Add the starter:
 ```
 
 On Spring Boot 3, use `langchain4j-typesafe-spring-boot-starter` instead
-(see [Spring Boot Integration](/tutorials/spring-boot-integration#supported-versions)).
+(see [Spring Boot Integration](../../tutorials/spring-boot-integration.md#supported-versions)).
 The starters are available since version `1.26.0-beta36`.
 
 A `TypeSafeDecisionModel` bean is created when its API key, base URL or model name is set in
@@ -255,5 +259,5 @@ create the decision model bean yourself and set `customParameters(...)` on its b
 
 The starter sends blocking calls with Spring's `RestClient` and non-blocking calls, such as `decideAsync(...)`, with
 Spring's `WebClient`, which needs `spring-webflux` on the classpath: see
-[Spring Boot Integration](/tutorials/spring-boot-integration#http-client). Without it, `decideAsync(...)` fails with
+[Spring Boot Integration](../../tutorials/spring-boot-integration.md#http-client). Without it, `decideAsync(...)` fails with
 an `AsyncNotSupportedException`.

@@ -9,6 +9,7 @@
     </parent>
 
     <artifactId>langchain4j-document-loader-playwright</artifactId>
+    <version>1.26.0-SNAPSHOT</version>
     <name>LangChain4j :: Document Loader :: Playwright</name>
 
     <description>Playwright is a framework for Web Testing and Automation.
@@ -57,7 +58,7 @@
         <dependency>
             <groupId>dev.langchain4j</groupId>
             <artifactId>langchain4j-document-transformer-jsoup</artifactId>
-            <version>${project.version}</version>
+            <version>1.26.0-beta36-SNAPSHOT</version>
             <scope>test</scope>
         </dependency>
 

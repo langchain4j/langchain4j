@@ -51,7 +51,7 @@
             <dependency>
                 <groupId>dev.langchain4j</groupId>
                 <artifactId>langchain4j-reactive-streaming</artifactId>
-                <version>${langchain4j.beta.version}</version>
+                <version>${langchain4j.stable.version}</version>
             </dependency>
 
             <dependency>
@@ -517,13 +517,13 @@
             <dependency>
                 <groupId>dev.langchain4j</groupId>
                 <artifactId>langchain4j-document-loader-amazon-s3</artifactId>
-                <version>${langchain4j.beta.version}</version>
+                <version>${langchain4j.stable.version}</version>
             </dependency>
 
             <dependency>
                 <groupId>dev.langchain4j</groupId>
                 <artifactId>langchain4j-document-loader-azure-storage-blob</artifactId>
-                <version>${langchain4j.beta.version}</version>
+                <version>${langchain4j.stable.version}</version>
             </dependency>
 
             <dependency>
@@ -541,7 +541,7 @@
             <dependency>
                 <groupId>dev.langchain4j</groupId>
                 <artifactId>langchain4j-document-loader-playwright</artifactId>
-                <version>${langchain4j.beta.version}</version>
+                <version>${langchain4j.stable.version}</version>
             </dependency>
 
             <dependency>
@@ -561,13 +561,13 @@
             <dependency>
                 <groupId>dev.langchain4j</groupId>
                 <artifactId>langchain4j-document-parser-apache-pdfbox</artifactId>
-                <version>${langchain4j.beta.version}</version>
+                <version>${langchain4j.stable.version}</version>
             </dependency>
 
             <dependency>
                 <groupId>dev.langchain4j</groupId>
                 <artifactId>langchain4j-document-parser-apache-poi</artifactId>
-                <version>${langchain4j.beta.version}</version>
+                <version>${langchain4j.stable.version}</version>
             </dependency>
 
             <dependency>
@@ -579,7 +579,7 @@
             <dependency>
                 <groupId>dev.langchain4j</groupId>
                 <artifactId>langchain4j-document-parser-markdown</artifactId>
-                <version>${langchain4j.beta.version}</version>
+                <version>${langchain4j.stable.version}</version>
             </dependency>
 
             <dependency>

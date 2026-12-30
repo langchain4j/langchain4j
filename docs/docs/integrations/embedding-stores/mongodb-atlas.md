@@ -79,7 +79,7 @@ We also recommend adding the LangChain4j BOM:
         <dependency>
             <groupId>dev.langchain4j</groupId>
             <artifactId>langchain4j-bom</artifactId>
-            <version>1.25.0</version>
+            <version>1.25.1</version>
             <type>pom</type>
             <scope>import</scope>
         </dependency>
@@ -89,7 +89,7 @@ We also recommend adding the LangChain4j BOM:
 
 ## Use MongoDB Atlas as an Embedding Store
 
-1. Instantiate an [embedding model](https://docs.langchain4j.dev/category/embedding-models).
+1. Instantiate an [embedding model](../../../category/embedding-models/).
 2. Instantiate MongoDB Atlas as the embedding store.
 
 You can enable automatic index creation by passing `true` to the

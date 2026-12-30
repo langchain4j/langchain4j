@@ -55,7 +55,7 @@
         <awaitility.version>4.3.0</awaitility.version>
         <aws.java.sdk.version>2.60.2</aws.java.sdk.version>
         <azure-sdk.version>1.3.10</azure-sdk.version>
-        <blockhound.version>1.0.18.RELEASE</blockhound.version>
+        <blockhound.version>1.0.19.RELEASE</blockhound.version>
         <jackson.version>2.23.1</jackson.version>
         <jackson3.version>3.3.1</jackson3.version>
         <jspecify.version>1.0.1</jspecify.version>
@@ -659,6 +659,11 @@
                                     <item>
                                         <code>java.field.enumConstantOrderChanged</code>
                                         <justification>Enum constant order is not part of our API contract; callers must not rely on ordinal()</justification>
+                                    </item>
+                                    <item>
+                                        <code>java.annotation.removed</code>
+                                        <annotationType>dev.langchain4j.Experimental</annotationType>
+                                        <justification>Removing @Experimental makes an API stable, which breaks no caller</justification>
                                     </item>
                                 </differences>
                             </revapi.differences>

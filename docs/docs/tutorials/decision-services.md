@@ -8,7 +8,7 @@ sidebar_position: 38
 Decision Services are experimental and may change in future releases.
 :::
 
-[Decision models](/tutorials/decision-models) answer typed questions about some input (state): yes/no questions,
+[Decision models](decision-models.md) answer typed questions about some input (state): yes/no questions,
 questions choosing one of several options, and so on.
 Decision Services let you use them through a plain Java interface:
 you declare what you want to know as methods, and LangChain4j implements the interface for you.
@@ -35,7 +35,7 @@ boolean spam = supportDesk.isSpam("Congratulations! You won a free cruise!");   
 Team team = supportDesk.route("I was charged twice this month");                // BILLING
 ```
 
-Any `DecisionModel` can be used, for example [TypeSafe](/integrations/decision-models/typesafe).
+Any `DecisionModel` can be used, for example [TypeSafe](../integrations/decision-models/typesafe.md).
 `DecisionServices.builder(SupportDesk.class)` offers more options, such as [thresholds](#thresholds).
 
 Decision Services are not related to the decision services of DMN (Decision Model and Notation), as found in Drools,
@@ -43,7 +43,7 @@ Kogito or Camunda: they answer questions with a decision model, and can be calle
 
 A decision service interface can also be an agent of an agentic system: annotated with `@Agent` as well, its method
 reads its arguments from the `AgenticScope` and writes its typed answer back to it, where the other agents can read
-it together with its probabilities. See [decision agents](/tutorials/agents#decision-agents).
+it together with its probabilities. See [decision agents](agents.md#decision-agents).
 
 ## Maven dependency
 
@@ -53,7 +53,7 @@ Decision Services are part of the `langchain4j` module; add it next to the modul
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j</artifactId>
-    <version>1.25.0</version>
+    <version>1.25.1</version>
 </dependency>
 ```
 
@@ -149,7 +149,7 @@ if (choice.probabilities().isEmpty() || choice.margin() < 0.2) {   // some model
 ```
 
 `confidence()` is computed differently by each model, so prefer probabilities for thresholds
-(see [Probabilities and confidence](/tutorials/decision-models#probabilities-and-confidence)).
+(see [Probabilities and confidence](decision-models.md#probabilities-and-confidence)).
 
 ### Scale questions
 
@@ -261,7 +261,7 @@ Each label gets its own yes/no question, so the labels do not compete for one an
 [threshold](#thresholds) (the question name is the name of the field). When no probability reaches its threshold,
 every field is `false`. This also tends to work better than one choice question with many options, because the model
 judges each label instead of comparing a long list of options (see
-[Choice questions](/tutorials/decision-models#choice-questions)).
+[Choice questions](decision-models.md#choice-questions)).
 
 ## Parameters
 
@@ -292,7 +292,7 @@ If a name is not available, `build()` fails and explains both options.
 
 Parameters of type `Image`, `Audio`, `Video` or `PdfFile`, or of a `Content` type, such as `ImageContent`, or
 collections or arrays of them, are sent as contents, for example images, if the decision model supports them
-(for example [OpenAI](/integrations/decision-models/open-ai), or [Ollama](/integrations/decision-models/ollama) with
+(for example [OpenAI](../integrations/decision-models/open-ai.md), or [Ollama](../integrations/decision-models/ollama.md) with
 a vision model such as Clef):
 
 ```java
@@ -305,10 +305,10 @@ interface DamageInspector {
 
 Audio, video and PDF files are sent the same way, as `AudioContent`, `VideoContent` and `PdfFileContent` parameters
 or as `Audio`, `Video` and `PdfFile` parameters, to decision models that take them, such as
-[Google AI Gemini](/integrations/decision-models/google-ai-gemini).
+[Google AI Gemini](../integrations/decision-models/google-ai-gemini.md).
 
 Like the other parameters, contents are sent under the names of their parameters (see
-[Images](/tutorials/decision-models#images)), and each decision model sends them in the form its API expects.
+[Images](decision-models.md#images)), and each decision model sends them in the form its API expects.
 `Image`s are sent as `ImageContent`s with the `AUTO` detail level, so that the model provider chooses it; to choose
 another detail level, pass an `ImageContent`. `Audio`, `Video` and `PdfFile` are sent as `AudioContent`, `VideoContent`
 and `PdfFileContent`.
@@ -348,7 +348,7 @@ boolean isSpam(String comment);
 
 - **Rules that apply to all questions of the service**, such as definitions of terms or what to ignore in the input,
   are set once with `instructions(...)` on the builder (since 1.26.0), and are sent with every request
-  (see [Instructions for all questions](/tutorials/decision-models#instructions-for-all-questions)):
+  (see [Instructions for all questions](decision-models.md#instructions-for-all-questions)):
 
 ```java
 SupportDesk supportDesk = DecisionServices.builder(SupportDesk.class)
@@ -375,7 +375,7 @@ Whichever you choose, give the model the rules themselves, not only a label:
 a parameter `plan = "enterprise"` does not tell the model what the enterprise plan guarantees,
 while `urgentWhen = "any broken feature, or anything affecting invoices"` does.
 
-The [`DecisionModel` API](/tutorials/decision-models#yesno-questions) also accepts the criteria of a yes/no question
+The [`DecisionModel` API](decision-models.md#yesno-questions) also accepts the criteria of a yes/no question
 separately (`yesWhen` and `noWhen`), including structured criteria.
 
 ## Thresholds
@@ -431,7 +431,7 @@ if (spam.isYes(rejectFrom)) {
 Tune both thresholds on your own data, as described below. The wider the band between them, the fewer mistakes the
 application makes on its own, and the more inputs a human has to look at. If the decision model fails or refuses to
 answer, the call throws an exception (see
-[When the decision model fails](/tutorials/decision-models#when-the-decision-model-fails)): catch it and send the
+[When the decision model fails](decision-models.md#when-the-decision-model-fails)): catch it and send the
 input to a human too. For choice questions, use the [margin](#choice-questions) the same way.
 
 ### Evaluating thresholds
@@ -528,7 +528,7 @@ spam.
 
 Evaluate on messages that were not used to write and refine the question. Evaluate again when you change the model,
 its version or the question, and separately for each language your users write in (see
-[Probabilities and confidence](/tutorials/decision-models#probabilities-and-confidence)).
+[Probabilities and confidence](decision-models.md#probabilities-and-confidence)).
 
 ## Response metadata
 
@@ -649,7 +649,7 @@ interface TopicGuard {
 topicGuard.onTopic(userMessage, "banking: accounts, cards, loans and payments");
 ```
 
-To use it as an [input guardrail](/tutorials/guardrails), call it from an `InputGuardrail`.
+To use it as an [input guardrail](guardrails.md), call it from an `InputGuardrail`.
 </details>
 
 <details>
@@ -766,7 +766,7 @@ List<Policy> violated = policies.stream()
 <summary>Checking answers for personal data</summary>
 
 Everything is fixed. The interface can be shared by all AI Services of an application,
-for example in an [output guardrail](/tutorials/guardrails).
+for example in an [output guardrail](guardrails.md).
 
 ```java
 interface PersonalDataCheck {
@@ -807,10 +807,10 @@ Results are easy to create in tests: `YesNoAnswer.from(0.97)`, `Choice.builder()
 - If the model returns an answer that does not match the question (for example, an option that is not a constant of
   the enum), the call fails with an `InvalidDecisionResponseException`.
 - Errors of the model (authentication, rate limits, timeouts) are thrown as described in
-  [Decision Models](/tutorials/decision-models#errors).
+  [Decision Models](decision-models.md#errors).
 
 ## Limitations
 
 - Options are defined with enums. When the options are only known at runtime
   (for example, agents or tools registered in a database), use the
-  [`DecisionModel` API](/tutorials/decision-models#choice-questions) directly.
+  [`DecisionModel` API](decision-models.md#choice-questions) directly.

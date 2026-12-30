@@ -64,7 +64,7 @@ Assistant assistant = AiServices.create(Assistant.class, model);
 ```
 :::note
 In [Quarkus](https://docs.quarkiverse.io/quarkus-langchain4j/dev/ai-services.html)
-and [Spring Boot](/tutorials/spring-boot-integration#spring-boot-starter-for-declarative-ai-services) applications,
+and [Spring Boot](spring-boot-integration.md#spring-boot-starter-for-declarative-ai-services) applications,
 the autoconfiguration handles creating an `Assistant` bean.
 This means you do not need to call `AiServices.create(...)`, you can simply inject/autowire the `Assistant` wherever it is needed.
 :::
@@ -93,7 +93,7 @@ greatly simplifies using AI Services in Quarkus applications.
 More information can be found [here](https://docs.quarkiverse.io/quarkus-langchain4j/dev/ai-services.html).
 
 ## AI Services in Spring Boot Application
-[LangChain4j Spring Boot starter](/tutorials/spring-boot-integration/#spring-boot-starter-for-declarative-ai-services)
+[LangChain4j Spring Boot starter](spring-boot-integration.md#spring-boot-starter-for-declarative-ai-services)
 greatly simplifies using AI Services in Spring Boot applications.
 
 ## @SystemMessage
@@ -379,7 +379,7 @@ String chat(@UserMessage AudioContent audio, @UserMessage ImageContent image);
 
 AI Service will put all contents into the final `UserMessage` in the order of parameter declaration.
 
-Please check [Content API](/tutorials/chat-and-language-models#multimodality)
+Please check [Content API](chat-and-language-models.md#multimodality)
 for more details on the available content types.
 
 
@@ -390,21 +390,21 @@ AI Service method can return one of the following types:
 - `AiMessage` or `ChatResponse` - in this case the LLM response is returned as-is, without any processing/parsing.
 `ChatResponse` also carries metadata, such as `TokenUsage` and `FinishReason`.
 If AI service did multiple calls to the LLM (e.g., because tools were executed), the `TokenUsage` is the sum of all calls
-- Any type supported by [Structured Outputs](/tutorials/structured-outputs#supported-types) - in this case
+- Any type supported by [Structured Outputs](structured-outputs.md#supported-types) - in this case
 AI service will parse LLM-generated output into a desired type before returning
-- `TokenStream` - to receive the response [as it is generated](/tutorials/ai-services#streaming)
+- `TokenStream` - to receive the response [as it is generated](ai-services.md#streaming)
 - `CompletableFuture<T>` / `CompletionStage<T>` or `Flow.Publisher<...>` - to run the interaction
-[without blocking the calling thread](/tutorials/non-blocking) (experimental)
+[without blocking the calling thread](non-blocking.md) (experimental)
 
 Any type can be additionally wrapped into a `Result<T>` to get extra metadata about AI Service invocation:
 - `TokenUsage` - total number of tokens used during AI service invocation. If AI service did multiple calls to
 the LLM (e.g., because tools were executed), it will sum token usages of all calls.
-- Sources - `Content`s retrieved during [RAG](/tutorials/ai-services#rag) retrieval
-- All [tools](/tutorials/ai-services#tools-function-calling) executed during AI Service invocation (both requests and results)
+- Sources - `Content`s retrieved during [RAG](ai-services.md#rag) retrieval
+- All [tools](ai-services.md#tools-function-calling) executed during AI Service invocation (both requests and results)
 - `FinishReason` of the final chat response
 - All intermediate `ChatResponse`s
 - The final `ChatResponse`
-- The tool calls that wait for approval, when the invocation was suspended for [tool approval](/tutorials/tool-approval)
+- The tool calls that wait for approval, when the invocation was suspended for [tool approval](tool-approval.md)
 
 An example:
 ```java
@@ -442,7 +442,7 @@ as opposed to an unstructured text inside the `String`) from the LLM,
 you can change the return type of your AI Service method from `String` to some other type.
 
 :::note
-More info on Structured Outputs can be found [here](/tutorials/structured-outputs).
+More info on Structured Outputs can be found [here](structured-outputs.md).
 :::
 
 A few examples:
@@ -483,7 +483,7 @@ Priority priority = priorityAnalyzer.analyzePriority("The main payment gateway i
 
 :::tip
 For yes/no questions and choices between fixed options (like the examples above), you can also consider
-[Decision Services](/tutorials/decision-services), which use a [decision model](/tutorials/decision-models)
+[Decision Services](decision-services.md), which use a [decision model](decision-models.md)
 instead of a chat model: they can return a probability for each answer and, with dedicated decision models,
 are typically faster and cheaper.
 :::
@@ -564,7 +564,7 @@ Here is how to enable JSON mode:
         .strictJsonSchema(true)
         .build();
     ```
-    See more details [here](/integrations/language-models/open-ai#structured-outputs).
+    See more details [here](../integrations/language-models/open-ai.md#structured-outputs).
   - For older models without Structured Outputs support:
     ```java
     OpenAiChatModel.builder()
@@ -664,10 +664,10 @@ prompt engineering is your best bet. Also, try lowering the `temperature` for mo
 
 ## Streaming
 
-The AI Service can [stream response](/tutorials/response-streaming) token-by-token
+The AI Service can [stream response](response-streaming.md) token-by-token
 when using the `TokenStream` return type.
 A `Flow.Publisher` return type streams the same interaction without blocking the calling thread -
-see [Non-blocking and Reactive](/tutorials/non-blocking).
+see [Non-blocking and Reactive](non-blocking.md).
 
 ```java
 interface Assistant {
@@ -725,9 +725,9 @@ A failure that happens before the model is called is not ignored: with `ignoreEr
 In both cases, `start()` throws an `IllegalConfigurationException` if the `TokenStream` itself is not configured
 correctly, for example if neither or both of `onError(...)` and `ignoreErrors()` are called.
 
-When tool calls can wait for [tool approval](/tutorials/tool-approval), also register `onToolApprovalRequested(...)`:
+When tool calls can wait for [tool approval](tool-approval.md), also register `onToolApprovalRequested(...)`:
 it is called instead of `onCompleteResponse(...)` when the invocation suspends. See
-[Streaming and asynchronous AI Services](/tutorials/tool-approval#streaming-and-asynchronous-ai-services).
+[Streaming and asynchronous AI Services](tool-approval.md#streaming-and-asynchronous-ai-services).
 
 ### Streaming Cancellation
 
@@ -802,18 +802,18 @@ that the call was cancelled, so that the conversation can go on.
 
 No further request is sent to the LLM. If the AI Service is built with `.compensateOnToolErrors(true)`,
 cancelling also rolls back the tool calls that already succeeded
-(see [Compensating Tool Actions](/tutorials/tools#compensating-tool-actions)).
+(see [Compensating Tool Actions](tools.md#compensating-tool-actions)).
 
 ### Flux
 You can also use `Flux<String>` instead of `TokenStream`.
 (`Flow.Publisher<String>` gives you the same stream without an extra module -
-see [Non-blocking and Reactive](/tutorials/non-blocking).)
+see [Non-blocking and Reactive](non-blocking.md).)
 For this, please import `langchain4j-reactor` module:
 ```xml
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-reactor</artifactId>
-    <version>1.25.0-beta35</version>
+    <version>1.25.1-beta35</version>
 </dependency>
 ```
 ```java
@@ -824,7 +824,7 @@ interface Assistant {
 ```
 
 `Flux<String>` is backed by `TokenStream`, so it works with every provider. The same module also carries the
-Reactor bindings for the [non-blocking modes](/tutorials/non-blocking) — `Mono<T>` and
+Reactor bindings for the [non-blocking modes](non-blocking.md) — `Mono<T>` and
 `Flux<AiServiceStreamingEvent>` — which work only with providers that have implemented them.
 
 [Streaming example](https://github.com/langchain4j/langchain4j-examples/blob/main/other-examples/src/main/java/ServiceWithStreamingExample.java)
@@ -832,7 +832,7 @@ Reactor bindings for the [non-blocking modes](/tutorials/non-blocking) — `Mono
 
 ## Chat Memory
 
-The AI Service can use [chat memory](/tutorials/chat-memory) in order to "remember" previous interactions:
+The AI Service can use [chat memory](chat-memory.md) in order to "remember" previous interactions:
 ```java
 Assistant assistant = AiServices.builder(Assistant.class)
     .chatModel(model)
@@ -930,12 +930,12 @@ In this scenario, the LLM will request to execute the `add(1, 2)` and `multiply(
 before providing a final answer.
 LangChain4j will execute these methods automatically.
 
-More details about tools can be found [here](/tutorials/tools#high-level-tool-api).
+More details about tools can be found [here](tools.md#high-level-tool-api).
 
 
 ## RAG
 
-AI Service can be configured with a `ContentRetriever` in order to enable [naive RAG](/tutorials/rag#naive-rag):
+AI Service can be configured with a `ContentRetriever` in order to enable [naive RAG](rag.md#naive-rag):
 ```java
 EmbeddingStore embeddingStore  = ...
 EmbeddingModel embeddingModel = ...
@@ -949,7 +949,7 @@ Assistant assistant = AiServices.builder(Assistant.class)
 ```
 
 Configuring a `RetrievalAugmentor` provides even more flexibility,
-enabling [advanced RAG](/tutorials/rag#advanced-rag) capabilities such as query transformation, re-ranking, etc:
+enabling [advanced RAG](rag.md#advanced-rag) capabilities such as query transformation, re-ranking, etc:
 ```java
 RetrievalAugmentor retrievalAugmentor = DefaultRetrievalAugmentor.builder()
         .queryTransformer(...)
@@ -1037,7 +1037,7 @@ The LLM evaluates the user's intent against the tool's description to decide whe
 
 This approach allows retrieval to function as an **on-demand capability**, similar to a tool, rather than a mandatory step for every query.
 
-More details about RAG can be found [here](/tutorials/rag).
+More details about RAG can be found [here](rag.md).
 
 More RAG examples can be found [here](https://github.com/langchain4j/langchain4j-examples/tree/main/rag-examples/src/main/java).
 
@@ -1167,7 +1167,7 @@ or, in the long run, even fine-tune a small specialized model for each specific 
 
 ## Testing
 
-- [Testing](/tutorials/testing): how to test AI Services, with model mocks, checks of what they did and model judges
+- [Testing](testing.md): how to test AI Services, with model mocks, checks of what they did and model judges
 
 
 ## Chains (legacy)

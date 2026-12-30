@@ -92,6 +92,26 @@ class DefaultMcpRegistryClientRedirectTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void should_use_the_jdk_client_by_default_even_when_another_client_cannot_configure_redirects(
+            boolean followRedirects) {
+        // given: the only other HTTP client on the classpath cannot configure redirects (like the Spring and
+        // Quarkus clients), and no system property selects it
+        BuilderWithoutRedirectSupport clientBuilder = new BuilderWithoutRedirectSupport();
+        HttpClientBuilderFactory factory = () -> clientBuilder;
+        try (var services = mockStatic(ServiceHelper.class, CALLS_REAL_METHODS)) {
+            services.when(() -> ServiceHelper.loadFactories(HttpClientBuilderFactory.class))
+                    .thenReturn(List.of(factory));
+
+            // when
+            DefaultMcpRegistryClient.builder().followRedirects(followRedirects).build();
+
+            // then
+            assertThat(clientBuilder.built).isFalse();
+        }
+    }
+
     @Test
     void should_reject_following_redirects_with_a_user_provided_client() {
         var builder = DefaultMcpRegistryClient.builder()

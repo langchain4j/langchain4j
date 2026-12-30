@@ -30,12 +30,14 @@ import dev.langchain4j.agentic.planner.AgenticSystemConfigurationException;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.agentic.scope.AgenticScopeAccess;
+import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
 import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
 import dev.langchain4j.data.image.Image;
 import dev.langchain4j.data.message.ImageContent;
 import dev.langchain4j.internal.Json;
 import dev.langchain4j.invocation.InvocationParameters;
 import dev.langchain4j.service.MemoryId;
+import dev.langchain4j.service.ParameterNameResolver;
 import dev.langchain4j.service.TokenStream;
 import java.lang.annotation.Annotation;
 import java.lang.invoke.MethodType;
@@ -51,7 +53,9 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -270,34 +274,6 @@ public class AgentUtil {
                 agentListener(helpers));
     }
 
-    public static AgentInvoker nonAiAgentInvoker(
-            Method agenticMethod, String name, String description, String outputKey, boolean async) {
-        return nonAiAgentInvoker(agenticMethod, name, description, outputKey, async, false, null);
-    }
-
-    public static AgentInvoker nonAiAgentInvoker(
-            Method agenticMethod,
-            String name,
-            String description,
-            String outputKey,
-            boolean async,
-            boolean optional,
-            AgentCondition activationCondition) {
-        return AgentInvoker.fromMethod(
-                new NonAiAgentInstance(
-                        agenticMethod.getDeclaringClass(),
-                        name,
-                        description,
-                        agenticMethod.getGenericReturnType(),
-                        outputKey,
-                        async,
-                        optional,
-                        argumentsFromMethod(agenticMethod),
-                        null,
-                        activationCondition),
-                agenticMethod);
-    }
-
     /**
      * Creates the invoker of a non-AI agent method: its parameters provided by a
      * {@link SupplierParameterResolver} are not agent arguments, and are resolved at each invocation. The given
@@ -421,13 +397,43 @@ public class AgentUtil {
 
     /**
      * Whether the scope holds a response that is not completed yet and suspends the agentic system, for example an
-     * answer that a human has still to give. While this is true, a planner must not test a condition given by its
-     * user, since the condition could read that response and block the calling thread: the planner returns
-     * {@code suspend()} instead, and tests the condition when the system is resumed.
+     * answer that a human has still to give. While this is true, a planner does not test a condition given by its
+     * user, since the condition could read that response, which throws an
+     * {@link AgenticSystemSuspendedException}:
+     * the planner returns {@code suspend()} instead, and tests the condition when the system is resumed. Such a
+     * response can still arrive after this check, from an agent running in parallel or asynchronously, so a planner
+     * also takes that exception, thrown by its condition, as this method returning {@code true}.
      */
     public static boolean hasSuspendedResponses(AgenticScope agenticScope) {
         return agenticScope.state().values().stream()
-                .anyMatch(value -> value instanceof SuspendedResponse<?> response && !response.isDone());
+                .anyMatch(value -> value instanceof DelayedResponse<?> response && response.suspendsTheSystem());
+    }
+
+    /**
+     * @return the arguments of an invocation of the given method by the names of its parameters, which are the
+     *         entries of its input for a method taking a single map
+     */
+    public static Map<String, Object> argToMap(Method method, Object[] args) {
+        Parameter[] parameters = method.getParameters();
+        if (parameters.length == 1 && Map.class.isAssignableFrom(parameters[0].getType())) {
+            return (Map<String, Object>) args[0];
+        }
+        if (args == null || args.length == 0) {
+            return Map.of();
+        }
+        Map<String, Object> namedArgs = new HashMap<>();
+        for (int i = 0; i < args.length; i++) {
+            namedArgs.put(ParameterNameResolver.name(parameters[i]), args[i]);
+        }
+        return namedArgs;
+    }
+
+    /**
+     * @return the number that the saved execution state of a planner holds under the given key, as an int, or the
+     *         given default when it has none
+     */
+    public static int intState(Map<String, Object> state, String key, int defaultValue) {
+        return state.get(key) instanceof Number number ? number.intValue() : defaultValue;
     }
 
     /**
@@ -445,6 +451,21 @@ public class AgentUtil {
                     + " agent without a memory id");
         }
         return memoryId;
+    }
+
+    /**
+     * Throws the suspension of the agentic system that the given failure is, or is caused by, if any, so that it is
+     * not wrapped like other failures. An agent or a condition can read from the scope a response that is still to be
+     * completed, which suspends the system, from inside a function that wraps what it throws, like the one of an
+     * {@code agentAction} or a method invoked by reflection.
+     */
+    public static void rethrowSuspension(Throwable failure) {
+        Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>()); // a cause chain can have a cycle
+        for (Throwable cause = failure; cause != null && seen.add(cause); cause = cause.getCause()) {
+            if (cause instanceof AgenticSystemSuspendedException suspended) {
+                throw suspended;
+            }
+        }
     }
 
     /**
@@ -775,22 +796,25 @@ public class AgentUtil {
                 invocationHandler);
     }
 
-    public static Map<String, Class<?>> agenticSystemDataTypes(AgentInstance rootAgent) {
-        Map<String, Class<?>> dataTypes = new HashMap<>();
-        collectAgenticSystemDataTypes(rootAgent, dataTypes);
-        return dataTypes;
+    /**
+     * @return the given agents and the agents that they are made of, at any depth, each of them before the ones that
+     *         it is made of
+     */
+    public static Stream<AgentInstance> withDescendants(List<? extends AgentInstance> agents) {
+        return agents.stream().flatMap(agent -> Stream.concat(Stream.of(agent), withDescendants(agent.subagents())));
     }
 
-    private static void collectAgenticSystemDataTypes(AgentInstance rootAgent, Map<String, Class<?>> dataTypes) {
-        for (AgentArgument arg : rootAgent.arguments()) {
-            recordType(dataTypes, arg.name(), arg.type());
-        }
-        if (rootAgent.outputKey() != null) {
-            recordType(dataTypes, rootAgent.outputKey(), rootAgent.outputType());
-        }
-        for (AgentInstance subagent : rootAgent.subagents()) {
-            collectAgenticSystemDataTypes(subagent, dataTypes);
-        }
+    public static Map<String, Class<?>> agenticSystemDataTypes(AgentInstance rootAgent) {
+        Map<String, Class<?>> dataTypes = new HashMap<>();
+        withDescendants(List.of(rootAgent)).forEach(agent -> {
+            for (AgentArgument arg : agent.arguments()) {
+                recordType(dataTypes, arg.name(), arg.type());
+            }
+            if (agent.outputKey() != null) {
+                recordType(dataTypes, agent.outputKey(), agent.outputType());
+            }
+        });
+        return dataTypes;
     }
 
     private static void recordType(Map<String, Class<?>> dataTypes, String name, Type type) {
