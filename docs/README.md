@@ -171,7 +171,8 @@ OpenAiChatModel
 ````
 
 It becomes a table with every option of `OpenAiChatModel.builder()`: its name, its type, its default and the first
-sentence of its Javadoc, marked "Deprecated", "Experimental" or "Since <version>" where the code says so. When the
+sentence of its Javadoc, marked "Deprecated", "Experimental" or "Since <version>" where the code says so ("Not released
+yet" when that version is newer than the release in `release.json`). When the
 generator finds contract tests of the class (see [Reference tables](#reference-tables)), a second table shows the
 contract test results: what these tests check, and "Not tested" for the rest. No second table does not always mean
 that the class has no contract tests. Write the full name (`dev.langchain4j.model.openai.OpenAiChatModel`)
@@ -216,8 +217,7 @@ fails there when a `reference` block or a file in `reference/` names it, and a r
       "OpenAiChatModel": {
         "options": {
           "timeout": {
-            "default": "15 seconds to connect, 60 seconds to read",
-            "description": "Sets the connect and read timeouts of each HTTP request."
+            "description": "The connect and read timeout of each HTTP request. When it is not set, the model waits 15 seconds to connect and 60 seconds to read."
           }
         }
       }
@@ -225,9 +225,11 @@ fails there when a `reference` block or a file in `reference/` names it, and a r
   }
   ```
 
-  `description` replaces the Javadoc sentence. An option override applies to every builder of the class that has
-  the option. The run fails when this file names a class or an option that does not
-  exist, or sets a default that the code already gives.
+  `description` replaces the Javadoc sentence. `default` is a JSON string, number or boolean, and the table shows it
+  as Java: `"text"`, `3`, `false`. When the default is not one such value (as for `timeout` above, which has two),
+  say it in `description` instead. An option override applies to every builder of the class that has the option.
+  The run fails when this file names a class or an option that does not exist, or sets a default that the code
+  already gives. Run `npm run reference` again after you change a file in `reference/`.
 - **Contract test results:** read from the `src/test/java` folders, from the contract tests of `langchain4j-core`
   (`AbstractChatModelIT`, `AbstractStreamingChatModelIT`, `AbstractEmbeddingModelIT`, `AbstractDecisionModelIT`,
   `EmbeddingStoreWithFilteringIT` and the other `EmbeddingStore*IT`). Each `supportsX()` method of the contract is a
@@ -235,12 +237,11 @@ fails there when a `reference` block or a file in `reference/` names it, and a r
   class of a test is found by the `X.builder()` or `new X(...)` calls in the methods that give the object under test
   (for example `models()` or `embeddingStore()`), also through fields, local variables and other classes of the
   module that these methods call. A class that a test builds in another way (for example in a test fixture that
-  the generator does not follow) gets no contract test table. A value is shown only when a test checks it:
-  - a value that the test class (or its own superclass in the same module) sets counts when at least one test of the
-    contract that is guarded by it still runs: named in its `@EnabledIf` or `@DisabledIf`, or called in its body;
-  - a value inherited from the contract counts only when a test that runs for this class checks that value. For
-    example, the contract's `supportsChatAsync()` returns `false`, which only means that the async test does not
-    run, so the table says "Not tested" and not "No".
+  the generator does not follow) gets no contract test table. A value is shown only when a test that runs with that
+  value checks it, whether the test class sets the value or inherits it from the contract. For example, a test with
+  `@EnabledIf("supportsChatAsync")` checks `supportsChatAsync()` only when it is `true`: when the value is `false`,
+  the test does not run, so the table says "Not tested" and not "No". A test that starts with
+  `assumeTrue(supportsModelNames() && rejectsUnknownModelNames())` runs only when both are `true`.
 
   A test that the class overrides with `@Disabled`, or without a test annotation, does not count. Anything else is
   "Not tested", except `supportsDefaultRequestParameters`: the contract checks it only in the tests of features that
