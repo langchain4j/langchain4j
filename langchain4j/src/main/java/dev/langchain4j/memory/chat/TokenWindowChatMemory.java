@@ -55,6 +55,7 @@ public class TokenWindowChatMemory implements ChatMemory {
     private final TokenCountEstimator tokenCountEstimator;
     private final ChatMemoryStore store;
     private final boolean alwaysKeepSystemMessageFirst;
+    private final ToolResultCompactor toolResultCompactor;
 
     private TokenWindowChatMemory(Builder builder) {
         this.id = ensureNotNull(builder.id, "id");
@@ -63,6 +64,7 @@ public class TokenWindowChatMemory implements ChatMemory {
         this.tokenCountEstimator = ensureNotNull(builder.tokenCountEstimator, "tokenCountEstimator");
         this.store = ensureNotNull(builder.store(), "store");
         this.alwaysKeepSystemMessageFirst = getOrDefault(builder.alwaysKeepSystemMessageFirst, false);
+        this.toolResultCompactor = builder.toolResultCompactor;
     }
 
     @Override
@@ -115,6 +117,10 @@ public class TokenWindowChatMemory implements ChatMemory {
             messages.add(0, message);
         } else {
             messages.add(message);
+        }
+
+        if (toolResultCompactor != null) {
+            toolResultCompactor.compact(messages);
         }
 
         Integer maxTokens = maxTokensProvider.apply(id);
@@ -176,6 +182,9 @@ public class TokenWindowChatMemory implements ChatMemory {
         Integer maxTokens = maxTokensProvider.apply(id);
         ensureGreaterThanZero(maxTokens, "maxTokens");
         List<ChatMessage> messages = new LinkedList<>(stored);
+        if (toolResultCompactor != null) {
+            toolResultCompactor.compact(messages);
+        }
         ensureCapacity(messages, maxTokens, tokenCountEstimator);
         return messages;
     }
@@ -229,6 +238,7 @@ public class TokenWindowChatMemory implements ChatMemory {
         private TokenCountEstimator tokenCountEstimator;
         private ChatMemoryStore store;
         private Boolean alwaysKeepSystemMessageFirst;
+        private ToolResultCompactor toolResultCompactor;
 
         /**
          * @param id The ID of the {@link ChatMemory}.
@@ -288,6 +298,19 @@ public class TokenWindowChatMemory implements ChatMemory {
          */
         public Builder alwaysKeepSystemMessageFirst(Boolean alwaysKeepSystemMessageFirst) {
             this.alwaysKeepSystemMessageFirst = alwaysKeepSystemMessageFirst;
+            return this;
+        }
+
+        /**
+         * @param toolResultCompactor An optional {@link ToolResultCompactor} that clears old tool
+         *                            execution results before the eviction strategy removes whole messages.
+         *                            If not provided, tool results are evicted like any other message.
+         * @return builder
+         * @since 1.27.0
+         */
+        @dev.langchain4j.Experimental
+        public Builder toolResultCompactor(ToolResultCompactor toolResultCompactor) {
+            this.toolResultCompactor = toolResultCompactor;
             return this;
         }
 

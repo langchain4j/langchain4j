@@ -52,6 +52,7 @@ public class MessageWindowChatMemory implements ChatMemory {
     private final Function<Object, Integer> maxMessagesProvider;
     private final ChatMemoryStore store;
     private final boolean alwaysKeepSystemMessageFirst;
+    private final ToolResultCompactor toolResultCompactor;
 
     private MessageWindowChatMemory(Builder builder) {
         this.id = ensureNotNull(builder.id, "id");
@@ -59,6 +60,7 @@ public class MessageWindowChatMemory implements ChatMemory {
         ensureGreaterThanZero(this.maxMessagesProvider.apply(this.id), "maxMessages");
         this.store = ensureNotNull(builder.store(), "store");
         this.alwaysKeepSystemMessageFirst = getOrDefault(builder.alwaysKeepSystemMessageFirst, false);
+        this.toolResultCompactor = builder.toolResultCompactor;
     }
 
     @Override
@@ -111,6 +113,10 @@ public class MessageWindowChatMemory implements ChatMemory {
             messages.add(0, message);
         } else {
             messages.add(message);
+        }
+
+        if (toolResultCompactor != null) {
+            toolResultCompactor.compact(messages);
         }
 
         Integer maxMessages = this.maxMessagesProvider.apply(this.id);
@@ -172,6 +178,9 @@ public class MessageWindowChatMemory implements ChatMemory {
         Integer maxMessages = this.maxMessagesProvider.apply(this.id);
         ensureGreaterThanZero(maxMessages, "maxMessages");
         List<ChatMessage> messages = new LinkedList<>(stored);
+        if (toolResultCompactor != null) {
+            toolResultCompactor.compact(messages);
+        }
         ensureCapacity(messages, maxMessages);
         return messages;
     }
@@ -211,6 +220,7 @@ public class MessageWindowChatMemory implements ChatMemory {
         private Function<Object, Integer> maxMessagesProvider;
         private ChatMemoryStore store;
         private Boolean alwaysKeepSystemMessageFirst;
+        private ToolResultCompactor toolResultCompactor;
 
         /**
          * @param id The ID of the {@link ChatMemory}.
@@ -263,6 +273,19 @@ public class MessageWindowChatMemory implements ChatMemory {
          */
         public Builder alwaysKeepSystemMessageFirst(Boolean alwaysKeepSystemMessageFirst) {
             this.alwaysKeepSystemMessageFirst = alwaysKeepSystemMessageFirst;
+            return this;
+        }
+
+        /**
+         * @param toolResultCompactor An optional {@link ToolResultCompactor} that clears old tool
+         *                            execution results before the eviction strategy removes whole messages.
+         *                            If not provided, tool results are evicted like any other message.
+         * @return builder
+         * @since 1.27.0
+         */
+        @dev.langchain4j.Experimental
+        public Builder toolResultCompactor(ToolResultCompactor toolResultCompactor) {
+            this.toolResultCompactor = toolResultCompactor;
             return this;
         }
 
