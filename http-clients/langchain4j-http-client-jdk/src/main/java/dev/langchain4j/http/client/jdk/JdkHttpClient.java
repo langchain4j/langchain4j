@@ -30,6 +30,8 @@ import java.net.http.HttpRequest.BodyPublisher;
 import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandlers;
+import java.net.http.HttpResponse.BodySubscriber;
+import java.net.http.HttpResponse.BodySubscribers;
 import java.net.http.HttpTimeoutException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -294,7 +296,7 @@ public class JdkHttpClient implements HttpClient, AutoCloseable {
      * Cold {@link Publisher} that drives the JDK {@code HttpClient} on each subscribe and delivers
      * parsed {@link HttpStreamingEvent}s through a Mutiny Zero {@code Tube}. Fully non-blocking:
      * the response body arrives as a {@link Publisher}{@code <List<ByteBuffer>>} from the JDK
-     * (via {@code BodyHandlers.ofPublisher()}), bytes are pushed through the supplied
+     * (via {@code BodySubscribers.ofPublisher()}), bytes are pushed through the supplied
      * {@link ServerSentEventParser}'s incremental mode, and complete events are forwarded to the
      * downstream subscriber. No thread is pinned for the lifetime of the stream.
      */
@@ -330,9 +332,6 @@ public class JdkHttpClient implements HttpClient, AutoCloseable {
                 if (tube.cancelled()) {
                     return;
                 }
-                CompletableFuture<HttpResponse<Publisher<List<ByteBuffer>>>> future =
-                        client.sendAsync(request, BodyHandlers.ofPublisher());
-
                 // Any terminal signal must release the HTTP call: the future (if still pending headers) and the
                 // body subscription (if we're already streaming). Using whenTerminates rather than whenCancelled
                 // covers not only a downstream cancel but also a buffer overflow (which fails the tube internally) -
@@ -352,13 +351,31 @@ public class JdkHttpClient implements HttpClient, AutoCloseable {
                         }
                     }
                 };
+                // The body is kept as soon as the JDK client creates it, which is before the response reaches the
+                // future. A cancellation can complete the future while the response is on its way to it: the
+                // response is then never delivered, and its body can only be released from here. The JDK client
+                // does not terminate, and so does not close, while a body is neither read nor cancelled.
+                AtomicBoolean released = new AtomicBoolean();
+                CompletableFuture<HttpResponse<Publisher<List<ByteBuffer>>>> future =
+                        client.sendAsync(request, responseInfo -> {
+                            BodySubscriber<Publisher<List<ByteBuffer>>> bodySubscriber = BodySubscribers.ofPublisher();
+                            bodySubscriber.getBody().thenAccept(body -> {
+                                bodyPublisherRef.set(body);
+                                if (released.get()) {
+                                    cancelBody.run();
+                                }
+                            });
+                            return bodySubscriber;
+                        });
                 tube.whenTerminates(() -> {
+                    released.set(true);
                     future.cancel(true);
                     cancelBody.run();
                 });
                 // Cancellation may have won after sendAsync started but before the termination
                 // action was registered. Tube does not replay termination to late listeners.
                 if (tube.cancelled()) {
+                    released.set(true);
                     future.cancel(true);
                     cancelBody.run();
                 }
