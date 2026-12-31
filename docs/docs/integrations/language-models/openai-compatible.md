@@ -45,12 +45,13 @@ StreamingChatModel model = OpenAiStreamingChatModel.builder()
         .accumulateToolCallId(false) // Set to false for DeepSeek, Qwen, etc.
         .build();
     ```
-Below we provide specific examples for popular OpenAI-compatible APIs, including OrcaRouter, Tuning Engines, Groq, Docker Model Runner, GPT4All, Ollama, and LM Studio.
+Below we provide specific examples for popular OpenAI-compatible APIs, including OrcaRouter, Tuning Engines, Hopscotch, Groq, Docker Model Runner, GPT4All, Ollama, and LM Studio.
 
 ### Contents:
 - [Prerequisites for Using OpenAI-Compatible Language Models](#prerequisites-for-using-openai-compatible-language-models)
 - [OrcaRouter](#orcarouter)
 - [Tuning Engines](#tuning-engines)
+- [Hopscotch](#hopscotch)
 - [Groq](#groq)
 - [Docker Model Runner](#docker-model-runner)
 - [GPT4All](#gpt4all)
@@ -118,6 +119,27 @@ ChatModel model = OpenAiChatModel.builder()
         .modelName("gpt-6-luna")
         .build();
 ```
+
+## Hopscotch
+
+**Deployment:** SaaS (key required)
+
+**Description:** [Hopscotch](https://hopscotchlabs.ai) is an OpenAI-compatible LLM router with 500+ models at provider rate-card prices.
+
+**Setup:**
+To use Hopscotch, you'll need an API key from [Hopscotch](https://hopscotchlabs.ai).
+
+Configure LangChain4j's `OpenAiChatModel` or `OpenAiStreamingChatModel`:
+```java
+ChatModel model = OpenAiChatModel.builder()
+        .baseUrl("https://api.hopscotchlabs.ai/v1")
+        .apiKey(System.getenv("HOPSCOTCH_API_KEY"))
+        .modelName("z-ai/glm-5.3")
+        .maxTokens(1024)
+        .build();
+```
+Model names take the form `provider/model`, for example `anthropic/claude-sonnet-5-5`. A name without a provider prefix is rejected with HTTP 400. Set `maxTokens` rather than `maxCompletionTokens`, since some models only honour `max_tokens`. This example covers chat models. Hopscotch also serves embeddings at `/v1/embeddings` (for example `cohere/embed-english-v3.0`), but this section does not cover `EmbeddingModel`.
+You can find available model names on the [Hopscotch models page](https://docs.hopscotchlabs.ai/features/models) and setup notes in the [Hopscotch integrations guide](https://docs.hopscotchlabs.ai/integrations/overview).
 
 ## Groq
 
