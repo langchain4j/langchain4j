@@ -3,17 +3,19 @@ package dev.langchain4j.agentic.supervisor;
 import static dev.langchain4j.agentic.declarative.DeclarativeUtil.agenticScopeFunction;
 import static dev.langchain4j.agentic.declarative.DeclarativeUtil.buildAgentFeatures;
 import static dev.langchain4j.agentic.declarative.DeclarativeUtil.checkReturnType;
+import static dev.langchain4j.agentic.declarative.DeclarativeUtil.configureOutput;
 import static dev.langchain4j.agentic.declarative.DeclarativeUtil.invokeSupplierWithResolvers;
-import static dev.langchain4j.agentic.declarative.DeclarativeUtil.selectMethod;
 import static dev.langchain4j.agentic.internal.AgentUtil.validateAgentClass;
 
 import dev.langchain4j.agentic.declarative.ChatMemoryProviderSupplier;
 import dev.langchain4j.agentic.declarative.ChatModelSupplier;
-import dev.langchain4j.agentic.declarative.Output;
 import dev.langchain4j.agentic.declarative.SupervisorRequest;
 import dev.langchain4j.agentic.internal.AbstractServiceBuilder;
+import dev.langchain4j.agentic.internal.AgentHelpers;
 import dev.langchain4j.agentic.internal.Context;
+import dev.langchain4j.agentic.internal.CurrentPlanningContext;
 import dev.langchain4j.agentic.internal.ResolvedParameters;
+import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.AgenticService;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.memory.ChatMemory;
@@ -21,6 +23,9 @@ import dev.langchain4j.memory.chat.ChatMemoryProvider;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.service.IllegalConfigurationException;
 import java.lang.reflect.Method;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.List;
 import java.util.function.Function;
 
 public class SupervisorAgentServiceImpl<T> extends AbstractServiceBuilder<T, SupervisorAgentServiceImpl<T>>
@@ -37,8 +42,6 @@ public class SupervisorAgentServiceImpl<T> extends AbstractServiceBuilder<T, Sup
 
     private Function<AgenticScope, String> requestGenerator;
     private String supervisorContext;
-    private ChatModel contextSummarizerModel;
-    private Context.ContextSummarizer contextSummarizer;
 
     public SupervisorAgentServiceImpl(Class<T> agentServiceClass, Method agenticMethod) {
         this(agentServiceClass, agenticMethod, null);
@@ -46,7 +49,25 @@ public class SupervisorAgentServiceImpl<T> extends AbstractServiceBuilder<T, Sup
 
     public SupervisorAgentServiceImpl(Class<T> agentServiceClass, Method agenticMethod, ChatModel chatModel) {
         super(agentServiceClass, agenticMethod);
-        configureSupervisor(agentServiceClass, chatModel);
+        if (!configureSupervisor(AgentHelpers.staticOnly(agentServiceClass))) {
+            this.chatModel(chatModel);
+        }
+    }
+
+    /**
+     * @param chatModel the chat model of the supervisor, unless a {@link ChatModelSupplier} helper provides one
+     * @param helperObjects the helper objects of the agent, whose instance helper methods configure it together
+     *        with the static methods of its type
+     */
+    public SupervisorAgentServiceImpl(
+            Class<T> agentServiceClass, Method agenticMethod, ChatModel chatModel, List<Object> helperObjects) {
+        this(agentServiceClass, agenticMethod, chatModel);
+        helperObjects(helperObjects);
+    }
+
+    @Override
+    protected void applyHelperObjects(List<Object> helperObjects) {
+        configureSupervisor(AgentHelpers.instanceOnly(agentServiceClass, helperObjects));
     }
 
     public T build() {
@@ -56,16 +77,22 @@ public class SupervisorAgentServiceImpl<T> extends AbstractServiceBuilder<T, Sup
         }
 
         Context.ContextSummarizer summarizer = contextSummarizer();
-        return build(() -> new SupervisorPlanner(
+        AtomicBoolean subagentsDescriptionsChecked = new AtomicBoolean();
+        // its planners are created before the supervisor itself, the first one while it is being built, and ask for
+        // its agent id later
+        AtomicReference<AgentInstance> supervisor = new AtomicReference<>();
+        T agent = build(() -> new SupervisorPlanner(
                 chatModel,
                 chatMemoryProvider,
                 maxAgentsInvocations,
                 contextStrategy,
                 responseStrategy,
                 requestGenerator,
-                outputKey,
-                output,
-                summarizer));
+                summarizer,
+                subagentsDescriptionsChecked,
+                () -> supervisor.get().agentId()));
+        supervisor.set((AgentInstance) agent);
+        return agent;
     }
 
     public static SupervisorAgentService<SupervisorAgent> builder() {
@@ -128,49 +155,51 @@ public class SupervisorAgentServiceImpl<T> extends AbstractServiceBuilder<T, Sup
         return "Supervisor";
     }
 
-    private synchronized Context.ContextSummarizer contextSummarizer() {
+    /**
+     * @return the summarizer of the context of the supervisor being built, shared by the planners of all its
+     *         invocations, or {@code null} when its context strategy does not summarize
+     */
+    private Context.ContextSummarizer contextSummarizer() {
         if (contextStrategy == SupervisorContextStrategy.CHAT_MEMORY) {
             return null;
         }
-        if (contextSummarizer == null || contextSummarizerModel != chatModel) {
-            if (chatModel == null) {
-                throw new IllegalConfigurationException(
-                        "A ChatModel is required to summarize context for a supervisor agent.");
-            }
-            contextSummarizerModel = chatModel;
-            contextSummarizer = Context.createSummarizer(chatModel);
+        if (chatModel == null) {
+            throw new IllegalConfigurationException(
+                    "A ChatModel is required to summarize context for a supervisor agent.");
         }
-        return contextSummarizer;
+        return Context.createSummarizer(chatModel, CurrentPlanningContext::reportChatModelResponse);
     }
 
-    private void configureSupervisor(Class<T> agentServiceClass, ChatModel chatModel) {
-        selectMethod(agentServiceClass, method -> method.isAnnotationPresent(SupervisorRequest.class))
-                .map(m -> {
-                    checkReturnType(m, String.class);
-                    return agenticScopeFunction(agentServiceClass, m, String.class);
+    /**
+     * Applies the helpers of the supervisor to this builder.
+     *
+     * @return whether a chat model supplier has been applied
+     */
+    private boolean configureSupervisor(AgentHelpers helpers) {
+        Class<?> agentServiceClass = helpers.agentType();
+        helpers.select(SupervisorRequest.class)
+                .map(helper -> {
+                    checkReturnType(helper.method(), String.class);
+                    return agenticScopeFunction(agentServiceClass, helper, String.class);
                 })
                 .ifPresent(this::requestGenerator);
 
-        selectMethod(agentServiceClass, method -> method.isAnnotationPresent(ChatModelSupplier.class))
-                .map(method -> {
-                    checkReturnType(method, ChatModel.class);
-                    return invokeSupplierWithResolvers(agentServiceClass, method, ChatModel.class);
-                })
-                .ifPresentOrElse(this::chatModel, () -> this.chatModel(chatModel));
+        boolean chatModelSupplied = helpers.select(ChatModelSupplier.class)
+                .map(helper -> invokeSupplierWithResolvers(agentServiceClass, helper, ChatModel.class))
+                .map(this::chatModel)
+                .isPresent();
 
-        selectMethod(agentServiceClass, method -> method.isAnnotationPresent(ChatMemoryProviderSupplier.class))
-                .map(method -> {
-                    checkReturnType(method, ChatMemory.class);
+        helpers.select(ChatMemoryProviderSupplier.class)
+                .map(helper -> {
+                    checkReturnType(helper.method(), ChatMemory.class);
                     ResolvedParameters parameters =
-                            ResolvedParameters.of(agentServiceClass, method).checkFrameworkParameters(Object.class);
+                            ResolvedParameters.of(agentServiceClass, helper).checkFrameworkParameters(Object.class);
                     return (ChatMemoryProvider) memoryId -> parameters.invoke(memoryId);
                 })
                 .ifPresent(this::chatMemoryProvider);
 
-        selectMethod(agentServiceClass, method -> method.isAnnotationPresent(Output.class))
-                .map(m -> agenticScopeFunction(agentServiceClass, m, Object.class))
-                .ifPresent(this::output);
-
-        buildAgentFeatures(agentServiceClass, this);
+        configureOutput(helpers, this);
+        buildAgentFeatures(helpers, this);
+        return chatModelSupplied;
     }
 }

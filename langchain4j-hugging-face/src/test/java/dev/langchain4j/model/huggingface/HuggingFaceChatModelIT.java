@@ -3,24 +3,16 @@ package dev.langchain4j.model.huggingface;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.openai.OpenAiChatModel;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIf;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
-import org.junit.jupiter.api.condition.EnabledOnJre;
 
-import java.time.LocalDate;
-
-import static java.time.DayOfWeek.MONDAY;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.junit.jupiter.api.condition.JRE.JAVA_17;
 
-@EnabledIf(value = "isMonday", disabledReason = "Not enough credits in the HF plan to run it more often")
-@EnabledOnJre(value = JAVA_17, disabledReason = "Not enough credits in the HF plan to run it more often")
+@EnabledIfEnvironmentVariable(
+        named = "LC4J_RUN_WEEKLY_ITS",
+        matches = "true",
+        disabledReason = "Expensive: CI runs it once a week in the nightly build and in the release check. To run it locally, set LC4J_RUN_WEEKLY_ITS=true")
 @EnabledIfEnvironmentVariable(named = "HF_API_KEY", matches = ".+")
 class HuggingFaceChatModelIT {
-
-    public static boolean isMonday() {
-        return LocalDate.now().getDayOfWeek() == MONDAY;
-    }
 
     @Test
     void should_send_messages_and_receive_response() {
@@ -29,7 +21,7 @@ class HuggingFaceChatModelIT {
         ChatModel model = OpenAiChatModel.builder()
                 .apiKey(System.getenv("HF_API_KEY"))
                 .baseUrl("https://router.huggingface.co/v1")
-                .modelName("Qwen/Qwen2.5-Coder-3B-Instruct:nscale")
+                .modelName("Qwen/Qwen3.5-9B")
                 .build();
 
         // when

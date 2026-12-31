@@ -11,7 +11,7 @@ sidebar_position: 2
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-bedrock</artifactId>
-    <version>1.22.0</version>
+    <version>1.26.0</version>
 </dependency>
 ```
 
@@ -68,7 +68,7 @@ EmbeddingResponse response = model.embed(EmbeddingRequest.builder()
 ```
 
 Titan requires **base64** image data (a URL is not supported). Listeners can be configured via
-`.listeners(...)`. See [Embedding Model](/tutorials/rag#embedding-model) for the request/response API.
+`.listeners(...)`. See [Embedding Model](../../tutorials/rag.md#embedding-model) for the request/response API.
 
 ## Examples
 

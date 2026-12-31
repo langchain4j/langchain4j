@@ -11,10 +11,10 @@ This is the documentation for the `OpenAI` integration, that uses a custom Java 
 
 LangChain4j provides 3 different integrations with OpenAI for generating images, and this is #1 :
 
-- [OpenAI](/integrations/language-models/open-ai) uses a custom Java implementation of the OpenAI REST API, that works best with Quarkus (as it uses the Quarkus REST client) and Spring (as it uses Spring's RestClient).
+- [OpenAI](../language-models/open-ai.md) uses a custom Java implementation of the OpenAI REST API, that works best with Quarkus (as it uses the Quarkus REST client) and Spring (as it uses Spring's RestClient).
 
-- [OpenAI Official SDK](/integrations/language-models/open-ai-official) uses the official OpenAI Java SDK.
-- [Azure OpenAI](/integrations/language-models/azure-open-ai) uses the Azure SDK from Microsoft, and works best if you are using the Microsoft Java stack, including advanced Azure authentication mechanisms.
+- [OpenAI Official SDK](../language-models/open-ai-official.md) uses the official OpenAI Java SDK.
+- [Azure OpenAI](../language-models/azure-open-ai.md) uses the Azure SDK from Microsoft, and works best if you are using the Microsoft Java stack, including advanced Azure authentication mechanisms.
 
 :::
 
@@ -25,7 +25,7 @@ LangChain4j provides 3 different integrations with OpenAI for generating images,
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai</artifactId>
-    <version>1.22.0</version>
+    <version>1.26.0</version>
 </dependency>
 ```
 
@@ -34,20 +34,20 @@ LangChain4j provides 3 different integrations with OpenAI for generating images,
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai-spring-boot4-starter</artifactId>
-    <version>1.22.0-beta32</version>
+    <version>1.26.0-beta36</version>
 </dependency>
 ```
 
 :::note
 This starter requires **Spring Boot 4**. On **Spring Boot 3**, use `langchain4j-open-ai-spring-boot-starter` instead.
-See [Spring Boot Integration](/tutorials/spring-boot-integration#supported-versions) for details.
+See [Spring Boot Integration](../../tutorials/spring-boot-integration.md#supported-versions) for details.
 :::
 
 
 :::note
 
 OpenAI has deprecated the DALL·E 2 and DALL·E 3 models in favor of the new GPT image models
-(`gpt-image-1`, `gpt-image-1-mini`, `gpt-image-1.5`, `gpt-image-2`, `chatgpt-image-latest`).
+(such as `gpt-image-2.6-sunburst` and `gpt-image-2.6-flare`).
 The DALL·E-specific parameters `style` and `response-format` are no longer supported by the API and
 have been removed. New parameters `background`, `output-format`, `output-compression`, and `moderation`
 are available instead.
@@ -60,7 +60,7 @@ are available instead.
 ```java
 ImageModel model = OpenAiImageModel.builder()
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-image-1")
+        .modelName("gpt-image-2.6-flare")
         .build();
 ```
 
@@ -69,7 +69,7 @@ Add to the `application.properties`:
 ```properties
 # Mandatory properties:
 langchain4j.open-ai.image-model.api-key=${OPENAI_API_KEY}
-langchain4j.open-ai.image-model.model-name=gpt-image-1
+langchain4j.open-ai.image-model.model-name=gpt-image-2.6-flare
 
 # Optional properties:
 langchain4j.open-ai.image-model.background=...

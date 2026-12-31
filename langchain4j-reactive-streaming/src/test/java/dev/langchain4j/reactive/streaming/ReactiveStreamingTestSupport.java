@@ -2,6 +2,8 @@ package dev.langchain4j.reactive.streaming;
 
 import dev.langchain4j.model.chat.response.ChatModelStreamingEvent;
 import dev.langchain4j.model.chat.response.PartialResponse;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.util.List;
 import java.util.concurrent.Flow;
 import org.reactivestreams.tck.TestEnvironment;
@@ -112,6 +114,27 @@ public final class ReactiveStreamingTestSupport {
                 // (WritingThread.add -> Object.notify()); the worker can briefly park on that handoff - the logging
                 // backend's internals, not our pipeline. Tolerate it so logging=true does not flake.
                 .allowBlockingCallsInside("org.tinylog.core.WritingThread", "add")
+                // JDK HttpClient bookkeeping, not application blocking: its selector thread
+                // ("HttpClient-<id>-SelectorManager", matched by the "HttpClient-" prefix) and the workers that
+                // register I/O events with it share a short lock (a ReentrantLock in recent JDKs), which can briefly
+                // park when the other side holds it.
+                .allowBlockingCallsInside("jdk.internal.net.http.HttpClientImpl$SelectorManager", "run")
+                .allowBlockingCallsInside("jdk.internal.net.http.HttpClientImpl$SelectorManager", "register")
                 .blockingMethodCallback(method -> violations.add(new BlockingOperationError(method)));
+    }
+
+    /**
+     * The full stack trace of each recorded BlockHound violation, for the failure message of an assertion on them.
+     * AssertJ's default message cuts every stack after a few frames, so it shows BlockHound's own frames but not the
+     * code that actually blocked.
+     *
+     * @param violations the blocking calls recorded by a {@link #blockHoundBuilder(List, String...)} callback
+     */
+    public static String stackTracesOf(List<Throwable> violations) {
+        StringWriter stackTraces = new StringWriter();
+        PrintWriter writer = new PrintWriter(stackTraces);
+        violations.forEach(violation -> violation.printStackTrace(writer));
+        writer.flush();
+        return stackTraces.toString();
     }
 }

@@ -6,6 +6,12 @@
       "differences": [
         {
           "ignore": true,
+          "code": "java.class.removed",
+          "old": "class dev.langchain4j.mcp.client.transport.McpOperationHandler",
+          "justification": "McpOperationHandler is now annotated @Internal: it is plumbing between DefaultMcpClient and the transports, which only receive it through McpTransport.start(...) and never construct it. Its two positional constructors (13 and 14 arguments) are replaced by McpOperationHandler.builder(). The class itself is still present; it is only absent from the analysed API because @dev.langchain4j.Internal-annotated elements are excluded from Revapi, and the released baseline does not carry the annotation yet. This entry can go once a release carries it."
+        },
+        {
+          "ignore": true,
           "code": "java.annotation.removed",
           "old": "method void dev.langchain4j.mcp.client.McpPrompt::<init>(java.lang.String, java.lang.String, java.util.List<dev.langchain4j.mcp.client.McpPromptArgument>)",
           "new": "method void dev.langchain4j.mcp.client.McpPrompt::<init>(java.lang.String, java.lang.String, java.util.List<dev.langchain4j.mcp.client.McpPromptArgument>)",
@@ -462,6 +468,15 @@
           "code": "java.method.removed",
           "old": "method java.util.Map<java.lang.String, com.fasterxml.jackson.databind.JsonNode> dev.langchain4j.mcp.registryclient.model.McpMeta::getPublisherProvided()",
           "justification": "Deprecated for removal since 1.20.0 because it exposed Jackson 2 types, which kept applications from excluding Jackson 2. The replacement exists since 1.20.0: McpMeta.publisherProvided()."
+        },
+        {
+          "ignore": true,
+          "code": "java.annotation.attributeValueChanged",
+          "old": "interface dev.langchain4j.mcp.client.McpPromptContent",
+          "new": "interface dev.langchain4j.mcp.client.McpPromptContent",
+          "annotationType": "com.fasterxml.jackson.annotation.JsonSubTypes",
+          "attribute": "value",
+          "justification": "A new subtype is registered for the MCP \"audio\" prompt content (McpAudioContent). The existing subtypes keep their names and classes; prompts with audio content used to fail to parse."
         }
       ]
     }

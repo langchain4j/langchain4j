@@ -1,5 +1,6 @@
 package dev.langchain4j.data.document.parser.docling;
 
+import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 
 import ai.docling.serve.api.DoclingServeApi;
@@ -20,7 +21,9 @@ import dev.langchain4j.data.document.BlankDocumentException;
 import dev.langchain4j.data.document.Document;
 import dev.langchain4j.data.document.DocumentParser;
 import dev.langchain4j.data.document.Metadata;
+import dev.langchain4j.internal.DefaultExecutorProvider;
 import dev.langchain4j.internal.ValidationUtils;
+import dev.langchain4j.spi.ExecutorProvider;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Base64;
@@ -28,8 +31,10 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.Executor;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -47,6 +52,10 @@ import org.slf4j.LoggerFactory;
  * How Docling is actually called is controlled by the {@linkplain Builder#requestExecutor(DoclingRequestExecutor)
  * request executor}. By default the parser calls the asynchronous convert/chunk endpoints and exposes both a blocking
  * {@link #parse(InputStream)} and a non-blocking {@link #parseAsync(InputStream)}.
+ * <p>
+ * {@link #parse(InputStream)} does its work on the calling thread. The threads {@link #parseAsync(InputStream)} does
+ * its work on are controlled by the {@linkplain Builder#executor(Executor) executor}, which defaults to the executor of
+ * the {@link ExecutorProvider} SPI, the same executor LangChain4j uses for its other offloads.
  */
 public class DoclingDocumentParser implements DocumentParser {
 
@@ -82,6 +91,7 @@ public class DoclingDocumentParser implements DocumentParser {
     private final Function<InBodyConvertDocumentResponse, Document> documentExtractor;
     private final Function<ChunkDocumentResponse, Document> chunkExtractor;
     private final DoclingRequestExecutor requestExecutor;
+    private final @Nullable Executor executor;
 
     /**
      * @deprecated use {@link #builder()} with {@link Builder#doclingClient(DoclingServeApi)} instead
@@ -115,6 +125,7 @@ public class DoclingDocumentParser implements DocumentParser {
         this.documentRequest = request;
         this.documentExtractor = resolveDocumentExtractor(builder);
         this.chunkExtractor = resolveChunkExtractor(builder);
+        this.executor = builder.executor;
     }
 
     private static Function<InBodyConvertDocumentResponse, Document> resolveDocumentExtractor(Builder builder) {
@@ -153,14 +164,32 @@ public class DoclingDocumentParser implements DocumentParser {
         return new Builder();
     }
 
+    /**
+     * Parses the given {@link InputStream}, blocking until the resulting {@link Document} is available.
+     * <p>
+     * Every step the parser performs — reading the stream, preparing the request, invoking the
+     * {@linkplain Builder#requestExecutor(DoclingRequestExecutor) request executor}, waiting for its response, and
+     * building the {@link Document} from it — runs on the calling thread. The
+     * {@linkplain Builder#executor(Executor) executor} is not used, so calling this method from one of its threads
+     * cannot starve it.
+     *
+     * @param inputStream
+     *            the document content to parse; the caller owns its lifecycle and this method does not close it
+     *
+     * @return the parsed {@link Document}
+     */
     @Override
     public Document parse(InputStream inputStream) {
         try {
-            return parseAsync(inputStream).toCompletableFuture().join();
+            var prepared = prepareRequest(inputStream);
+            ProcessedDocumentResponse response = this.requestExecutor
+                    .execute(this.doclingClient, prepared.request())
+                    .toCompletableFuture()
+                    .join();
+            return buildDocument(response, prepared.sizeBytes());
         } catch (CompletionException e) {
             throw toParseException((e.getCause() != null) ? e.getCause() : e);
         } catch (RuntimeException e) {
-            // parseAsync threw synchronously (or join() threw, e.g. CancellationException) — wrap consistently
             throw toParseException(e);
         }
     }
@@ -179,6 +208,14 @@ public class DoclingDocumentParser implements DocumentParser {
      * Parses the given {@link InputStream} without blocking, returning a stage that completes with the resulting
      * {@link Document}. This is the asynchronous counterpart of {@link #parse(InputStream)} and is intended for reactive
      * or non-blocking pipelines.
+     * <p>
+     * Every step the parser performs — reading the stream, preparing the request, invoking the
+     * {@linkplain Builder#requestExecutor(DoclingRequestExecutor) request executor}, and building the {@link Document}
+     * from the response — runs on the {@linkplain Builder#executor(Executor) configured executor}. So the calling thread
+     * is not blocked, unless that executor runs tasks on the thread that submits them.
+     * <p>
+     * This method does not throw: every failure, including a task rejected by the executor, completes the returned
+     * stage exceptionally.
      *
      * @param inputStream
      *            the document content to parse; the caller owns its lifecycle and this method does not close it
@@ -186,12 +223,22 @@ public class DoclingDocumentParser implements DocumentParser {
      * @return a stage completing with the parsed {@link Document}
      */
     public CompletionStage<Document> parseAsync(InputStream inputStream) {
-        // Offload the blocking read and request preparation so the caller thread is never blocked and any
-        // failure (null input, empty document, request build) is delivered through the returned stage.
-        return CompletableFuture.supplyAsync(() -> prepareRequest(inputStream))
-                .thenCompose(prepared -> this.requestExecutor
-                        .execute(this.doclingClient, prepared.request())
-                        .thenApply(response -> buildDocument(response, prepared.sizeBytes())));
+        return failOnThrow(
+                () -> parseAsync(inputStream, getOrDefault(this.executor, DefaultExecutorProvider::getDefaultExecutor)));
+    }
+
+    private CompletableFuture<Document> parseAsync(InputStream inputStream, Executor executor) {
+        // Docling can complete on any thread (e.g. its client's I/O thread), so the response is mapped in a new task.
+        return CompletableFuture.supplyAsync(
+                        () -> {
+                            var prepared = prepareRequest(inputStream);
+                            return this.requestExecutor
+                                    .execute(this.doclingClient, prepared.request())
+                                    .thenApplyAsync(
+                                            response -> buildDocument(response, prepared.sizeBytes()), executor);
+                        },
+                        executor)
+                .thenCompose(Function.identity());
     }
 
     private PreparedRequest prepareRequest(InputStream inputStream) {
@@ -302,6 +349,7 @@ public class DoclingDocumentParser implements DocumentParser {
         private Function<ChunkDocumentResponse, Document> chunkExtractor;
         private Function<ChunkDocumentResponse, String> chunkTextExtractor;
         private DoclingRequestExecutor requestExecutor;
+        private @Nullable Executor executor;
 
         private Builder() {}
 
@@ -426,10 +474,13 @@ public class DoclingDocumentParser implements DocumentParser {
         /**
          * Sets the strategy used to invoke Docling for a prepared request. The default executor calls the asynchronous
          * convert/chunk endpoints matching the request type (which already submit, poll, and fetch the result on the
-         * common {@link java.util.concurrent.ForkJoinPool}). Supplying a custom executor lets callers control exactly
-         * how Docling is called (for example to add retry behaviour, or to run the blocking call on their own executor
-         * instead of the common {@link java.util.concurrent.ForkJoinPool}) and lifts the request-type and target
-         * restrictions enforced for the default executor.
+         * Docling client's threads; with the reference client, set {@code asyncExecutor(...)} on the
+         * {@link DoclingServeApi} builder to choose them). Supplying a custom executor lets callers control exactly how
+         * Docling is called (for example to add retry behaviour, or for fully custom orchestration) and lifts the
+         * request-type and target restrictions enforced for the default executor.
+         * <p>
+         * This controls <em>how</em> Docling is invoked; to control <em>on which threads</em> it is invoked by
+         * {@link DoclingDocumentParser#parseAsync(InputStream)}, see {@link #executor(Executor)}.
          *
          * @param requestExecutor
          *            the executor that invokes Docling
@@ -438,6 +489,38 @@ public class DoclingDocumentParser implements DocumentParser {
          */
         public Builder requestExecutor(DoclingRequestExecutor requestExecutor) {
             this.requestExecutor = requestExecutor;
+            return this;
+        }
+
+        /**
+         * Sets the {@link Executor} on which {@link #parseAsync(InputStream)} runs every step the parser performs:
+         * reading the {@link InputStream}, preparing the request, invoking the
+         * {@linkplain #requestExecutor(DoclingRequestExecutor) request executor}, and building the {@link Document}
+         * from the response. Supplying one lets callers keep that work on threads they control — a bounded or
+         * instrumented pool, virtual threads, or a framework's managed pool.
+         * <p>
+         * {@link #parse(InputStream)} does not use this executor: it runs on the calling thread, so a thread of this
+         * executor can call it without waiting for a free thread of the same executor.
+         * <p>
+         * Not to be confused with {@link #requestExecutor(DoclingRequestExecutor)}, which controls <em>how</em>
+         * Docling is invoked; this controls <em>on which threads</em> that invocation and the work around it happen.
+         * <p>
+         * If not set, or set to {@code null}, the parser uses the executor of the {@link ExecutorProvider} SPI, the
+         * executor LangChain4j uses for all of its offloads. It is looked up at every parse, so a provider registered
+         * after the parser was built is used too. Without a registered provider, it is a virtual-thread-per-task
+         * executor on Java 21+ (an unbounded platform-thread pool on Java 17-20).
+         * <p>
+         * Frameworks like Quarkus and Spring should provide their managed executor here. The supplied executor is
+         * never shut down by the parser.
+         *
+         * @param executor
+         *            the executor to run the parsing work on, or {@code null} to use the executor of the
+         *            {@link ExecutorProvider} SPI
+         *
+         * @return this builder
+         */
+        public Builder executor(@Nullable Executor executor) {
+            this.executor = executor;
             return this;
         }
 

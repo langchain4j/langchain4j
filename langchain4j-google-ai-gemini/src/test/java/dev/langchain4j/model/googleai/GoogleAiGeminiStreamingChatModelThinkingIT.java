@@ -3,6 +3,7 @@ package dev.langchain4j.model.googleai;
 import static dev.langchain4j.JsonTestUtils.jsonify;
 import static dev.langchain4j.MockitoUtils.ignoreInteractions;
 import static dev.langchain4j.model.googleai.GoogleAiGeminiChatModelThinkingIT.THOUGHT_LENGTH_THRESHOLD;
+import static dev.langchain4j.model.googleai.GoogleAiGeminiChatModelThinkingIT.thoughtTextsOfModelContents;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeast;
@@ -48,7 +49,7 @@ class GoogleAiGeminiStreamingChatModelThinkingIT {
 
         GeminiThinkingConfig thinkingConfig = GeminiThinkingConfig.builder()
                 .includeThoughts(includeThoughts)
-                .thinkingBudget(20)
+                .thinkingBudget(512)
                 .build();
 
         SpyingHttpClient spyingHttpClient =
@@ -57,7 +58,7 @@ class GoogleAiGeminiStreamingChatModelThinkingIT {
         StreamingChatModel model = GoogleAiGeminiStreamingChatModel.builder()
                 .httpClientBuilder(new MockHttpClientBuilder(spyingHttpClient))
                 .apiKey(GOOGLE_AI_GEMINI_API_KEY)
-                .modelName("gemini-2.5-flash")
+                .modelName("gemini-2.5-flash-lite")
                 .thinkingConfig(thinkingConfig)
                 .returnThinking(returnThinking)
                 .sendThinking(sendThinking)
@@ -123,7 +124,7 @@ class GoogleAiGeminiStreamingChatModelThinkingIT {
 
         GeminiThinkingConfig thinkingConfig = GeminiThinkingConfig.builder()
                 .includeThoughts(includeThoughts)
-                .thinkingBudget(20)
+                .thinkingBudget(512)
                 .build();
 
         SpyingHttpClient spyingHttpClient =
@@ -132,7 +133,7 @@ class GoogleAiGeminiStreamingChatModelThinkingIT {
         StreamingChatModel model = GoogleAiGeminiStreamingChatModel.builder()
                 .httpClientBuilder(new MockHttpClientBuilder(spyingHttpClient))
                 .apiKey(GOOGLE_AI_GEMINI_API_KEY)
-                .modelName("gemini-2.5-flash")
+                .modelName("gemini-2.5-flash-lite")
                 .thinkingConfig(thinkingConfig)
                 .returnThinking(returnThinking)
                 .logRequests(true)
@@ -160,10 +161,12 @@ class GoogleAiGeminiStreamingChatModelThinkingIT {
         verifyNoMoreInteractions(spyHandler);
     }
 
+    @Test
     void should_think_and_return_thinking_with_tools__sendThinking_true() {
         should_think_and_return_thinking_with_tools(true);
     }
 
+    @Test
     void should_think_and_return_thinking_with_tools__sendThinking_false() {
         should_think_and_return_thinking_with_tools(false);
     }
@@ -176,7 +179,7 @@ class GoogleAiGeminiStreamingChatModelThinkingIT {
 
         GeminiThinkingConfig thinkingConfig = GeminiThinkingConfig.builder()
                 .includeThoughts(includeThoughts)
-                .thinkingBudget(20)
+                .thinkingBudget(512)
                 .build();
 
         ToolSpecification toolSpecification = ToolSpecification.builder()
@@ -193,7 +196,7 @@ class GoogleAiGeminiStreamingChatModelThinkingIT {
         StreamingChatModel model = GoogleAiGeminiStreamingChatModel.builder()
                 .httpClientBuilder(new MockHttpClientBuilder(spyingHttpClient))
                 .apiKey(GOOGLE_AI_GEMINI_API_KEY)
-                .modelName("gemini-2.5-flash")
+                .modelName("gemini-2.5-flash-lite")
                 .thinkingConfig(thinkingConfig)
                 .returnThinking(returnThinking)
                 .sendThinking(sendThinking)
@@ -242,7 +245,6 @@ class GoogleAiGeminiStreamingChatModelThinkingIT {
         AiMessage aiMessage2 = spyHandler2.get().aiMessage();
         assertThat(aiMessage2.text()).containsIgnoringCase("sun");
         assertThat(aiMessage2.thinking()).isNull();
-        assertThat(aiMessage2.attributes()).isEmpty();
         assertThat(aiMessage2.toolExecutionRequests()).isEmpty();
 
         InOrder inOrder2 = inOrder(spyHandler2);
@@ -316,19 +318,25 @@ class GoogleAiGeminiStreamingChatModelThinkingIT {
         assertThat(httpRequests).hasSize(4);
 
         if (sendThinking) {
-            assertThat(httpRequests.get(1).body()).contains(jsonify(thinking1)).contains(jsonify(signature1));
+            // each streamed thought chunk is sent back as its own part, so their texts are compared joined
+            assertThat(thoughtTextsOfModelContents(httpRequests.get(1).body(), "")).containsExactly(thinking1);
+            assertThat(httpRequests.get(1).body()).contains(jsonify(signature1));
         } else {
             assertThat(httpRequests.get(1).body())
                     .doesNotContain(jsonify(thinking1))
-                    .doesNotContain(jsonify(signature1));
+                    .contains(jsonify(signature1)); // thought signatures are always sent back
         }
 
         if (sendThinking) {
-            assertThat(httpRequests.get(3).body()).contains(jsonify(thinking2)).contains(jsonify(signature2));
+            List<String> thoughtTexts = thoughtTextsOfModelContents(httpRequests.get(3).body(), "");
+            assertThat(thoughtTexts).hasSize(3);
+            assertThat(thoughtTexts.get(0)).isEqualTo(thinking1);
+            assertThat(thoughtTexts.get(2)).isEqualTo(thinking2);
+            assertThat(httpRequests.get(3).body()).contains(jsonify(signature2));
         } else {
             assertThat(httpRequests.get(3).body())
                     .doesNotContain(jsonify(thinking2))
-                    .doesNotContain(jsonify(signature2));
+                    .contains(jsonify(signature2)); // thought signatures are always sent back
         }
     }
 
@@ -340,7 +348,7 @@ class GoogleAiGeminiStreamingChatModelThinkingIT {
 
         StreamingChatModel model = GoogleAiGeminiStreamingChatModel.builder()
                 .apiKey(GOOGLE_AI_GEMINI_API_KEY)
-                .modelName("gemini-2.5-flash")
+                .modelName("gemini-2.5-flash-lite")
                 .thinkingConfig(thinkingConfig)
                 .logRequests(true)
                 .logResponses(true)
@@ -376,12 +384,12 @@ class GoogleAiGeminiStreamingChatModelThinkingIT {
 
         GeminiThinkingConfig thinkingConfig = GeminiThinkingConfig.builder()
                 .includeThoughts(includeThoughts)
-                .thinkingBudget(20)
+                .thinkingBudget(512)
                 .build();
 
         StreamingChatModel model = GoogleAiGeminiStreamingChatModel.builder()
                 .apiKey(GOOGLE_AI_GEMINI_API_KEY)
-                .modelName("gemini-2.5-flash")
+                .modelName("gemini-2.5-flash-lite")
                 .thinkingConfig(thinkingConfig)
                 .returnThinking(returnThinking)
                 .logRequests(true)

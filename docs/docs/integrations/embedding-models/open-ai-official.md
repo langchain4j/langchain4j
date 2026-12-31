@@ -10,9 +10,9 @@ This is the documentation for the `OpenAI Official SDK` integration, that uses t
 
 LangChain4j provides 3 different integrations with OpenAI for using embedding models, and this is #2 :
 
-- [OpenAI](/integrations/language-models/open-ai) uses a custom Java implementation of the OpenAI REST API, that works best with Quarkus (as it uses the Quarkus REST client) and Spring (as it uses Spring's RestClient).
-- [OpenAI Official SDK](/integrations/language-models/open-ai-official) uses the official OpenAI Java SDK.
-- [Azure OpenAI](/integrations/language-models/azure-open-ai) uses the Azure SDK from Microsoft, and works best if you are using the Microsoft Java stack, including advanced Azure authentication mechanisms.
+- [OpenAI](../language-models/open-ai.md) uses a custom Java implementation of the OpenAI REST API, that works best with Quarkus (as it uses the Quarkus REST client) and Spring (as it uses Spring's RestClient).
+- [OpenAI Official SDK](../language-models/open-ai-official.md) uses the official OpenAI Java SDK.
+- [Azure OpenAI](../language-models/azure-open-ai.md) uses the Azure SDK from Microsoft, and works best if you are using the Microsoft Java stack, including advanced Azure authentication mechanisms.
 
 :::
 
@@ -38,7 +38,7 @@ It will also work with models supporting the OpenAI API.
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai-official</artifactId>
-    <version>1.22.0-beta32</version>
+    <version>1.26.0-beta36</version>
 </dependency>
 ```
 
@@ -67,7 +67,7 @@ EmbeddingModel model = OpenAiOfficialEmbeddingModel.builder()
 
 ### Specific configurations for Azure OpenAI and GitHub Models.
 
-Similar to configuring the [OpenAI Official Chat Model](/integrations/language-models/open-ai-official), you can configure the `OpenAiOfficialEmbeddingModel` with
+Similar to configuring the [OpenAI Official Chat Model](../language-models/open-ai-official.md), you can configure the `OpenAiOfficialEmbeddingModel` with
 Azure OpenAI and GitHub Models, using the `isAzure()` and `isGitHubModels()` methods.
 
 #### Azure OpenAI
@@ -81,7 +81,7 @@ EmbeddingModel model = OpenAiOfficialEmbeddingModel.builder()
         .build();
 ```
 
-You can also use "passwordless" authentication, as described in the [OpenAI Official Chat Model](/integrations/language-models/open-ai-official) documentation.
+You can also use "passwordless" authentication, as described in the [OpenAI Official Chat Model](../language-models/open-ai-official.md) documentation.
 
 #### GitHub Models
 

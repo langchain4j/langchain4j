@@ -13,7 +13,7 @@ https://www.elastic.co/
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-elasticsearch</artifactId>
-    <version>1.22.0-beta32</version>
+    <version>1.26.0-beta36</version>
 </dependency>
 ```
 
@@ -28,6 +28,9 @@ It comes with two main classes:
   that uses Elasticsearch to store and retrieve embeddings.
 - [`ElasticsearchContentRetriever`](#elasticsearchcontentretriever): an implementation of the `ContentRetriever`
   interface that uses Elasticsearch to retrieve relevant documents based on vector similarity search.
+
+The module also contains `ElasticsearchDecisionModel`, a decision model that uses the `decision` task of the
+Elasticsearch inference API, see [Elasticsearch decision model](../decision-models/elasticsearch.md).
 
 Both classes need an [Elasticsearch Client](https://www.elastic.co/docs/reference/elasticsearch/clients/java) to 
 connect to the Elasticsearch server.

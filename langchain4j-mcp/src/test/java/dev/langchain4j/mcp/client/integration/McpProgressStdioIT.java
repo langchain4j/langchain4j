@@ -1,5 +1,6 @@
 package dev.langchain4j.mcp.client.integration;
 
+import static dev.langchain4j.mcp.client.integration.McpServerHelper.STDIO_INITIALIZATION_TIMEOUT;
 import static dev.langchain4j.mcp.client.integration.McpServerHelper.getJBangCommand;
 import static dev.langchain4j.mcp.client.integration.McpServerHelper.getPathToScript;
 
@@ -18,12 +19,13 @@ class McpProgressStdioIT extends McpProgressTestBase {
         McpServerHelper.skipTestsIfJbangNotAvailable();
         McpTransport transport = new StdioMcpTransport.Builder()
                 .command(List.of(
-                        getJBangCommand(), "--quiet", "--fresh", "run", getPathToScript("progress_mcp_server.java")))
+                        getJBangCommand(), "--quiet", "run", getPathToScript("progress_mcp_server.java")))
                 .logEvents(true)
                 .build();
         progressHandler = new TestProgressHandler();
         mcpClient = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .initializationTimeout(STDIO_INITIALIZATION_TIMEOUT)
                 .toolExecutionTimeout(Duration.ofSeconds(10))
                 .progressHandler(progressHandler)
                 .build();

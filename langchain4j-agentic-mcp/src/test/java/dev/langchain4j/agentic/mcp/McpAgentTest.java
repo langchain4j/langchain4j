@@ -4,7 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import dev.langchain4j.agent.tool.P;
@@ -13,13 +15,17 @@ import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.agentic.Agent;
 import dev.langchain4j.agentic.AgenticServices;
 import dev.langchain4j.agentic.UntypedAgent;
+import dev.langchain4j.agentic.agent.AgentInvocationException;
 import dev.langchain4j.agentic.agent.MissingArgumentException;
+import dev.langchain4j.agentic.internal.AgentInvocationArguments;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.observability.AgentRequest;
 import dev.langchain4j.agentic.planner.AgentArgument;
 import dev.langchain4j.agentic.scope.AgentInvocation;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
+import dev.langchain4j.internal.Json;
 import dev.langchain4j.mcp.client.McpClient;
 import dev.langchain4j.model.chat.request.json.JsonAnyOfSchema;
 import dev.langchain4j.model.chat.request.json.JsonArraySchema;
@@ -40,6 +46,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -79,25 +87,23 @@ class McpAgentTest {
         when(mcpClient.executeTool(any())).thenReturn(result);
     }
 
+    /** The arguments of an agent once its tool has been resolved, which normally happens on its first invocation. */
+    private static List<AgentArgument> resolvedArguments(Object agent) {
+        McpClientInstance mcpAgent = (McpClientInstance) agent;
+        mcpAgent.toolSpecification();
+        return mcpAgent.arguments();
+    }
+
     @Test
-    void untyped_mcp_agent_derives_input_keys_from_schema() {
+    void untyped_mcp_agent_requires_input_keys() {
         McpClient mcpClient = mockMcpClient("translate", "Translate text to a target language", "text", "language");
-        mockToolResult(mcpClient, "Bonjour le monde");
 
-        UntypedAgent translator =
-                McpAgent.builder(mcpClient).outputKey("translation").build();
-
-        Object result = translator.invoke(Map.of("text", "Hello world", "language", "French"));
-
-        assertThat(result).isEqualTo("Bonjour le monde");
-
-        ArgumentCaptor<ToolExecutionRequest> captor = ArgumentCaptor.forClass(ToolExecutionRequest.class);
-        verify(mcpClient).executeTool(captor.capture());
-
-        ToolExecutionRequest request = captor.getValue();
-        assertThat(request.name()).isEqualTo("translate");
-        assertThat(request.arguments()).contains("Hello world");
-        assertThat(request.arguments()).contains("French");
+        // the input keys of an untyped agent cannot be derived from the schema of its tool, resolved only when needed
+        assertThatThrownBy(() -> McpAgent.builder(mcpClient).outputKey("translation").build())
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("untyped MCP client agent")
+                .hasMessageContaining("inputKeys");
+        verify(mcpClient, never()).listTools();
     }
 
     @Test
@@ -124,9 +130,11 @@ class McpAgentTest {
                 .build();
         when(mcpClient.listTools()).thenReturn(List.of(toolSpec));
 
-        UntypedAgent agent = McpAgent.builder(mcpClient).build();
+        UntypedAgent agent = McpAgent.builder(mcpClient)
+                .inputKeys("recordType", "fields", "limit", "filters")
+                .build();
 
-        List<AgentArgument> arguments = ((McpClientInstance) agent).arguments();
+        List<AgentArgument> arguments = resolvedArguments(agent);
         assertThat(arguments)
                 .extracting(AgentArgument::name)
                 .containsExactly("recordType", "fields", "limit", "filters");
@@ -164,9 +172,11 @@ class McpAgentTest {
                 .build();
         when(mcpClient.listTools()).thenReturn(List.of(toolSpec));
 
-        UntypedAgent agent = McpAgent.builder(mcpClient).build();
+        UntypedAgent agent = McpAgent.builder(mcpClient)
+                .inputKeys("text", "limit", "score", "exact", "order")
+                .build();
 
-        assertThat(((McpClientInstance) agent).arguments())
+        assertThat(resolvedArguments(agent))
                 .extracting(AgentArgument::rawType)
                 .containsExactly(String.class, Integer.class, Double.class, Boolean.class, String.class);
     }
@@ -190,8 +200,7 @@ class McpAgentTest {
 
         UntypedAgent agent =
                 McpAgent.builder(mcpClient).inputKeys("fields", "query").build();
-        McpClientInstance mcpAgent = (McpClientInstance) agent;
-        List<AgentArgument> arguments = mcpAgent.arguments();
+        List<AgentArgument> arguments = resolvedArguments(agent);
 
         assertThat(arguments).extracting(AgentArgument::name).containsExactly("fields", "query");
         ParameterizedType fieldsType = (ParameterizedType) arguments.get(0).type();
@@ -213,7 +222,7 @@ class McpAgentTest {
 
         UntypedAgent agent =
                 McpAgent.builder(mcpClient).inputKeys("known", "missing").build();
-        List<AgentArgument> arguments = ((McpClientInstance) agent).arguments();
+        List<AgentArgument> arguments = resolvedArguments(agent);
 
         assertThat(arguments.get(0).type()).isEqualTo(String.class);
         assertThat(arguments.get(1).type()).isEqualTo(Object.class);
@@ -234,9 +243,9 @@ class McpAgentTest {
                 .build();
         when(mcpClient.listTools()).thenReturn(List.of(toolSpec));
 
-        UntypedAgent agent = McpAgent.builder(mcpClient).build();
+        UntypedAgent agent = McpAgent.builder(mcpClient).inputKeys("value").build();
 
-        assertThat(((McpClientInstance) agent).arguments().get(0).type()).isEqualTo(Object.class);
+        assertThat(resolvedArguments(agent).get(0).type()).isEqualTo(Object.class);
     }
 
     @Test
@@ -258,10 +267,10 @@ class McpAgentTest {
         McpClient mcpClient = mock(McpClient.class);
         when(mcpClient.listTools()).thenReturn(List.of(toolSpec));
 
-        UntypedAgent agent = McpAgent.builder(mcpClient).build();
+        UntypedAgent agent = McpAgent.builder(mcpClient).inputKeys("address").build();
 
         ParameterizedType addressType = (ParameterizedType)
-                ((McpClientInstance) agent).arguments().get(0).type();
+                resolvedArguments(agent).get(0).type();
         assertThat(addressType.getRawType()).isEqualTo(Map.class);
         assertThat(addressType.getActualTypeArguments()).containsExactly(String.class, Object.class);
     }
@@ -277,9 +286,9 @@ class McpAgentTest {
                 .build();
         when(mcpClient.listTools()).thenReturn(List.of(toolSpec));
 
-        UntypedAgent agent = McpAgent.builder(mcpClient).build();
+        UntypedAgent agent = McpAgent.builder(mcpClient).inputKeys("value").build();
 
-        assertThat(((McpClientInstance) agent).arguments().get(0).type()).isEqualTo(Object.class);
+        assertThat(resolvedArguments(agent).get(0).type()).isEqualTo(Object.class);
     }
 
     @Test
@@ -299,9 +308,9 @@ class McpAgentTest {
                 .build();
         when(mcpClient.listTools()).thenReturn(List.of(toolSpec));
 
-        UntypedAgent agent = McpAgent.builder(mcpClient).build();
+        UntypedAgent agent = McpAgent.builder(mcpClient).inputKeys("values").build();
         ParameterizedType outerType = (ParameterizedType)
-                ((McpClientInstance) agent).arguments().get(0).type();
+                resolvedArguments(agent).get(0).type();
         ParameterizedType innerType = (ParameterizedType) outerType.getActualTypeArguments()[0];
 
         assertThat(outerType.getRawType()).isEqualTo(List.class);
@@ -356,8 +365,10 @@ class McpAgentTest {
                         .parameters(parameters)
                         .build()));
 
-        UntypedAgent agent = McpAgent.builder(mcpClient).build();
-        List<AgentArgument> arguments = ((McpClientInstance) agent).arguments();
+        UntypedAgent agent = McpAgent.builder(mcpClient)
+                .inputKeys("name", "sameType", "differentTypes", "address", "addresses")
+                .build();
+        List<AgentArgument> arguments = resolvedArguments(agent);
 
         assertThat(arguments)
                 .extracting(AgentArgument::name)
@@ -392,13 +403,60 @@ class McpAgentTest {
                 .build();
         when(mcpClient.listTools()).thenReturn(List.of(toolSpec));
 
-        UntypedAgent agent = McpAgent.builder(mcpClient).build();
+        UntypedAgent agent = McpAgent.builder(mcpClient).inputKeys("required", "optional").build();
         UntypedAgent pipeline =
                 AgenticServices.sequenceBuilder().subAgents(agent).build();
 
         assertThatThrownBy(() -> pipeline.invoke(Map.of("optional", "value")))
                 .isInstanceOf(MissingArgumentException.class)
                 .hasMessageContaining("required");
+    }
+
+    @Test
+    void untyped_mcp_agent_waits_for_an_optional_input_computed_by_an_asynchronous_agent() {
+        McpClient mcpClient = mock(McpClient.class);
+        ToolSpecification tool = ToolSpecification.builder()
+                .name("optional_tool")
+                .parameters(JsonObjectSchema.builder()
+                        .addStringProperty("required")
+                        .addStringProperty("optional")
+                        .required("required")
+                        .build())
+                .build();
+        when(mcpClient.listTools()).thenReturn(List.of(tool));
+        when(mcpClient.executeTool(any()))
+                .thenAnswer(call -> ToolExecutionResult.builder()
+                        .resultText(call.getArgument(0, ToolExecutionRequest.class).arguments())
+                        .build());
+        UntypedAgent agent = McpAgent.builder(mcpClient)
+                .inputKeys("required", "optional")
+                .outputKey("sent")
+                .build();
+        CountDownLatch mcpAgentReached = new CountDownLatch(1);
+        UntypedAgent pipeline = AgenticServices.sequenceBuilder()
+                .subAgents(
+                        AgenticServices.nonAiAgentBuilder(scope -> {
+                                    try {
+                                        // completes only once the sequence moved on to the next agents
+                                        mcpAgentReached.await(5, TimeUnit.SECONDS);
+                                        Thread.sleep(100);
+                                    } catch (InterruptedException e) {
+                                        Thread.currentThread().interrupt();
+                                    }
+                                    return "computed";
+                                })
+                                .outputKey("optional")
+                                .async(true)
+                                .build(),
+                        AgenticServices.agentAction(scope -> mcpAgentReached.countDown()),
+                        agent)
+                .outputKey("sent")
+                .build();
+
+        Object sent = pipeline.invoke(Map.of("required", "given"));
+
+        assertThat(Json.fromJson((String) sent, Map.class))
+                .isEqualTo(Map.of("required", "given", "optional", "computed"));
     }
 
     @Test
@@ -443,7 +501,7 @@ class McpAgentTest {
                 McpAgent.builder(mcpClient, TypedCollectionAgent.class).build();
 
         Method method = TypedCollectionAgent.class.getMethod("search", List.class, String[].class);
-        List<AgentArgument> clientArguments = ((McpClientInstance) agent).arguments();
+        List<AgentArgument> clientArguments = resolvedArguments(agent);
         assertThat(clientArguments).extracting(AgentArgument::name).containsExactly("fields", "recordIds");
         assertThat(clientArguments.get(0).type()).isEqualTo(method.getGenericParameterTypes()[0]);
         assertThat(clientArguments.get(1).type()).isEqualTo(method.getGenericParameterTypes()[1]);
@@ -481,7 +539,7 @@ class McpAgentTest {
                 McpAgent.builder(mcpClient, TypedDescribedCollectionAgent.class).build();
         Method method = TypedDescribedCollectionAgent.class.getMethod("search", List.class, String[].class);
 
-        List<AgentArgument> clientArguments = ((McpClientInstance) agent).arguments();
+        List<AgentArgument> clientArguments = resolvedArguments(agent);
         assertThat(clientArguments)
                 .extracting(AgentArgument::type)
                 .containsExactly(method.getGenericParameterTypes()[0], method.getGenericParameterTypes()[1]);
@@ -493,6 +551,24 @@ class McpAgentTest {
         assertThat(invokerArguments)
                 .extracting(AgentArgument::description)
                 .containsExactly("Fields to include in the search", "IDs selected by the caller");
+    }
+
+    @Test
+    void typed_mcp_agent_invoked_again_receives_the_recorded_arguments() throws Exception {
+        McpClient mcpClient = mockMcpClient("translate", "Translate text to a target language", "text", "language");
+        TypedTranslator translator =
+                McpAgent.builder(mcpClient, TypedTranslator.class).build();
+        Method translate = TypedTranslator.class.getMethod("translate", String.class, String.class);
+        McpClientAgentInvoker invoker = new McpClientAgentInvoker((McpClientInstance) translator, translate);
+        DefaultAgenticScope agenticScope = DefaultAgenticScope.ephemeralAgenticScope();
+        agenticScope.writeState("text", "what the scope holds now");
+        agenticScope.writeState("language", "es");
+
+        AgentInvocationArguments args =
+                invoker.toInvocationArguments(agenticScope, Map.of("text", "the item of a mapped copy"));
+
+        assertThat(invoker.replaysRecordedArguments()).isTrue();
+        assertThat(args.namedArgs()).containsEntry("text", "the item of a mapped copy");
     }
 
     @Test
@@ -527,8 +603,13 @@ class McpAgentTest {
                 .build();
         when(mcpClient.listTools()).thenReturn(List.of(otherTool));
 
-        assertThatThrownBy(() ->
-                        McpAgent.builder(mcpClient).toolName("nonexistent_tool").build())
+        // the tool is looked up on the first invocation, not when the agent is built
+        UntypedAgent agent = McpAgent.builder(mcpClient)
+                .toolName("nonexistent_tool")
+                .inputKeys("input")
+                .build();
+
+        assertThatThrownBy(() -> agent.invoke(Map.of()))
                 .isInstanceOf(dev.langchain4j.agentic.planner.AgenticSystemConfigurationException.class)
                 .hasMessageContaining("nonexistent_tool")
                 .hasMessageContaining("not found");
@@ -539,7 +620,7 @@ class McpAgentTest {
         McpClient mcpClient = mockMcpClient("fail_tool", "A tool that fails", "input");
         mockToolError(mcpClient, "Something went wrong");
 
-        UntypedAgent agent = McpAgent.builder(mcpClient).outputKey("result").build();
+        UntypedAgent agent = McpAgent.builder(mcpClient).inputKeys("input").outputKey("result").build();
 
         assertThatThrownBy(() -> agent.invoke(Map.of("input", "test")))
                 .isInstanceOf(RuntimeException.class)
@@ -571,6 +652,7 @@ class McpAgentTest {
 
         UntypedAgent agent = McpAgent.builder(mcpClient)
                 .toolName("tool_two")
+                .inputKeys("b")
                 .outputKey("result")
                 .build();
 
@@ -647,7 +729,7 @@ class McpAgentTest {
     void mcp_agent_topology_is_non_ai_agent() {
         McpClient mcpClient = mockMcpClient("tool", "A tool", "input");
 
-        UntypedAgent agent = McpAgent.builder(mcpClient).outputKey("result").build();
+        UntypedAgent agent = McpAgent.builder(mcpClient).inputKeys("input").outputKey("result").build();
 
         assertThat(agent).isInstanceOf(McpClientInstance.class);
         McpClientInstance mcpInstance = (McpClientInstance) agent;
@@ -663,12 +745,15 @@ class McpAgentTest {
         McpClient mcpClient2 = mockMcpClient("uppercase", "Uppercase text", "story");
         mockToolResult(mcpClient2, "A STORY ABOUT DRAGONS");
 
+        // two untyped agents in the same system need a tool name, or a name, to be told apart
         UntypedAgent generator = McpAgent.builder(mcpClient1)
+                .toolName("generate")
                 .inputKeys("topic")
                 .outputKey("story")
                 .build();
 
         UntypedAgent uppercaser = McpAgent.builder(mcpClient2)
+                .toolName("uppercase")
                 .inputKeys("story")
                 .outputKey("story")
                 .build();
@@ -693,12 +778,15 @@ class McpAgentTest {
         McpClient mcpClient2 = mockMcpClient("uppercase", "Uppercase text", "story");
         mockToolResult(mcpClient2, "A STORY ABOUT DRAGONS");
 
+        // an untyped agent is named after its configured tool
         UntypedAgent generator = McpAgent.builder(mcpClient1)
+                .toolName("generate")
                 .inputKeys("topic")
                 .outputKey("story")
                 .build();
 
         UntypedAgent uppercaser = McpAgent.builder(mcpClient2)
+                .toolName("uppercase")
                 .inputKeys("story")
                 .outputKey("upperCaseStory")
                 .build();
@@ -765,9 +853,10 @@ class McpAgentTest {
         when(mcpClient.listTools()).thenReturn(List.of(toolSpec));
         mockToolResult(mcpClient, "2024-01-01T00:00:00Z");
 
-        UntypedAgent agent = McpAgent.builder(mcpClient).outputKey("time").build();
+        // a tool without parameters has no input keys, which must be set anyway for an untyped agent
+        UntypedAgent agent = McpAgent.builder(mcpClient).inputKeys().outputKey("time").build();
 
-        assertThat(((McpClientInstance) agent).arguments()).isEmpty();
+        assertThat(resolvedArguments(agent)).isEmpty();
         Object result = agent.invoke(Map.of());
         assertThat(result).isEqualTo("2024-01-01T00:00:00Z");
     }
@@ -808,5 +897,105 @@ class McpAgentTest {
         assertThatThrownBy(() -> pipeline.invoke(Map.of("text", "Hello world")))
                 .isInstanceOf(MissingArgumentException.class)
                 .hasMessageContaining("language");
+    }
+
+    public interface TypedLimitAgent {
+
+        @Agent(description = "List records")
+        String list(@V("limit") int limit);
+    }
+
+    private static McpClient mockLimitClient() {
+        McpClient mcpClient = mock(McpClient.class);
+        ToolSpecification toolSpec = ToolSpecification.builder()
+                .name("list_records")
+                .description("List records")
+                .parameters(JsonObjectSchema.builder()
+                        .addProperty("limit", new JsonIntegerSchema())
+                        .build())
+                .build();
+        when(mcpClient.listTools()).thenReturn(List.of(toolSpec));
+        mockToolResult(mcpClient, "ok");
+        return mcpClient;
+    }
+
+    @Test
+    void typed_mcp_agent_coerces_scope_values_to_the_declared_parameter_types() {
+        McpClient mcpClient = mockLimitClient();
+
+        TypedLimitAgent records =
+                McpAgent.builder(mcpClient, TypedLimitAgent.class).build();
+        UntypedAgent pipeline =
+                AgenticServices.sequenceBuilder().subAgents(records).build();
+
+        // A previous agent's String output leaves a String in the scope, while the agent method declares an int.
+        pipeline.invoke(Map.of("limit", "5"));
+
+        ArgumentCaptor<ToolExecutionRequest> captor = ArgumentCaptor.forClass(ToolExecutionRequest.class);
+        verify(mcpClient).executeTool(captor.capture());
+
+        assertThat(Json.fromJson(captor.getValue().arguments(), Map.class)).containsEntry("limit", 5);
+    }
+
+    @Test
+    void typed_mcp_agent_rejects_a_scope_value_that_cannot_be_coerced() {
+        McpClient mcpClient = mockLimitClient();
+
+        TypedLimitAgent records =
+                McpAgent.builder(mcpClient, TypedLimitAgent.class).build();
+        UntypedAgent pipeline =
+                AgenticServices.sequenceBuilder().subAgents(records).build();
+
+        assertThatThrownBy(() -> pipeline.invoke(Map.of("limit", "not-a-number")))
+                .isInstanceOf(AgentInvocationException.class)
+                .hasMessageContaining("Cannot read agent argument 'limit'")
+                .hasCauseInstanceOf(NumberFormatException.class);
+    }
+
+    public interface TranslatorWithAnotherMethod {
+
+        @Agent
+        String translate(@V("text") String text, @V("language") String language);
+
+        String summarize(@V("text") String text);
+    }
+
+    @Test
+    void only_the_agent_method_invokes_the_tool() {
+        McpClient mcpClient = mockMcpClient("translate", "Translate text to a target language", "text", "language");
+        mockToolResult(mcpClient, "Hola mundo");
+        TranslatorWithAnotherMethod typed =
+                McpAgent.builder(mcpClient, TranslatorWithAnotherMethod.class).build();
+        UntypedAgent untyped =
+                McpAgent.builder(mcpClient).inputKeys("text", "language").build();
+
+        assertThatThrownBy(() -> typed.summarize("Hello world"))
+                .isInstanceOf(UnsupportedOperationException.class)
+                .hasMessageContaining("'summarize'")
+                .hasMessageContaining("is not the agent method of the MCP client agent 'translate'");
+        // UntypedAgent inherits this method from AgenticScopeAccess, and an MCP agent has no agentic scope of its own
+        assertThatThrownBy(() -> untyped.getAgenticScope("memory-id"))
+                .isInstanceOf(UnsupportedOperationException.class)
+                .hasMessageContaining("'getAgenticScope'");
+        verifyNoInteractions(mcpClient);
+
+        assertThat(typed.translate("Hello world", "Spanish")).isEqualTo("Hola mundo");
+        assertThat(untyped.invoke(Map.of("text", "Hello world", "language", "Spanish")))
+                .isEqualTo("Hola mundo");
+    }
+
+    @Test
+    void object_methods_of_an_mcp_agent_do_not_invoke_the_tool() {
+        McpClient mcpClient = mockMcpClient("translate", "Translate text to a target language", "text", "language");
+        TypedTranslator translator =
+                McpAgent.builder(mcpClient, TypedTranslator.class).build();
+        TypedTranslator anotherTranslator =
+                McpAgent.builder(mcpClient, TypedTranslator.class).build();
+
+        assertThat(translator.toString()).isEqualTo("McpClientAgent<TypedTranslator>");
+        assertThat(translator.hashCode()).isEqualTo(translator.hashCode());
+        assertThat(translator.equals(translator)).isTrue();
+        assertThat(translator.equals(anotherTranslator)).isFalse();
+        verifyNoInteractions(mcpClient);
     }
 }

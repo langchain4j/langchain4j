@@ -1,5 +1,6 @@
 package dev.langchain4j.mcp.client.integration;
 
+import static dev.langchain4j.mcp.client.integration.McpServerHelper.STDIO_INITIALIZATION_TIMEOUT;
 import static dev.langchain4j.mcp.client.integration.McpServerHelper.getJBangCommand;
 import static dev.langchain4j.mcp.client.integration.McpServerHelper.getPathToScript;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -24,11 +25,12 @@ class McpMetaStdioLegacyIT {
     static void setup() {
         McpTransport transport = new StdioMcpTransport.Builder()
                 .command(List.of(
-                        getJBangCommand(), "--quiet", "--fresh", "run", getPathToScript("meta_mcp_server.java")))
+                        getJBangCommand(), "--quiet", "run", getPathToScript("meta_mcp_server.java")))
                 .logEvents(true)
                 .build();
         mcpClient = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .initializationTimeout(STDIO_INITIALIZATION_TIMEOUT)
                 .toolExecutionTimeout(Duration.ofSeconds(10))
                 .metaSupplier(ctx -> Map.of(
                         "traceparent", "00-0af7651916cd43dd8448eb211c80319c-00f067aa0ba902b7-01",

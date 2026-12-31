@@ -7,14 +7,20 @@ import dev.langchain4j.store.embedding.filter.comparison.*;
 import dev.langchain4j.store.embedding.filter.logical.And;
 import dev.langchain4j.store.embedding.filter.logical.Not;
 import dev.langchain4j.store.embedding.filter.logical.Or;
-import java.util.Collection;
-import java.util.stream.Collectors;
+import java.util.BitSet;
+import java.util.List;
+import java.util.stream.IntStream;
 
 /**
  * Maps {@link Filter} objects to Azure AI Search filter strings.
  * Use the default structure of the Azure AI Search Index.
+ * <p>
+ * {@code isIn} and {@code isNotIn} are mapped to {@code search.in} with a delimiter that none of the values contains,
+ * so a value that contains a space or a comma is compared as a whole.
  */
 public class DefaultAzureAiSearchFilterMapper implements AzureAiSearchFilterMapper {
+
+    private static final String SEARCH_IN_DELIMITER_CANDIDATES = "|~^#;";
 
     public DefaultAzureAiSearchFilterMapper() {}
 
@@ -71,9 +77,6 @@ public class DefaultAzureAiSearchFilterMapper implements AzureAiSearchFilterMapp
         if (filter instanceof IsGreaterThanOrEqualTo) return "k/value ge '%s'";
         if (filter instanceof IsLessThan) return "k/value lt '%s'";
         if (filter instanceof IsLessThanOrEqualTo) return "k/value le '%s'";
-        if (filter instanceof IsIn) return "search.in(k/value, ('%s'))";
-        // not use, it raplace by Not ( IsIn )
-        //        if (filter instanceof IsNotIn) return "not search.in(k/value, ('%s'))";
         throw new UnsupportedOperationException(
                 "Unsupported filter type: " + filter.getClass().getName());
     }
@@ -83,8 +86,27 @@ public class DefaultAzureAiSearchFilterMapper implements AzureAiSearchFilterMapp
     }
 
     private String mapIsIn(IsIn filter) {
-        return formatComparisonFilter(
-                filter.key(), mapSearchInValues(filter.comparisonValues()), getComparisonFormat(filter));
+        List<String> values = filter.comparisonValues().stream()
+                .map(Object::toString)
+                .sorted()
+                .toList();
+        String delimiter = delimiterNotContainedIn(values);
+        return format(
+                "metadata/attributes/any(k: k/key eq '%s' and search.in(k/value, '%s', '%s'))",
+                escape(filter.key()),
+                escape(String.join(delimiter, values)),
+                delimiter);
+    }
+
+    private static String delimiterNotContainedIn(List<String> values) {
+        BitSet containedCharacters = new BitSet();
+        values.forEach(value -> value.chars().forEach(containedCharacters::set));
+        return IntStream.concat(SEARCH_IN_DELIMITER_CANDIDATES.chars(), IntStream.rangeClosed('\uE000', '\uF8FF'))
+                .filter(candidate -> !containedCharacters.get(candidate))
+                .mapToObj(candidate -> String.valueOf((char) candidate))
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Cannot find a delimiter for search.in that is not contained in the values"));
     }
 
     private String mapIsLessThanOrEqualTo(IsLessThanOrEqualTo filter) {
@@ -109,10 +131,6 @@ public class DefaultAzureAiSearchFilterMapper implements AzureAiSearchFilterMapp
 
     private String mapIsNotEqualTo(IsNotEqualTo filter) {
         return map(Filter.not(new IsEqualTo(filter.key(), filter.comparisonValue())));
-    }
-
-    private String mapSearchInValues(Collection<?> comparisonValues) {
-        return comparisonValues.stream().map(Object::toString).sorted().collect(Collectors.joining(", "));
     }
 
     private String formatComparisonFilter(String key, String value, String format) {

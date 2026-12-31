@@ -60,7 +60,8 @@ public interface ChatMemory {
      * <p>
      * The default implementation delegates to {@link #set(Iterable) set(Iterable&lt;ChatMessage&gt;)}.
      * <p>
-     * NOTE: This method is never called automatically by LangChain4j.
+     * NOTE: AI Services call it to rewrite messages they already stored: the results of tools that were rolled back
+     * (compensation).
      *
      * @param messages The {@link ChatMessage}s to set. Must not be {@code null} or empty.
      * @since 1.11.0
@@ -82,7 +83,8 @@ public interface ChatMemory {
      * This method will typically be used when chat memory needs to be re-written to implement things like
      * memory compaction.
      * <p>
-     * NOTE: This method is never called automatically by LangChain4j.
+     * NOTE: AI Services call it to rewrite messages they already stored: the results of tools that were rolled back
+     * (compensation).
      *
      * @param messages The {@link ChatMessage}s to set. Must not be {@code null} or empty.
      * @since 1.11.0
@@ -124,6 +126,9 @@ public interface ChatMemory {
      * this race window is <b>wider</b> than with the blocking {@link #add(Iterable)}: here the read and the write are
      * separated by future composition and thread hops rather than a single uninterrupted call, so sharing one memory
      * across concurrent invocations is more likely to silently drop an update than it was with the synchronous API.
+     * <p>
+     * An implementation must not throw and must not return {@code null}: every failure, including an invalid argument,
+     * completes the returned future exceptionally.
      *
      * @param messages The {@link ChatMessage}s to add.
      * @return A future that completes when the messages have been added.
@@ -143,6 +148,9 @@ public interface ChatMemory {
      * Replaces the entire message history with {@code messages}. Like the other async methods, callers must not
      * invoke it concurrently for the same memory. The default implementation returns a failed future carrying
      * {@link AsyncNotSupportedException}; see {@link #addAsync(List)} for the rationale.
+     * <p>
+     * An implementation must not throw and must not return {@code null}: every failure, including an invalid argument,
+     * completes the returned future exceptionally.
      *
      * @param messages The {@link ChatMessage}s to set.
      * @return A future that completes when the messages have been set.
@@ -160,6 +168,9 @@ public interface ChatMemory {
      * <p>
      * The default implementation returns a failed future carrying {@link AsyncNotSupportedException}; see {@link #addAsync(List)}
      * for the rationale.
+     * <p>
+     * An implementation must not throw and must not return {@code null}: every failure completes the returned future
+     * exceptionally.
      *
      * @return A future that completes with the current state of the chat memory.
      * @since 1.20.0

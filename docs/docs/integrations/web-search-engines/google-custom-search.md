@@ -4,6 +4,17 @@ sidebar_position: 1
 
 # Google Custom Search
 
+:::warning Deprecated
+Google discontinues the Custom Search JSON API on **January 1, 2027**, and it is already closed to new customers
+(see the [announcement](https://developers.google.com/custom-search/v1/overview)).
+After that date, `GoogleCustomWebSearchEngine` will no longer work.
+The `langchain4j-web-search-engine-google-custom` module is deprecated and will be removed in a future release.
+
+Use another web search engine instead, for example [Tavily](tavily.md)
+or [SearchApi](searchapi.md). All of them implement `WebSearchEngine`,
+so you only need to change the dependency and the code that creates the engine.
+:::
+
 https://programmablesearchengine.google.com/
 
 ## Maven Dependency
@@ -13,7 +24,7 @@ https://programmablesearchengine.google.com/
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-web-search-engine-google-custom</artifactId>
-    <version>1.22.0-beta32</version>
+    <version>1.26.0-beta36</version>
 </dependency>
 ```
 

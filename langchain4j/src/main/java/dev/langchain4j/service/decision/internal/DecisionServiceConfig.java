@@ -5,11 +5,12 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import dev.langchain4j.Internal;
 import dev.langchain4j.model.decision.DecisionModel;
 import dev.langchain4j.service.decision.ThresholdProvider;
+import org.jspecify.annotations.Nullable;
 
 /**
- * The configuration of a decision service, shared by all its methods: the service interface, the decision model and
- * the optional {@link ThresholdProvider}. New options are added here, so that the signatures of
- * {@link DecisionMethod#invoke(DecisionServiceConfig, Object[])} and
+ * The configuration of a decision service, shared by all its methods: the service interface, the decision model, the
+ * optional {@link ThresholdProvider} and the optional instructions. New options are added here, so that the signatures
+ * of {@link DecisionMethod#invoke(DecisionServiceConfig, Object[])} and
  * {@link DecisionMethod#invokeAsync(DecisionServiceConfig, Object[])} stay stable for frameworks.
  */
 @Internal
@@ -18,11 +19,16 @@ public final class DecisionServiceConfig {
     private final Class<?> serviceInterface;
     private final DecisionModel decisionModel;
     private final ThresholdProvider thresholdProvider;
+    private final @Nullable String instructions;
 
     private DecisionServiceConfig(Builder builder) {
         this.serviceInterface = ensureNotNull(builder.serviceInterface, "serviceInterface");
         this.decisionModel = ensureNotNull(builder.decisionModel, "decisionModel");
         this.thresholdProvider = builder.thresholdProvider;
+        if (builder.instructions != null && builder.instructions.isBlank()) {
+            throw new IllegalArgumentException("instructions must not be blank; set them to null for no instructions");
+        }
+        this.instructions = builder.instructions;
     }
 
     public Class<?> serviceInterface() {
@@ -40,6 +46,16 @@ public final class DecisionServiceConfig {
         return thresholdProvider;
     }
 
+    /**
+     * The instructions of the service, or {@code null} when none are set. They are sent with every request of the
+     * service that has no instructions of its own: instructions set on a request by a framework replace them.
+     *
+     * @since 1.26.0
+     */
+    public @Nullable String instructions() {
+        return instructions;
+    }
+
     public static Builder builder() {
         return new Builder();
     }
@@ -49,6 +65,7 @@ public final class DecisionServiceConfig {
         private Class<?> serviceInterface;
         private DecisionModel decisionModel;
         private ThresholdProvider thresholdProvider;
+        private @Nullable String instructions;
 
         public Builder serviceInterface(Class<?> serviceInterface) {
             this.serviceInterface = serviceInterface;
@@ -62,6 +79,18 @@ public final class DecisionServiceConfig {
 
         public Builder thresholdProvider(ThresholdProvider thresholdProvider) {
             this.thresholdProvider = thresholdProvider;
+            return this;
+        }
+
+        /**
+         * Sets the instructions of the service, see {@link DecisionServiceConfig#instructions()}.
+         *
+         * @param instructions the instructions, or {@code null} for none. Must not be blank: {@link #build()} throws an
+         *                     {@link IllegalArgumentException} for empty or blank instructions.
+         * @since 1.26.0
+         */
+        public Builder instructions(@Nullable String instructions) {
+            this.instructions = instructions;
             return this;
         }
 

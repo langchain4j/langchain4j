@@ -10,7 +10,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
-import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.util.function.Consumer;
 import org.slf4j.Logger;
@@ -22,7 +21,8 @@ public class JsonRpcIoHandler implements Runnable, Closeable {
     private static final Logger log = LoggerFactory.getLogger(JsonRpcIoHandler.class);
 
     private final InputStream input;
-    private final PrintStream out;
+    private final OutputStream out;
+    private final Object writeLock = new Object();
     private final boolean logEvents;
     private final Logger trafficLog;
     private final Consumer<String> messageHandler;
@@ -38,7 +38,7 @@ public class JsonRpcIoHandler implements Runnable, Closeable {
         this.input = input;
         this.logEvents = logEvents;
         this.messageHandler = messageHandler;
-        this.out = new PrintStream(output, true, StandardCharsets.UTF_8);
+        this.out = output;
         this.trafficLog = getOrDefault(logger, McpLoggers.traffic());
     }
 
@@ -68,16 +68,28 @@ public class JsonRpcIoHandler implements Runnable, Closeable {
     }
 
     public void submit(String message) throws IOException {
+        if (closed) {
+            throw new IOException("JsonRpcIoHandler is closed");
+        }
         if (logEvents) {
             trafficLog.debug("> {}", message);
         }
-        out.println(message);
+        byte[] bytes = (message + System.lineSeparator()).getBytes(StandardCharsets.UTF_8);
+        synchronized (writeLock) {
+            if (closed) {
+                throw new IOException("JsonRpcIoHandler is closed");
+            }
+            out.write(bytes);
+            out.flush();
+        }
     }
 
     @Override
     public void close() throws IOException {
         closed = true;
-        out.close();
-        input.close();
+        try (input;
+                out) {
+            // Close out before input so the reader thread unblocks cleanly on Windows.
+        }
     }
 }

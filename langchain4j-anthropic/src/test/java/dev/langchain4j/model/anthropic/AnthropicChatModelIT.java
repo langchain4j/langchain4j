@@ -5,7 +5,7 @@ import static dev.langchain4j.internal.Utils.randomString;
 import static dev.langchain4j.internal.Utils.readBytes;
 import static dev.langchain4j.model.anthropic.AnthropicChatModelName.CLAUDE_HAIKU_4_5_20251001;
 import static dev.langchain4j.model.anthropic.AnthropicChatModelName.CLAUDE_OPUS_4_8;
-import static dev.langchain4j.model.anthropic.AnthropicChatModelName.CLAUDE_SONNET_4_5_20250929;
+import static dev.langchain4j.model.anthropic.AnthropicChatModelName.CLAUDE_SONNET_4_6;
 import static dev.langchain4j.model.output.FinishReason.STOP;
 import static java.util.Arrays.asList;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -102,7 +102,7 @@ class AnthropicChatModelIT {
         ChatModel model = AnthropicChatModel.builder()
                 .baseUrl(null) // caching test requires no other caching
                 .apiKey(System.getenv("ANTHROPIC_API_KEY"))
-                .modelName(CLAUDE_HAIKU_4_5_20251001)
+                .modelName("claude-haiku-5-5")
                 .cacheSystemMessages(true)
                 .logRequests(true)
                 .logResponses(true)
@@ -139,7 +139,7 @@ class AnthropicChatModelIT {
         ChatModel model = AnthropicChatModel.builder()
                 .baseUrl(null) // caching test requires no other caching
                 .apiKey(System.getenv("ANTHROPIC_API_KEY"))
-                .modelName(CLAUDE_HAIKU_4_5_20251001)
+                .modelName("claude-haiku-5-5")
                 .cacheAutomatically(true)
                 .cacheTtl(cacheTtl)
                 .logRequests(true)
@@ -174,7 +174,7 @@ class AnthropicChatModelIT {
         ChatModel model = AnthropicChatModel.builder()
                 .baseUrl(null) // caching test requires no other caching
                 .apiKey(System.getenv("ANTHROPIC_API_KEY"))
-                .modelName(CLAUDE_HAIKU_4_5_20251001)
+                .modelName("claude-haiku-5-5")
                 .cacheSystemMessages(true)
                 .cacheTools(true)
                 .cacheAutomatically(true)
@@ -214,7 +214,7 @@ class AnthropicChatModelIT {
         ChatModel model = AnthropicChatModel.builder()
                 .baseUrl(null) // caching test requires no other caching
                 .apiKey(System.getenv("ANTHROPIC_API_KEY"))
-                .modelName(CLAUDE_HAIKU_4_5_20251001)
+                .modelName("claude-haiku-5-5")
                 .cacheSystemMessages(true)
                 .logRequests(true)
                 .logResponses(true)
@@ -505,7 +505,7 @@ class AnthropicChatModelIT {
         AnthropicChatModel model = AnthropicChatModel.builder()
                 .baseUrl(null) // caching test requires no other caching
                 .apiKey(System.getenv("ANTHROPIC_API_KEY"))
-                .modelName(CLAUDE_HAIKU_4_5_20251001)
+                .modelName("claude-haiku-5-5")
                 .cacheSystemMessages(true)
                 .cacheTools(true)
                 .logRequests(true)
@@ -557,7 +557,7 @@ class AnthropicChatModelIT {
         AnthropicChatModel model = AnthropicChatModel.builder()
                 .baseUrl(null) // caching test requires no other caching
                 .apiKey(System.getenv("ANTHROPIC_API_KEY"))
-                .modelName(CLAUDE_HAIKU_4_5_20251001)
+                .modelName("claude-haiku-5-5")
                 .cacheTools(true)
                 .logRequests(true)
                 .logResponses(true)
@@ -585,8 +585,8 @@ class AnthropicChatModelIT {
 
         // then
         AnthropicTokenUsage createCacheTokenUsage = (AnthropicTokenUsage) response.tokenUsage();
-        int minCacheableTokenThresholdForHaiku = 4096;
-        assertThat(createCacheTokenUsage.cacheCreationInputTokens()).isGreaterThan(minCacheableTokenThresholdForHaiku);
+        int minCacheableTokensForHaiku = 512; // Claude Haiku 5.5
+        assertThat(createCacheTokenUsage.cacheCreationInputTokens()).isGreaterThan(minCacheableTokensForHaiku);
         assertThat(createCacheTokenUsage.cacheReadInputTokens()).isEqualTo(0);
 
         Thread.sleep(2000);
@@ -643,7 +643,7 @@ class AnthropicChatModelIT {
                 .httpClientBuilder(new MockHttpClientBuilder(spyingHttpClient))
                 .baseUrl(System.getenv("ANTHROPIC_CACHING_BASE_URL"))
                 .apiKey(System.getenv("ANTHROPIC_API_KEY"))
-                .modelName(CLAUDE_SONNET_4_5_20250929)
+                .modelName(CLAUDE_SONNET_4_6)
                 .beta("context-management-2025-06-27")
                 .customParameters(customParameters)
                 .logRequests(true)
@@ -685,7 +685,7 @@ class AnthropicChatModelIT {
                 .baseUrl(System.getenv("ANTHROPIC_CACHING_BASE_URL"))
                 .apiKey(System.getenv("ANTHROPIC_API_KEY"))
                 .beta("code-execution-2025-08-25")
-                .modelName(CLAUDE_SONNET_4_5_20250929)
+                .modelName(CLAUDE_SONNET_4_6)
                 .serverTools(codeExecutionTool)
                 .logRequests(true)
                 .logResponses(true)
@@ -716,7 +716,7 @@ class AnthropicChatModelIT {
                 .httpClientBuilder(new MockHttpClientBuilder(spyingHttpClient))
                 .baseUrl(System.getenv("ANTHROPIC_CACHING_BASE_URL"))
                 .apiKey(System.getenv("ANTHROPIC_API_KEY"))
-                .modelName(CLAUDE_SONNET_4_5_20250929)
+                .modelName(CLAUDE_SONNET_4_6)
                 .skills(AnthropicSkill.XLSX)
                 .returnServerToolResults(true)
                 .logRequests(true)
@@ -761,7 +761,7 @@ class AnthropicChatModelIT {
                 .httpClientBuilder(new MockHttpClientBuilder(spyingHttpClient))
                 .baseUrl(System.getenv("ANTHROPIC_CACHING_BASE_URL"))
                 .apiKey(System.getenv("ANTHROPIC_API_KEY"))
-                .modelName(CLAUDE_SONNET_4_5_20250929)
+                .modelName(CLAUDE_SONNET_4_6)
                 .serverTools(webSearchTool)
                 .logRequests(true)
                 .logResponses(true)
@@ -816,7 +816,7 @@ class AnthropicChatModelIT {
                 .httpClientBuilder(new MockHttpClientBuilder(spyingHttpClient))
                 .baseUrl(System.getenv("ANTHROPIC_CACHING_BASE_URL"))
                 .apiKey(System.getenv("ANTHROPIC_API_KEY"))
-                .modelName(CLAUDE_SONNET_4_5_20250929)
+                .modelName(CLAUDE_SONNET_4_6)
                 .beta("advanced-tool-use-2025-11-20")
                 .serverTools(toolSearchTool)
                 .toolMetadataKeysToSend(toolMetadata.keySet())
@@ -853,7 +853,7 @@ class AnthropicChatModelIT {
                 .httpClientBuilder(new MockHttpClientBuilder(spyingHttpClient))
                 .baseUrl(System.getenv("ANTHROPIC_CACHING_BASE_URL"))
                 .apiKey(System.getenv("ANTHROPIC_API_KEY"))
-                .modelName(CLAUDE_SONNET_4_5_20250929)
+                .modelName(CLAUDE_SONNET_4_6)
                 .temperature(0.0)
                 .toolChoice(ToolChoice.REQUIRED)
                 .disableParallelToolUse(true)
@@ -913,7 +913,7 @@ class AnthropicChatModelIT {
         ChatModel model = AnthropicChatModel.builder()
                 .baseUrl(System.getenv("ANTHROPIC_CACHING_BASE_URL"))
                 .apiKey(System.getenv("ANTHROPIC_API_KEY"))
-                .modelName(CLAUDE_SONNET_4_5_20250929)
+                .modelName(CLAUDE_SONNET_4_6)
                 .serverTools(webSearchTool)
                 .returnServerToolResults(true)
                 .logRequests(true)

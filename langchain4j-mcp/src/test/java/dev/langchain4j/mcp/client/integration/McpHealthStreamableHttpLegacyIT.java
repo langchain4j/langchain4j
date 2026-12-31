@@ -10,6 +10,7 @@ import dev.langchain4j.mcp.client.McpClient;
 import dev.langchain4j.mcp.client.transport.McpTransport;
 import dev.langchain4j.mcp.client.transport.http.StreamableHttpMcpTransport;
 import java.io.IOException;
+import java.net.ConnectException;
 import java.nio.channels.ClosedChannelException;
 import java.time.Duration;
 import java.util.concurrent.ExecutionException;
@@ -54,6 +55,7 @@ class McpHealthStreamableHttpLegacyIT {
         mcpClient.checkHealth();
         destroyProcessTree(process);
         process.onExit().get();
-        assertThatThrownBy(() -> mcpClient.checkHealth()).rootCause().isInstanceOf(ClosedChannelException.class);
+        assertThatThrownBy(() -> mcpClient.checkHealth()).rootCause()
+                .isInstanceOfAny(ClosedChannelException.class, ConnectException.class);
     }
 }

@@ -43,6 +43,16 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+/**
+ * A {@link StreamingChatModel} that runs a model inside the JVM with <a href="https://github.com/tjake/Jlama">Jlama</a>.
+ *
+ * @deprecated Jlama has had no release since January 2025, so this module will be removed in a future
+ * release, not before July 2027.
+ * Use another {@link StreamingChatModel} instead, for example {@code OllamaStreamingChatModel} from the
+ * {@code langchain4j-ollama} module, or, to run the model inside the JVM, {@code GPULlama3StreamingChatModel}
+ * from the {@code langchain4j-gpu-llama3} module.
+ */
+@Deprecated(since = "1.26.0-beta36", forRemoval = true)
 public class JlamaStreamingChatModel implements StreamingChatModel {
     private final AbstractModel model;
     private final Float temperature;
@@ -88,6 +98,11 @@ public class JlamaStreamingChatModel implements StreamingChatModel {
 
     @Override
     public void chat(ChatRequest chatRequest, StreamingChatResponseHandler handler) {
+        StreamingChatModel.super.chat(chatRequest, handler); // kept because revapi reports its removal; the logic is in doChat
+    }
+
+    @Override
+    public void doChat(ChatRequest chatRequest, StreamingChatResponseHandler handler) {
         ChatRequestValidationUtils.validateMessages(chatRequest.messages());
         ChatRequestParameters parameters = chatRequest.parameters();
         ChatRequestValidationUtils.validateParameters(parameters);
@@ -214,6 +229,12 @@ public class JlamaStreamingChatModel implements StreamingChatModel {
         }
     }
 
+    /**
+     * @deprecated JlamaStreamingChatModel is deprecated: Jlama has had no release since January 2025,
+     * so this module will be removed in a future release, not before July 2027.
+     * See {@link JlamaStreamingChatModel} for the replacements.
+     */
+    @Deprecated(since = "1.26.0-beta36", forRemoval = true)
     public static class JlamaStreamingChatModelBuilder {
         private Path modelCachePath;
         private String modelName;

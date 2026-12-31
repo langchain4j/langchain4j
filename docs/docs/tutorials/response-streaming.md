@@ -1,12 +1,15 @@
 ---
 sidebar_position: 5
+description: "Stream LLM responses token by token in Java with StreamingChatModel and StreamingChatResponseHandler, the low-level streaming API of LangChain4j."
 ---
 
 # Response Streaming
 
 :::note
 This page describes response streaming with a low-level LLM API.
-See [AI Services](/tutorials/ai-services#streaming) for a high-level LLM API.
+See [AI Services](ai-services.md#streaming) for a high-level LLM API.
+A streaming AI Service with [tool approval](tool-approval.md) also needs `onToolApprovalRequested(...)`:
+see [Streaming and asynchronous AI Services](tool-approval.md#streaming-and-asynchronous-ai-services).
 :::
 
 LLMs generate text one token at a time, so many LLM providers offer a way to stream the response
@@ -49,7 +52,7 @@ For instance, you can send the token directly to the UI as soon as it becomes av
 - When the next partial thinking/reasoning text is generated: either `onPartialThinking(PartialThinking)`
 or `onPartialThinking(PartialThinking, PartialThinkingContext)` is invoked (you can implement either of these methods).
 Depending on the LLM provider, partial thinking text can consist of a single or more tokens.
-- When the next [partial tool call](/tutorials/tools#using-streamingchatmodel) is generated: either `onPartialToolCall(PartialToolCall)`
+- When the next [partial tool call](tools.md#using-streamingchatmodel) is generated: either `onPartialToolCall(PartialToolCall)`
 or `onPartialToolCall(PartialToolCall, PartialToolCallContext)` is invoked (you can implement either of these methods).
 - When the LLM has completed streaming for a single tool call: `onCompleteToolCall(CompleteToolCall)` is invoked.
 - When the provider emits a raw streaming event that is not already exposed through one of the typed callbacks
@@ -57,6 +60,49 @@ above: `onUnmappedRawEvent(Object)` is invoked. See [Unmapped Raw Events](#unmap
 - When the LLM has completed generation: `onCompleteResponse(ChatResponse)` is invoked.
 The `ChatResponse` object contains the complete response (`AiMessage`) as well as `ChatResponseMetadata`.
 - When an error occurs: `onError(Throwable error)` is invoked.
+`onError` is also invoked when one of your own handler methods (for example `onPartialResponse`) throws,
+so it can be invoked more than once, and before or after `onCompleteResponse`: do not treat it as the end of the stream.
+
+`chat(...)` does not throw: every failure, including an invalid request (for example no messages,
+or a parameter the model does not support), is passed to `onError`.
+There are two exceptions:
+- The handler must not be `null`: `chat(...)` rejects a `null` handler with an `IllegalArgumentException`.
+- If `onError` throws while it is called on the calling thread, before `chat(...)` returns,
+that exception is thrown from `chat(...)`.
+If `onError` throws on another thread, or after `chat(...)` returned, the exception is logged.
+
+`onError` can be called on the calling thread, before `chat(...)` returns,
+so prepare anything that `onError` uses before you call `chat(...)`.
+With a model that calls the handler on the calling thread (for example an in-process model or a test double),
+an exception thrown by your own `onPartialResponse` or `onCompleteResponse` is passed to `onError` as well,
+so in a test, make `onError` fail the test.
+
+To wait until the stream has ended, complete one `CompletableFuture` from both `onCompleteResponse` and `onError`.
+Only the first completion counts, so a later call of `onError` does not change the result:
+
+```java
+CompletableFuture<ChatResponse> futureResponse = new CompletableFuture<>();
+
+model.chat("Tell me a joke", new StreamingChatResponseHandler() {
+
+    @Override
+    public void onPartialResponse(String partialResponse) {
+        System.out.print(partialResponse);
+    }
+
+    @Override
+    public void onCompleteResponse(ChatResponse completeResponse) {
+        futureResponse.complete(completeResponse);
+    }
+
+    @Override
+    public void onError(Throwable error) {
+        futureResponse.completeExceptionally(error);
+    }
+});
+
+ChatResponse response = futureResponse.join(); // throws a CompletionException if the stream failed
+```
 
 Below is an example of how to implement streaming with `StreamingChatModel`:
 ```java
@@ -112,6 +158,10 @@ import static dev.langchain4j.model.LambdaStreamingResponseHandler.onPartialResp
 model.chat("Tell me a joke", onPartialResponse(System.out::print));
 ```
 
+This handler has no error handler of its own: an invalid request is thrown from `chat(...)`,
+and a failure that the model reports on another thread while the response streams in is only logged.
+To handle failures, use `onPartialResponseAndError(...)`.
+
 The `onPartialResponseAndError()` method allows you to define actions for both
 the `onPartialResponse()` and `onError()` events:
 
@@ -160,12 +210,13 @@ bounded buffer instead of propagating your demand to the model. Request liberall
 :::
 
 For the AI Service level equivalent - which also surfaces tool executions and RAG content - see
-[Non-blocking and Reactive](/tutorials/non-blocking).
+[Non-blocking and Reactive](non-blocking.md).
 
 ## Unmapped Raw Events
 
 :::note
-This is an experimental feature intended for advanced use cases. The API may change in the future.
+This feature is intended for advanced use cases. Raw events have the format of the provider, which can change at any time.
+The events that you receive can also change between LangChain4j releases, when more of them get a typed callback.
 :::
 
 Most applications only need the typed callbacks described above. However, some LLM providers emit
@@ -177,10 +228,17 @@ the lifecycle events of OpenAI server-side tools such as `web_search`
 The `onUnmappedRawEvent(Object rawEvent)` callback gives you access to such events. It is invoked
 **only** for events that are **not** already exposed through one of the typed callbacks
 (`onPartialResponse`, `onPartialThinking`, `onPartialToolCall`, `onCompleteToolCall`, `onCompleteResponse`).
-In other words, partial responses, thinking and tool calls are **not** repeated as unmapped raw events,
-so you can consume both without duplication.
+This is decided for each event separately, so another event can still contain data that a typed callback
+has already delivered. For example, OpenAI sends the complete text and the complete tool call once more at the end.
+If you consume both, select the raw events that you need by their type.
 
-The concrete type of `rawEvent` depends on the provider implementation:
+:::caution
+Raw events are unfiltered provider data. They can contain thinking that the model is configured not to return.
+With [AI Services](ai-services.md#streaming), they are delivered immediately, so they can also contain text
+that the [output guardrails](guardrails.md) have not checked yet. Take care when you log them or show them to users.
+:::
+
+These integrations deliver raw events. The concrete type of `rawEvent` depends on the integration:
 
 | Provider | Raw event type |
 |----------|----------------|
@@ -202,7 +260,7 @@ model.chat(userMessage, new StreamingChatResponseHandler() {
     @Override
     public void onUnmappedRawEvent(Object rawEvent) {
         if (rawEvent instanceof ServerSentEvent sse) {
-            System.out.println("Raw SSE event: " + sse.event() + " -> " + sse.data());
+            System.out.println("Raw SSE event: " + sse.event());
         }
     }
 
@@ -218,7 +276,7 @@ model.chat(userMessage, new StreamingChatResponseHandler() {
 });
 ```
 
-When using [AI Services](/tutorials/ai-services#streaming), the same events are available via the
+When using [AI Services](ai-services.md#streaming), the same events are available via the
 `TokenStream.onUnmappedRawEvent(Consumer<Object>)` callback.
 
 ## Streaming Cancellation
@@ -254,3 +312,6 @@ model.chat(userMessage, new StreamingChatResponseHandler() {
 
 When `StreamingHandle.cancel()` is called, LangChain4j will close the connection and stop the streaming.
 Once `StreamingHandle.cancel()` has been called, `StreamingChatResponseHandler` will not receive any further callbacks.
+
+To cancel a streaming [AI Service](ai-services.md), call `cancel()` on its `TokenStream`
+(see [Streaming Cancellation](ai-services.md#streaming-cancellation)).

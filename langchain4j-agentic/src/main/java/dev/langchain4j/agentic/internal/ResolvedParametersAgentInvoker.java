@@ -3,6 +3,7 @@ package dev.langchain4j.agentic.internal;
 import dev.langchain4j.agentic.agent.AgentInvocationException;
 import dev.langchain4j.agentic.agent.MissingArgumentException;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import java.util.Map;
 
 /**
  * Invokes a non-AI agent method having parameters provided by a
@@ -20,7 +21,19 @@ final class ResolvedParametersAgentInvoker extends AbstractAgentInvoker {
 
     @Override
     public AgentInvocationArguments toInvocationArguments(AgenticScope agenticScope) throws MissingArgumentException {
-        AgentInvocationArguments agentArguments = AgentUtil.agentInvocationArguments(agenticScope, arguments());
+        return toInvocationArguments(agenticScope, Map.of());
+    }
+
+    @Override
+    public boolean replaysRecordedArguments() {
+        return true;
+    }
+
+    @Override
+    public AgentInvocationArguments toInvocationArguments(
+            AgenticScope agenticScope, Map<String, Object> recordedArguments) throws MissingArgumentException {
+        AgentInvocationArguments agentArguments =
+                AgentUtil.agentInvocationArguments(agenticScope, arguments(), recordedArguments);
         Object[] positionalArgs;
         try {
             positionalArgs = parameters.arguments(agentArguments.positionalArgs());

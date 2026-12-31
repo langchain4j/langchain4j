@@ -4,9 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatNoException;
 
+import dev.langchain4j.agent.tool.ToolSource;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.guardrail.ChatExecutor;
 import dev.langchain4j.guardrail.GuardrailRequestParams;
@@ -16,6 +19,12 @@ import dev.langchain4j.guardrail.InputGuardrailResult;
 import dev.langchain4j.guardrail.OutputGuardrail;
 import dev.langchain4j.guardrail.OutputGuardrailRequest;
 import dev.langchain4j.guardrail.OutputGuardrailResult;
+import dev.langchain4j.guardrail.ToolInputGuardrail;
+import dev.langchain4j.guardrail.ToolInputGuardrailRequest;
+import dev.langchain4j.guardrail.ToolInputGuardrailResult;
+import dev.langchain4j.guardrail.ToolOutputGuardrail;
+import dev.langchain4j.guardrail.ToolOutputGuardrailRequest;
+import dev.langchain4j.guardrail.ToolOutputGuardrailResult;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
@@ -31,6 +40,8 @@ import dev.langchain4j.observability.api.event.InputGuardrailExecutedEvent;
 import dev.langchain4j.observability.api.event.OutputGuardrailExecutedEvent;
 import dev.langchain4j.observability.api.event.RetrievalAugmentedEvent;
 import dev.langchain4j.observability.api.event.ToolExecutedEvent;
+import dev.langchain4j.observability.api.event.ToolInputGuardrailExecutedEvent;
+import dev.langchain4j.observability.api.event.ToolOutputGuardrailExecutedEvent;
 import dev.langchain4j.observability.api.listener.AiServiceCancelledListener;
 import dev.langchain4j.observability.api.listener.AiServiceCompletedListener;
 import dev.langchain4j.observability.api.listener.AiServiceErrorListener;
@@ -43,6 +54,9 @@ import dev.langchain4j.observability.api.listener.InputGuardrailExecutedListener
 import dev.langchain4j.observability.api.listener.OutputGuardrailExecutedListener;
 import dev.langchain4j.observability.api.listener.RetrievalAugmentedListener;
 import dev.langchain4j.observability.api.listener.ToolExecutedEventListener;
+import dev.langchain4j.observability.api.listener.ToolInputGuardrailExecutedListener;
+import dev.langchain4j.observability.api.listener.ToolOutputGuardrailExecutedListener;
+import java.lang.ref.WeakReference;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -54,6 +68,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 class DefaultAiServiceListenerRegistrarTests {
 
@@ -153,6 +169,46 @@ class DefaultAiServiceListenerRegistrarTests {
                     .duration(Duration.ofMillis(50))
                     .build();
 
+    private static final GuardrailRequestParams TOOL_GUARDRAIL_REQUEST_PARAMS = GuardrailRequestParams.builder()
+            .userMessageTemplate("")
+            .variables(Map.of())
+            .invocationContext(DEFAULT_INVOCATION_CONTEXT)
+            .aiServiceListenerRegistrar(REGISTRAR)
+            .build();
+
+    private static final ToolInputGuardrailExecutedEvent TOOL_INPUT_GUARDRAIL_EXECUTED_EVENT =
+            ToolInputGuardrailExecutedEvent.builder()
+                    .invocationContext(DEFAULT_INVOCATION_CONTEXT)
+                    .guardrailClass(TIG.class)
+                    .request(ToolInputGuardrailRequest.builder()
+                            .toolExecutionRequest(
+                                    ToolExecutionRequest.builder().name("tool").build())
+                            .toolSpecification(
+                                    ToolSpecification.builder().name("tool").build())
+                            .requestParams(TOOL_GUARDRAIL_REQUEST_PARAMS)
+                            .toolSource(ToolSource.programmatic())
+                            .build())
+                    .result(ToolInputGuardrailResult.success())
+                    .duration(Duration.ofMillis(10))
+                    .build();
+
+    private static final ToolOutputGuardrailExecutedEvent TOOL_OUTPUT_GUARDRAIL_EXECUTED_EVENT =
+            ToolOutputGuardrailExecutedEvent.builder()
+                    .invocationContext(DEFAULT_INVOCATION_CONTEXT)
+                    .guardrailClass(TOG.class)
+                    .request(ToolOutputGuardrailRequest.builder()
+                            .toolExecutionRequest(
+                                    ToolExecutionRequest.builder().name("tool").build())
+                            .toolSpecification(
+                                    ToolSpecification.builder().name("tool").build())
+                            .resultContents(List.of(TextContent.from("result")))
+                            .requestParams(TOOL_GUARDRAIL_REQUEST_PARAMS)
+                            .toolSource(ToolSource.programmatic())
+                            .build())
+                    .result(ToolOutputGuardrailResult.success())
+                    .duration(Duration.ofMillis(20))
+                    .build();
+
     private static final ToolExecutedEvent TOOL_EXECUTED_EVENT = ToolExecutedEvent.builder()
             .invocationContext(DEFAULT_INVOCATION_CONTEXT)
             .request(ToolExecutionRequest.builder().build())
@@ -167,6 +223,8 @@ class DefaultAiServiceListenerRegistrarTests {
             INVOCATION_STARTED_EVENT,
             OUTPUT_GUARDRAIL_EXECUTED_EVENT,
             INPUT_GUARDRAIL_EXECUTED_EVENT,
+            TOOL_INPUT_GUARDRAIL_EXECUTED_EVENT,
+            TOOL_OUTPUT_GUARDRAIL_EXECUTED_EVENT,
             TOOL_EXECUTED_EVENT);
 
     // Create 2 instances of each listener
@@ -174,6 +232,8 @@ class DefaultAiServiceListenerRegistrarTests {
             .mapToObj(i -> List.of(
                     new TestInputGuardrailListener(),
                     new TestOutputGuardrailListener(),
+                    new TestToolInputGuardrailListener(),
+                    new TestToolOutputGuardrailListener(),
                     new TestInvocationStartedListener(),
                     new TestInvocationCompletedListener(),
                     new TestInvocationErrorListener(),
@@ -256,6 +316,44 @@ class DefaultAiServiceListenerRegistrarTests {
                                 REQUEST_ISSUED_EVENT,
                                 RESPONSE_RECEIVED_EVENT,
                                 INVOCATION_COMPLETED_EVENT));
+    }
+
+    @Test
+    void shouldNotNotifyAiServiceGuardrailListenersOfToolGuardrailEvents() {
+        var registrar = AiServiceListenerRegistrar.newInstance();
+        var inputListener = new TestInputGuardrailListener();
+        var outputListener = new TestOutputGuardrailListener();
+        var toolInputListener = new TestToolInputGuardrailListener();
+        var toolOutputListener = new TestToolOutputGuardrailListener();
+        List.of(inputListener, outputListener, toolInputListener, toolOutputListener)
+                .forEach(registrar::register);
+
+        registrar.fireEvent(TOOL_INPUT_GUARDRAIL_EXECUTED_EVENT);
+        registrar.fireEvent(TOOL_OUTPUT_GUARDRAIL_EXECUTED_EVENT);
+
+        assertThat(inputListener.count()).isZero();
+        assertThat(outputListener.count()).isZero();
+        assertThat(toolInputListener.lastEvent()).isSameAs(TOOL_INPUT_GUARDRAIL_EXECUTED_EVENT);
+        assertThat(toolOutputListener.lastEvent()).isSameAs(TOOL_OUTPUT_GUARDRAIL_EXECUTED_EVENT);
+    }
+
+    @Test
+    void shouldIncludeToolGuardrailEventsInTheInvocationSummaryEvent() {
+        var registrar = AiServiceListenerRegistrar.newInstance();
+        var listener = new TestAiServiceInvocationSummaryListener();
+        registrar.register(listener);
+
+        registrar.fireEvent(INVOCATION_STARTED_EVENT);
+        registrar.fireEvent(TOOL_INPUT_GUARDRAIL_EXECUTED_EVENT);
+        registrar.fireEvent(TOOL_OUTPUT_GUARDRAIL_EXECUTED_EVENT);
+        registrar.fireEvent(INVOCATION_COMPLETED_EVENT);
+
+        assertThat(listener.lastEvent().events())
+                .containsExactly(
+                        INVOCATION_STARTED_EVENT,
+                        TOOL_INPUT_GUARDRAIL_EXECUTED_EVENT,
+                        TOOL_OUTPUT_GUARDRAIL_EXECUTED_EVENT,
+                        INVOCATION_COMPLETED_EVENT);
     }
 
     @Test
@@ -504,6 +602,150 @@ class DefaultAiServiceListenerRegistrarTests {
                 .doesNotHaveDuplicates();
     }
 
+    enum InvocationEnd {
+        COMPLETED,
+        ERROR,
+        CANCELLED
+    }
+
+    @ParameterizedTest
+    @EnumSource(InvocationEnd.class)
+    void shouldNestAChildFromAnotherRegistrarWithoutAChildListener(InvocationEnd end) {
+        var parentRegistrar = new DefaultAiServiceListenerRegistrar();
+        var childRegistrar = new DefaultAiServiceListenerRegistrar();
+        var summaries = new CopyOnWriteArrayList<AiServiceInvocationSummaryEvent>();
+        parentRegistrar.register((AiServiceInvocationSummaryListener) summaries::add);
+        InvocationContext parent = nestedContext(null);
+        InvocationContext child = nestedContext(parent);
+        var parentStarted = started(parent);
+        var childStarted = started(child);
+        AiServiceEvent childEnd =
+                switch (end) {
+                    case COMPLETED -> completed(child);
+                    case ERROR ->
+                        AiServiceErrorEvent.builder()
+                                .invocationContext(child)
+                                .error(new IllegalStateException("child failure"))
+                                .build();
+                    case CANCELLED ->
+                        AiServiceCancelledEvent.builder()
+                                .invocationContext(child)
+                                .build();
+                };
+        var parentEnd = completed(parent);
+
+        parentRegistrar.fireEvent(parentStarted);
+        childRegistrar.fireEvent(childStarted);
+        childRegistrar.fireEvent(childEnd);
+        parentRegistrar.fireEvent(parentEnd);
+
+        assertThat(summaries).hasSize(1);
+        AiServiceInvocationSummaryEvent nested =
+                (AiServiceInvocationSummaryEvent) summaries.get(0).events().get(1);
+        assertThat(summaries.get(0).events()).containsExactly(parentStarted, nested, parentEnd);
+        assertThat(nested.invocationContext()).isEqualTo(child);
+        assertThat(nested.events()).containsExactly(childStarted, childEnd);
+    }
+
+    @Test
+    void shouldCollectMultipleLevelsWithOnlyARootListener() {
+        var rootRegistrar = new DefaultAiServiceListenerRegistrar();
+        var childRegistrar = new DefaultAiServiceListenerRegistrar();
+        var leafRegistrar = new DefaultAiServiceListenerRegistrar();
+        var summaries = new CopyOnWriteArrayList<AiServiceInvocationSummaryEvent>();
+        rootRegistrar.register((AiServiceInvocationSummaryListener) summaries::add);
+        InvocationContext root = nestedContext(null);
+        InvocationContext child = nestedContext(root);
+        InvocationContext leaf = nestedContext(child);
+
+        rootRegistrar.fireEvent(started(root));
+        childRegistrar.fireEvent(started(child));
+        leafRegistrar.fireEvent(started(leaf));
+        leafRegistrar.fireEvent(completed(leaf));
+        childRegistrar.fireEvent(completed(child));
+        rootRegistrar.fireEvent(completed(root));
+
+        assertThat(summaries).hasSize(1);
+        var childSummary =
+                (AiServiceInvocationSummaryEvent) summaries.get(0).events().get(1);
+        var leafSummary =
+                (AiServiceInvocationSummaryEvent) childSummary.events().get(1);
+        assertThat(childSummary.invocationContext()).isEqualTo(child);
+        assertThat(leafSummary.invocationContext()).isEqualTo(leaf);
+    }
+
+    @Test
+    void shouldNotModifyAFinishedParentWhenAChildEndsLater() {
+        var registrar = new DefaultAiServiceListenerRegistrar();
+        var summaries = new CopyOnWriteArrayList<AiServiceInvocationSummaryEvent>();
+        registrar.register((AiServiceInvocationSummaryListener) summaries::add);
+        InvocationContext parent = nestedContext(null);
+        InvocationContext child = nestedContext(parent);
+
+        registrar.fireEvent(started(parent));
+        registrar.fireEvent(started(child));
+        registrar.fireEvent(completed(parent));
+        registrar.fireEvent(completed(child));
+
+        assertThat(summaries).hasSize(2);
+        assertThat(summaries.get(0).events()).noneMatch(AiServiceInvocationSummaryEvent.class::isInstance);
+        assertThat(summaries.get(1).invocationContext()).isEqualTo(child);
+    }
+
+    @Test
+    void shouldNotCollectAChildWithoutAListenerThatStartsAfterItsParentEnded() {
+        var parentRegistrar = new DefaultAiServiceListenerRegistrar();
+        parentRegistrar.register((AiServiceInvocationSummaryListener) event -> {});
+        InvocationContext parent = nestedContext(null);
+        parentRegistrar.fireEvent(started(parent));
+        parentRegistrar.fireEvent(completed(parent));
+
+        var childRegistrar = new DefaultAiServiceListenerRegistrar();
+        InvocationContext lateChild = nestedContext(parent);
+        childRegistrar.fireEvent(started(lateChild));
+        var lateSummaries = new CopyOnWriteArrayList<AiServiceInvocationSummaryEvent>();
+        childRegistrar.register((AiServiceInvocationSummaryListener) lateSummaries::add);
+        childRegistrar.fireEvent(completed(lateChild));
+
+        assertThat(lateSummaries).isEmpty();
+    }
+
+    @Test
+    void shouldRemoveTheParentRegistrationEvenIfATerminalListenerThrows() {
+        var parentRegistrar = new DefaultAiServiceListenerRegistrar();
+        parentRegistrar.shouldThrowExceptionOnEventError(true);
+        parentRegistrar.register((AiServiceInvocationSummaryListener) event -> {});
+        parentRegistrar.register((AiServiceCompletedListener) event -> {
+            throw new IllegalStateException("listener failure");
+        });
+        InvocationContext parent = nestedContext(null);
+        parentRegistrar.fireEvent(started(parent));
+        assertThatExceptionOfType(IllegalStateException.class)
+                .isThrownBy(() -> parentRegistrar.fireEvent(completed(parent)))
+                .withMessage("listener failure");
+
+        var childRegistrar = new DefaultAiServiceListenerRegistrar();
+        InvocationContext child = nestedContext(parent);
+        childRegistrar.fireEvent(started(child));
+        var summaries = new CopyOnWriteArrayList<AiServiceInvocationSummaryEvent>();
+        childRegistrar.register((AiServiceInvocationSummaryListener) summaries::add);
+        childRegistrar.fireEvent(completed(child));
+
+        assertThat(summaries).isEmpty();
+    }
+
+    @Test
+    void shouldNotKeepTheRegistrarOfAnInvocationThatNeverEndsAlive() throws InterruptedException {
+        WeakReference<DefaultAiServiceListenerRegistrar> registrar = registrarOfAnInvocationThatNeverEnds();
+
+        for (int attempt = 0; attempt < 50 && registrar.get() != null; attempt++) {
+            System.gc();
+            Thread.sleep(10);
+        }
+
+        assertThat(registrar.get()).isNull();
+    }
+
     @Test
     void hasCorrectListeners() {
         var registrar = (DefaultAiServiceListenerRegistrar) assertThat(REGISTRAR)
@@ -545,10 +787,38 @@ class DefaultAiServiceListenerRegistrarTests {
         assertListenersNotExecuted();
     }
 
+    private static WeakReference<DefaultAiServiceListenerRegistrar> registrarOfAnInvocationThatNeverEnds() {
+        var registrar = new DefaultAiServiceListenerRegistrar();
+        registrar.register((AiServiceInvocationSummaryListener) event -> {});
+        registrar.fireEvent(started(nestedContext(null)));
+        return new WeakReference<>(registrar);
+    }
+
+    private static InvocationContext nestedContext(InvocationContext parent) {
+        return InvocationContext.builder()
+                .invocationId(UUID.randomUUID())
+                .parentInvocationId(parent == null ? null : parent.invocationId())
+                .build();
+    }
+
+    private static AiServiceStartedEvent started(InvocationContext context) {
+        return AiServiceStartedEvent.builder()
+                .invocationContext(context)
+                .userMessage(UserMessage.from("question"))
+                .build();
+    }
+
+    private static AiServiceCompletedEvent completed(InvocationContext context) {
+        return AiServiceCompletedEvent.builder()
+                .invocationContext(context)
+                .result("answer")
+                .build();
+    }
+
     private static void assertListenersNotExecuted() {
         assertThat(ALL_LISTENERS)
                 .isNotNull()
-                .hasSize(8 * 2)
+                .hasSize(10 * 2)
                 .allSatisfy(l -> assertThat(l)
                         .isNotNull()
                         .satisfies(
@@ -587,6 +857,14 @@ class DefaultAiServiceListenerRegistrarTests {
     private static class TestOutputGuardrailListener extends AbstractTestEventListener<OutputGuardrailExecutedEvent>
             implements OutputGuardrailExecutedListener {}
 
+    private static class TestToolInputGuardrailListener
+            extends AbstractTestEventListener<ToolInputGuardrailExecutedEvent>
+            implements ToolInputGuardrailExecutedListener {}
+
+    private static class TestToolOutputGuardrailListener
+            extends AbstractTestEventListener<ToolOutputGuardrailExecutedEvent>
+            implements ToolOutputGuardrailExecutedListener {}
+
     private static class TestInvocationStartedListener extends AbstractTestEventListener<AiServiceStartedEvent>
             implements AiServiceStartedListener {}
 
@@ -612,4 +890,18 @@ class DefaultAiServiceListenerRegistrarTests {
     private static class IG implements InputGuardrail {}
 
     private static class OG implements OutputGuardrail {}
+
+    private static class TIG implements ToolInputGuardrail {
+        @Override
+        public ToolInputGuardrailResult validate(ToolInputGuardrailRequest request) {
+            return success();
+        }
+    }
+
+    private static class TOG implements ToolOutputGuardrail {
+        @Override
+        public ToolOutputGuardrailResult validate(ToolOutputGuardrailRequest request) {
+            return success();
+        }
+    }
 }

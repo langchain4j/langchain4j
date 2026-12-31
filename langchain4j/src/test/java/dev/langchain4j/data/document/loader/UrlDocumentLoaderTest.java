@@ -1,7 +1,12 @@
 package dev.langchain4j.data.document.loader;
 
+import com.sun.net.httpserver.HttpServer;
 import dev.langchain4j.data.document.Document;
 import dev.langchain4j.data.document.parser.TextDocumentParser;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.InetSocketAddress;
 import org.assertj.core.api.WithAssertions;
 import org.junit.jupiter.api.Test;
 
@@ -16,13 +21,31 @@ class UrlDocumentLoaderTest implements WithAssertions {
     }
 
     @Test
-    void should_load_text_document() {
-        String url =
-                "https://raw.githubusercontent.com/langchain4j/langchain4j/main/langchain4j/src/test/resources/test-file-utf8.txt";
+    void should_load_text_document() throws IOException {
+        byte[] content = readResource("/test-file-utf8.txt");
 
-        Document document = UrlDocumentLoader.load(url, new TextDocumentParser());
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/test-file-utf8.txt", exchange -> {
+            exchange.sendResponseHeaders(HttpURLConnection.HTTP_OK, content.length);
+            exchange.getResponseBody().write(content);
+            exchange.close();
+        });
+        server.start();
+        try {
+            String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/test-file-utf8.txt";
 
-        assertThat(document.text()).isEqualTo("test\ncontent");
-        assertThat(document.metadata().getString("url")).isEqualTo(url);
+            Document document = UrlDocumentLoader.load(url, new TextDocumentParser());
+
+            assertThat(document.text()).isEqualTo("test\ncontent");
+            assertThat(document.metadata().getString("url")).isEqualTo(url);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private static byte[] readResource(String name) throws IOException {
+        try (InputStream inputStream = UrlDocumentLoaderTest.class.getResourceAsStream(name)) {
+            return inputStream.readAllBytes();
+        }
     }
 }

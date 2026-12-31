@@ -504,8 +504,8 @@ public class DeclarativeAgentIT {
 
     @Test
     void declarative_listeners_tests() {
-        assertThat(requestedTopic).isNull();
-        assertThat(finalScore).isNull();
+        requestedTopic = null;
+        finalScore = null;
 
         StoryCreatorWithReviewWithListener storyCreator =
                 AgenticServices.createAgenticSystem(StoryCreatorWithReviewWithListener.class, baseModel());
@@ -522,9 +522,6 @@ public class DeclarativeAgentIT {
 
         assertThat(requestedTopic).isEqualTo("dragons and wizards");
         assertThat(finalScore).isGreaterThanOrEqualTo(0.8);
-
-        requestedTopic = null;
-        finalScore = null;
     }
 
     public interface ExpertsAgent {

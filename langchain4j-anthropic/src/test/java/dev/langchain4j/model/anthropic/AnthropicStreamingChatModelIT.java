@@ -3,7 +3,6 @@ package dev.langchain4j.model.anthropic;
 import static dev.langchain4j.data.message.UserMessage.userMessage;
 import static dev.langchain4j.internal.Utils.randomString;
 import static dev.langchain4j.model.anthropic.AnthropicChatModelName.CLAUDE_HAIKU_4_5_20251001;
-import static dev.langchain4j.model.anthropic.AnthropicChatModelName.CLAUDE_SONNET_4_5_20250929;
 import static dev.langchain4j.model.anthropic.AnthropicChatModelName.CLAUDE_SONNET_4_6;
 import static java.lang.System.getenv;
 import static java.util.Arrays.asList;
@@ -123,7 +122,7 @@ class AnthropicStreamingChatModelIT {
         AnthropicStreamingChatModel model = AnthropicStreamingChatModel.builder()
                 .baseUrl(null) // caching test requires no other caching
                 .apiKey(System.getenv("ANTHROPIC_API_KEY"))
-                .modelName(CLAUDE_HAIKU_4_5_20251001)
+                .modelName("claude-haiku-5-5")
                 .cacheSystemMessages(true)
                 .logRequests(true)
                 .logResponses(true)
@@ -152,7 +151,7 @@ class AnthropicStreamingChatModelIT {
         AnthropicStreamingChatModel model = AnthropicStreamingChatModel.builder()
                 .baseUrl(null) // caching test requires no other caching
                 .apiKey(System.getenv("ANTHROPIC_API_KEY"))
-                .modelName(CLAUDE_HAIKU_4_5_20251001)
+                .modelName("claude-haiku-5-5")
                 .cacheTools(true)
                 .logRequests(true)
                 .logResponses(true)
@@ -273,7 +272,7 @@ class AnthropicStreamingChatModelIT {
                 .httpClientBuilder(new MockHttpClientBuilder(spyingHttpClient))
                 .baseUrl(System.getenv("ANTHROPIC_CACHING_BASE_URL"))
                 .apiKey(System.getenv("ANTHROPIC_API_KEY"))
-                .modelName(CLAUDE_SONNET_4_5_20250929)
+                .modelName(CLAUDE_SONNET_4_6)
                 .beta("context-management-2025-06-27")
                 .customParameters(customParameters)
                 .logRequests(true)
@@ -309,7 +308,7 @@ class AnthropicStreamingChatModelIT {
                 .httpClientBuilder(new MockHttpClientBuilder(spyingHttpClient))
                 .baseUrl(System.getenv("ANTHROPIC_CACHING_BASE_URL"))
                 .apiKey(System.getenv("ANTHROPIC_API_KEY"))
-                .modelName(CLAUDE_SONNET_4_5_20250929)
+                .modelName(CLAUDE_SONNET_4_6)
                 .temperature(0.0)
                 .disableParallelToolUse(true)
                 .beta("structured-outputs-2025-11-13")
@@ -368,7 +367,7 @@ class AnthropicStreamingChatModelIT {
         StreamingChatModel model = AnthropicStreamingChatModel.builder()
                 .baseUrl(System.getenv("ANTHROPIC_CACHING_BASE_URL"))
                 .apiKey(System.getenv("ANTHROPIC_API_KEY"))
-                .modelName(CLAUDE_SONNET_4_5_20250929)
+                .modelName(CLAUDE_SONNET_4_6)
                 .serverTools(webSearchTool)
                 .returnServerToolResults(true)
                 .logRequests(true)

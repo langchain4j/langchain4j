@@ -20,5 +20,6 @@ public enum ModelProvider {
     VOYAGE_AI,
     JINA,
     TYPESAFE,
+    ELASTIC,
     OTHER
 }

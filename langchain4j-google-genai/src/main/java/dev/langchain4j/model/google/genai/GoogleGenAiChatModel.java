@@ -1,11 +1,13 @@
 package dev.langchain4j.model.google.genai;
 
+import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.RetryUtils.withRetryMappingExceptions;
 import static dev.langchain4j.internal.RetryUtils.withRetryMappingExceptionsAsync;
 import static dev.langchain4j.internal.Utils.copy;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.model.chat.Capability.RESPONSE_FORMAT_JSON_SCHEMA;
+import static dev.langchain4j.model.google.genai.GoogleGenAiClientFactory.DEFAULT_TIMEOUT;
 
 import com.google.auth.oauth2.GoogleCredentials;
 import com.google.genai.Client;
@@ -33,6 +35,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -102,9 +105,10 @@ public class GoogleGenAiChatModel implements ChatModel {
                         builder.googleCredentials,
                         builder.projectId,
                         builder.location,
-                        builder.timeout,
+                        getOrDefault(builder.timeout, DEFAULT_TIMEOUT),
                         builder.customHeaders,
-                        builder.apiEndpoint);
+                        builder.apiEndpoint,
+                        builder.apiVersion);
 
         ChatRequestParameters commonParameters =
                 getOrDefault(builder.defaultRequestParameters, DefaultChatRequestParameters.EMPTY);
@@ -148,19 +152,21 @@ public class GoogleGenAiChatModel implements ChatModel {
 
     @Override
     public CompletableFuture<ChatResponse> doChatAsync(ChatRequest chatRequest) {
-        List<Content> contents = GoogleGenAiContentMapper.toContents(chatRequest.messages(), sendThinking);
-        GenerateContentConfig config = buildConfigAndLogRequest(chatRequest);
+        return failOnThrow(() -> {
+            List<Content> contents = GoogleGenAiContentMapper.toContents(chatRequest.messages(), sendThinking);
+            GenerateContentConfig config = buildConfigAndLogRequest(chatRequest);
 
-        CompletableFuture<GenerateContentResponse> rawFuture = withRetryMappingExceptionsAsync(
-                () -> client.async.models.generateContent(chatRequest.modelName(), contents, config),
-                maxRetries,
-                GoogleGenAiExceptionMapper.INSTANCE);
+            CompletableFuture<GenerateContentResponse> rawFuture = withRetryMappingExceptionsAsync(
+                    () -> client.async.models.generateContent(chatRequest.modelName(), contents, config),
+                    maxRetries,
+                    GoogleGenAiExceptionMapper.INSTANCE);
 
-        CompletableFuture<ChatResponse> result =
-                rawFuture.thenApply(response -> toChatResponseAndLogResponse(response, chatRequest.modelName()));
+            CompletableFuture<ChatResponse> result =
+                    rawFuture.thenApply(response -> toChatResponseAndLogResponse(response, chatRequest.modelName()));
 
-        propagateCancellation(result, rawFuture);
-        return result;
+            propagateCancellation(result, rawFuture);
+            return result;
+        });
     }
 
     private GenerateContentConfig buildConfigAndLogRequest(ChatRequest chatRequest) {
@@ -180,6 +186,7 @@ public class GoogleGenAiChatModel implements ChatModel {
                 googleMapsEnabled,
                 urlContextEnabled,
                 codeExecutionEnabled,
+                client.vertexAI(),
                 allowedFunctionNames,
                 vertexSearchDatastore,
                 labels,
@@ -195,7 +202,7 @@ public class GoogleGenAiChatModel implements ChatModel {
                     "Request:\n- model: {}\n- messages: {}\n- config: {}",
                     chatRequest.modelName(),
                     chatRequest.messages(),
-                    config);
+                    GoogleGenAiConfigBuilder.withMaskedHttpHeaders(config));
         }
 
         return config;
@@ -272,6 +279,7 @@ public class GoogleGenAiChatModel implements ChatModel {
         private String vertexSearchDatastore;
         private Map<String, String> labels;
         private String apiEndpoint;
+        private @Nullable String apiVersion;
         private Map<String, String> customHeaders;
         private String cachedContent;
         private Boolean logRequests;
@@ -288,6 +296,11 @@ public class GoogleGenAiChatModel implements ChatModel {
          * Use this when you need full control over client configuration.
          * When set, {@link #apiKey(String)}, {@link #googleCredentials(GoogleCredentials)},
          * {@link #projectId(String)}, {@link #location(String)}, and {@link #timeout(Duration)} are ignored.
+         * <p>
+         * A {@code Client} that you build uses the default API version of the Google GenAI SDK ({@code v1} on the
+         * Gemini Developer API), while the client that this builder creates uses {@link #apiVersion(String)}
+         * ({@code v1beta} by default). Some features and model aliases are available on {@code v1beta} only: set
+         * {@code HttpOptions.builder().apiVersion("v1beta")} on your client to use them.
          *
          * @param client the pre-configured client
          * @return {@code this}
@@ -366,9 +379,15 @@ public class GoogleGenAiChatModel implements ChatModel {
         }
 
         /**
-         * Sets the HTTP request timeout for calls to the Google GenAI API.
+         * Sets the timeout of each HTTP request to the Google GenAI API.
+         * It limits the whole request: connecting, waiting for the model and receiving the response.
+         * A request that times out is retried (see {@link #maxRetries(Integer)}), and each retry gets the full timeout.
+         * With automatic continuation (see {@link #automaticContinuation(Boolean)}), a long response can take
+         * several requests, each with its own timeout.
+         * Defaults to 20 minutes.
+         * Ignored when {@link #client(Client)} is set.
          *
-         * @param timeout the request timeout
+         * @param timeout the timeout
          * @return {@code this}
          */
         public Builder timeout(Duration timeout) {
@@ -456,7 +475,7 @@ public class GoogleGenAiChatModel implements ChatModel {
 
         /**
          * The thinking level to use. This is the recommended parameter for Gemini 3.x models.
-         * Allowed values are {@code "MINIMAL"}, {@code "LOW"}, {@code "MEDIUM"}, {@code "HIGH"}.
+         * Allowed values are {@code "MINIMAL"}, {@code "LOW"}, {@code "MEDIUM"}, {@code "HIGH"}, {@code "XHIGH"}.
          * Note that this cannot be used together with {@link #thinkingBudget(Integer)}.
          */
         public Builder thinkingLevel(String thinkingLevel) {
@@ -488,6 +507,10 @@ public class GoogleGenAiChatModel implements ChatModel {
          * <p>
          * Disabled by default.
          * If enabled, the thinking text will be stored within the {@link AiMessage} and may be persisted.
+         * <p>
+         * Thought signatures do not depend on this option: when a part of the response carries a thought signature,
+         * all parts of the response are kept, in order, in the {@code content_parts} attribute of the
+         * {@link AiMessage}. When disabled, the thinking text is not kept there.
          *
          * @see #includeThoughts(Boolean)
          * @see #sendThinking(Boolean)
@@ -501,12 +524,13 @@ public class GoogleGenAiChatModel implements ChatModel {
          * Controls whether to send thinking/reasoning text to the LLM in follow-up requests.
          * <p>
          * Disabled by default.
-         * If enabled, the contents of {@link AiMessage#thinking()} will be sent in the API request,
-         * together with the thought signature that Gemini returned for the answer, if there was one.
-         * A thought signature is an opaque token that lets the model resume its own reasoning
-         * on the next turn; sending it back keeps reasoning continuous across turns.
+         * If enabled, the thinking text of previous responses will be sent in the API request.
          * <p>
-         * Thought signatures required for function calling are handled independently of this setting.
+         * Thought signatures do not depend on this option. A thought signature is an opaque token that lets the model
+         * resume its own reasoning on the next turn. The parts of a previous response that carry them (see
+         * {@link #returnThinking(Boolean)}) are always sent back in their original order, so that each signature
+         * stays in its part. When disabled, the thinking text is left out of them. A message whose text or tool calls
+         * were changed is sent with its current text and tool calls, without these parts.
          *
          * @see #includeThoughts(Boolean)
          * @see #returnThinking(Boolean)
@@ -632,7 +656,8 @@ public class GoogleGenAiChatModel implements ChatModel {
          * Adds the code the model executed, and the output of that code, to the {@link AiMessage} text as Markdown code
          * blocks. When the code fails, the outcome and the error output are added instead. Defaults to {@code false}:
          * only the answer of the model is returned, and the code and its output can be read from
-         * {@link GoogleGenAiChatResponseMetadata#rawResponse()}.
+         * {@link GoogleGenAiChatResponseMetadata#rawResponse()}. Either way, the code and its output are sent back to
+         * the model with the {@link AiMessage} in the next requests of the conversation.
          *
          * @param includeCodeExecutionOutput whether to add the executed code and its output to the text
          * @return {@code this}
@@ -712,6 +737,17 @@ public class GoogleGenAiChatModel implements ChatModel {
          */
         public Builder apiEndpoint(String apiEndpoint) {
             this.apiEndpoint = apiEndpoint;
+            return this;
+        }
+
+        /**
+         * The version of the API to call, for example {@code v1beta} or {@code v1}. When not set ({@code null}), the
+         * version set in the {@code GOOGLE_GENAI_API_VERSION} environment variable is used, otherwise {@code v1beta}
+         * on the Gemini Developer API and the default of the Google GenAI SDK on Vertex AI. Ignored when a client is
+         * set with {@code client(...)}.
+         */
+        public Builder apiVersion(@Nullable String apiVersion) {
+            this.apiVersion = apiVersion;
             return this;
         }
 

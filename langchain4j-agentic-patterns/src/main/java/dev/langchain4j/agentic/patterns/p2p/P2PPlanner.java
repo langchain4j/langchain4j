@@ -1,10 +1,12 @@
 package dev.langchain4j.agentic.patterns.p2p;
 
+import static dev.langchain4j.agentic.internal.AgentUtil.hasSuspendedResponses;
+import static dev.langchain4j.agentic.internal.AgentUtil.intState;
 import static dev.langchain4j.agentic.patterns.p2p.P2PAgent.P2P_REQUEST_KEY;
 import static java.util.stream.Collectors.toMap;
 
 import dev.langchain4j.agentic.planner.Action;
-import dev.langchain4j.agentic.planner.AgentArgument;
+import dev.langchain4j.agentic.patterns.internal.AgentActivator;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.AgenticSystemTopology;
 import dev.langchain4j.agentic.planner.InitPlanningContext;
@@ -12,7 +14,9 @@ import dev.langchain4j.agentic.planner.Planner;
 import dev.langchain4j.agentic.planner.PlanningContext;
 import dev.langchain4j.agentic.scope.AgentInvocation;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
 import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.observability.api.listener.AiServiceResponseReceivedListener;
 import dev.langchain4j.service.AiServices;
 import java.util.Collection;
 import java.util.List;
@@ -30,7 +34,11 @@ public class P2PPlanner implements Planner {
     private final int maxAgentsInvocations;
     private final BiPredicate<AgenticScope, Integer> exitCondition;
 
+    private static final String INVOCATION_COUNTER_KEY = "invocationCounter";
+    private static final String AGENTS_TO_RUN_KEY = "agentsToRun";
+
     private int invocationCounter = 0;
+    private boolean resumed = false;
 
     private Map<String, AgentActivator> agentActivators;
 
@@ -72,6 +80,18 @@ public class P2PPlanner implements Planner {
 
     @Override
     public Action firstAction(PlanningContext planningContext) {
+        if (resumed) {
+            // the variables were extracted from the request before the interruption, and the agents that have to
+            // run are the ones restored from the saved state
+            boolean terminated;
+            try {
+                terminated = terminated(planningContext.agenticScope());
+            } catch (AgenticSystemSuspendedException e) {
+                // the exit condition read a response that is still to be completed
+                return suspend();
+            }
+            return terminated ? done() : nextCallAction(planningContext);
+        }
         if (planningContext.agenticScope().hasState(P2P_REQUEST_KEY)) {
             String request = planningContext.agenticScope().readState(P2P_REQUEST_KEY, "");
             Collection<String> variableNames = this.agentActivators.values().stream()
@@ -79,8 +99,8 @@ public class P2PPlanner implements Planner {
                     .distinct()
                     .toList();
 
-            Map<String, String> vars =
-                    createVariablesExtractorAgent(chatModel).extractVariables(request, variableNames);
+            Map<String, String> vars = createVariablesExtractorAgent(chatModel, planningContext)
+                    .extractVariables(request, variableNames);
             LOG.info("Variables extracted from user's prompt: {}", vars);
             vars.forEach(planningContext.agenticScope()::writeState);
         }
@@ -90,27 +110,41 @@ public class P2PPlanner implements Planner {
 
     @Override
     public Action nextAction(PlanningContext planningContext) {
-        if (terminated(planningContext.agenticScope())) {
-            return done();
+        boolean suspended = hasSuspendedResponses(planningContext.agenticScope());
+        // the exit condition can depend on the answer, so it is tested when the system is resumed
+        if (!suspended) {
+            try {
+                if (terminated(planningContext.agenticScope())) {
+                    return done();
+                }
+            } catch (AgenticSystemSuspendedException e) {
+                // the exit condition read a response that was not in the scope when it was checked above, like the
+                // question that a peer running in parallel leaves when it completes
+                suspended = true;
+            }
         }
 
         AgentInvocation lastInvocation = planningContext.previousAgentInvocation();
         AgentActivator lastExecutedAgent = agentActivators.get(lastInvocation.agentId());
         if (lastExecutedAgent != null) {
+            LOG.info("Stopping agent: {}", lastExecutedAgent.agent().agentId());
             lastExecutedAgent.finishExecution();
             // a skipped agent didn't change the state, so it doesn't activate other agents
             if (!lastInvocation.skipped()) {
-                agentActivators.values().forEach(a -> a.onStateChanged(lastExecutedAgent.agent.outputKey()));
+                agentActivators.values().forEach(a -> a.onStateChanged(lastExecutedAgent.agent().outputKey()));
             }
         }
 
-        return nextCallAction(planningContext);
+        return suspended ? suspend() : nextCallAction(planningContext);
     }
 
     private Action nextCallAction(PlanningContext planningContext) {
         AgentInstance[] agentsToCall = agentActivators.values().stream()
                 .filter(agentActivator -> agentActivator.canActivate(planningContext))
-                .peek(AgentActivator::startExecution)
+                .peek(agentActivator -> {
+                    LOG.info("Starting agent: {}", agentActivator.agent().agentId());
+                    agentActivator.startExecution();
+                })
                 .map(AgentActivator::agent)
                 .toArray(AgentInstance[]::new);
 
@@ -129,76 +163,44 @@ public class P2PPlanner implements Planner {
         return invocationCounter >= maxAgentsInvocations || exitCondition.test(agenticScope, invocationCounter);
     }
 
-    private static class AgentActivator {
-        private final AgentInstance agent;
-        private final List<String> argumentNames;
-
-        private volatile boolean executing = false;
-        private volatile boolean shouldExecute = true;
-
-        AgentActivator(AgentInstance agent) {
-            this.agent = agent;
-            this.argumentNames =
-                    agent.arguments().stream().map(AgentArgument::name).toList();
-        }
-
-        private AgentInstance agent() {
-            return agent;
-        }
-
-        private boolean canActivate(PlanningContext planningContext) {
-            return !executing
-                    && shouldExecute
-                    && argumentNames.stream().allMatch(planningContext.agenticScope()::hasState)
-                    && planningContext.isActive(agent);
-        }
-
-        private void startExecution() {
-            LOG.info("Starting agent: {}", agent.agentId());
-            shouldExecute = false;
-            executing = true;
-        }
-
-        private void finishExecution() {
-            LOG.info("Stopping agent: {}", agent.agentId());
-            executing = false;
-        }
-
-        private boolean isExecuting() {
-            return executing;
-        }
-
-        private void onStateChanged(String state) {
-            boolean inputChanged = argumentNames.contains(state);
-            // if the input changed, mark the agent to be executed again
-            shouldExecute = shouldExecute || inputChanged;
-        }
-
-        private List<String> argumentNames() {
-            return argumentNames;
-        }
-    }
-
-    private static VariablesExtractorAgent createVariablesExtractorAgent(ChatModel chatModel) {
+    private static VariablesExtractorAgent createVariablesExtractorAgent(
+            ChatModel chatModel, PlanningContext planningContext) {
         if (chatModel == null) {
             throw new IllegalArgumentException(
                     "ChatModel must be provided for P2PAgent to extract variables from user's prompt.");
         }
+        // each response of the model is reported as soon as it is received, so also when it cannot be parsed
+        AiServiceResponseReceivedListener responseListener =
+                event -> planningContext.reportChatModelResponse(event.response());
         return AiServices.builder(VariablesExtractorAgent.class)
                 .chatModel(chatModel)
+                .registerListener(responseListener)
                 .build();
     }
 
+    /**
+     * The agents that have to run, which are the ones whose inputs changed since their last run and the ones that
+     * were running, and the invocations made by the agents that completed: the running ones are counted again when
+     * they are invoked again.
+     */
     @Override
     public Map<String, Object> executionState() {
-        return Map.of("invocationCounter", invocationCounter);
+        if (agentActivators == null) {
+            return Map.of(INVOCATION_COUNTER_KEY, invocationCounter);
+        }
+        return Map.of(
+                INVOCATION_COUNTER_KEY,
+                invocationCounter - AgentActivator.executing(agentActivators),
+                AGENTS_TO_RUN_KEY,
+                AgentActivator.agentsToRun(agentActivators));
     }
 
     @Override
     public void restoreExecutionState(Map<String, Object> state) {
-        Object savedCounter = state.get("invocationCounter");
-        if (savedCounter instanceof Number n) {
-            this.invocationCounter = n.intValue();
+        this.invocationCounter = intState(state, INVOCATION_COUNTER_KEY, invocationCounter);
+        if (state.get(AGENTS_TO_RUN_KEY) instanceof List<?> agentsToRun) {
+            agentActivators.forEach((agentId, activator) -> activator.restore(agentsToRun.contains(agentId)));
+            this.resumed = true;
         }
     }
 

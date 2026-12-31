@@ -2,19 +2,56 @@ package dev.langchain4j.model.googleai;
 
 import static dev.langchain4j.internal.Utils.mutableCopy;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonValue;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import org.jspecify.annotations.Nullable;
 
+/**
+ * @param parts    the parts, as typed values
+ * @param role     the role
+ * @param rawParts the parts exactly as they are in the JSON, with every field, also the ones {@link GeminiPart} does
+ *                 not know; {@code null} when the content was not read from JSON or from stored parts. When present,
+ *                 they are what is written to JSON.
+ */
 @JsonIgnoreProperties(ignoreUnknown = true)
-record GeminiContent(
-        @JsonProperty("parts") List<GeminiPart> parts,
-        @JsonProperty("role") String role) {
+record GeminiContent(List<GeminiPart> parts, String role, @Nullable List<Map<String, Object>> rawParts) {
 
     GeminiContent {
         parts = mutableCopy(parts);
+    }
+
+    GeminiContent(List<GeminiPart> parts, String role) {
+        this(parts, role, null);
+    }
+
+    @JsonCreator
+    static GeminiContent fromRawParts(
+            @JsonProperty("parts") @Nullable List<Map<String, Object>> rawParts, @JsonProperty("role") String role) {
+        if (rawParts == null) {
+            return new GeminiContent(null, role, null);
+        }
+        List<GeminiPart> parts = new ArrayList<>();
+        for (Map<String, Object> rawPart : rawParts) {
+            parts.add(Json.toPart(rawPart));
+        }
+        return new GeminiContent(parts, role, rawParts);
+    }
+
+    @JsonValue
+    Map<String, Object> toJsonValue() {
+        Map<String, Object> json = new LinkedHashMap<>();
+        json.put("parts", rawParts != null ? rawParts : parts);
+        if (role != null) {
+            json.put("role", role);
+        }
+        return json;
     }
 
     void addPart(GeminiPart part) {

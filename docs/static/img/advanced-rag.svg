@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 620" width="1200" height="620" role="img" aria-labelledby="title">
+<title id="title">Advanced RAG with a RetrievalAugmentor: the QueryTransformer turns the query into one or more queries, the QueryRouter sends each to one or more ContentRetrievers, the ContentAggregator combines and ranks the contents, and the ContentInjector adds them to the UserMessage for the LLM</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#202124"/></marker></defs>
+<rect x="4" y="4" width="1192" height="612" rx="30" fill="#FFFFFF" stroke="#4285F4" stroke-width="4"/>
+<text x="600.0" y="44.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="28" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="central">Advanced RAG</text>
+<rect x="40.0" y="125.0" width="180.0" height="90.0" rx="14" fill="#F1F3F4" stroke="#9AA0A6" stroke-width="2"/>
+<text x="130.0" y="170.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#202124" text-anchor="middle" dominant-baseline="central">UserMessage</text>
+<rect x="300.0" y="125.0" width="240.0" height="90.0" rx="14" fill="#4285F4"/>
+<text x="420.0" y="170.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">QueryTransformer</text>
+<rect x="650.0" y="125.0" width="190.0" height="90.0" rx="14" fill="#4285F4"/>
+<text x="745.0" y="170.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">QueryRouter</text>
+<path d="M220.0,170.0 L300.0,170.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<text x="260.0" y="101.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">Query</text>
+<path d="M540.0,170.0 L650.0,170.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<text x="595.0" y="101.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">Queries</text>
+<rect x="900.0" y="95.0" width="260.0" height="300.0" rx="22" fill="#E8F0FE" stroke="#4285F4" stroke-width="2"/>
+<text x="920.0" y="121.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="600" fill="#1A56C4" text-anchor="start" dominant-baseline="central">ContentRetrievers</text>
+<rect x="920.0" y="147.0" width="220.0" height="62.0" rx="14" fill="#4285F4"/>
+<text x="1030.0" y="178.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">Embedding store</text>
+<rect x="920.0" y="227.0" width="220.0" height="62.0" rx="14" fill="#4285F4"/>
+<text x="1030.0" y="258.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">Web search</text>
+<rect x="920.0" y="307.0" width="220.0" height="62.0" rx="14" fill="#4285F4"/>
+<text x="1030.0" y="338.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">Full-text search</text>
+<path d="M840.0,170.0 L920.0,178.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<path d="M840.0,170.0 L920.0,258.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<path d="M840.0,170.0 L920.0,338.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="880.0" y="470.0" width="280.0" height="90.0" rx="14" fill="#4285F4"/>
+<text x="1020.0" y="500.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">ContentAggregator</text>
+<text x="1020.0" y="530.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">(e.g. re-ranking)</text>
+<rect x="500.0" y="470.0" width="240.0" height="90.0" rx="14" fill="#4285F4"/>
+<text x="620.0" y="515.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">ContentInjector</text>
+<rect x="40.0" y="470.0" width="170.0" height="90.0" rx="14" fill="#4285F4"/>
+<text x="125.0" y="515.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="24" font-weight="500" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">LLM</text>
+<path d="M1030.0,395.0 L1030.0,470.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="977.8" y="416.4" width="104.4" height="32.2" rx="6" fill="#FFFFFF"/>
+<text x="1030.0" y="432.5" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">Contents</text>
+<path d="M880.0,515.0 L740.0,515.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<text x="810.0" y="448.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">Contents</text>
+<path d="M500.0,515.0 L210.0,515.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<text x="355.0" y="422.9" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">UserMessage</text>
+<text x="355.0" y="449.1" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">+ Contents</text>
+<path d="M130.0,215.0 L130.0,330.0 L620.0,330.0 L620.0,470.0" fill="none" stroke="#202124" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="228.8" y="313.9" width="243.0" height="32.2" rx="6" fill="#FFFFFF"/>
+<text x="350.2" y="330.0" font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="21" font-weight="normal" fill="#202124" text-anchor="middle" dominant-baseline="central">original UserMessage</text>
+</svg>

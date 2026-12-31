@@ -1,0 +1,4 @@
+release:
+  label: Release
+  permalink: /release
+  description: Highlights of each LangChain4j release

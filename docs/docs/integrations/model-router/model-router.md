@@ -6,8 +6,8 @@ sidebar_position: 1
 
 :::tip
 `langchain4j-core` also provides `RoutingChatModel` and `RoutingStreamingChatModel`, which route each request with a
-`ChatModelRouter`, for example based on a [decision model](/tutorials/decision-models).
-See [Model Routing](/tutorials/model-routing).
+`ChatModelRouter`, for example based on a [decision model](../../tutorials/decision-models.md).
+See [Model Routing](../../tutorials/model-routing.md).
 :::
 
 This is the documentation for the `ModelRouter`, which acts as a router for messages to multiple ChatModel instances and uses pluggable RoutingStrategies.
@@ -22,7 +22,7 @@ The `langchain4j-community-model-router`library is available on Maven Central.
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-community-model-router</artifactId>
-    <version>1.22.0-beta32</version>
+    <version>1.25.0-beta35</version>
 </dependency>
 ```
 ## FailoverStrategy
@@ -137,5 +137,5 @@ ChatResponse longMsg = router.chat(new UserMessage("...very long prompt...")); /
 
 ## Examples
 
-- [ModelRouter Examples](https://github.com/langchain4j/langchain4j-examples/tree/main/model-router-examples/src/main/java)
+- [ModelRouter tests](https://github.com/langchain4j/langchain4j-community/tree/main/models/langchain4j-community-model-router/src/test/java/dev/langchain4j/model/router)
 

@@ -11,6 +11,7 @@ import static dev.langchain4j.model.ollama.OllamaImage.OLLAMA_IMAGE;
 import static dev.langchain4j.model.ollama.OllamaImage.localOllamaImage;
 import static dev.langchain4j.model.ollama.OllamaImage.resolve;
 import static java.time.Duration.ofSeconds;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
@@ -18,7 +19,9 @@ import static org.mockito.Mockito.atLeast;
 
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.common.AbstractStreamingChatModelIT;
+import dev.langchain4j.model.chat.common.ChatResponseAndStreamingMetadata;
 import dev.langchain4j.model.chat.listener.ChatModelListener;
+import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.model.chat.response.ChatResponseMetadata;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
@@ -32,9 +35,9 @@ import dev.langchain4j.model.output.TokenUsage;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.condition.DisabledIf;
-import org.junit.jupiter.api.condition.EnabledIf;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.InOrder;
@@ -46,13 +49,14 @@ class OllamaStreamingChatModelIT extends AbstractStreamingChatModelIT {
      */
     private static final Map<String, LC4jOllamaContainer> CONTAINER_MAP = new HashMap<>();
 
-    private static final String MODEL_WITH_TOOLS = LLAMA_3_1;
+    // llama3.1 ignores the result of the tool in should_execute_a_tool_then_answer and invents an answer
+    private static final String MODEL_WITH_TOOLS = LLAMA_3_2;
     private static LC4jOllamaContainer ollamaWithTools;
 
     private static final String MODEL_WITH_VISION = GEMMA_4;
     private static LC4jOllamaContainer ollamaWithVision;
 
-    private static final String CUSTOM_MODEL_NAME = LLAMA_3_2;
+    private static final String CUSTOM_MODEL_NAME = LLAMA_3_1;
 
     static {
         if (isNullOrEmpty(OLLAMA_BASE_URL)) {
@@ -75,6 +79,11 @@ class OllamaStreamingChatModelIT extends AbstractStreamingChatModelIT {
         }
     }
 
+    @AfterAll
+    static void stopOllama() {
+        CONTAINER_MAP.values().forEach(LC4jOllamaContainer::stop);
+    }
+
     static final OllamaStreamingChatModel OLLAMA_CHAT_MODEL_WITH_TOOLS = OllamaStreamingChatModel.builder()
             .baseUrl(ollamaBaseUrl(ollamaWithTools))
             .modelName(MODEL_WITH_TOOLS)
@@ -90,7 +99,7 @@ class OllamaStreamingChatModelIT extends AbstractStreamingChatModelIT {
             .temperature(0.0)
             .logRequests(false) // base64-encoded images are huge in logs
             .logResponses(true)
-            .timeout(ofSeconds(180))
+            .timeout(ofSeconds(300))
             .build();
 
     static final OpenAiStreamingChatModel OPEN_AI_CHAT_MODEL_WITH_TOOLS = OpenAiStreamingChatModel.builder()
@@ -108,7 +117,7 @@ class OllamaStreamingChatModelIT extends AbstractStreamingChatModelIT {
             .temperature(0.0)
             .logRequests(false) // base64-encoded images are huge in logs
             .logResponses(true)
-            .timeout(ofSeconds(180))
+            .timeout(ofSeconds(300))
             .build();
 
     @Override
@@ -119,6 +128,12 @@ class OllamaStreamingChatModelIT extends AbstractStreamingChatModelIT {
     @Override
     protected List<StreamingChatModel> modelsSupportingImageInputs() {
         return List.of(OLLAMA_CHAT_MODEL_WITH_VISION, OPEN_AI_CHAT_MODEL_WITH_VISION);
+    }
+
+    @Override
+    protected ChatResponseAndStreamingMetadata chat(StreamingChatModel chatModel, ChatRequest chatRequest) {
+        // on a CI runner without a GPU, the vision model needs more than the default 120 seconds to describe an image
+        return chat(chatModel, chatRequest, ignored -> {}, 300, true);
     }
 
     @Override
@@ -162,17 +177,21 @@ class OllamaStreamingChatModelIT extends AbstractStreamingChatModelIT {
     @Override
     @ParameterizedTest
     @MethodSource("modelsSupportingImageInputs")
-    @EnabledIf("supportsSingleImageInputAsPublicURL")
-    protected void should_accept_single_image_as_public_URL(StreamingChatModel model) {
-        if (model instanceof OpenAiStreamingChatModel) {
-            return; // OpenAI does not implement automatic image download
-        }
-        super.should_accept_single_image_as_public_URL(model);
+    @DisabledIf("supportsSingleImageInputAsPublicURL")
+    protected void should_fail_if_images_as_public_URLs_are_not_supported(StreamingChatModel model) {
+        assumeFalse(
+                model instanceof OpenAiStreamingChatModel, "not checked here: the OpenAI integration passes the URL on to Ollama");
+        super.should_fail_if_images_as_public_URLs_are_not_supported(model);
+    }
+
+    @Override
+    protected boolean supportsSingleImageInputAsPublicURL() {
+        return false; // Ollama needs the image content
     }
 
     @Override
     protected StreamingChatModel createModelWith(ChatRequestParameters parameters) {
-        String modelName = getOrDefault(parameters.modelName(), LLAMA_3_1);
+        String modelName = getOrDefault(parameters.modelName(), MODEL_WITH_TOOLS);
         String localOllamaImage = localOllamaImage(modelName);
         if (!CONTAINER_MAP.containsKey(localOllamaImage) && isNullOrEmpty(OLLAMA_BASE_URL)) {
             LC4jOllamaContainer ollamaContainer =

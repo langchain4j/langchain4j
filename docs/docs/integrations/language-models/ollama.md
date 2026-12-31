@@ -1,5 +1,6 @@
 ---
 sidebar_position: 14
+description: "Run local LLMs with Ollama in Java: chat and streaming models, JSON mode and structured outputs, thinking, images, and Ollama in Testcontainers."
 ---
 
 # Ollama
@@ -36,7 +37,7 @@ To get started, add the following dependencies to your project's `pom.xml`:
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-ollama</artifactId>
-    <version>1.22.0</version>
+    <version>1.26.0</version>
 </dependency>
 
 <dependency>
@@ -270,7 +271,7 @@ params with the builder pattern:
 
 | Parameter                  | Description                                                                                                                                                                       | Type                      | Example                     |
 |----------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|---------------------------|-----------------------------|
-| `httpClientBuilder`        | See [Customizable HTTP Client](https://docs.langchain4j.dev/tutorials/customizable-http-client)                                                                                   | `HttpClientBuilder`       |                             |
+| `httpClientBuilder`        | See [Customizable HTTP Client](../../tutorials/customizable-http-client.md)                                                                                   | `HttpClientBuilder`       |                             |
 | `baseUrl`                  | The base URL of Ollama server.                                                                                                                                                    | `String`                  | http://localhost:11434      |
 | `defaultRequestParameters` |                                                                                                                                                                                   | `ChatRequestParameters`   |                             |
 | `modelName`                | The name of the model to use from Ollama server.                                                                                                                                  | `String`                  |                             |
@@ -295,7 +296,7 @@ params with the builder pattern:
 | `customHeaders`            | Custom HTTP headers.                                                                                                                                                              | `Map<String, String>`     |                             |
 | `logRequests`              |                                                                                                                                                                                   | `Boolean`                 |                             |
 | `logResponses`             |                                                                                                                                                                                   | `Boolean`                 |                             |
-| `listeners`                | See [Chat Model Observability](https://docs.langchain4j.dev/tutorials/observability#chat-model-observability)                                                                     | `List<ChatModelListener>` |                             |
+| `listeners`                | See [Chat Model Observability](../../tutorials/observability.md#chat-model-observability)                                                                     | `List<ChatModelListener>` |                             |
 | `supportedCapabilities`    | Set of model capabilities used by `AiServices` API (only `OllamaChatModel` supported)                                                                                             | `Set<Capability>`         | RESPONSE_FORMAT_JSON_SCHEMA |
 | `maxRetries`               | The maximum number of retries in case of API call failure.                                                                                                                        | `Integer`                 |                             |
 
@@ -316,13 +317,13 @@ Import the Spring Boot starter for Ollama:
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-ollama-spring-boot4-starter</artifactId>
-    <version>1.22.0-beta32</version>
+    <version>1.26.0-beta36</version>
 </dependency>
 ```
 
 :::note
 This starter requires **Spring Boot 4**. On **Spring Boot 3**, use `langchain4j-ollama-spring-boot-starter` instead.
-See [Spring Boot Integration](/tutorials/spring-boot-integration#supported-versions) for details.
+See [Spring Boot Integration](../../tutorials/spring-boot-integration.md#supported-versions) for details.
 :::
 
 Then configure the `OllamaChatModel` bean:
@@ -416,7 +417,7 @@ String jsonFormattedResponse = chatResponse.aiMessage().text();
 
 ### Json Schema with AiServices
 
-When `OllamaChatModel` is created with supported capability `RESPONSE_FORMAT_JSON_SCHEMA`, `AIService` will automatically generate schema from interface return value. More about it in [Structured Outputs](/tutorials/structured-outputs.md#using-json-schema-with-ai-services)
+When `OllamaChatModel` is created with supported capability `RESPONSE_FORMAT_JSON_SCHEMA`, `AIService` will automatically generate schema from interface return value. More about it in [Structured Outputs](../../tutorials/structured-outputs.md#using-json-schema-with-ai-services)
 
 ```java
 OllamaChatModel ollamaChatModel = OllamaChatModel.builder()
@@ -501,7 +502,13 @@ ChatResponse chatResponse = ollamaChatModel.chat(ChatRequest.builder().messages(
 System.out.println(chatResponse.aiMessage().text()); // "Yes" (meaning risk detected by Granite Guardian)
 ```
 
+### Images
+
+Ollama needs the content of each image: create it from a local file, for example with
+`ImageContent.from(Path.of("cat.png"), "image/png")`, or from base64 data. An image given by URL is rejected with an
+`UnsupportedFeatureException`, see [Media given by URL](../../tutorials/chat-and-language-models.md#media-given-by-url).
+
 ### Decision models
 
 Ollama also runs decision models, which answer yes/no, choice and scale questions with probabilities,
-see [Ollama decision models](/integrations/decision-models/ollama).
+see [Ollama decision models](../decision-models/ollama.md).

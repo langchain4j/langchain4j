@@ -97,6 +97,30 @@ class ValidationUtilsTest implements WithAssertions {
     }
 
     @Test
+    void ensure_no_null_elements_collection() {
+        List<Object> list = new ArrayList<>(List.of("a", "b"));
+        assertThat(ValidationUtils.ensureNoNullElements(list, "guardrails")).isSameAs(list);
+        assertThat(ValidationUtils.ensureNoNullElements((List<Object>) null, "guardrails"))
+                .isNull();
+
+        list.add(1, null);
+        assertThatExceptionOfType(IllegalArgumentException.class)
+                .isThrownBy(() -> ValidationUtils.ensureNoNullElements(list, "guardrails"))
+                .withMessage("guardrails[1] cannot be null");
+    }
+
+    @Test
+    void ensure_no_null_elements_array() {
+        String[] array = {"a", "b"};
+        assertThat(ValidationUtils.ensureNoNullElements(array, "guardrails")).isSameAs(array);
+        assertThat(ValidationUtils.ensureNoNullElements((String[]) null, "guardrails")).isNull();
+
+        assertThatExceptionOfType(IllegalArgumentException.class)
+                .isThrownBy(() -> ValidationUtils.ensureNoNullElements(new String[] {null, "b"}, "guardrails"))
+                .withMessage("guardrails[0] cannot be null");
+    }
+
+    @Test
     void ensure_not_empty_array() {
         {
             Object[] array = {new Object()};

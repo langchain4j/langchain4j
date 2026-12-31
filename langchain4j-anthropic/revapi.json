@@ -50,6 +50,11 @@
           "justification": "Model no longer exists and was previously deprecated; removed intentionally"
         },
         {
+          "code": "java.field.removed",
+          "old": "field dev.langchain4j.model.anthropic.AnthropicChatModelName.CLAUDE_SONNET_4_5_20250929",
+          "justification": "Anthropic retired the model on 2026-11-30, requests using it fail; removed intentionally"
+        },
+        {
           "code": "java.method.returnTypeChanged",
           "old": "method dev.langchain4j.model.chat.request.ChatRequestParameters dev.langchain4j.model.anthropic.AnthropicChatModel::defaultRequestParameters()",
           "new": "method dev.langchain4j.model.anthropic.AnthropicChatRequestParameters dev.langchain4j.model.anthropic.AnthropicChatModel::defaultRequestParameters()",

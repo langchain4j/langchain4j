@@ -3,6 +3,15 @@ sidebar_position: 10
 ---
 
 # Jlama
+
+:::warning Deprecated
+[Jlama](https://github.com/tjake/Jlama) has had no release since January 2025.
+The `langchain4j-jlama` module is deprecated and will be removed in a future release, not before July 2027.
+
+Use another embedding model instead, for example an [in-process (ONNX)](1-in-process.md) embedding model,
+which runs inside the JVM, or [Ollama](ollama.md).
+:::
+
 [Jlama Project](https://github.com/tjake/Jlama)
 
 ### Project setup
@@ -16,13 +25,13 @@ For Maven project `pom.xml`
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j</artifactId>
-    <version>1.22.0</version>
+    <version>1.26.0</version>
 </dependency>
 
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-jlama</artifactId>
-    <version>1.22.0-beta32</version>
+    <version>1.26.0-beta36</version>
 </dependency>
 
 <dependency>
@@ -38,8 +47,8 @@ For Maven project `pom.xml`
 For Gradle project `build.gradle`
 
 ```groovy
-implementation 'dev.langchain4j:langchain4j:1.22.0'
-implementation 'dev.langchain4j:langchain4j-jlama:1.22.0-beta32'
+implementation 'dev.langchain4j:langchain4j:1.26.0'
+implementation 'dev.langchain4j:langchain4j-jlama:1.26.0-beta36'
 ```
 
 ## Embedding
@@ -105,10 +114,10 @@ Response: I like football.
 
 Of course, you can combine Jlama Embeddings with RAG (Retrieval-Augmented Generation) techniques.
 
-In [RAG](/tutorials/rag) you will learn how to use RAG techniques for ingestion, retrieval and Advanced Retrieval with LangChain4j.
+In [RAG](../../tutorials/rag.md) you will learn how to use RAG techniques for ingestion, retrieval and Advanced Retrieval with LangChain4j.
 
 A lot of parameters are set behind the scenes, such as timeout, model type and model parameters.
-In [Set Model Parameters](/tutorials/model-parameters) you will learn how to set these parameters explicitly.
+In [Set Model Parameters](../../tutorials/model-parameters.md) you will learn how to set these parameters explicitly.
 
 ### More examples
 If you want to check more examples, you can find them in the [langchain4j-examples](https://github.com/langchain4j/langchain4j-examples) project.

@@ -4,21 +4,71 @@ sidebar_position: 33
 
 # Customizable HTTP Client
 
-Some LangChain4j modules (currently OpenAI and Ollama) support customizing the HTTP clients used
-to call the LLM provider API.
+Some LangChain4j modules (including OpenAI, Ollama and the MCP Streamable HTTP transport) support
+customizing the HTTP clients used to call remote APIs.
 
 The `langchain4j-http-client` module implements an `HttpClient` SPI, which is used
-by those modules to call the LLM provider's REST API.
+by those modules to call remote APIs.
 This means the underlying HTTP client can be customized,
 and any other HTTP client can be integrated by implementing the `HttpClient` SPI.
 
 Currently, there are the following out-of-the-box implementations:
 - `JdkHttpClient` from the `langchain4j-http-client-jdk` module.
-It is used by default when a supported module (e.g., `langchain4j-open-ai`) is used.
+It is the fallback when a supported module (e.g., `langchain4j-open-ai`) is used without another implementation.
 - `SpringRestClient` from the `langchain4j-http-client-spring-boot4-restclient`/`langchain4j-http-client-spring-restclient` modules.
 It is used by default when a supported module's Spring Boot starter (e.g., `langchain4j-open-ai-spring-boot4-starter`/`langchain4j-open-ai-spring-boot-starter`) is used.
 - `ApacheHttpClient` from the `langchain4j-http-client-apache` module.
 - `OkHttpClient` from the `langchain4j-http-client-okhttp` module.
+
+## Selecting an HTTP client
+
+When no builder or client is supplied explicitly, the supported modules discover
+`HttpClientBuilderFactory` implementations on the classpath. The JDK client is a fallback:
+
+| Available implementations | Selected client |
+|---|---|
+| Only JDK | JDK |
+| Only one other client | That client |
+| JDK and one other client | The other client |
+| Multiple other clients with the same highest priority | Conflict error |
+
+Factories can override `priority()` to influence selection: higher values win. The default is
+`0`; the JDK factory uses `PrioritizedFactory.YIELDS_TO_OTHERS` (`-100`). A tie at the highest
+priority fails instead of depending on classpath order.
+
+The `langchain4j.http.clientBuilderFactory` system property overrides priority. Its value must be
+the fully qualified class name of an available factory. For example, to keep using JDK when another
+implementation is present:
+
+```text
+-Dlangchain4j.http.clientBuilderFactory=dev.langchain4j.http.client.jdk.JdkHttpClientBuilderFactory
+```
+
+Passing a builder explicitly bypasses discovery and this system property.
+
+The MCP Streamable HTTP transport follows different rules: see [Custom HTTP client](./mcp.md#custom-http-client).
+
+## Redirects
+
+By default, the JDK, OkHttp and Apache HTTP clients do not follow HTTP redirects (3xx responses):
+they report a 3xx response as an `HttpException` that carries its status code and body.
+To follow redirects, call `followRedirects(true)` on the builder:
+
+```java
+OkHttpClientBuilder okHttpClientBuilder = OkHttpClient.builder()
+        .followRedirects(true);
+```
+
+If you pass your own builder of the underlying library (for example with `okHttpClientBuilder(...)`
+or `httpClientBuilder(...)`), the redirect setting of that builder is used, unless you also call
+`followRedirects(...)`.
+
+When a client follows a redirect, the request to the new location can carry the headers you added
+(for example API keys) and, for `307` and `308` responses, the request body, also when the new location
+is another host. Follow redirects only for servers you trust.
+
+The JDK, OkHttp and Apache builders support `followRedirects(...)`. A builder that does not support it
+throws an `UnsupportedFeatureException`.
 
 ## Customizing JDK's `HttpClient`
 
@@ -32,7 +82,7 @@ JdkHttpClientBuilder jdkHttpClientBuilder = JdkHttpClient.builder()
 OpenAiChatModel model = OpenAiChatModel.builder()
         .httpClientBuilder(jdkHttpClientBuilder)
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .build();
 ```
 
@@ -73,7 +123,7 @@ provide a builder with `.version(HttpClient.Version.HTTP_2)`.
 An `HttpClient` implementation can also provide non-blocking counterparts: `executeAsync(...)` for a single
 response and `stream(...)` for a cold `Flow.Publisher` of parsed server-sent events. The bundled JDK, OkHttp and
 Apache clients implement both, and so does `SpringRestClient` when `spring-webflux` is on the classpath.
-See [Non-blocking and Reactive](/tutorials/non-blocking).
+See [Non-blocking and Reactive](non-blocking.md).
 :::
 
 ## Customizing Spring's `RestClient`
@@ -87,7 +137,7 @@ SpringRestClientBuilder springRestClientBuilder = SpringRestClient.builder()
 OpenAiChatModel model = OpenAiChatModel.builder()
         .httpClientBuilder(springRestClientBuilder)
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .build();
 ```
 
@@ -145,6 +195,6 @@ ApacheHttpClientBuilder apacheHttpClientBuilder = ApacheHttpClient.builder()
 OpenAiChatModel model = OpenAiChatModel.builder()
         .httpClientBuilder(apacheHttpClientBuilder)
         .apiKey(System.getenv("OPENAI_API_KEY"))
-        .modelName("gpt-4o-mini")
+        .modelName("gpt-6-luna")
         .build();
 ```

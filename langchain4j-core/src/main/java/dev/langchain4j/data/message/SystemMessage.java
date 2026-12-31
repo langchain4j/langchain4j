@@ -19,7 +19,9 @@ import java.util.Optional;
  * <br>
  * <br>
  * Optionally, system message can contain custom attributes represented by a mutable {@link Map}.
- * Attributes are not sent to the model, but they are stored in the {@link ChatMemory}.
+ * Attributes are stored in the {@link ChatMemory} and are not part of the content sent to the model.
+ * Some model integrations read the attributes they document (for example, to configure prompt caching)
+ * and change the request accordingly.
  */
 public class SystemMessage implements ChatMessage {
 

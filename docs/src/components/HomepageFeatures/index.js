@@ -1,68 +1,125 @@
 import clsx from 'clsx';
+import Link from '@docusaurus/Link';
 import Heading from '@theme/Heading';
 import styles from './styles.module.css';
 
-const FeatureList = [
+const BuildingBlocks = [
     {
-        title: 'Easy interaction with LLMs and Vector Stores',
-        Svg: require('@site/static/img/llm-logos.svg').default,
-        description: (
-            <>
-                All major commercial and open-source LLMs and Vector Stores are easily accessible through a unified API, enabling you to build chatbots, assistants and more.
-            </>
-        ),
+        title: 'AI Services',
+        to: '/tutorials/ai-services',
+        description: 'Declare a Java interface and LangChain4j implements it. Get answers as text, as your own classes and records, or as a stream.',
     },
     {
-        title: 'Tailored for Java',
-        Svg: require('@site/static/img/framework-logos.svg').default,
-        description: (
-            <>
-                Smooth integration into your Java applications is made possible thanks to Quarkus, Spring Boot and Helidon integrations. There is two-way integration between LLMs and Java: you can call LLMs from Java and allow LLMs to call your Java code in return.
-            </>
-        ),
+        title: 'Tools and MCP',
+        to: '/tutorials/tools',
+        description: 'Let the model call your Java methods and the tools of Model Context Protocol (MCP) servers.',
     },
     {
-        title: 'Agents, Tools, RAG',
-        Svg: require('@site/static/img/functionality-logos.svg').default,
-        description: (
-            <>
-                Our extensive toolbox provides a wide range of tools for common LLM operations, from low-level prompt templating, chat memory management, and output parsing, to high-level patterns like Agents and RAG.
-            </>
-        ),
-    }
+        title: 'RAG',
+        to: '/tutorials/rag',
+        description: 'Answer questions from your own documents: load, split, embed and retrieve them, from a few lines to a fully customized pipeline.',
+    },
+    {
+        title: 'Agents',
+        to: '/tutorials/agents',
+        description: 'Combine agents in workflows or under a supervisor, add human-in-the-loop steps, and suspend and resume long runs.',
+    },
+    {
+        title: 'Guardrails and structured outputs',
+        to: '/tutorials/guardrails',
+        description: 'Check what goes into the model and what comes out, and turn answers into Java objects.',
+    },
+    {
+        title: 'Observability and testing',
+        to: '/tutorials/observability',
+        description: 'Observe model calls, tools and RAG with listeners and Micrometer metrics, and test your AI code with mock models and model-based checks.',
+    },
 ];
 
-function Feature({Svg, title, description}) {
+const Highlights = [
+    {
+        title: 'One API, many providers',
+        Svg: require('@site/static/img/icon-providers.svg').default,
+        to: '/integrations/language-models/',
+        description: (
+            <>
+                20+ LLM providers and 40+ embedding (vector) stores behind one API, from cloud models to models that run on your own machine.
+                Switch between them without rewriting your code.
+            </>
+        ),
+    },
+    {
+        title: 'Made for Java',
+        Svg: require('@site/static/img/icon-java.svg').default,
+        to: '/intro',
+        description: (
+            <>
+                Interfaces, annotations, POJOs and records instead of glue code.
+                Use it in plain Java, or with Quarkus, Spring Boot, Helidon, Micronaut or Jakarta EE.
+            </>
+        ),
+    },
+    {
+        title: 'From a first call to production',
+        Svg: require('@site/static/img/icon-production.svg').default,
+        to: '/get-started',
+        description: (
+            <>
+                Start with a few lines of code. Add chat memory, tools, RAG, agents, guardrails, observability and tests when you need them.
+            </>
+        ),
+    },
+];
+
+function BuildingBlock({title, to, description}) {
     return (
-        <div
-            className={clsx(
-                'col col--4',
-                styles.featureCard
-            )}
-        >
-            <div className='card shadow--md hover:shadow--lg transition-all duration-200 h-full'>
-                <div className='card__body text--center'>
-                    <Svg className={styles.featureSvg} role='img' />
-                    <Heading as='h3' className='margin-top--sm'>
-                        {title}
-                    </Heading>
-                    <p className='margin-top--sm'>{description}</p>
+        <div className={clsx('col col--4', styles.featureCard)}>
+            <Link to={to} className={clsx('card shadow--md', styles.cardLink)}>
+                <div className="card__body">
+                    <Heading as="h3">{title}</Heading>
+                    <p className="margin-bottom--none">{description}</p>
                 </div>
-            </div>
+            </Link>
+        </div>
+    );
+}
+
+function Highlight({Svg, title, to, description}) {
+    return (
+        <div className={clsx('col col--4', styles.featureCard)}>
+            <Link to={to} className={clsx('card shadow--md', styles.cardLink)}>
+                <div className="card__body text--center">
+                    <Svg className={styles.featureSvg} aria-hidden="true"/>
+                    <Heading as="h3" className="margin-top--sm">{title}</Heading>
+                    <p className="margin-top--sm margin-bottom--none">{description}</p>
+                </div>
+            </Link>
         </div>
     );
 }
 
 export default function HomepageFeatures() {
     return (
-        <section className={clsx(styles.features, 'padding-vert--xl')}>
-            <div className="container">
-                <div className="row">
-                    {FeatureList.map((props, idx) => (
-                        <Feature key={idx} {...props} />
-                    ))}
+        <>
+            <section className={clsx(styles.features, 'padding-vert--xl')}>
+                <div className="container">
+                    <Heading as="h2" className="text--center margin-bottom--lg">Building blocks</Heading>
+                    <div className="row">
+                        {BuildingBlocks.map((props, idx) => (
+                            <BuildingBlock key={idx} {...props} />
+                        ))}
+                    </div>
                 </div>
-            </div>
-        </section>
+            </section>
+            <section className={clsx(styles.features, 'padding-bottom--xl')}>
+                <div className="container">
+                    <div className="row">
+                        {Highlights.map((props, idx) => (
+                            <Highlight key={idx} {...props} />
+                        ))}
+                    </div>
+                </div>
+            </section>
+        </>
     );
 }

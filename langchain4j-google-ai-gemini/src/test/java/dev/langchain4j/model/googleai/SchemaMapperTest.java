@@ -230,6 +230,89 @@ public class SchemaMapperTest {
     }
 
     @Test
+    void should_keep_declared_property_order_and_send_it_as_property_ordering() {
+        // given
+        JsonObjectSchema schema = JsonObjectSchema.builder()
+                .addStringProperty("name")
+                .addStringProperty("breed")
+                .addIntegerProperty("age")
+                .addStringProperty("color")
+                .addBooleanProperty("vaccinated")
+                .addStringProperty("owner")
+                .build();
+
+        // when
+        GeminiSchema result = SchemaMapper.fromJsonSchemaToGSchema(schema);
+
+        // then
+        assertThat(result.getProperties().keySet())
+                .containsExactly("name", "breed", "age", "color", "vaccinated", "owner");
+        assertThat(result.getPropertyOrdering())
+                .containsExactly("name", "breed", "age", "color", "vaccinated", "owner");
+    }
+
+    @Test
+    void should_send_property_ordering_for_nested_objects() {
+        // given
+        JsonObjectSchema address = JsonObjectSchema.builder()
+                .addStringProperty("street")
+                .addStringProperty("city")
+                .addStringProperty("country")
+                .build();
+        JsonObjectSchema schema = JsonObjectSchema.builder()
+                .addStringProperty("name")
+                .addProperty("shippingAddress", address)
+                .addProperty("billingAddress", address)
+                .addProperty(
+                        "previousAddresses",
+                        JsonArraySchema.builder().items(address).build())
+                .build();
+
+        // when
+        GeminiSchema result = SchemaMapper.fromJsonSchemaToGSchema(schema);
+
+        // then
+        assertThat(result.getPropertyOrdering())
+                .containsExactly("name", "shippingAddress", "billingAddress", "previousAddresses");
+        assertThat(result.getProperties().get("shippingAddress").getPropertyOrdering())
+                .containsExactly("street", "city", "country");
+        assertThat(result.getProperties().get("billingAddress").getPropertyOrdering())
+                .containsExactly("street", "city", "country");
+        assertThat(result.getProperties().get("previousAddresses").getItems().getPropertyOrdering())
+                .containsExactly("street", "city", "country");
+    }
+
+    @Test
+    void should_not_send_property_ordering_for_a_single_property() {
+        // given
+        JsonObjectSchema schema =
+                JsonObjectSchema.builder().addStringProperty("query").build();
+
+        // when
+        GeminiSchema result = SchemaMapper.fromJsonSchemaToGSchema(schema);
+
+        // then
+        assertThat(result.getProperties()).containsOnlyKeys("query");
+        assertThat(result.getPropertyOrdering()).isNull();
+        assertThat(Json.toJson(result)).doesNotContain("propertyOrdering");
+    }
+
+    @Test
+    void should_serialize_property_ordering() {
+        // given
+        JsonObjectSchema schema = JsonObjectSchema.builder()
+                .addStringProperty("name")
+                .addStringProperty("breed")
+                .build();
+
+        // when
+        String json = Json.toJson(SchemaMapper.fromJsonSchemaToGSchema(schema));
+
+        // then
+        assertThat(json.replaceAll("\\s", "")).contains("\"propertyOrdering\":[\"name\",\"breed\"]");
+    }
+
+    @Test
     public void should_handle_anyof_schema() {
         // given
         JsonSchemaElement anyOfSchema = JsonAnyOfSchema.builder()

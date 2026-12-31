@@ -4,18 +4,21 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.mockito.Mockito.mock;
 
+import dev.langchain4j.agentic.AgenticServices;
 import dev.langchain4j.agentic.declarative.ChatModelSupplier;
 import dev.langchain4j.agentic.declarative.DeclarativeUtil;
 import dev.langchain4j.agentic.declarative.SupplierParameterResolver;
+import dev.langchain4j.agentic.internal.Context;
 import dev.langchain4j.agentic.internal.PlannerBasedInvocationHandler;
 import dev.langchain4j.agentic.planner.AgenticSystemConfigurationException;
 import dev.langchain4j.agentic.planner.Planner;
 import dev.langchain4j.model.chat.ChatModel;
-import dev.langchain4j.model.chat.mock.ChatModelMock;
+import dev.langchain4j.test.mock.MockChatModel;
 import dev.langchain4j.service.IllegalConfigurationException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -45,19 +48,36 @@ class SupervisorAgentServiceImplTest {
     }
 
     @Test
-    void summarizer_should_be_shared_across_multiple_builds_of_the_same_service() throws Exception {
+    void each_build_of_the_same_service_should_summarize_with_the_chat_model_it_was_built_with() throws Exception {
         Method supervisorMethod = SupervisorAgent.class.getMethod("invoke", String.class);
         SupervisorAgentServiceImpl<SupervisorAgent> service = new SupervisorAgentServiceImpl<>(
-                        SupervisorAgent.class, supervisorMethod, mock(ChatModel.class))
+                        SupervisorAgent.class, supervisorMethod, MockChatModel.thatResponds("first summary"))
                 .contextGenerationStrategy(SupervisorContextStrategy.SUMMARIZATION);
 
         SupervisorAgent firstSupervisor = service.build();
-        SupervisorAgent secondSupervisor = service.build();
+        SupervisorAgent secondSupervisor =
+                service.chatModel(MockChatModel.thatResponds("second summary")).build();
 
-        assertThat(summarizer(
-                        (SupervisorPlanner) plannerSupplier(firstSupervisor).get()))
-                .isSameAs(summarizer(
-                        (SupervisorPlanner) plannerSupplier(secondSupervisor).get()));
+        assertThat(summarizer((SupervisorPlanner) plannerSupplier(firstSupervisor).get())
+                        .summarize("a conversation"))
+                .isEqualTo("first summary");
+        assertThat(summarizer((SupervisorPlanner) plannerSupplier(secondSupervisor).get())
+                        .summarize("a conversation"))
+                .isEqualTo("second summary");
+    }
+
+    @Test
+    void output_function_of_a_supervisor_is_applied_once() {
+        AtomicInteger applied = new AtomicInteger();
+        SupervisorAgent supervisor = AgenticServices.supervisorBuilder(SupervisorAgent.class)
+                .chatModel(MockChatModel.thatResponds(
+                        "{\"agentName\": \"done\", \"arguments\": {\"response\": \"over\"}}"))
+                .subAgents(AgenticServices.agentAction(() -> {}))
+                .output(scope -> "output " + applied.incrementAndGet())
+                .build();
+
+        assertThat(supervisor.invoke("request")).isEqualTo("output 1");
+        assertThat(applied).hasValue(1);
     }
 
     @Test
@@ -66,12 +86,10 @@ class SupervisorAgentServiceImplTest {
         SupervisorAgentServiceImpl<SupervisorAgent> service =
                 new SupervisorAgentServiceImpl<>(SupervisorAgent.class, supervisorMethod, mock(ChatModel.class));
 
-        service.build();
+        SupervisorAgent supervisor = service.build();
 
-        Field summarizerField = SupervisorAgentServiceImpl.class.getDeclaredField("contextSummarizer");
-        summarizerField.setAccessible(true);
-
-        assertThat(summarizerField.get(service)).isNull();
+        assertThat(summarizer((SupervisorPlanner) plannerSupplier(supervisor).get()))
+                .isNull();
     }
 
     @Test
@@ -124,10 +142,10 @@ class SupervisorAgentServiceImplTest {
     }
 
     public interface AgentWithChatModelSubtypeSupplier extends SupervisorAgent {
-        ChatModelMock SUPPLIED_MODEL = ChatModelMock.thatAlwaysResponds("done");
+        MockChatModel SUPPLIED_MODEL = MockChatModel.thatResponds("done");
 
         @ChatModelSupplier
-        static ChatModelMock chatModel() {
+        static MockChatModel chatModel() {
             return SUPPLIED_MODEL;
         }
     }
@@ -162,10 +180,10 @@ class SupervisorAgentServiceImplTest {
         return (Supplier<Planner>) plannerSupplierField.get(handler);
     }
 
-    private static Object summarizer(SupervisorPlanner planner) throws Exception {
+    private static Context.ContextSummarizer summarizer(SupervisorPlanner planner) throws Exception {
         Field summarizerField = SupervisorPlanner.class.getDeclaredField("contextSummarizer");
         summarizerField.setAccessible(true);
-        return summarizerField.get(planner);
+        return (Context.ContextSummarizer) summarizerField.get(planner);
     }
 
     private static ChatModel chatModel(SupervisorPlanner planner) throws Exception {

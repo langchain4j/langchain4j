@@ -21,6 +21,7 @@ import dev.langchain4j.http.client.HttpClientBuilder;
 import dev.langchain4j.http.client.HttpClientBuilderLoader;
 import dev.langchain4j.http.client.HttpMethod;
 import dev.langchain4j.http.client.HttpRequest;
+import dev.langchain4j.http.client.SuccessfulHttpResponse;
 import dev.langchain4j.http.client.log.LoggingHttpClient;
 import dev.langchain4j.http.client.sse.CancellationUnsupportedHandle;
 import dev.langchain4j.http.client.sse.ServerSentEvent;
@@ -44,6 +45,8 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -207,6 +210,14 @@ class GeminiService {
         return sendRequest(url, apiKey, null, Void.class, DELETE);
     }
 
+    SuccessfulHttpResponse decide(GeminiDecisionRequest request) {
+        return httpClient.execute(buildHttpRequest(baseUrl + "/decisions", apiKey, request, POST));
+    }
+
+    CompletableFuture<SuccessfulHttpResponse> decideAsync(GeminiDecisionRequest request) {
+        return httpClient.executeAsync(buildHttpRequest(baseUrl + "/decisions", apiKey, request, POST));
+    }
+
     void generateContentStream(
             String modelName,
             GeminiGenerateContentRequest request,
@@ -248,6 +259,7 @@ class GeminiService {
 
             AtomicInteger toolIndex = new AtomicInteger(0);
             volatile StreamingHandle streamingHandle;
+            final AtomicBoolean failed = new AtomicBoolean();
 
             @Override
             public void onEvent(ServerSentEvent event) {
@@ -256,14 +268,24 @@ class GeminiService {
 
             @Override
             public void onEvent(ServerSentEvent event, ServerSentEventContext context) {
+                if (failed.get()) {
+                    return;
+                }
                 if (streamingHandle == null) {
                     streamingHandle = toStreamingHandle(context.parsingHandle());
                 }
 
                 handler.resetMappingTracking();
 
-                GeminiGenerateContentResponse response = fromJson(event.data(), GeminiGenerateContentResponse.class);
-                GeminiStreamingResponseBuilder.TextAndTools textAndTools = responseBuilder.append(response);
+                GeminiStreamingResponseBuilder.TextAndTools textAndTools;
+                try {
+                    GeminiGenerateContentResponse response =
+                            fromJson(event.data(), GeminiGenerateContentResponse.class);
+                    textAndTools = responseBuilder.append(response);
+                } catch (Exception e) {
+                    onError(e);
+                    return;
+                }
                 textAndTools.maybeText().ifPresent(text -> {
                     onPartialResponse(handler, text, streamingHandle);
                 });
@@ -287,6 +309,9 @@ class GeminiService {
 
             @Override
             public void onClose() {
+                if (failed.get()) {
+                    return; // onError() was already called, e.g. for a lost connection: the response is incomplete
+                }
                 if (streamingHandle == null || !streamingHandle.isCancelled()) {
                     ChatResponse completeResponse = responseBuilder.build();
                     onCompleteResponse(handler, completeResponse);
@@ -295,6 +320,9 @@ class GeminiService {
 
             @Override
             public void onError(Throwable error) {
+                if (!failed.compareAndSet(false, true)) {
+                    return;
+                }
                 RuntimeException mappedError = ExceptionMapper.DEFAULT.mapException(error);
                 withLoggingExceptions(() -> handler.onError(mappedError));
             }

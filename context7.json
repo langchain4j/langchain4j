@@ -1,0 +1,12 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "LangChain4j",
+  "description": "LangChain4j is an open-source Java library for building LLM-powered applications and agents. It offers one API over 20+ LLM providers and 40+ embedding stores, plus AI Services, tools (function calling), MCP, RAG, agents, guardrails and structured outputs, and works with plain Java, Quarkus, Spring Boot, Helidon and Micronaut.",
+  "folders": ["docs/docs"],
+  "rules": [
+    "LangChain4j needs Java 17 or newer.",
+    "Import dev.langchain4j:langchain4j-bom to keep module versions in line. Community integrations (langchain4j-community-*) use dev.langchain4j:langchain4j-community-bom.",
+    "Since 1.0, use ChatModel and StreamingChatModel with chat(...). ChatLanguageModel, StreamingChatLanguageModel and generate(...) are 0.x APIs and do not compile with 1.x.",
+    "Prefer AI Services (AiServices) for chat memory, tools, RAG and structured outputs; use ChatModel directly only when you need full control of each message."
+  ]
+}

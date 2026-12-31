@@ -7,12 +7,22 @@ public interface DelayedResponse<T> {
 
     String PENDING = "<pending>";
 
+    String FAILED = "<failed>";
+
     boolean isDone();
 
     T blockingGet();
 
     default Object result() {
         return isDone() ? blockingGet() : PENDING;
+    }
+
+    /**
+     * @return whether this response is one that suspends the agentic system until somebody completes it, like the
+     *         answer that a human has still to give, instead of being waited for
+     */
+    default boolean suspendsTheSystem() {
+        return false;
     }
 
     /**

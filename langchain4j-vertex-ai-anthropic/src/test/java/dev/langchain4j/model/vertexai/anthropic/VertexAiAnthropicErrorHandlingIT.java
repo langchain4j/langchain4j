@@ -3,7 +3,6 @@ package dev.langchain4j.model.vertexai.anthropic;
 import static dev.langchain4j.model.vertexai.anthropic.VertexAiAnthropicFixtures.*;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.condition.JRE.JAVA_17;
 
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.ChatModel;
@@ -11,24 +10,23 @@ import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIf;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
-import org.junit.jupiter.api.condition.EnabledOnJre;
 
 /**
  * Error handling and edge case tests for VertexAiAnthropic models
  */
 @Disabled
-@EnabledIf(
-        value = "dev.langchain4j.model.vertexai.anthropic.VertexAiAnthropicChatModelIT#isMonday",
-        disabledReason = "Not enough quota to run it more often")
-@EnabledOnJre(value = JAVA_17, disabledReason = "Not enough quota to run it more often")
+@EnabledIfEnvironmentVariable(
+        named = "LC4J_RUN_WEEKLY_ITS",
+        matches = "true",
+        disabledReason = "Expensive: CI runs it once a week in the nightly build and in the release check. To run it locally, set LC4J_RUN_WEEKLY_ITS=true")
 @EnabledIfEnvironmentVariable(named = "GCP_PROJECT_ID", matches = ".+")
 class VertexAiAnthropicErrorHandlingIT {
 
@@ -97,7 +95,7 @@ class VertexAiAnthropicErrorHandlingIT {
         // when/then
         assertThrows(Exception.class, () -> {
             model.chat(ChatRequest.builder()
-                    .messages(List.of(null)) // null message
+                    .messages(Collections.singletonList(null)) // null message
                     .build());
         });
     }

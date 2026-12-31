@@ -189,9 +189,17 @@ public interface StreamingChatResponseHandler {
      * {@link #onCompleteToolCall(CompleteToolCall)}).
      * <p>
      * This acts as an escape hatch for provider-specific events that langchain4j does not model, such as
-     * server-tool lifecycle events (e.g., OpenAI's {@code web_search_call.in_progress}). Events that are already
-     * delivered as partial responses, thinking or tool calls are not repeated here.
+     * server-tool lifecycle events (e.g., OpenAI's {@code response.web_search_call.in_progress}).
      * <p>
+     * An event that causes a typed callback is not repeated here. This is decided for each event separately, so another
+     * event can still contain data that a typed callback has already delivered: for example, OpenAI sends the complete
+     * text and the complete tool call once more at the end. The events delivered here can also change between releases,
+     * when more of them get a typed callback.
+     * <p>
+     * Raw events are unfiltered provider data. They can contain, for example, thinking that the model is configured
+     * not to return.
+     * <p>
+     * Not all model integrations deliver raw events.
      * The event type depends on the provider implementation. Implementations using the
      * {@code dev.langchain4j.http.client.HttpClient} abstraction (e.g., OpenAI, Anthropic, Google AI Gemini)
      * typically expose {@code ServerSentEvent}; other implementations can expose provider-specific event objects
@@ -200,7 +208,6 @@ public interface StreamingChatResponseHandler {
      * @param rawEvent A raw provider streaming event.
      * @since 1.17.0
      */
-    @Experimental
     default void onUnmappedRawEvent(Object rawEvent) {}
 
     /**
@@ -212,7 +219,17 @@ public interface StreamingChatResponseHandler {
     void onCompleteResponse(ChatResponse completeResponse);
 
     /**
-     * This method is invoked when an error occurs during streaming.
+     * This method is invoked when the request fails, before or during streaming, including when the request is
+     * invalid (for example when it has no messages, or a parameter the model does not support). It can be called on
+     * the thread that called {@code chat(...)}, before {@code chat(...)} returns. If this method throws in that case,
+     * the exception is thrown from {@code chat(...)}; if it throws on another thread, or after {@code chat(...)}
+     * returned, the exception is logged.
+     * <p>
+     * This method is also invoked when one of the other methods of this handler throws, for example
+     * {@link #onPartialResponse(String)} or {@link #onCompleteResponse(ChatResponse)}. So it can be invoked more than
+     * once, and before or after {@link #onCompleteResponse(ChatResponse)}: do not treat it as the end of the stream.
+     * If you wait for the outcome of a request, complete a {@code CompletableFuture} from both
+     * {@link #onCompleteResponse(ChatResponse)} and this method: only the first completion counts.
      *
      * @param error The error that occurred
      */

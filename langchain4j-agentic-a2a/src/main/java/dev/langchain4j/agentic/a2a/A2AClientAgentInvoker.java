@@ -20,10 +20,10 @@ import dev.langchain4j.service.ParameterNameResolver;
 import java.lang.reflect.Method;
 import java.lang.reflect.Type;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
-import org.a2aproject.sdk.spec.AgentCard;
 
 public class A2AClientAgentInvoker implements AgentInvoker {
 
@@ -32,7 +32,6 @@ public class A2AClientAgentInvoker implements AgentInvoker {
 
     private final A2AClientInstance a2AClientInstance;
 
-    private final AgentCard agentCard;
     private final Method method;
 
     private InternalAgent parent;
@@ -40,7 +39,6 @@ public class A2AClientAgentInvoker implements AgentInvoker {
     public A2AClientAgentInvoker(A2AClientInstance a2AClientInstance, Method method) {
         this.method = method;
         this.a2AClientInstance = a2AClientInstance;
-        this.agentCard = a2AClientInstance.agentCard();
         this.agentId = name();
         this.arguments = arguments(a2AClientInstance);
     }
@@ -91,7 +89,7 @@ public class A2AClientAgentInvoker implements AgentInvoker {
 
     @Override
     public String name() {
-        return agentCard.name();
+        return a2AClientInstance.name();
     }
 
     @Override
@@ -101,7 +99,7 @@ public class A2AClientAgentInvoker implements AgentInvoker {
 
     @Override
     public String description() {
-        return agentCard.description();
+        return a2AClientInstance.description();
     }
 
     @Override
@@ -162,6 +160,23 @@ public class A2AClientAgentInvoker implements AgentInvoker {
         return agentInvocationArguments(agenticScope, arguments);
     }
 
+    /**
+     * A typed agent is invoked again with the arguments it was given, which hold the item of a mapped copy, an
+     * untyped one reads them from the scope.
+     */
+    @Override
+    public boolean replaysRecordedArguments() {
+        return !isUntyped();
+    }
+
+    @Override
+    public AgentInvocationArguments toInvocationArguments(
+            AgenticScope agenticScope, Map<String, Object> recordedArguments) {
+        return isUntyped()
+                ? toInvocationArguments(agenticScope)
+                : agentInvocationArguments(agenticScope, arguments, recordedArguments);
+    }
+
     private boolean isUntyped() {
         return method.getDeclaringClass() == UntypedAgent.class;
     }
@@ -181,9 +196,24 @@ public class A2AClientAgentInvoker implements AgentInvoker {
         return parent;
     }
 
+    /**
+     * Gives access to the wrapped A2A client agent, for instance to fetch its agent card before the first invocation
+     * of the declarative agentic system containing it: {@code subagent.as(A2AClientInstance.class).agentCard()}.
+     */
+    @Override
+    public <T extends AgentInstance> T as(Class<T> agentInstanceClass) {
+        if (agentInstanceClass.isInstance(a2AClientInstance)) {
+            return agentInstanceClass.cast(a2AClientInstance);
+        }
+        return AgentInvoker.super.as(agentInstanceClass);
+    }
+
     @Override
     public void setParent(InternalAgent parent) {
         this.parent = parent;
+        if (parent != null) {
+            registerInheritedParentListener(parent.listener());
+        }
     }
 
     @Override

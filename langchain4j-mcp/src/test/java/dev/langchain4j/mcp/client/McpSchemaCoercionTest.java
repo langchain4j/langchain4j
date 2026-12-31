@@ -23,25 +23,24 @@ class McpSchemaCoercionTest {
     }
 
     @Test
-    void annotation_hints_should_accept_a_string_as_JsonNode_asBoolean_did() {
+    void annotation_hints_should_leave_out_a_string_unlike_JsonNode_asBoolean() {
+        // a hint that is not a JSON boolean is left out, so that the default of the MCP specification applies
         ToolSpecification tool = firstTool(
                 """
                 [{"name":"t","description":"d","inputSchema":{"type":"object"},
                  "annotations":{"readOnlyHint":"true","destructiveHint":"false"}}]""");
 
-        assertThat(tool.metadata()).containsEntry("readOnlyHint", true);
-        assertThat(tool.metadata()).containsEntry("destructiveHint", false);
+        assertThat(tool.metadata()).doesNotContainKeys("readOnlyHint", "destructiveHint");
     }
 
     @Test
-    void annotation_hints_should_accept_a_number_as_JsonNode_asBoolean_did() {
+    void annotation_hints_should_leave_out_a_number_unlike_JsonNode_asBoolean() {
         ToolSpecification tool = firstTool(
                 """
                 [{"name":"t","description":"d","inputSchema":{"type":"object"},
                  "annotations":{"idempotentHint":1,"openWorldHint":0}}]""");
 
-        assertThat(tool.metadata()).containsEntry("idempotentHint", true);
-        assertThat(tool.metadata()).containsEntry("openWorldHint", false);
+        assertThat(tool.metadata()).doesNotContainKeys("idempotentHint", "openWorldHint");
     }
 
     @Test

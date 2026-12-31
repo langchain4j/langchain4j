@@ -1,5 +1,6 @@
 ---
 sidebar_position: 3
+description: "Chat memory in Java: keep the context of LLM conversations with ChatMemory, evict old messages by message or token count, and persist memory in a ChatMemoryStore."
 ---
 
 # Chat Memory
@@ -8,13 +9,13 @@ Maintaining and managing `ChatMessage`s manually is cumbersome.
 Therefore, LangChain4j offers a `ChatMemory` abstraction along with multiple out-of-the-box implementations.
 
 `ChatMemory` can be used as a standalone low-level component,
-or as a part of a high-level component like [AI Services](/tutorials/ai-services).
+or as a part of a high-level component like [AI Services](ai-services.md).
 
 `ChatMemory` acts as a container for `ChatMessage`s (backed by a `List`), with additional features like:
 - Eviction policy
 - Persistence
 - Special treatment of `SystemMessage`
-- Special treatment of [tool](/tutorials/tools) messages
+- Special treatment of [tool](tools.md) messages
 
 ## Memory vs History
 
@@ -130,7 +131,7 @@ that prohibit sending orphan `ToolExecutionResultMessage`(s) in the request.
 A `ChatMemory` or `ChatMemoryStore` that performs I/O can implement the asynchronous counterparts
 (`addAsync`/`messagesAsync`/`setAsync`, `getMessagesAsync`/`updateMessagesAsync`/`deleteMessagesAsync`) so that it
 does not block a thread when the AI Service is used in a non-blocking mode.
-See [Non-blocking and Reactive](/tutorials/non-blocking).
+See [Non-blocking and Reactive](non-blocking.md).
 :::
 
 ## Examples
@@ -143,7 +144,7 @@ See [Non-blocking and Reactive](/tutorials/non-blocking).
   - [Chat memory with ConversationalChain](https://github.com/langchain4j/langchain4j-examples/blob/main/other-examples/src/main/java/ChatMemoryExamples.java)
   - [Chat memory with ConversationalRetrievalChain](https://github.com/langchain4j/langchain4j-examples/blob/main/other-examples/src/main/java/ChatWithDocumentsExamples.java)
 
-All supported chat memory stores can be found [here](/integrations/chat-memory-stores/).
+All supported chat memory stores can be found [here](../integrations/chat-memory-stores/index.md).
 
 
 ## Related Tutorials

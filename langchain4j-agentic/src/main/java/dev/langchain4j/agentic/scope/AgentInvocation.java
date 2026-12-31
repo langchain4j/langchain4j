@@ -4,6 +4,7 @@ import static com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import dev.langchain4j.agentic.internal.AsyncResponse;
 import dev.langchain4j.agentic.internal.DelayedResponse;
 
 import java.util.Map;
@@ -40,6 +41,25 @@ public record AgentInvocation(
     @Override
     public Object output() {
         return output instanceof DelayedResponse<?> delayedResponse ? delayedResponse.result() : output;
+    }
+
+    /**
+     * This invocation as it can be persisted: the output of an asynchronous agent is replaced by what it is at this
+     * moment, which is its result, {@value DelayedResponse#PENDING} while it is running, or
+     * {@value DelayedResponse#FAILED} when it failed, since a failed response rethrows that failure when read. It is
+     * taken now, and not when the copy is written, so that an agent failing in between cannot fail the save.
+     */
+    AgentInvocation persistable() {
+        if (!(output instanceof AsyncResponse<?> asyncResponse)) {
+            return this;
+        }
+        Object persistableOutput;
+        try {
+            persistableOutput = asyncResponse.result();
+        } catch (RuntimeException e) {
+            persistableOutput = DelayedResponse.FAILED;
+        }
+        return new AgentInvocation(agentType, agentName, agentId, input, persistableOutput, skipReason);
     }
 
     @Override

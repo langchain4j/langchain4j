@@ -67,6 +67,22 @@ public record HumanInTheLoop(
             return this;
         }
 
+        /**
+         * Controls whether this agent executes asynchronously within an agentic system.
+         * The result is awaited only where it is read: by another agent taking it as an argument, or by the output
+         * function or output key of the agentic system.
+         * <p>
+         * When nothing reads the result, the call to the agentic system returns while the agent is still running, and
+         * the result or the failure of the agent is then reported only to its {@link AgentListener}. The next call on
+         * the same memory id waits for these agents to complete before it starts.
+         * <p>
+         * When the response provider returns a response that suspends the agentic system until the human answers,
+         * the system suspends once that response is there, and at the latest where the answer is read: the agents
+         * that do not read it can still be invoked before.
+         *
+         * @param async {@code true} to run asynchronously
+         * @return this builder
+         */
         public HumanInTheLoopBuilder async(boolean async) {
             this.async = async;
             return this;

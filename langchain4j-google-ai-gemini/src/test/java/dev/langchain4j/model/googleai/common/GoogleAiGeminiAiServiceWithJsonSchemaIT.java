@@ -20,9 +20,8 @@ class GoogleAiGeminiAiServiceWithJsonSchemaIT extends AbstractAiServiceWithJsonS
     protected List<ChatModel> models() {
         return singletonList(GoogleAiGeminiChatModel.builder()
                 .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
-                .modelName("gemini-2.5-flash")
+                .modelName("gemini-3.8-flash")
                 .responseFormat(JSON)
-                .temperature(0.0)
                 .logRequests(false)
                 .logResponses(true)
                 .build());

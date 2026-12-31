@@ -5,9 +5,15 @@ import static dev.langchain4j.store.embedding.tablestore.TablestoreUtils.parseEm
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
 import static org.assertj.core.api.AssertionsForClassTypes.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 
+import com.alicloud.openservices.tablestore.SyncClient;
+import com.alicloud.openservices.tablestore.model.search.FieldSchema;
+import com.alicloud.openservices.tablestore.model.search.FieldType;
+import com.alicloud.openservices.tablestore.model.search.vector.VectorMetricType;
 import dev.langchain4j.data.document.Metadata;
 import java.lang.reflect.Field;
+import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
@@ -96,5 +102,129 @@ class TablestoreEmbeddingStoreTest {
     @Test
     void testParseEmbeddingStringWithNullString() {
         assertThatThrownBy(() -> parseEmbeddingString(null)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    private final SyncClient client = mock(SyncClient.class);
+
+    @Test
+    void builder_should_apply_defaults() {
+        TablestoreEmbeddingStore store = TablestoreEmbeddingStore.builder()
+                .client(client)
+                .dimension(384)
+                .build();
+
+        assertThat(store.getClient()).isSameAs(client);
+        assertThat(store.getTableName()).isEqualTo("langchain4j_embedding_store_ots_v1");
+        assertThat(store.getSearchIndexName()).isEqualTo("langchain4j_embedding_ots_index_v1");
+        assertThat(store.getPkName()).isEqualTo("id");
+        assertThat(store.getTextField()).isEqualTo("default_content");
+        assertThat(store.getEmbeddingField()).isEqualTo("default_embedding");
+        assertThat(store.getVectorDimension()).isEqualTo(384);
+        assertThat(store.getVectorMetricType()).isEqualTo(VectorMetricType.COSINE);
+        assertThat(store.getMetadataSchemaList())
+                .extracting(FieldSchema::getFieldName)
+                .containsExactly("default_content", "default_embedding");
+    }
+
+    @Test
+    void builder_should_give_the_same_defaults_as_the_constructor() {
+        TablestoreEmbeddingStore built = TablestoreEmbeddingStore.builder()
+                .client(client)
+                .dimension(384)
+                .build();
+        TablestoreEmbeddingStore constructed = new TablestoreEmbeddingStore(client, 384);
+
+        assertThat(built.getTableName()).isEqualTo(constructed.getTableName());
+        assertThat(built.getSearchIndexName()).isEqualTo(constructed.getSearchIndexName());
+        assertThat(built.getPkName()).isEqualTo(constructed.getPkName());
+        assertThat(built.getTextField()).isEqualTo(constructed.getTextField());
+        assertThat(built.getEmbeddingField()).isEqualTo(constructed.getEmbeddingField());
+        assertThat(built.getVectorMetricType()).isEqualTo(constructed.getVectorMetricType());
+        assertThat(built.getMetadataSchemaList())
+                .extracting(FieldSchema::getFieldName)
+                .isEqualTo(constructed.getMetadataSchemaList().stream()
+                        .map(FieldSchema::getFieldName)
+                        .toList());
+    }
+
+    @Test
+    void builder_should_apply_explicit_values() {
+        TablestoreEmbeddingStore store = TablestoreEmbeddingStore.builder()
+                .client(client)
+                .tableName("table")
+                .searchIndexName("index")
+                .pkName("pk")
+                .textField("text")
+                .embeddingField("vector")
+                .dimension(768)
+                .vectorMetricType(VectorMetricType.DOT_PRODUCT)
+                .metadataSchemaList(List.of(new FieldSchema("author", FieldType.KEYWORD)))
+                .build();
+
+        assertThat(store.getTableName()).isEqualTo("table");
+        assertThat(store.getSearchIndexName()).isEqualTo("index");
+        assertThat(store.getPkName()).isEqualTo("pk");
+        assertThat(store.getTextField()).isEqualTo("text");
+        assertThat(store.getEmbeddingField()).isEqualTo("vector");
+        assertThat(store.getVectorDimension()).isEqualTo(768);
+        assertThat(store.getVectorMetricType()).isEqualTo(VectorMetricType.DOT_PRODUCT);
+        assertThat(store.getMetadataSchemaList())
+                .extracting(FieldSchema::getFieldName)
+                .containsExactly("text", "vector", "author");
+    }
+
+    @Test
+    void builder_should_fail_without_client() {
+        assertThatThrownBy(() ->
+                        TablestoreEmbeddingStore.builder().dimension(384).build())
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("client cannot be null");
+    }
+
+    @Test
+    void builder_should_fail_without_vector_dimension() {
+        assertThatThrownBy(() -> TablestoreEmbeddingStore.builder().client(client).build())
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("dimension cannot be null");
+    }
+
+    @Test
+    void builder_should_fail_with_a_non_positive_vector_dimension() {
+        assertThatThrownBy(() -> TablestoreEmbeddingStore.builder()
+                        .client(client)
+                        .dimension(0)
+                        .build())
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("dimension must be greater than zero, but is: 0");
+    }
+
+    @Test
+    void builder_should_fail_with_a_blank_name() {
+        assertThatThrownBy(() -> TablestoreEmbeddingStore.builder()
+                        .client(client)
+                        .dimension(384)
+                        .tableName(" ")
+                        .build())
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("tableName cannot be null or blank");
+        assertThatThrownBy(() -> TablestoreEmbeddingStore.builder()
+                        .client(client)
+                        .dimension(384)
+                        .embeddingField("")
+                        .build())
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("embeddingField cannot be null or blank");
+    }
+
+    @Test
+    void builder_should_fail_when_a_metadata_field_has_the_name_of_the_text_field() {
+        assertThatThrownBy(() -> TablestoreEmbeddingStore.builder()
+                        .client(client)
+                        .dimension(384)
+                        .textField("text")
+                        .metadataSchemaList(List.of(new FieldSchema("text", FieldType.KEYWORD)))
+                        .build())
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("matches the system text field");
     }
 }

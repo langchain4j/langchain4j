@@ -63,8 +63,9 @@ public class OllamaDecisionRequestParameters extends DefaultDecisionRequestParam
 
     @Override
     public String toString() {
+        // the values of the custom parameters are left out on purpose: they can contain personal data
         return "OllamaDecisionRequestParameters{modelName=" + modelName() + ", customParameters="
-                + customParameters + '}';
+                + customParameters.keySet() + '}';
     }
 
     public static Builder builder() {

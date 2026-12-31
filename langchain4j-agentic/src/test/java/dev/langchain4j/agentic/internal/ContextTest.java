@@ -8,9 +8,10 @@ import static org.mockito.Mockito.when;
 
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.ChatModel;
-import dev.langchain4j.model.chat.mock.ChatModelMock;
-import dev.langchain4j.model.chat.mock.StreamingChatModelMock;
+import dev.langchain4j.test.mock.MockChatModel;
+import dev.langchain4j.test.mock.MockStreamingChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.service.IllegalConfigurationException;
@@ -78,6 +79,47 @@ class ContextTest {
     }
 
     @Test
+    void summarizer_should_summarize_the_same_context_only_once() {
+        AgenticScope agenticScope = mock(AgenticScope.class);
+        when(agenticScope.contextAsConversation("expert")).thenReturn("expert conversation");
+        RecordingChatModel model = new RecordingChatModel("the summary");
+        Context.Summarizer summarizer = new Context.Summarizer(agenticScope, model, "expert");
+
+        // as at each round of the tool loop of an agent, whose request is transformed every time
+        assertThat(summarizer.transformUserMessage("question", "memory")).contains("the summary");
+        assertThat(summarizer.transformUserMessage("question", "memory")).contains("the summary");
+
+        assertThat(model.invocations()).isEqualTo(1);
+    }
+
+    @Test
+    void summarizer_should_summarize_again_when_the_context_changed() {
+        AgenticScope agenticScope = mock(AgenticScope.class);
+        when(agenticScope.contextAsConversation("expert"))
+                .thenReturn("expert conversation", "expert conversation, with one more answer");
+        RecordingChatModel model = new RecordingChatModel("the summary");
+        Context.Summarizer summarizer = new Context.Summarizer(agenticScope, model, "expert");
+
+        summarizer.transformUserMessage("question", "memory");
+        summarizer.transformUserMessage("question", "memory");
+
+        assertThat(model.invocations()).isEqualTo(2);
+    }
+
+    @Test
+    void summarizer_should_not_keep_a_blank_summary() {
+        AgenticScope agenticScope = mock(AgenticScope.class);
+        when(agenticScope.contextAsConversation("expert")).thenReturn("expert conversation");
+        MockChatModel model = MockChatModel.thatResponds(" ").thenRepeats();
+        Context.Summarizer summarizer = new Context.Summarizer(agenticScope, model, "expert");
+
+        summarizer.transformUserMessage("question", "memory");
+        summarizer.transformUserMessage("question", "memory");
+
+        assertThat(model.requests()).hasSize(2);
+    }
+
+    @Test
     void summarizer_should_not_invoke_model_when_context_is_blank() {
         AgenticScope agenticScope = mock(AgenticScope.class);
         when(agenticScope.contextAsConversation("expert")).thenReturn("");
@@ -123,7 +165,7 @@ class ContextTest {
         AgenticScope agenticScope = mock(AgenticScope.class);
         when(agenticScope.contextAsConversation("expert")).thenReturn("expert conversation");
 
-        StreamingChatModelMock streamingModel = StreamingChatModelMock.thatAlwaysStreams("streamed ", "summary");
+        MockStreamingChatModel streamingModel = MockStreamingChatModel.thatStreams("streamed ", "summary");
 
         Context.Summarizer summarizer =
                 Context.Summarizer.withStreamingChatModelProvider(agenticScope, ignored -> streamingModel, "expert");
@@ -135,8 +177,8 @@ class ContextTest {
 
     @Test
     void sync_and_streaming_summarizers_should_send_the_same_plain_text_request() {
-        ChatModelMock chatModel = ChatModelMock.thatAlwaysResponds("sync summary");
-        StreamingChatModelMock streamingModel = StreamingChatModelMock.thatAlwaysStreams("streamed ", "summary");
+        MockChatModel chatModel = MockChatModel.thatResponds("sync summary");
+        MockStreamingChatModel streamingModel = MockStreamingChatModel.thatStreams("streamed ", "summary");
 
         assertThat(Context.createSummarizer(chatModel).summarize("expert conversation"))
                 .isEqualTo("sync summary");
@@ -144,7 +186,9 @@ class ContextTest {
                 .isEqualTo("streamed summary");
 
         assertThat(chatModel.request().messages()).hasSize(1);
-        assertThat(chatModel.userMessageText()).contains("expert conversation").doesNotContain("JSON");
+        assertThat(((UserMessage) chatModel.request().messages().get(0)).singleText())
+                .contains("expert conversation")
+                .doesNotContain("JSON");
         assertThat(chatModel.request().responseFormat()).isNull();
         assertThat(streamingModel.request().messages())
                 .isEqualTo(chatModel.request().messages());
@@ -155,7 +199,7 @@ class ContextTest {
         RuntimeException error = new RuntimeException("chat failed");
 
         assertThatThrownBy(
-                        () -> Context.createSummarizer(new ChatModelMock(error)).summarize("expert conversation"))
+                        () -> Context.createSummarizer(MockChatModel.thatFails(error)).summarize("expert conversation"))
                 .isSameAs(error);
     }
 
@@ -165,7 +209,7 @@ class ContextTest {
         when(agenticScope.contextAsConversation("expert")).thenReturn("expert conversation");
 
         RuntimeException error = new RuntimeException("streaming failed");
-        StreamingChatModelMock streamingModel = new StreamingChatModelMock(error);
+        MockStreamingChatModel streamingModel = MockStreamingChatModel.thatFails(error);
 
         Context.Summarizer summarizer =
                 Context.Summarizer.withStreamingChatModelProvider(agenticScope, ignored -> streamingModel, "expert");
@@ -179,7 +223,7 @@ class ContextTest {
         AgenticScope agenticScope = mock(AgenticScope.class);
         when(agenticScope.contextAsConversation("expert")).thenReturn("");
 
-        StreamingChatModelMock streamingModel = StreamingChatModelMock.thatAlwaysStreams("summary");
+        MockStreamingChatModel streamingModel = MockStreamingChatModel.thatResponds("summary");
 
         Context.Summarizer summarizer =
                 Context.Summarizer.withStreamingChatModelProvider(agenticScope, ignored -> streamingModel, "expert");
