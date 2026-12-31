@@ -9,8 +9,11 @@
 // 3. `docs/release.json` is written with the released versions, the pages are expanded with the tag's own
 //    `scripts/expand.mjs`, and `docusaurus docs:version <major.minor>` copies the expanded pages into a version.
 // 4. That version replaces the one in this checkout: `versioned_docs`, `versioned_sidebars` and `versions.json`
-//    hold only the latest release. The inputs it was made from (page sources, snippet modules, release record) go to
-//    `versioned_inputs/<major.minor>`, so the snapshot can be checked and made again later.
+//    hold only the latest release. The inputs it was made from (page sources, snippet modules, release record and
+//    `langchain4j-bom/pom.xml`) go to `versioned_inputs/<major.minor>`, so the snapshot can be checked and made again
+//    later. Their Maven files are saved as `pom.xml.txt`, so that tools that look for `pom.xml` files in the
+//    repository (Renovate, the GitHub dependency graph, Dependabot alerts) do not treat the old copies as part of the
+//    build.
 //
 // Usage: node scripts/snapshot.mjs --tag 1.26.0 --core 1.26.0 --beta 1.26.0-beta36 --community 1.26.0-beta36
 //          --spring 1.26.0-beta36 [--apply <commit>]...
@@ -27,7 +30,8 @@ import { checkRelease } from './expand.mjs';
 const DOCS_ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
 const VERSIONED_FOLDERS = ['versioned_docs', 'versioned_sidebars', 'versioned_inputs'];
-const INPUTS = ['docs', 'snippets', 'pom.xml', 'release.json'];
+const INPUTS = ['docs', 'snippets', 'pom.xml', 'release.json', path.join('..', 'langchain4j-bom', 'pom.xml')];
+const SAVED_POM = 'pom.xml.txt';
 
 /**
  * Cuts the snapshot of `tag` into `docsRoot` (the `docs` folder of a checkout) and returns its version label.
@@ -74,9 +78,11 @@ export function cutSnapshot({ docsRoot = DOCS_ROOT, tag, release, apply = [], do
         copy(tagDocs, docsRoot, path.join('versioned_docs', `version-${label}`));
         copy(tagDocs, docsRoot, path.join('versioned_sidebars', `version-${label}-sidebars.json`));
         fs.writeFileSync(path.join(docsRoot, 'versions.json'), `${JSON.stringify([label], null, 2)}\n`);
+        const inputs = path.join(docsRoot, 'versioned_inputs', label);
         for (const input of INPUTS.filter(input => fs.existsSync(path.join(tagDocs, input)))) {
-            fs.cpSync(path.join(tagDocs, input), path.join(docsRoot, 'versioned_inputs', label, input), { recursive: true });
+            fs.cpSync(path.join(tagDocs, input), path.join(inputs, input.replace(/^(\.\.[\\/])+/, '')), { recursive: true });
         }
+        renamePoms(inputs);
         return label;
     } finally {
         if (fs.lstatSync(linkedModules, { throwIfNoEntry: false })?.isSymbolicLink()) {
@@ -102,6 +108,17 @@ function resolveCommit(repo, ref, kind) {
         throw new Error(`Unknown ${kind}: ${ref}`);
     }
     return result.stdout.toString().trim();
+}
+
+function renamePoms(folder) {
+    for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
+        const file = path.join(folder, entry.name);
+        if (entry.isDirectory()) {
+            renamePoms(file);
+        } else if (entry.name === 'pom.xml') {
+            fs.renameSync(file, path.join(folder, SAVED_POM));
+        }
+    }
 }
 
 function copy(fromRoot, toRoot, relative) {

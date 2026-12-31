@@ -134,7 +134,9 @@ npm run snapshot -- --tag 1.26.0 --core 1.26.0 --beta 1.26.0-beta36 --community 
 The command expands the pages of the tag with the tag's own `scripts/expand.mjs` and runs
 `docusaurus docs:version` on them. The result replaces the previous release in `versioned_docs`,
 `versioned_sidebars` and `versions.json`. `versioned_inputs/<version>` keeps what the copy was made from (the page
-sources, `snippets`, `pom.xml` and `release.json`). Commit these folders in a pull request, like any other change.
+sources, `snippets`, `pom.xml`, `release.json` and `langchain4j-bom/pom.xml`). Its Maven files are saved as
+`pom.xml.txt`, so that dependency tools (Renovate, the GitHub dependency graph) do not read them as part of the build.
+Commit these folders in a pull request, like any other change.
 
 A fix made directly in `versioned_docs` is overwritten by the next snapshot, so make the same fix in `docs` too.
 

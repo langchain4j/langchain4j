@@ -57,6 +57,8 @@ function repository() {
         'docs/docs/intro.md': '# Intro\n\nSee [Get Started](get-started.md).\n',
         'docs/snippets/core/src/main/java/FirstCall.java': 'class FirstCall {}\n',
         'docs/pom.xml': '<project/>\n',
+        'docs/snippets/core/pom.xml': '<project><artifactId>snippets</artifactId></project>\n',
+        'langchain4j-bom/pom.xml': '<project><artifactId>langchain4j-bom</artifactId></project>\n',
     }, 'first');
     git(repo, 'tag', '1.27.0');
     const bump = commit(repo, { 'docs/docs/get-started.md': page('1.27.0') }, 'docu: update versions to 1.27.0');
@@ -106,7 +108,11 @@ test('keeps the inputs of the snapshot', () => {
     assert.equal(read(docsRoot, `${inputs}/docs/get-started.md`), page('1.27.0'));
     assert.ok(!fs.existsSync(path.join(docsRoot, `${inputs}/docs/unreleased.md`)));
     assert.equal(read(docsRoot, `${inputs}/snippets/core/src/main/java/FirstCall.java`), 'class FirstCall {}\n');
-    assert.equal(read(docsRoot, `${inputs}/pom.xml`), '<project/>\n');
+    assert.equal(read(docsRoot, `${inputs}/pom.xml.txt`), '<project/>\n');
+    assert.equal(read(docsRoot, `${inputs}/snippets/core/pom.xml.txt`), '<project><artifactId>snippets</artifactId></project>\n');
+    assert.equal(read(docsRoot, `${inputs}/langchain4j-bom/pom.xml.txt`), '<project><artifactId>langchain4j-bom</artifactId></project>\n');
+    const poms = fs.readdirSync(path.join(docsRoot, inputs), { recursive: true }).filter(file => path.basename(file) === 'pom.xml');
+    assert.deepEqual(poms, []);
     assert.deepEqual(JSON.parse(read(docsRoot, `${inputs}/release.json`)), RELEASE);
 });
 
