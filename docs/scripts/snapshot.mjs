@@ -6,8 +6,10 @@
 // 2. The page changes of each `--apply` commit are applied to it, for example the commit that updated the version
 //    coordinates in the pages after the release (the tag still has the versions of the release before). If a change
 //    does not apply cleanly, nothing is written.
-// 3. `docs/release.json` is written with the released versions, the pages are expanded with the tag's own
-//    `scripts/expand.mjs`, and `docusaurus docs:version <major.minor>` copies the expanded pages into a version.
+// 3. The versions in the front matter of the Get Started page must be the released ones (a missing `--apply` of the
+//    version update fails here). `docs/release.json` is written with the released versions, the pages are expanded
+//    with the tag's own `scripts/expand.mjs`, and `docusaurus docs:version <major.minor>` copies the expanded pages
+//    into a version.
 // 4. That version replaces the one in this checkout: `versioned_docs`, `versioned_sidebars` and `versions.json`
 //    hold only the latest release. The inputs it was made from (page sources, snippet modules, release record and
 //    `langchain4j-bom/pom.xml`) go to `versioned_inputs/<major.minor>`, so the snapshot can be checked and made again
@@ -47,37 +49,44 @@ export function cutSnapshot({ docsRoot = DOCS_ROOT, tag, release, apply = [], do
     const label = release.versions.core.split('.').slice(0, 2).join('.');
     const repo = git(docsRoot, 'rev-parse', '--show-toplevel').trim();
     const docsFolder = toPosix(path.relative(repo, docsRoot));
-    const tagCommit = resolveCommit(repo, tag, 'tag');
+    const tagCommit = resolveCommit(repo, `refs/tags/${tag}`, 'tag', tag);
     const patches = apply.map(commit => pageChanges(repo, resolveCommit(repo, commit, 'commit'), commit, docsFolder));
 
     const worktree = fs.mkdtempSync(path.join(os.tmpdir(), 'docs-snapshot-'));
     const tagDocs = path.join(worktree, docsFolder);
     const linkedModules = path.join(tagDocs, 'node_modules');
     try {
-        git(repo, 'worktree', 'add', '--detach', worktree, tagCommit);
+        git(repo, '-c', 'core.autocrlf=false', 'worktree', 'add', '--detach', worktree, tagCommit);
         if (!fs.existsSync(path.join(tagDocs, 'scripts', 'expand.mjs'))) {
             throw new Error(`${tag} has no ${docsFolder}/scripts/expand.mjs, so its pages cannot be expanded`);
         }
         for (const { commit, patch } of patches) {
-            const result = spawnSync('git', ['-C', worktree, 'apply', '--whitespace=nowarn', '-'], { input: patch });
+            const result = spawnSync('git', ['-C', worktree, '-c', 'core.autocrlf=false', 'apply', '--whitespace=nowarn', '-'], { input: patch });
             if (result.status !== 0) {
                 throw new Error(`The page changes of ${commit} do not apply to ${tag}:\n${result.stderr.toString().trim()}`);
             }
         }
+        checkPageVersions(tagDocs, release, tag);
         fs.writeFileSync(path.join(tagDocs, 'release.json'), `${JSON.stringify(release, null, 2)}\n`);
         for (const folder of [...VERSIONED_FOLDERS, 'versions.json']) {
             fs.rmSync(path.join(tagDocs, folder), { recursive: true, force: true });
         }
-        fs.symlinkSync(path.join(docsRoot, 'node_modules'), linkedModules, 'dir');
+        fs.symlinkSync(path.join(docsRoot, 'node_modules'), linkedModules, 'junction');
         run(process.execPath, [path.join(tagDocs, 'scripts', 'expand.mjs')], tagDocs, `Expanding the pages of ${tag}`);
         docusaurus(['docs:version', label], tagDocs);
 
+        const outputs = [path.join('versioned_docs', `version-${label}`), path.join('versioned_sidebars', `version-${label}-sidebars.json`), 'versions.json'];
+        for (const output of outputs) {
+            if (!fs.existsSync(path.join(tagDocs, output))) {
+                throw new Error(`docusaurus docs:version did not create ${toPosix(output)}`);
+            }
+        }
         for (const folder of [...VERSIONED_FOLDERS, 'versions.json']) {
             fs.rmSync(path.join(docsRoot, folder), { recursive: true, force: true });
         }
-        copy(tagDocs, docsRoot, path.join('versioned_docs', `version-${label}`));
-        copy(tagDocs, docsRoot, path.join('versioned_sidebars', `version-${label}-sidebars.json`));
-        fs.writeFileSync(path.join(docsRoot, 'versions.json'), `${JSON.stringify([label], null, 2)}\n`);
+        for (const output of outputs) {
+            fs.cpSync(path.join(tagDocs, output), path.join(docsRoot, output), { recursive: true });
+        }
         const inputs = path.join(docsRoot, 'versioned_inputs', label);
         for (const input of INPUTS.filter(input => fs.existsSync(path.join(tagDocs, input)))) {
             fs.cpSync(path.join(tagDocs, input), path.join(inputs, input.replace(/^(\.\.[\\/])+/, '')), { recursive: true });
@@ -90,7 +99,27 @@ export function cutSnapshot({ docsRoot = DOCS_ROOT, tag, release, apply = [], do
         }
         spawnSync('git', ['-C', repo, 'worktree', 'remove', '--force', worktree]);
         fs.rmSync(worktree, { recursive: true, force: true });
-        spawnSync('git', ['-C', repo, 'worktree', 'prune']);
+    }
+}
+
+// The versions that the Get Started page shows in its front matter, and the release line each one must match.
+const PAGE_VERSIONS = { stableVersion: 'core', betaVersion: 'beta', communityVersion: 'community' };
+
+function checkPageVersions(tagDocs, release, tag) {
+    const page = path.join(tagDocs, 'docs', 'get-started.md');
+    const frontMatter = fs.existsSync(page) ? fs.readFileSync(page, 'utf8').match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1] : undefined;
+    const shown = Object.entries(PAGE_VERSIONS)
+        .map(([key, line]) => ({ key, line, version: frontMatter?.match(new RegExp(`^${key}:[ \\t]*(\\S+)`, 'm'))?.[1] }))
+        .filter(({ version }) => version !== undefined);
+    if (!shown.some(({ key }) => key === 'stableVersion')) {
+        throw new Error(`The Get Started page of ${tag} has no stableVersion in its front matter, so its versions cannot be checked`);
+    }
+    const problems = shown
+        .filter(({ line, version }) => version !== release.versions[line])
+        .map(({ key, line, version }) => `${key} is ${version}, but the ${line} release is ${release.versions[line]}`);
+    if (problems.length > 0) {
+        throw new Error(`The Get Started page of the snapshot does not show the released versions:\n${problems.join('\n')}\n`
+            + 'Pass the commit that updated the versions in the pages after the release with --apply.');
     }
 }
 
@@ -102,10 +131,10 @@ function pageChanges(repo, sha, commit, docsFolder) {
     return { commit, patch };
 }
 
-function resolveCommit(repo, ref, kind) {
+function resolveCommit(repo, ref, kind, name = ref) {
     const result = spawnSync('git', ['-C', repo, 'rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
     if (result.status !== 0) {
-        throw new Error(`Unknown ${kind}: ${ref}`);
+        throw new Error(`Unknown ${kind}: ${name}`);
     }
     return result.stdout.toString().trim();
 }
@@ -119,14 +148,6 @@ function renamePoms(folder) {
             fs.renameSync(file, path.join(folder, SAVED_POM));
         }
     }
-}
-
-function copy(fromRoot, toRoot, relative) {
-    const from = path.join(fromRoot, relative);
-    if (!fs.existsSync(from)) {
-        throw new Error(`docusaurus docs:version did not create ${toPosix(relative)}`);
-    }
-    fs.cpSync(from, path.join(toRoot, relative), { recursive: true });
 }
 
 function git(cwd, ...args) {

@@ -1,6 +1,6 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -42,7 +42,7 @@ function commit(repo, files, message) {
     return git(repo, 'rev-parse', 'HEAD').trim();
 }
 
-const page = version => `# Get Started\r\n\r\n<version>${version}</version>\r\n`;
+const page = version => `---\r\nstableVersion: ${version}\r\n---\r\n# Get Started\r\n\r\n<version>${version}</version>\r\n`;
 
 // A repository with a released tag, the commit that updated the versions in the pages after it, and a page that was
 // added on main after the release.
@@ -55,6 +55,7 @@ function repository() {
         'docs/release.json': JSON.stringify({ versions: { ...RELEASE.versions, core: '1.26.0', beta: '1.26.0-beta36' } }),
         'docs/docs/get-started.md': page('1.26.0'),
         'docs/docs/intro.md': '# Intro\n\nSee [Get Started](get-started.md).\n',
+        'docs/docs/versions.md': 'Core {{version core}}\n',
         'docs/snippets/core/src/main/java/FirstCall.java': 'class FirstCall {}\n',
         'docs/pom.xml': '<project/>\n',
         'docs/snippets/core/pom.xml': '<project><artifactId>snippets</artifactId></project>\n',
@@ -71,6 +72,10 @@ function fakeDocusaurus(calls = []) {
     return (args, cwd) => {
         calls.push({ args, cwd });
         const label = args[1];
+        const versions = path.join(cwd, 'versions.json');
+        if (fs.existsSync(versions) && JSON.parse(fs.readFileSync(versions, 'utf8')).includes(label)) {
+            throw new Error(`[docs]: this version already exists: ${label}`);
+        }
         fs.cpSync(path.join(cwd, '.generated', 'next'), path.join(cwd, 'versioned_docs', `version-${label}`), { recursive: true });
         write(cwd, {
             [`versioned_sidebars/version-${label}-sidebars.json`]: '{}\n',
@@ -95,6 +100,8 @@ test('cuts the snapshot from the tag, with the page changes of the applied commi
     assert.equal(read(docsRoot, 'versioned_docs/version-1.27/get-started.md'), page('1.27.0'));
     assert.ok(fs.existsSync(path.join(docsRoot, 'versioned_docs/version-1.27/intro.md')));
     assert.ok(!fs.existsSync(path.join(docsRoot, 'versioned_docs/version-1.27/unreleased.md')));
+    assert.equal(read(docsRoot, 'versioned_docs/version-1.27/versions.md'), 'Core 1.27.0\n');
+    assert.equal(read(docsRoot, 'versioned_inputs/1.27/docs/versions.md'), 'Core {{version core}}\n');
     assert.ok(fs.existsSync(path.join(docsRoot, 'versioned_sidebars/version-1.27-sidebars.json')));
     assert.deepEqual(JSON.parse(read(docsRoot, 'versions.json')), ['1.27']);
 });
@@ -138,9 +145,10 @@ test('cuts a patch release into the same version', () => {
     cutSnapshot({ docsRoot, tag: '1.27.0', release: RELEASE, apply: [bump], docusaurus: fakeDocusaurus() });
     commit(repo, { 'docs/docs/intro.md': '# Intro, fixed\n' }, 'a fix');
     git(repo, 'tag', '1.27.1');
+    const patchBump = commit(repo, { 'docs/docs/get-started.md': page('1.27.1') }, 'docu: update versions to 1.27.1');
 
     const release = { versions: { ...RELEASE.versions, core: '1.27.1' } };
-    const label = cutSnapshot({ docsRoot, tag: '1.27.1', release, docusaurus: fakeDocusaurus() });
+    const label = cutSnapshot({ docsRoot, tag: '1.27.1', release, apply: [patchBump], docusaurus: fakeDocusaurus() });
 
     assert.equal(label, '1.27');
     assert.equal(read(docsRoot, 'versioned_docs/version-1.27/intro.md'), '# Intro, fixed\n');
@@ -206,4 +214,80 @@ test('removes the temporary worktree and leaves the linked node_modules alone', 
     assert.ok(!fs.existsSync(calls[0].cwd));
     assert.equal(read(docsRoot, 'node_modules/marker/index.js'), 'keep\n');
     assert.equal(worktrees(repo), 1);
+});
+
+test('applies several commits in order, and only their page changes', () => {
+    const { repo, docsRoot, bump } = repository();
+    const second = commit(repo, {
+        'docs/docs/intro.md': '# Intro, fixed after the release\n',
+        'docs/snippets/core/src/main/java/FirstCall.java': 'class FirstCall { /* changed on main */ }\n',
+    }, 'docs-only fix, with a snippet change');
+
+    cutSnapshot({ docsRoot, tag: '1.27.0', release: RELEASE, apply: [bump, second], docusaurus: fakeDocusaurus() });
+
+    assert.equal(read(docsRoot, 'versioned_docs/version-1.27/get-started.md'), page('1.27.0'));
+    assert.equal(read(docsRoot, 'versioned_docs/version-1.27/intro.md'), '# Intro, fixed after the release\n');
+    assert.equal(read(docsRoot, 'versioned_inputs/1.27/snippets/core/src/main/java/FirstCall.java'), 'class FirstCall {}\n');
+});
+
+test('rejects a snapshot whose Get Started page shows other versions than the release', () => {
+    const { repo, docsRoot } = repository();
+
+    assert.throws(
+        () => cutSnapshot({ docsRoot, tag: '1.27.0', release: RELEASE, docusaurus: fakeDocusaurus() }),
+        /stableVersion is 1\.26\.0, but the core release is 1\.27\.0\nPass the commit that updated the versions/);
+    VERSIONED.forEach(file => assert.ok(!fs.existsSync(path.join(docsRoot, file)), file));
+    assert.equal(worktrees(repo), 1);
+});
+
+test('rejects a revision that is not a tag', () => {
+    const { repo, docsRoot } = repository();
+
+    assert.throws(() => cutSnapshot({ docsRoot, tag: 'main', release: RELEASE, docusaurus: fakeDocusaurus() }), /Unknown tag: main/);
+    assert.equal(worktrees(repo), 1);
+});
+
+test('keeps the previous snapshot when docusaurus does not create the new one', () => {
+    const { repo, docsRoot, bump } = repository();
+    const previous = {
+        'versioned_docs/version-1.26/intro.md': '# Old\n',
+        'versioned_sidebars/version-1.26-sidebars.json': '{}\n',
+        'versioned_inputs/1.26/release.json': '{}\n',
+        'versions.json': '["1.26"]\n',
+    };
+    write(docsRoot, previous);
+    const withoutSidebar = (args, cwd) => {
+        fakeDocusaurus()(args, cwd);
+        fs.rmSync(path.join(cwd, 'versioned_sidebars'), { recursive: true });
+    };
+
+    assert.throws(
+        () => cutSnapshot({ docsRoot, tag: '1.27.0', release: RELEASE, apply: [bump], docusaurus: withoutSidebar }),
+        /docusaurus docs:version did not create versioned_sidebars\/version-1\.27-sidebars\.json/);
+    Object.entries(previous).forEach(([file, content]) => assert.equal(read(docsRoot, file), content, file));
+    assert.ok(!fs.existsSync(path.join(docsRoot, 'versioned_docs/version-1.27')));
+    assert.equal(worktrees(repo), 1);
+});
+
+test('keeps the line endings of the tag when git converts them on checkout', () => {
+    const { repo, docsRoot, bump } = repository();
+    git(repo, 'config', 'core.autocrlf', 'true');
+
+    cutSnapshot({ docsRoot, tag: '1.27.0', release: RELEASE, apply: [bump], docusaurus: fakeDocusaurus() });
+
+    assert.equal(read(docsRoot, 'versioned_docs/version-1.27/intro.md'), '# Intro\n\nSee [Get Started](get-started.md).\n');
+    assert.equal(read(docsRoot, 'versioned_docs/version-1.27/get-started.md'), page('1.27.0'));
+});
+
+test('the command line needs a tag and valid release versions', () => {
+    const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 'snapshot.mjs');
+    const run = args => spawnSync(process.execPath, [script, ...args], { encoding: 'utf8' });
+
+    const noTag = run(['--core', '1.27.0']);
+    assert.equal(noTag.status, 1);
+    assert.match(noTag.stderr, /--tag is required/);
+
+    const noBeta = run(['--tag', '1.27.0', '--core', '1.27.0', '--community', '1.27.0-beta37', '--spring', '1.27.0-beta37']);
+    assert.equal(noBeta.status, 1);
+    assert.match(noBeta.stderr, /versions\.beta is undefined, expected X\.Y\.Z-betaN/);
 });

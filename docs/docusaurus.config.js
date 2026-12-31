@@ -56,8 +56,6 @@ const config = {
                     path: '.generated/next',
                     routeBasePath: '', // change this to any URL route you'd want. For example: `home` - if you want /home/intro.
                     sidebarPath: './sidebars.js',
-                    // Please change this to your repo.
-                    // Remove this to remove the "edit this page" links.
                     versions: {
                         current: {
                             label: 'Next (unreleased)',
@@ -122,14 +120,14 @@ const config = {
                         position: 'left',
                         label: 'Introduction',
                     },
-                    { to: '/get-started', label: 'Get Started', position: 'left' },
-                    { to: '/category/tutorials', label: 'Tutorials', position: 'left' },
-                    { to: '/category/integrations', label: 'Integrations', position: 'left' },
+                    { type: 'custom-versionedLink', to: '/get-started', label: 'Get Started', position: 'left' },
+                    { type: 'custom-versionedLink', to: '/category/tutorials', label: 'Tutorials', position: 'left' },
+                    { type: 'custom-versionedLink', to: '/category/integrations', label: 'Integrations', position: 'left' },
                     {
                         label: 'Resources',
                         position: 'left',
                         items: [
-                            { to: '/useful-materials', label: 'Useful Materials' },
+                            { type: 'custom-versionedLink', to: '/useful-materials', label: 'Useful Materials' },
                             {
                                 href: 'https://github.com/langchain4j/langchain4j-examples',
                                 label: 'Examples',
