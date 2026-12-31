@@ -62,11 +62,84 @@ const BOM = `<project>
     </dependencies></dependencyManagement>
 </project>`;
 
-const FILES = { 'pom.xml': pom('snippets/core'), 'snippets/core/pom.xml': pom(), [JAVA_FILE]: JAVA, 'bom.xml': BOM };
+const signature = (parameters, extra = {}) => ({ parameters, description: '', since: null, experimental: false, deprecated: false, ...extra });
+const FIXTURE_MODEL = {
+    name: 'FixtureChatModel',
+    qualifiedName: 'dev.langchain4j.model.fixture.FixtureChatModel',
+    implements: ['ChatModel'],
+    description: 'A chat model.',
+    since: null,
+    experimental: true,
+    deprecated: false,
+    builders: [{
+        factory: 'builder()',
+        type: 'FixtureChatModel.Builder',
+        options: [
+            { name: 'baseUrl', default: 'https://fixture.example.com', defaultSource: 'code', signatures: [signature(['String'], { description: 'Sets the base URL.' })] },
+            { name: 'maxRetries', default: 3, defaultSource: 'override', signatures: [signature(['Integer'], { since: '1.26.0' })] },
+            { name: 'mode', default: 'FixtureMode.FAST', defaultSource: 'code', defaultExpression: true, signatures: [signature(['FixtureMode'])] },
+            { name: 'modelName', default: null, defaultSource: null, signatures: [signature(['String'], { description: 'Sets the model.' }), signature(['FixtureModelName'], { description: 'Sets the model.' })] },
+            { name: 'oldOption', default: null, defaultSource: null, signatures: [signature(['Boolean'], { deprecated: true, deprecatedText: 'Use newOption(Boolean) instead.', since: '1.27.0' })] },
+            { name: 'sendThinking', default: false, defaultSource: 'code', signatures: [signature(['Boolean']), signature(['Boolean', 'String'], { experimental: true })] },
+            { name: 'stop', default: null, defaultSource: null, signatures: [signature(['String...'], { deprecated: true, deprecatedText: 'use stop(List) instead' }), signature(['List<String>'], { since: '1.20.0' })] },
+            { name: 'template', default: 'a `b` | c', defaultSource: 'code', signatures: [signature(['Map<String, List<String>>'], { description: 'Uses {{it}} in <b>a</b> | *b* [c] & d_e, see 1.26.0-beta36.', since: 'next' })] },
+        ],
+    }],
+    capabilities: {
+        tests: ['FixtureChatModelIT', 'FixtureChatModelSmallIT'],
+        values: {
+            supportsChatAsync: false,
+            supportsImageInput: 'not-tested',
+            supportsJsonResponseFormat: true,
+            supportsJsonResponseFormatWithRawSchema: true,
+            supportsMultipleImageInputsAsPublicURLs: 'varies',
+            supportsSingleImageInputAsPublicURL: true,
+            supportsStopSequencesParameter: 'varies',
+        },
+        notes: { supportsStopSequencesParameter: 'the tested model has none, other models | do' },
+    },
+};
+const SAME_NAME = (qualifiedName, since = null) => ({ ...FIXTURE_MODEL, name: 'SameName', qualifiedName, since, experimental: false, builders: [{ factory: 'builder()', type: 'SameName.Builder', options: [] }], capabilities: null });
+const REFERENCE = {
+    '.generated/reference/index.json': JSON.stringify({
+        classes: {
+            'dev.langchain4j.model.a.SameName': 'langchain4j-fixture',
+            'dev.langchain4j.model.b.SameName': 'langchain4j-fixture',
+            'dev.langchain4j.model.fixture.FixtureChatModel': 'langchain4j-fixture',
+        },
+        simpleNames: {
+            FixtureChatModel: ['dev.langchain4j.model.fixture.FixtureChatModel'],
+            SameName: ['dev.langchain4j.model.a.SameName', 'dev.langchain4j.model.b.SameName'],
+        },
+    }),
+    '.generated/reference/langchain4j-fixture.json': JSON.stringify({
+        groupId: 'dev.langchain4j',
+        artifactId: 'langchain4j-fixture',
+        releaseLine: 'beta',
+        stability: 'beta',
+        classes: [SAME_NAME('dev.langchain4j.model.a.SameName', '1.27.0'), SAME_NAME('dev.langchain4j.model.b.SameName', '1.26.0-beta36'), FIXTURE_MODEL],
+    }),
+};
+
+/** The fixture files with `type` as the only class of the fixture module (or next to the fixture model). */
+function withClass(type, keepFixtureModel = true) {
+    const module = JSON.parse(REFERENCE['.generated/reference/langchain4j-fixture.json']);
+    module.classes = keepFixtureModel ? [type, ...module.classes.filter(entry => entry.qualifiedName !== type.qualifiedName)] : [type];
+    return { ...FILES, '.generated/reference/langchain4j-fixture.json': JSON.stringify(module) };
+}
+
+const FILES = { 'pom.xml': pom('snippets/core'), 'snippets/core/pom.xml': pom(), [JAVA_FILE]: JAVA, 'bom.xml': BOM, ...REFERENCE };
 
 function expandWith(text, files = FILES) {
     const root = docsRoot(files);
-    return expandPage(text, { pagePath: 'docs/page.md', root, release: RELEASE, modules: snippetModules(root), bom: path.join(root, 'bom.xml') });
+    return expandPage(text, {
+        pagePath: 'docs/page.md',
+        root,
+        release: RELEASE,
+        modules: snippetModules(root),
+        bom: path.join(root, 'bom.xml'),
+        reference: path.join(root, '.generated', 'reference'),
+    });
 }
 
 function expand(text, files) {
@@ -333,6 +406,177 @@ test('reports a BOM that cannot be read', () => {
     const problems = problemsOf('```dependency\nlangchain4j-open-ai\n```\n', files);
     assert.equal(problems.length, 1);
     assert.match(problems[0], /^docs\/page\.md:2: dependency langchain4j-open-ai: cannot read the BOM \(ENOENT/);
+});
+
+const FIXTURE_TABLES = [
+    '**`FixtureChatModel` builder options** (`langchain4j-fixture`, beta, experimental)',
+    '',
+    '| Option | Type | Default | Description |',
+    '| --- | --- | --- | --- |',
+    '| `baseUrl` | `String` | `"https://fixture.example.com"` | Sets the base URL. |',
+    '| `maxRetries` | `Integer` | `3` | Since 1.26.0. |',
+    '| `mode` | `FixtureMode` | `FixtureMode.FAST` |  |',
+    '| `modelName` | `String` or `FixtureModelName` |  | Sets the model. |',
+    '| `oldOption` | `Boolean` |  | **Deprecated.** Use newOption(Boolean) instead. Not released yet. |',
+    '| `sendThinking` | `Boolean` or (`Boolean`, `String`) | `false` | *Experimental* for (`Boolean`, `String`). |',
+    '| `stop` | `String...` or `List<String>` |  | **Deprecated** for `String...`: use stop(List) instead '
+        + 'Since 1.20.0 for `List<String>`. |',
+    '| `template` | `Map<String, List<String>>` | `` "a `b` \\| c" `` | '
+        + 'Uses \\{\\{it\\}\\} in &lt;b&gt;a&lt;/b&gt; \\| \\*b\\* \\[c\\] &amp; d\\_e, see 1.26.0-beta36. Since next. |',
+    '',
+    'An empty *Default* means that there is no single fixed default: the option may have none, or one that depends '
+        + 'on other settings or on the provider. See the description.',
+    '',
+    '**`FixtureChatModel` contract test results (tested models)** (from the contract tests `FixtureChatModelIT`, `FixtureChatModelSmallIT`)',
+    '',
+    '| Capability | Result |',
+    '| --- | --- |',
+    '| Asynchronous chat (`chatAsync`) | ❌ No |',
+    '| Image input | Not tested |',
+    '| JSON mode without a schema | ✅ Yes |',
+    '| JSON response format with a raw JSON schema | ✅ Yes |',
+    '| One image as a public URL | ✅ Yes |',
+    '| Several images as public URLs | Varies by model or configuration |',
+    '| Stop sequences per request | Varies by model or configuration: the tested model has none, other models \\| do |',
+    '',
+    'These results come from the integration tests of LangChain4j and apply to the models and configurations that these '
+        + 'tests use. *Not tested* means that no active contract test checks it.',
+];
+
+test('renders a reference block as a table of builder options and a table of contract test results, with labels, notes and a legend', () => {
+    assert.equal(expand('Options:\n\n```reference\nFixtureChatModel\n```\n\nAfter.\n'),
+        ['Options:', '', ...FIXTURE_TABLES, '', 'After.', ''].join('\n'));
+});
+
+test('renders several classes of one reference block, by simple or full name, and leaves out empty capabilities', () => {
+    const output = expand('```reference\nFixtureChatModel\n\ndev.langchain4j.model.b.SameName\n```\n');
+    assert.equal(output, [
+        ...FIXTURE_TABLES,
+        '',
+        '**`SameName` builder options** (`langchain4j-fixture`, beta, Since 1.26.0-beta36)',
+        '',
+        '| Option | Type | Default | Description |',
+        '| --- | --- | --- | --- |',
+        '',
+    ].join('\n'));
+});
+
+test('says on the class line whether the class is released', () => {
+    assert.match(expand('```reference\ndev.langchain4j.model.a.SameName\n```\n'),
+        /^\*\*`SameName` builder options\*\* \(`langchain4j-fixture`, beta, Not released yet\)\n/);
+});
+
+test('keeps the indentation and the CRLF line endings of a reference block', () => {
+    const output = expand('1. Options:\r\n\r\n   ```reference\r\n   FixtureChatModel\r\n   ```\r\nAfter.\n');
+    assert.ok(output.startsWith('1. Options:\r\n\r\n   **`FixtureChatModel` builder options**'));
+    assert.match(output, /\r\n   \| `baseUrl` \| `String` \|/);
+    assert.match(output, /\r\n\r\n   \| Capability \| Result \|\r\n/);
+    assert.match(output, /\r\n   \| Image input \| Not tested \|\r\n/);
+    assert.match(output, /other models \\\| do \|\r\n\r\n   These results come from/);
+    assert.ok(output.endsWith(' *Not tested* means that no active contract test checks it.\r\n\r\nAfter.\n'));
+    assert.ok(!/[^\r]\n[^]*After/.test(output), 'every line of the block ends with CRLF');
+    assert.ok(expand('```reference\nFixtureChatModel\n```\r\nAfter.\n').endsWith('contract test checks it.\n\r\nAfter.\n'),
+        'the closing line keeps its own ending');
+});
+
+test('adds a blank line after the tables when the next line has text, so that it is not read as a table row', () => {
+    assert.ok(expand('```reference\nFixtureChatModel\n```\nAfter.\n').endsWith('contract test checks it.\n\nAfter.\n'));
+    assert.ok(expand('```reference\nFixtureChatModel\n```\n\nAfter.\n').endsWith('contract test checks it.\n\nAfter.\n'));
+    assert.ok(expand('```reference\nFixtureChatModel\n```').endsWith('contract test checks it.'));
+});
+
+test('leaves a reference block inside a longer fence alone, and renders a real block after it', () => {
+    const nested = '````markdown\n```reference\nFixtureChatModel\n```\n````\n';
+    assert.equal(expand(nested), nested);
+    assert.equal(expand(`${nested}\n\u0060\u0060\u0060reference\nFixtureChatModel\n\u0060\u0060\u0060\n`), [nested, ...FIXTURE_TABLES, ''].join('\n'));
+});
+
+test('reports wrong reference blocks at the line of the problem', () => {
+    const notInData = 'not in the reference data, which has the public classes that implement an integration interface '
+        + '(ChatModel, EmbeddingStore, ...) and have a static builder() or ...Builder() method';
+    assert.deepEqual(problemsOf('Text\n```reference\nSameName\nNoSuchModel\nnot a name\nFixtureChatModel\nFixtureChatModel\ndev.langchain4j.model.c.SameName\n```\n'), [
+        'docs/page.md:5: reference "not a name": expected a class name, for example OpenAiChatModel',
+        'docs/page.md:7: reference FixtureChatModel is listed twice',
+        'docs/page.md:3: reference SameName: ambiguous, use the full name: dev.langchain4j.model.a.SameName or dev.langchain4j.model.b.SameName',
+        `docs/page.md:4: reference NoSuchModel: ${notInData}`,
+        `docs/page.md:8: reference dev.langchain4j.model.c.SameName: ${notInData}`,
+    ]);
+    assert.deepEqual(problemsOf('```reference\n\n```\n'), ['docs/page.md:1: a reference block needs at least one class, for example OpenAiChatModel']);
+});
+
+test('leaves out the contract test table when no capability has a value', () => {
+    const files = withClass({ ...FIXTURE_MODEL, capabilities: { tests: ['FixtureChatModelIT'], values: {} } });
+    const output = expand('```reference\nFixtureChatModel\n```\n', files);
+    assert.ok(output.includes('**`FixtureChatModel` builder options**'));
+    assert.ok(!output.includes('contract test results'));
+});
+
+test('renders one options table per builder factory, headed by the factory call, with one legend', () => {
+    const option = (name, value) => ({ name, default: value, defaultSource: value === null ? null : 'code', signatures: [signature(['String'])] });
+    const files = withClass({
+        ...FIXTURE_MODEL,
+        capabilities: null,
+        builders: [
+            { factory: 'builder()', type: 'FixtureChatModel.Builder', options: [option('host', null)] },
+            { factory: 'datasourceBuilder()', type: 'FixtureChatModel.DatasourceBuilder', options: [option('table', 'items')] },
+        ],
+    });
+    assert.equal(expand('```reference\nFixtureChatModel\n```\n', files), [
+        '**`FixtureChatModel.builder()` options** (`langchain4j-fixture`, beta, experimental)',
+        '',
+        '| Option | Type | Default | Description |',
+        '| --- | --- | --- | --- |',
+        '| `host` | `String` |  |  |',
+        '',
+        '**`FixtureChatModel.datasourceBuilder()` options** (`langchain4j-fixture`, beta, experimental)',
+        '',
+        '| Option | Type | Default | Description |',
+        '| --- | --- | --- | --- |',
+        '| `table` | `String` | `"items"` |  |',
+        '',
+        'An empty *Default* means that there is no single fixed default: the option may have none, or one that depends '
+            + 'on other settings or on the provider. See the description.',
+        '',
+    ].join('\n'));
+});
+
+test('reports broken reference data at the line of the class, and never throws', () => {
+    const page = '```reference\nFixtureChatModel\n```\n';
+    const broken = { ...FILES, '.generated/reference/langchain4j-fixture.json': '{ broken' };
+    assert.match(problemsOf(page, broken)[0], /^docs\/page\.md:2: reference FixtureChatModel: cannot read .*langchain4j-fixture\.json: .*; run `npm run reference` again$/);
+    const missing = { ...FILES };
+    delete missing['.generated/reference/langchain4j-fixture.json'];
+    assert.match(problemsOf(page, missing)[0], /^docs\/page\.md:2: reference FixtureChatModel: cannot read .*langchain4j-fixture\.json: it does not exist; /);
+    assert.match(problemsOf(page, { ...FILES, '.generated/reference/langchain4j-fixture.json': '{}' })[0],
+        /langchain4j-fixture\.json has no "classes" list; run `npm run reference` again$/);
+    assert.deepEqual(problemsOf(page, withClass(SAME_NAME('dev.langchain4j.model.a.SameName'), false)), [
+        'docs/page.md:2: reference FixtureChatModel: langchain4j-fixture.json does not have dev.langchain4j.model.fixture.FixtureChatModel, '
+            + 'which index.json lists; run `npm run reference` again',
+    ]);
+    assert.match(problemsOf(page, { ...FILES, '.generated/reference/index.json': '{}' })[0],
+        /^docs\/page\.md:1: .*index\.json has no "classes" and "simpleNames" objects; run `npm run reference` again$/);
+    const malformed = { ...FIXTURE_MODEL, builders: [{ factory: 'builder()', type: 'FixtureChatModel.Builder', options: [{ name: 'x' }] }] };
+    assert.match(problemsOf(page, withClass(malformed))[0],
+        /^docs\/page\.md:2: reference FixtureChatModel: the reference data of langchain4j-fixture\.json cannot be read \(.*\); run `npm run reference` again$/);
+});
+
+test('finds only classes that the index lists, never names that every object has', () => {
+    for (const name of ['constructor', 'toString', 'Object.prototype']) {
+        assert.match(problemsOf(`\`\`\`reference\n${name}\n\`\`\`\n`)[0], /not in the reference data/);
+    }
+    const index = JSON.parse(REFERENCE['.generated/reference/index.json']);
+    index.classes['dev.langchain4j.model.fixture.FixtureChatModel'] = '../outside';
+    assert.match(problemsOf('```reference\nFixtureChatModel\n```\n', { ...FILES, '.generated/reference/index.json': JSON.stringify(index) })[0],
+        /index\.json gives no valid artifact for dev\.langchain4j\.model\.fixture\.FixtureChatModel/);
+});
+
+test('reports missing reference data and says how to make it', () => {
+    const files = { ...FILES };
+    delete files['.generated/reference/index.json'];
+    const problems = problemsOf('```reference\nFixtureChatModel\n```\n', files);
+    assert.equal(problems.length, 1);
+    assert.match(problems[0], /^docs\/page\.md:1: cannot read the reference data \(.*index\.json does not exist\); run `npm run reference` first \(it needs Java 17 or later\)$/);
+    assert.ok(!problemsOf('```reference\nFixtureChatModel\n```\n', { ...FILES, '.generated/reference/index.json': '{ broken' })[0].includes('does not exist'));
 });
 
 test('rejects absolute links to docs pages in every link form', () => {

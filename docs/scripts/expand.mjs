@@ -14,6 +14,10 @@
 //   from `docs/release.json`: `community` for `langchain4j-community-*`, `spring` for other Spring Boot starters
 //   (`*-spring-boot-starter`, `*-spring-boot4-starter`), and
 //   `core` or `beta` for the other artifacts, depending on the version property `langchain4j-bom/pom.xml` gives them.
+// - A fenced block with the info string `reference` lists one class per line (`OpenAiChatModel`, or the full name when
+//   the simple name is ambiguous) and becomes a table of its builder options and, when contract tests cover it, a
+//   table of the contract test results (what the tests check, and "Not tested" for the rest). The data comes from `docs/.generated/reference`, which `npm run reference` writes from
+//   the Java sources (see `docs/tools/reference-generator`).
 // - Absolute links to docs pages (`](/tutorials/...)`, `](https://docs.langchain4j.dev/tutorials/...)`) are
 //   rejected: they leave the version the reader is in.
 //
@@ -34,6 +38,7 @@ export const DOCS_PATHS = {
     out: path.join(DOCS_ROOT, '.generated', 'next'),
     release: path.join(DOCS_ROOT, 'release.json'),
     bom: path.join(DOCS_ROOT, '..', 'langchain4j-bom', 'pom.xml'),
+    reference: path.join(DOCS_ROOT, '.generated', 'reference'),
 };
 
 const PAGE_EXTENSIONS = new Set(['.md', '.mdx']);
@@ -60,6 +65,41 @@ const TAG = /^\s*\/\/\s*(tag|end)::([A-Za-z0-9_.-]+)\[\]\s*$/;
 const DEFAULT_GROUP = 'dev.langchain4j';
 const SPRING_BOOT_STARTER = /-spring-boot\d*-starter$/;
 const COORDINATE = /^(?:([A-Za-z0-9_.-]+):)?([A-Za-z0-9_.-]+)$/;
+const CLASS_NAME = /^[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)*$/;
+const ARTIFACT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const DEFAULT_LEGEND = 'An empty *Default* means that there is no single fixed default: the option may have none, or one '
+    + 'that depends on other settings or on the provider. See the description.';
+const CAPABILITY_VALUES = { true: '✅ Yes', false: '❌ No', varies: 'Varies by model or configuration', 'not-tested': 'Not tested' };
+const CAPABILITY_LEGEND = 'These results come from the integration tests of LangChain4j and apply to the models and '
+    + 'configurations that these tests use. *Not tested* means that no active contract test checks it.';
+/** Labels for the capabilities whose method name alone reads wrong. Others are made from the name. */
+const CAPABILITY_LABELS = {
+    supportsDefaultRequestParameters: 'Default request parameters set on the builder',
+    supportsModelNameParameter: 'Model name per request',
+    supportsMaxOutputTokensParameter: 'Max output tokens per request',
+    supportsStopSequencesParameter: 'Stop sequences per request',
+    supportsToolChoiceRequired: 'Tool choice `REQUIRED`',
+    supportsToolChoiceRequiredWithSingleTool: 'Tool choice `REQUIRED` with one specific tool',
+    supportsToolChoiceRequiredWithMultipleTools: 'Tool choice `REQUIRED` with several tools',
+    supportsJsonResponseFormat: 'JSON mode without a schema',
+    supportsJsonResponseFormatWithSchema: 'JSON response format with a schema',
+    supportsJsonResponseFormatWithRawSchema: 'JSON response format with a raw JSON schema',
+    supportsToolsAndJsonResponseFormatWithSchema: 'Tools together with a JSON schema',
+    supportsSingleImageInputAsBase64EncodedString: 'One image as a Base64 string',
+    supportsMultipleImageInputsAsBase64EncodedStrings: 'Several images as Base64 strings',
+    supportsSingleImageInputAsPublicURL: 'One image as a public URL',
+    supportsMultipleImageInputsAsPublicURLs: 'Several images as public URLs',
+    supportsChatAsync: 'Asynchronous chat (`chatAsync`)',
+    supportsStreamingCancellation: 'Streaming cancellation (handler API)',
+    supportsInputTypeParameter: 'Input type (query or document) per request',
+    supportsDimensionsParameter: 'Embedding dimensions per request',
+    supportsInterleavedInput: 'Text and images in one embedding',
+    supportsContains: 'Metadata `contains` filter',
+    supportsRemoveAllByFilter: 'Remove all by filter',
+    supportsAsync: 'Asynchronous decisions',
+    supportsModelNames: 'Model name per request',
+    rejectsUnknownModelNames: 'Rejects unknown model names',
+};
 const BOM_LINES = { '${langchain4j.stable.version}': 'core', '${langchain4j.beta.version}': 'beta' };
 const TABS_IMPORTS = [
     { name: 'Tabs', pattern: /^import\s+Tabs\s+from\s+['"]@theme\/Tabs['"]/m, line: "import Tabs from '@theme/Tabs';" },
@@ -70,9 +110,10 @@ const TABS_IMPORTS = [
  * Expands one page. Returns the expanded text and the problems found (`<pagePath>:<line>: <message>`).
  * `context` holds `pagePath` (used in messages), `root` (the docs root), `release` (the parsed release record),
  * `modules` (the Maven module folders that may hold snippets, relative to `root`), `bom` (the path of
- * `langchain4j-bom/pom.xml`, read only when the page has a dependency block) and an optional `cache`.
+ * `langchain4j-bom/pom.xml`, read only when the page has a dependency block), `reference` (the folder of the reference
+ * data, read only when the page has a reference block) and an optional `cache`.
  */
-export function expandPage(text, { pagePath, root, release, modules, bom, cache = new Map() }) {
+export function expandPage(text, { pagePath, root, release, modules, bom, reference, cache = new Map() }) {
     const problems = [];
     const report = (lineIndex, message) => problems.push(`${pagePath}:${lineIndex + 1}: ${message}`);
     // Each line keeps its own line ending; pasted code lines take the ending of the line that opens their block.
@@ -105,6 +146,15 @@ export function expandPage(text, { pagePath, root, release, modules, bom, cache 
             const dependencies = readDependencies(lines, i, closeIndex, { release, bom, cache }, report);
             const tabLines = dependencyTabs(dependencies ?? [], fence);
             tabLines.forEach((tabLine, index) => emit(tabLine === '' ? '' : indent + tabLine, index === tabLines.length - 1 ? closeIndex : i));
+            i = closeIndex;
+            continue;
+        }
+        if (info.trim() === 'reference') {
+            const tableLines = referenceTables(lines, i, closeIndex, { release, reference, cache }, report);
+            if (tableLines.length > 0 && (lines[closeIndex + 1] ?? '').trim() !== '') {
+                tableLines.push(''); // without it, Markdown reads the next line as a row of the table
+            }
+            tableLines.forEach((tableLine, index) => emit(tableLine === '' ? '' : indent + tableLine, index === tableLines.length - 1 ? closeIndex : i));
             i = closeIndex;
             continue;
         }
@@ -249,6 +299,257 @@ function dependencyTabs(dependencies, fence) {
         ...tab('gradleKotlin', 'Gradle (Kotlin)', 'kotlin', dependencies.map(dependency => `${gradle(dependency)}("${coordinates(dependency)}")`)),
         '</Tabs>',
     ];
+}
+
+/**
+ * Renders the reference block between `openIndex` and `closeIndex`: for each class, a table of its builder options and,
+ * when contract tests cover it, a table of its contract test results.
+ */
+function referenceTables(lines, openIndex, closeIndex, { release, reference, cache }, report) {
+    const names = [];
+    for (let j = openIndex + 1; j < closeIndex; j++) {
+        const name = lines[j].trim();
+        if (name === '') {
+            continue;
+        }
+        if (!CLASS_NAME.test(name)) {
+            report(j, `reference "${name}": expected a class name, for example OpenAiChatModel`);
+        } else if (names.some(entry => entry.name === name)) {
+            report(j, `reference ${name} is listed twice`);
+        } else {
+            names.push({ name, lineIndex: j });
+        }
+    }
+    if (names.length === 0) {
+        report(openIndex, 'a reference block needs at least one class, for example OpenAiChatModel');
+        return [];
+    }
+    const data = readReference(reference, cache);
+    if (data.problem) {
+        report(openIndex, data.problem);
+        return [];
+    }
+    const output = [];
+    for (const { name, lineIndex } of names) {
+        const classReport = message => report(lineIndex, `reference ${name}: ${message}`);
+        const type = findClass(name, data, reference, cache, classReport);
+        if (type) {
+            let tables;
+            try {
+                tables = classTables(type, release);
+            } catch (error) {
+                classReport(`the reference data of ${type.module.artifactId}.json cannot be read (${error.message}); `
+                    + 'run `npm run reference` again');
+                continue;
+            }
+            output.push(...(output.length > 0 ? [''] : []), ...tables);
+        }
+    }
+    return output;
+}
+
+function readReference(reference, cache) {
+    if (!cache.has('reference:index')) {
+        const indexFile = path.join(reference ?? '', 'index.json');
+        let data;
+        try {
+            const index = JSON.parse(fs.readFileSync(indexFile, 'utf8'));
+            data = isObject(index?.classes) && isObject(index?.simpleNames)
+                ? { index }
+                : { problem: `${indexFile} has no "classes" and "simpleNames" objects; run \`npm run reference\` again` };
+        } catch (error) {
+            data = { problem: `cannot read the reference data (${error.code === 'ENOENT' ? `${indexFile} does not exist` : error.message}); `
+                + 'run `npm run reference` first (it needs Java 17 or later)' };
+        }
+        cache.set('reference:index', data);
+    }
+    return cache.get('reference:index');
+}
+
+function findClass(name, { index }, reference, cache, report) {
+    const qualifiedNames = name.includes('.')
+        ? (Object.hasOwn(index.classes, name) ? [name] : [])
+        : (Object.hasOwn(index.simpleNames, name) && Array.isArray(index.simpleNames[name]) ? index.simpleNames[name] : []);
+    if (qualifiedNames.length === 0) {
+        report('not in the reference data, which has the public classes that implement an integration interface '
+            + '(ChatModel, EmbeddingStore, ...) and have a static builder() or ...Builder() method');
+        return undefined;
+    }
+    if (qualifiedNames.length > 1) {
+        report(`ambiguous, use the full name: ${qualifiedNames.join(' or ')}`);
+        return undefined;
+    }
+    const artifact = index.classes[qualifiedNames[0]];
+    if (typeof artifact !== 'string' || !ARTIFACT_ID.test(artifact)) {
+        report(`index.json gives no valid artifact for ${qualifiedNames[0]}; run \`npm run reference\` again`);
+        return undefined;
+    }
+    const key = `reference:${artifact}`;
+    if (!cache.has(key)) {
+        cache.set(key, readArtifact(path.join(reference, `${artifact}.json`)));
+    }
+    const module = cache.get(key);
+    if (module.problem) {
+        report(module.problem);
+        return undefined;
+    }
+    const type = module.classes.find(entry => entry?.qualifiedName === qualifiedNames[0]);
+    if (!type) {
+        report(`${artifact}.json does not have ${qualifiedNames[0]}, which index.json lists; run \`npm run reference\` again`);
+        return undefined;
+    }
+    return { ...type, module };
+}
+
+function readArtifact(file) {
+    try {
+        const module = JSON.parse(fs.readFileSync(file, 'utf8'));
+        return Array.isArray(module?.classes)
+            ? module
+            : { problem: `${file} has no "classes" list; run \`npm run reference\` again` };
+    } catch (error) {
+        return { problem: `cannot read ${error.code === 'ENOENT' ? `${file}: it does not exist` : `${file}: ${error.message}`}; `
+            + 'run `npm run reference` again' };
+    }
+}
+
+function isObject(value) {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function classTables(type, release) {
+    const status = [`\`${type.module.artifactId}\``, type.module.stability];
+    if (type.experimental) {
+        status.push('experimental');
+    }
+    if (type.deprecated) {
+        status.push('deprecated');
+    }
+    if (type.since) {
+        status.push(sinceText(type.since, type.module, release));
+    }
+    const builders = type.builders ?? [];
+    const output = builders.flatMap((builder, i) => [
+        ...(i > 0 ? [''] : []),
+        builders.length === 1
+            ? `**\`${type.name}\` builder options** (${status.join(', ')})`
+            : `**\`${type.name}.${builder.factory}\` options** (${status.join(', ')})`,
+        '',
+        '| Option | Type | Default | Description |',
+        '| --- | --- | --- | --- |',
+        ...builder.options.map(option => `| ${code(option.name)} | ${optionTypes(option)} | ${optionDefault(option)} | ${optionDescription(option, type.module, release)} |`),
+    ]);
+    if (builders.some(builder => builder.options.some(option => !hasDefault(option)))) {
+        output.push('', DEFAULT_LEGEND);
+    }
+    if (type.capabilities && Object.keys(type.capabilities.values).length > 0) {
+        const notes = type.capabilities.notes ?? {};
+        output.push(
+            '',
+            `**\`${type.name}\` contract test results (tested models)** (from the contract tests ${type.capabilities.tests.map(test => `\`${test}\``).join(', ')})`,
+            '',
+            '| Capability | Result |',
+            '| --- | --- |',
+            ...Object.entries(type.capabilities.values)
+                .map(([name, value]) => [capabilityLabel(name), `${CAPABILITY_VALUES[value]}${notes[name] ? `: ${escapeMarkdown(notes[name])}` : ''}`])
+                .sort(([a], [b]) => a.localeCompare(b, 'en'))
+                .map(([label, result]) => `| ${label} | ${result} |`),
+            '',
+            CAPABILITY_LEGEND,
+        );
+    }
+    return output;
+}
+
+function optionTypes(option) {
+    const several = option.signatures.length > 1;
+    return [...new Set(option.signatures.map(signature => signatureTypes(signature, several)))].join(' or ');
+}
+
+/** The parameter types of one overload: `String`, (`Boolean`, `String`) when there are several, or "no parameter". */
+function signatureTypes({ parameters }, inParentheses = true) {
+    const types = parameters.map(code).join(', ');
+    return parameters.length === 0 ? 'no parameter' : inParentheses && parameters.length > 1 ? `(${types})` : types;
+}
+
+function hasDefault(option) {
+    return option.default !== null && option.default !== undefined;
+}
+
+/** The default as Java code: `"text"`, `3`, `false`, or an expression such as `Duration.ofSeconds(60)`. */
+function optionDefault(option) {
+    if (!hasDefault(option)) {
+        return '';
+    }
+    return code(option.defaultExpression === true ? String(option.default) : JSON.stringify(option.default));
+}
+
+/**
+ * The description of an option. A status that all overloads share (deprecated, experimental, since) is said once; a
+ * status of only some overloads names them, as in "*Experimental* for (`Boolean`, `String`)."
+ */
+function optionDescription(option, module, release) {
+    const signatures = option.signatures;
+    const several = signatures.length > 1;
+    const forSignature = signature => (several ? ` for ${signatureTypes(signature)}` : '');
+    const parts = [];
+    const deprecated = signatures.filter(signature => signature.deprecated);
+    if (deprecated.length === signatures.length) {
+        parts.push('**Deprecated.**', ...new Set(deprecated.map(signature => signature.deprecatedText).filter(Boolean).map(escapeMarkdown)));
+    } else {
+        deprecated.forEach(signature => parts.push(`**Deprecated**${forSignature(signature)}${signature.deprecatedText ? `: ${escapeMarkdown(signature.deprecatedText)}` : '.'}`));
+    }
+    const experimental = signatures.filter(signature => signature.experimental);
+    if (experimental.length === signatures.length) {
+        parts.push('*Experimental.*');
+    } else {
+        experimental.forEach(signature => parts.push(`*Experimental*${forSignature(signature)}.`));
+    }
+    parts.push(...new Set(signatures.map(signature => signature.description).filter(Boolean).map(escapeMarkdown)));
+    const since = new Set(signatures.map(signature => signature.since));
+    if (since.size === 1 && signatures[0].since) {
+        parts.push(sinceText(signatures[0].since, module, release) + '.');
+    } else {
+        signatures.filter(signature => signature.since)
+            .forEach(signature => parts.push(`${sinceText(signature.since, module, release)}${forSignature(signature)}.`));
+    }
+    return parts.join(' ');
+}
+
+/** Like `{{since ...}}`: "Since X" when X is released, "Not released yet" otherwise. Any other text is shown as it is. */
+function sinceText(version, module, release) {
+    const released = CORE_VERSION.test(version) ? release.versions.core : BETA_VERSION.test(version) ? release.versions[module.releaseLine] : undefined;
+    if (released === undefined || isBeta(version) !== isBeta(released)) {
+        return `Since ${escapeMarkdown(version)}`;
+    }
+    return compareVersions(version, released) <= 0 ? `Since ${version}` : 'Not released yet';
+}
+
+/** A label from `CAPABILITY_LABELS`, or from the name: `supportsImageInput` becomes "Image input". */
+function capabilityLabel(name) {
+    if (Object.hasOwn(CAPABILITY_LABELS, name)) {
+        return CAPABILITY_LABELS[name];
+    }
+    const words = name.replace(/^supports/, '')
+        .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+        .replace(/([A-Z]+)([A-Z][a-z]{2,})/g, '$1 $2')
+        .split(' ')
+        .map(word => (/^[A-Z]{2,}s?$/.test(word) ? word : word === 'Json' ? 'JSON' : word.toLowerCase()));
+    const label = words.join(' ');
+    return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
+/** Escapes text so that Markdown and MDX show it as it is, also inside a table cell. */
+function escapeMarkdown(text) {
+    return text.replaceAll('&', '&amp;').replace(/[\\`*_[\]{}|#]/g, character => `\\${character}`).replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+}
+
+/** Inline code that shows `text` as it is, also inside a table cell. */
+function code(text) {
+    const longestRun = Math.max(0, ...[...text.matchAll(/`+/g)].map(run => run[0].length));
+    const fence = '`'.repeat(longestRun + 1);
+    const padding = longestRun > 0 ? ' ' : '';
+    return `${fence}${padding}${text.replaceAll('|', '\\|')}${padding}${fence}`;
 }
 
 /** Adds the imports of the tab components after the front matter, unless the page already has them. */
@@ -477,7 +778,15 @@ const isInside = (folder, parent) => {
  * and files that are no longer in `src` are deleted. A page with a problem keeps its previous output.
  * Returns the problems found; when the release record has problems, nothing is written.
  */
-export function expandTree({ root, src, out, release, releasePath = 'release.json', bom = path.join(root, '..', 'langchain4j-bom', 'pom.xml') }) {
+export function expandTree({
+    root,
+    src,
+    out,
+    release,
+    releasePath = 'release.json',
+    bom = path.join(root, '..', 'langchain4j-bom', 'pom.xml'),
+    reference = path.join(root, '.generated', 'reference'),
+}) {
     [root, src, out] = [root, src, out].map(folder => path.resolve(folder));
     if (isInside(out, src) || isInside(src, out) || isInside(root, out) || !isInside(out, root)) {
         throw new Error(`refusing to write into ${out}: the output folder must be outside ${src} and inside ${root}, not ${root} itself`);
@@ -486,7 +795,7 @@ export function expandTree({ root, src, out, release, releasePath = 'release.jso
     if (releaseProblems.length > 0) {
         return releaseProblems;
     }
-    const context = { root, release, modules: snippetModules(root), bom, cache: new Map() };
+    const context = { root, release, modules: snippetModules(root), bom, reference, cache: new Map() };
     const problems = [];
     const wanted = new Map();
     const kept = new Set();
@@ -566,7 +875,7 @@ export function watchDocs(paths = DOCS_PATHS) {
         clearTimeout(timer);
         timer = setTimeout(() => expandDocs(paths), 200);
     };
-    const watched = [paths.src, paths.release, paths.bom, ...[...snippetModules(paths.root)].map(module => path.join(paths.root, module))];
+    const watched = [paths.src, paths.release, paths.bom, paths.reference, ...[...snippetModules(paths.root)].map(module => path.join(paths.root, module))];
     const watchers = watched.filter(target => fs.existsSync(target)).map(target => {
         const watcher = fs.watch(target, { recursive: fs.statSync(target).isDirectory() }, rerun);
         watcher.on('error', error => console.error(`Stopped watching ${target}: ${error.message}`));
