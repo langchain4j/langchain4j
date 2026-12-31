@@ -82,6 +82,19 @@ class ContractTestsTest {
                         assumeTrue(supportsStopSequences());
                     }
 
+                    @Test
+                    void should_reject_an_unknown_model_name() {
+                        assumeTrue(supportsModelNames() && rejectsUnknownModelNames());
+                    }
+
+                    protected boolean supportsModelNames() {
+                        return true;
+                    }
+
+                    protected boolean rejectsUnknownModelNames() {
+                        return true;
+                    }
+
                     protected boolean supportsStopSequences() {
                         return true;
                     }
@@ -229,6 +242,11 @@ class ContractTestsTest {
                     @Override
                     protected boolean supportsTools() {
                         return super.supportsTools() && false;
+                    }
+
+                    @Override
+                    protected boolean supportsModelNames() {
+                        return false;
                     }
 
                     @Override
@@ -399,8 +417,10 @@ class ContractTestsTest {
         assertThat(test.contractInterface()).isEqualTo("ChatModel");
         assertThat(test.capabilities())
                 .containsExactly(
+                        Map.entry("rejectsUnknownModelNames", true),
                         Map.entry("supportsChatAsync", true),
                         Map.entry("supportsImages", true),
+                        Map.entry("supportsModelNames", true),
                         Map.entry("supportsNotTools", false),
                         Map.entry("supportsStopSequences", true),
                         Map.entry("supportsToolChoiceRequired", false),
@@ -410,16 +430,31 @@ class ContractTestsTest {
     }
 
     @Test
-    void counts_a_value_of_the_test_class_when_an_active_test_is_guarded_by_it() {
+    void counts_a_value_when_a_test_that_runs_with_it_checks_it() {
         assertThat(test("FixtureChatModelIT").tested())
                 .containsExactly(
-                        "supportsChatAsync", // @EnabledIf, set by the test class
-                        "supportsJsonResponseFormat", // called in the body of a test
+                        "rejectsUnknownModelNames", // both parts of assumeTrue(a && b) are true
+                        "supportsChatAsync", // set true by the test class, and @EnabledIf runs the test
+                        "supportsJsonResponseFormat", // set by the test class, unreadable, called in the body of a test
+                        "supportsModelNames",
                         "supportsStopSequences", // inherited true, and assumeTrue(...) runs the test
-                        "supportsToolChoiceRequired", // through supportsToolChoiceRequiredWithSingleTool()
-                        "supportsToolChoiceRequiredWithSingleTool", // @EnabledIf(value = ...)
                         "supportsTools", // inherited true, and @EnabledIf runs the test
                         "supportsToolsAndJsonResponseFormat"); // assumeTrue(...) with a message
+    }
+
+    @Test
+    void does_not_count_a_value_of_the_test_class_when_the_test_it_guards_is_skipped() {
+        // supportsToolChoiceRequired is set false by the test class, so the @EnabledIf test that checks it
+        // (through supportsToolChoiceRequiredWithSingleTool) is skipped
+        assertThat(test("FixtureChatModelIT").tested())
+                .doesNotContain("supportsToolChoiceRequired", "supportsToolChoiceRequiredWithSingleTool");
+    }
+
+    @Test
+    void does_not_count_a_part_of_an_assumption_when_another_part_skips_the_test() {
+        // assumeTrue(supportsModelNames() && rejectsUnknownModelNames()) skips the test when supportsModelNames is false
+        assertThat(test("FixtureChatModelWithoutToolsIT").tested())
+                .doesNotContain("supportsModelNames", "rejectsUnknownModelNames");
     }
 
     @Test
@@ -432,8 +467,9 @@ class ContractTestsTest {
                 .containsExactly(
                         "supportsImages", // checked in an if of a test that runs because supportsTools() is false
                         "supportsJsonResponseFormat",
-                        "supportsTools",
-                        "supportsToolsAndJsonResponseFormat");
+                        "supportsTools");
+        // supportsToolsAndJsonResponseFormat: derived from the test class's supportsTools(), false, and its test
+        // runs only when it is true
         // that test does not run when supportsTools() is true
         assertThat(test("FixtureChatModelIT").tested()).doesNotContain("supportsImages");
         assertThat(test("FixtureEmbeddingStoreIT").tested()).isEmpty();
@@ -476,12 +512,14 @@ class ContractTestsTest {
                 .containsEntry(
                         "values",
                         Map.of(
+                                "rejectsUnknownModelNames", true, // the other test skips it
                                 "supportsChatAsync", true, // the other test does not check it
                                 "supportsImages", true,
+                                "supportsModelNames", true,
                                 "supportsNotTools", ContractTests.NOT_TESTED,
                                 "supportsStopSequences", true,
-                                "supportsToolChoiceRequired", false,
-                                "supportsToolChoiceRequiredWithSingleTool", false,
+                                "supportsToolChoiceRequired", ContractTests.NOT_TESTED,
+                                "supportsToolChoiceRequiredWithSingleTool", ContractTests.NOT_TESTED,
                                 "supportsTools", "varies"));
         // supportsJsonResponseFormat and supportsToolsAndJsonResponseFormat are checked, but one value cannot be read
         assertThat(capabilities.get(STORE))

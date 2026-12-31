@@ -127,21 +127,26 @@ final class ContractTests {
             Set.of("Test", "ParameterizedTest", "RepeatedTest", "TestFactory", "TestTemplate");
 
     /**
-     * How a test method depends on capabilities: the capabilities its {@code @EnabledIf} and {@code @DisabledIf} name,
-     * and those it checks when they are true, when they are false, or either way (also through derived capabilities,
-     * {@code assumeTrue(...)} and {@code if} conditions).
+     * How a test method depends on capabilities: the capabilities that must be true or false for the test to run
+     * ({@code @EnabledIf}, {@code @DisabledIf}, and the parts of an {@code assumeTrue(...)} or {@code assumeFalse(...)}
+     * that must all hold), and those it checks when they are true, when they are false, or either way (also through
+     * derived capabilities and {@code if} conditions).
      */
     private record Guards(
-            Set<String> enabledIf, Set<String> disabledIf, Set<String> whenTrue, Set<String> whenFalse, Set<String> either) {
+            Set<String> requiredTrue,
+            Set<String> requiredFalse,
+            Set<String> whenTrue,
+            Set<String> whenFalse,
+            Set<String> either) {
 
         Guards() {
             this(new HashSet<>(), new HashSet<>(), new HashSet<>(), new HashSet<>(), new HashSet<>());
         }
 
-        /** Whether JUnit runs the test, given the capability values of the test class. */
+        /** Whether the test runs to its end, given the capability values of the test class. */
         boolean runs(Map<String, Boolean> values) {
-            return enabledIf.stream().allMatch(name -> Boolean.TRUE.equals(values.get(name)))
-                    && disabledIf.stream().allMatch(name -> Boolean.FALSE.equals(values.get(name)));
+            return requiredTrue.stream().allMatch(name -> Boolean.TRUE.equals(values.get(name)))
+                    && requiredFalse.stream().allMatch(name -> Boolean.FALSE.equals(values.get(name)));
         }
 
         boolean mentions(String capability) {
@@ -398,16 +403,14 @@ final class ContractTests {
         List<Guards> activeTests = activeContractTests(chain, contractClasses, capabilityNames);
         Set<String> tested = new TreeSet<>();
         for (String capability : capabilityNames) {
-            boolean checked;
-            if (setsValue(chain, 0, capability, ownClasses, new HashSet<>())) {
-                checked = activeTests.stream().anyMatch(guards -> guards.mentions(capability));
-            } else {
-                Boolean value = capabilities.get(capability);
-                checked = value != null
-                        && activeTests.stream()
-                                .anyMatch(guards -> guards.runs(capabilities)
-                                        && guards.runningWhen(value).contains(capability));
-            }
+            Boolean value = capabilities.get(capability);
+            boolean checked = value == null
+                    // the value cannot be read, so it is left out later instead of being shown as not tested
+                    ? setsValue(chain, 0, capability, ownClasses, new HashSet<>())
+                            && activeTests.stream().anyMatch(guards -> guards.mentions(capability))
+                    : activeTests.stream()
+                            .anyMatch(guards -> guards.runs(capabilities)
+                                    && guards.runningWhen(value).contains(capability));
             if (checked) {
                 tested.add(capability);
             }
@@ -537,7 +540,7 @@ final class ContractTests {
             for (ExpressionTree argument : annotation.getArguments()) {
                 ExpressionTree value = argument instanceof AssignmentTree assignment ? assignment.getExpression() : argument;
                 if (value instanceof LiteralTree literal && literal.getValue() instanceof String capability) {
-                    (polarity == Polarity.TRUE ? guards.enabledIf() : guards.disabledIf()).add(capability);
+                    (polarity == Polarity.TRUE ? guards.requiredTrue() : guards.requiredFalse()).add(capability);
                     addGuard(capability, polarity, guards, chain, contractClasses, capabilityNames, new HashSet<>());
                 }
             }
@@ -561,6 +564,7 @@ final class ContractTests {
                 String called = calledName(invocation);
                 if ((called.equals("assumeTrue") || called.equals("assumeFalse")) && !invocation.getArguments().isEmpty()) {
                     Polarity polarity = called.equals("assumeTrue") ? Polarity.TRUE : Polarity.FALSE;
+                    requirements(invocation.getArguments().get(0), polarity, guards, capabilityNames);
                     guardsOf(invocation.getArguments().get(0), polarity, guards, chain, contractClasses, capabilityNames, new HashSet<>());
                     invocation.getArguments().stream().skip(1).forEach(argument -> scan(argument, null));
                     return null;
@@ -571,6 +575,29 @@ final class ContractTests {
                 return super.visitMethodInvocation(invocation, unused);
             }
         }.scan(method.getBody(), null);
+    }
+
+    /**
+     * Adds the capabilities that must have a given value for {@code condition} to be {@code polarity}: {@code a && b}
+     * is true only when both are true, {@code a || b} is false only when both are false. A condition that can hold in
+     * several ways adds nothing.
+     */
+    private static void requirements(
+            ExpressionTree condition, Polarity polarity, Guards guards, Set<String> capabilityNames) {
+        if (condition instanceof ParenthesizedTree parenthesized) {
+            requirements(parenthesized.getExpression(), polarity, guards, capabilityNames);
+        } else if (condition instanceof UnaryTree unary && unary.getKind() == Tree.Kind.LOGICAL_COMPLEMENT) {
+            requirements(unary.getExpression(), polarity.negate(), guards, capabilityNames);
+        } else if (condition instanceof BinaryTree binary
+                && ((binary.getKind() == Tree.Kind.CONDITIONAL_AND && polarity == Polarity.TRUE)
+                        || (binary.getKind() == Tree.Kind.CONDITIONAL_OR && polarity == Polarity.FALSE))) {
+            requirements(binary.getLeftOperand(), polarity, guards, capabilityNames);
+            requirements(binary.getRightOperand(), polarity, guards, capabilityNames);
+        } else if (condition instanceof MethodInvocationTree invocation
+                && invocation.getArguments().isEmpty()
+                && capabilityNames.contains(calledName(invocation))) {
+            (polarity == Polarity.TRUE ? guards.requiredTrue() : guards.requiredFalse()).add(calledName(invocation));
+        }
     }
 
     /** The simple name of the called method: {@code x()}, {@code this.x()} or {@code Assumptions.x()}. */
