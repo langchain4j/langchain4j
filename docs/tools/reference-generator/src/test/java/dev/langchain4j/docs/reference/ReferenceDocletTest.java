@@ -676,6 +676,7 @@ class ReferenceDocletTest {
         assertThat(options.get("topP")).containsEntry("default", null); // falls back to another option
         assertThat(options.get("pollInterval")).containsEntry("default", null); // computed static final field
         assertThat(options.get("retryDelay")).containsEntry("default", null); // not a number of Duration.ofX
+        assertThat(options.get("metric")).containsEntry("default", null); // a type that is not on the class path
     }
 
     @Test
@@ -733,12 +734,14 @@ class ReferenceDocletTest {
                 import static dev.langchain4j.internal.Utils.getOrDefault;
                 import static java.time.Duration.ofMinutes;
 
+                import com.example.sdk.Metric;
                 import dev.langchain4j.model.chat.ChatModel;
                 import java.time.Duration;
 
                 public class PatternChatModel implements ChatModel {
 
                     private static final int MINUTES = 2;
+                    private static final Metric DEFAULT_METRIC = Metric.COSINE;
                     private static final Duration POLL_INTERVAL = Duration.ofSeconds(compute());
 
                     public PatternChatModel(Builder builder) {
@@ -751,6 +754,7 @@ class ReferenceDocletTest {
                         Double topP = getOrDefault(builder.topP, getOrDefault(builder.other(), 0.9));
                         Duration pollInterval = getOrDefault(builder.pollInterval, POLL_INTERVAL);
                         Duration retryDelay = getOrDefault(builder.retryDelay, Duration.ofSeconds(1.5));
+                        Metric metric = getOrDefault(builder.metric, DEFAULT_METRIC);
                     }
 
                     private static long compute() {
@@ -776,6 +780,7 @@ class ReferenceDocletTest {
                         Double topP;
                         Duration pollInterval;
                         Duration retryDelay;
+                        Metric metric;
 
                         public Builder connectTimeout(Duration connectTimeout) { return this; }
                         public Builder readTimeout(Duration readTimeout) { return this; }
@@ -786,6 +791,7 @@ class ReferenceDocletTest {
                         public Builder topP(Double topP) { return this; }
                         public Builder pollInterval(Duration pollInterval) { return this; }
                         public Builder retryDelay(Duration retryDelay) { return this; }
+                        public Builder metric(Metric metric) { return this; }
 
                         public PatternChatModel build() {
                             return new PatternChatModel(this);

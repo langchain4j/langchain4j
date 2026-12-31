@@ -1197,7 +1197,7 @@ public class ReferenceDoclet implements Doclet {
         private Optional<Object> fieldValue(VariableElement field, Set<String> visiting) {
             TypeElement owner = (TypeElement) field.getEnclosingElement();
             String name = field.getSimpleName().toString();
-            if (field.getConstantValue() != null) {
+            if (canBeConstant(field) && field.getConstantValue() != null) {
                 return Optional.of(field.getConstantValue());
             }
             if (field.getKind() == ElementKind.ENUM_CONSTANT) {
@@ -1220,6 +1220,15 @@ public class ReferenceDoclet implements Doclet {
                         .findFirst()
                         .flatMap(initializer -> new ConstantResolver(ownerUnit, owner).value(initializer, visiting)));
             });
+        }
+
+        /**
+         * Only primitive and {@code String} fields can be compile-time constants. Asking any other field for its constant
+         * value makes javac evaluate its initializer, which fails for types that are not on the class path.
+         */
+        private static boolean canBeConstant(VariableElement field) {
+            TypeMirror type = field.asType();
+            return type.getKind().isPrimitive() || type.toString().equals("java.lang.String");
         }
 
         /** {@code Duration.ofSeconds(60)}, also with a static import or a constant as the number. */
