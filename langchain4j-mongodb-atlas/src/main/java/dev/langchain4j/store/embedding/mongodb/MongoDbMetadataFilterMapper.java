@@ -20,6 +20,28 @@ import org.bson.conversions.Bson;
 
 class MongoDbMetadataFilterMapper {
 
+    static Bson mapVectorSearchFilter(Filter filter) {
+        ensureNoContainsString(filter);
+        return map(filter);
+    }
+
+    private static void ensureNoContainsString(Filter filter) {
+        if (filter instanceof ContainsString containsString) {
+            throw new UnsupportedOperationException("ContainsString (metadata key '" + containsString.key()
+                    + "') is not supported in search filters of MongoDbEmbeddingStore, because MongoDB Atlas "
+                    + "Vector Search does not support it as a pre-filter. "
+                    + "For exact matches, use IsEqualTo or IsIn instead.");
+        } else if (filter instanceof And and) {
+            ensureNoContainsString(and.left());
+            ensureNoContainsString(and.right());
+        } else if (filter instanceof Or or) {
+            ensureNoContainsString(or.left());
+            ensureNoContainsString(or.right());
+        } else if (filter instanceof Not not) {
+            ensureNoContainsString(not.expression());
+        }
+    }
+
     public static Bson map(Filter filter) {
         if (filter instanceof IsEqualTo) {
             return mapEqual((IsEqualTo) filter);

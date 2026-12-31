@@ -108,10 +108,8 @@ class JitLLMConversionsTest {
     @Test
     void should_generate_tool_call_id_when_missing_and_keep_it_matched_with_result() {
 
-        AiMessage aiMessage = AiMessage.from(ToolExecutionRequest.builder()
-                .name("getWeather")
-                .arguments("")
-                .build());
+        AiMessage aiMessage = AiMessage.from(
+                ToolExecutionRequest.builder().name("getWeather").arguments("").build());
 
         ChatContent.ToolCall call = (ChatContent.ToolCall)
                 JitLLMConversions.toAssistantMessage(aiMessage).content().get(0);
@@ -123,7 +121,8 @@ class JitLLMConversionsTest {
     @Test
     void should_unwrap_tool_result_that_is_a_json_string() {
         assertThat(JitLLMConversions.unwrapToolResult("\"sunny\"")).isEqualTo("sunny");
-        assertThat(JitLLMConversions.unwrapToolResult("\"sunny\" is the answer")).isEqualTo("\"sunny\" is the answer");
+        assertThat(JitLLMConversions.unwrapToolResult("\"sunny\" is the answer"))
+                .isEqualTo("\"sunny\" is the answer");
         assertThat(JitLLMConversions.unwrapToolResult("{\"t\":1}")).isEqualTo("{\"t\":1}");
         assertThat(JitLLMConversions.unwrapToolResult(null)).isEmpty();
     }
@@ -134,8 +133,7 @@ class JitLLMConversionsTest {
         List<ToolSpec> toolSpecs = JitLLMConversions.toEngineTools(
                 List.of(ToolSpecification.builder().name("getTime").build()));
 
-        assertThat(toolSpecs)
-                .containsExactly(new ToolSpec("getTime", "", "{\"type\":\"object\",\"properties\":{}}"));
+        assertThat(toolSpecs).containsExactly(new ToolSpec("getTime", "", "{\"type\":\"object\",\"properties\":{}}"));
     }
 
     @Test
@@ -159,7 +157,7 @@ class JitLLMConversionsTest {
         assertThat(request.temperature()).isEqualTo(0.7f);
         assertThat(request.topP()).isEqualTo(0.8f);
         assertThat(request.maxNewTokens()).isEqualTo(100);
-        assertThat(request.stopSequences()).containsExactly("STOP");
+        assertThat(request.stopSequences()).isEmpty(); // applied to the answer by JitLLMOutputParser
         assertThat(request.tools()).extracting(ToolSpec::name).containsExactly("getTime");
         assertThat(request.seed()).isEqualTo(42L);
         assertThat(request.cancellation()).isSameAs(cancellationToken);
@@ -172,9 +170,8 @@ class JitLLMConversionsTest {
                 ChatRequest.builder().messages(UserMessage.from("hello")).build();
 
         GenerationRequest request = JitLLMConversions.toGenerationRequest(chatRequest, null, null, null);
-        GenerationRequest engineDefaults = GenerationRequest.builder()
-                .messages(request.messages())
-                .build();
+        GenerationRequest engineDefaults =
+                GenerationRequest.builder().messages(request.messages()).build();
 
         assertThat(request.temperature()).isEqualTo(engineDefaults.temperature());
         assertThat(request.topP()).isEqualTo(engineDefaults.topP());
@@ -223,8 +220,7 @@ class JitLLMConversionsTest {
     @Test
     void should_map_token_usage() {
 
-        GenerationResult result =
-                new GenerationResult(
+        GenerationResult result = new GenerationResult(
                 "Berlin",
                 12,
                 3,
@@ -247,5 +243,18 @@ class JitLLMConversionsTest {
                 };
 
         assertThat(JitLLMConversions.toFinishReason(finishReason)).isEqualTo(expected);
+        assertThat(JitLLMConversions.toFinishReason(finishReason, false)).isEqualTo(expected);
+    }
+
+    @ParameterizedTest
+    @EnumSource(org.beehive.jitllm.api.FinishReason.class)
+    void should_report_stop_when_answer_was_cut_at_stop_sequence(org.beehive.jitllm.api.FinishReason finishReason) {
+
+        // stop sequences are applied by JitLLMOutputParser, so jitLLM itself may report e.g. MAX_TOKENS
+        FinishReason expected = finishReason == org.beehive.jitllm.api.FinishReason.TOOL_CALL
+                ? FinishReason.TOOL_EXECUTION
+                : FinishReason.STOP;
+
+        assertThat(JitLLMConversions.toFinishReason(finishReason, true)).isEqualTo(expected);
     }
 }

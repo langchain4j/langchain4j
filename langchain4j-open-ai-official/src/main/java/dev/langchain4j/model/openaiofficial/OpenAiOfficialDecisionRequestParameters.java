@@ -75,8 +75,9 @@ public class OpenAiOfficialDecisionRequestParameters extends DefaultDecisionRequ
 
     @Override
     public String toString() {
+        // the values of the custom parameters are left out on purpose: they can contain personal data
         return "OpenAiOfficialDecisionRequestParameters{modelName=" + modelName() + ", promptCacheKey="
-                + promptCacheKey + ", customParameters=" + customParameters + '}';
+                + promptCacheKey + ", customParameters=" + customParameters.keySet() + '}';
     }
 
     public static Builder builder() {

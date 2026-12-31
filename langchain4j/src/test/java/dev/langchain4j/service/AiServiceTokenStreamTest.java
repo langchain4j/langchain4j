@@ -1121,7 +1121,7 @@ class AiServiceTokenStreamTest {
     }
 
     @Test
-    void should_do_nothing_when_cancelled_after_start_threw() {
+    void should_do_nothing_when_cancelled_after_start_failed() {
         HandDrivenStreamingChatModel model = new HandDrivenStreamingChatModel();
         AiServiceContext context = contextWithTools(model);
         List<String> terminalEvents = terminalEventsOf(context);
@@ -1132,14 +1132,12 @@ class AiServiceTokenStreamTest {
                     throw new IllegalStateException("cannot show the sources");
                 })
                 .onCancelled(() -> terminalEvents.add("onCancelled"))
-                .onError(error -> {});
+                .onError(error -> terminalEvents.add("onError: " + error.getMessage()));
 
-        assertThatThrownBy(tokenStream::start)
-                .isExactlyInstanceOf(IllegalStateException.class)
-                .hasMessage("cannot show the sources");
+        tokenStream.start();
         tokenStream.cancel(); // for example in a finally block of the caller
 
-        assertThat(terminalEvents).containsExactly("error");
+        assertThat(terminalEvents).containsExactly("error", "onError: cannot show the sources");
     }
 
     @Test
@@ -1193,21 +1191,23 @@ class AiServiceTokenStreamTest {
     }
 
     @Test
-    void should_not_roll_back_the_tools_when_cancelled_after_start_threw() {
+    void should_not_roll_back_the_tools_when_cancelled_after_start_failed() {
         CompensableTools tools = new CompensableTools();
         AiServiceContext context = AiServiceContext.create(Assistant.class);
         context.streamingChatModel = new ModelThrowingFromItsSecondCall();
         context.toolService.compensateOnToolErrors(true);
         context.toolService.tools(List.of(tools));
         List<String> terminalEvents = terminalEventsOf(context);
+        List<Throwable> errors = new CopyOnWriteArrayList<>();
         TokenStream tokenStream =
-                new AiServiceTokenStream(parametersWithTools(context).build()).onError(error -> {});
+                new AiServiceTokenStream(parametersWithTools(context).build()).onError(errors::add);
 
-        assertThatThrownBy(tokenStream::start)
-                .isExactlyInstanceOf(IllegalStateException.class)
-                .hasMessage("the model is down");
+        tokenStream.start();
         tokenStream.cancel();
 
+        assertThat(errors).singleElement().satisfies(error -> assertThat(error)
+                .isExactlyInstanceOf(IllegalStateException.class)
+                .hasMessage("the model is down"));
         // only a tool error or a cancellation rolls back, and this invocation had ended with the failure of the model
         assertThat(tools.ran).containsExactly("credit");
         assertThat(terminalEvents).containsExactly("error");

@@ -7,7 +7,10 @@ import dev.langchain4j.model.googleai.GeminiFiles.GeminiFile;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
+import java.util.function.Predicate;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -18,6 +21,8 @@ import org.junit.jupiter.api.io.TempDir;
 class GeminiFilesIT {
 
     private static final String GOOGLE_AI_GEMINI_API_KEY = System.getenv("GOOGLE_AI_GEMINI_API_KEY");
+    private static final Duration LIST_FILES_TIMEOUT = Duration.ofSeconds(60);
+    private static final Duration LIST_FILES_POLL_INTERVAL = Duration.ofSeconds(2);
 
     @TempDir
     Path tempDir;
@@ -262,7 +267,7 @@ class GeminiFilesIT {
 
             // When
             GeminiFile directMetadata = files.getMetadata(uploadedFile.name());
-            List<GeminiFile> listedFiles = files.listFiles();
+            List<GeminiFile> listedFiles = listFilesUntil(files, containsFile(uploadedFile));
             GeminiFile listedMetadata = listedFiles.stream()
                     .filter(f -> f.name().equals(uploadedFile.name()))
                     .findFirst()
@@ -305,7 +310,7 @@ class GeminiFilesIT {
             GeminiFile uploadedFile = files.uploadFile(textFile, "List Test File");
 
             // When
-            List<GeminiFile> listedFiles = files.listFiles();
+            List<GeminiFile> listedFiles = listFilesUntil(files, containsFile(uploadedFile));
 
             // Then
             assertThat(listedFiles).isNotNull();
@@ -322,7 +327,7 @@ class GeminiFilesIT {
             GeminiFile uploadedFile = files.uploadFile(textFile, "Metadata Test");
 
             // When
-            List<GeminiFile> listedFiles = files.listFiles();
+            List<GeminiFile> listedFiles = listFilesUntil(files, containsFile(uploadedFile));
 
             // Then
             GeminiFile foundFile = listedFiles.stream()
@@ -347,7 +352,7 @@ class GeminiFilesIT {
 
             // When
             files.deleteFile(uploadedFile.name());
-            List<GeminiFile> listedFiles = files.listFiles();
+            List<GeminiFile> listedFiles = listFilesUntil(files, containsFile(uploadedFile).negate());
 
             // Then
             assertThat(listedFiles.stream().noneMatch(f -> f.name().equals(uploadedFile.name())))
@@ -369,7 +374,7 @@ class GeminiFilesIT {
             files.deleteFile(uploadedFile.name());
 
             // Then
-            List<GeminiFile> listedFiles = files.listFiles();
+            List<GeminiFile> listedFiles = listFilesUntil(files, containsFile(uploadedFile).negate());
             assertThat(listedFiles.stream().noneMatch(f -> f.name().equals(uploadedFile.name())))
                     .isTrue();
         }
@@ -389,7 +394,8 @@ class GeminiFilesIT {
             files.deleteFile(uploaded2.name());
 
             // Then
-            List<GeminiFile> listedFiles = files.listFiles();
+            List<GeminiFile> listedFiles = listFilesUntil(
+                    files, containsFile(uploaded1).negate().and(containsFile(uploaded2).negate()));
             assertThat(listedFiles.stream().noneMatch(f -> f.name().equals(uploaded1.name())))
                     .isTrue();
             assertThat(listedFiles.stream().noneMatch(f -> f.name().equals(uploaded2.name())))
@@ -407,7 +413,7 @@ class GeminiFilesIT {
             files.deleteFile(uploadedFile.name());
 
             // Then
-            List<GeminiFile> listedFiles = files.listFiles();
+            List<GeminiFile> listedFiles = listFilesUntil(files, containsFile(uploadedFile).negate());
             assertThat(listedFiles.stream().noneMatch(f -> f.name().equals(uploadedFile.name())))
                     .isTrue();
         }
@@ -415,6 +421,22 @@ class GeminiFilesIT {
 
     private GeminiFiles createGeminiFiles() {
         return GeminiFiles.builder().apiKey(GOOGLE_AI_GEMINI_API_KEY).build();
+    }
+
+    private static List<GeminiFile> listFilesUntil(GeminiFiles files, Predicate<List<GeminiFile>> condition)
+            throws IOException, InterruptedException {
+        // the list endpoint is eventually consistent: a just uploaded or deleted file can take a few seconds to show
+        Instant deadline = Instant.now().plus(LIST_FILES_TIMEOUT);
+        List<GeminiFile> listedFiles = files.listFiles();
+        while (!condition.test(listedFiles) && Instant.now().isBefore(deadline)) {
+            Thread.sleep(LIST_FILES_POLL_INTERVAL.toMillis());
+            listedFiles = files.listFiles();
+        }
+        return listedFiles;
+    }
+
+    private static Predicate<List<GeminiFile>> containsFile(GeminiFile file) {
+        return listedFiles -> listedFiles.stream().anyMatch(f -> f.name().equals(file.name()));
     }
 
     private Path createTestFile(String filename, String content) throws IOException {

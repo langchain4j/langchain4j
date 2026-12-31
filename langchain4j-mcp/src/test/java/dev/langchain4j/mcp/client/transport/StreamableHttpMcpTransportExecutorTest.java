@@ -10,10 +10,8 @@ import dev.langchain4j.mcp.protocol.McpListToolsRequest;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.util.Collections;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -130,27 +128,13 @@ class StreamableHttpMcpTransportExecutorTest {
                 .customHeaders(Map.of("Authorization", "Bearer user-token"))
                 .build();
         transport.setMcpSessionId("request-session");
-        transport.start(
-                new McpOperationHandler(
-                        new ConcurrentHashMap<>(),
-                        Collections::emptyList,
-                        transport,
-                        null,
-                        () -> {},
-                        null,
-                        () -> {},
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null) {
-                    @Override
-                    public void onMessage(String message) {
-                        handlerThread.complete(Thread.currentThread().getName());
-                        super.onMessage(message);
-                    }
-                });
+        transport.start(new McpOperationHandler(McpOperationHandler.builder().transport(transport)) {
+            @Override
+            public void onMessage(String message) {
+                handlerThread.complete(Thread.currentThread().getName());
+                super.onMessage(message);
+            }
+        });
     }
 
     private void respond(HttpExchange exchange, int status, boolean sse, boolean keepStreamOpen) throws IOException {

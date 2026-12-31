@@ -3,6 +3,8 @@ package dev.langchain4j.agentic.resume;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.fail;
 
+import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint;
+import dev.langchain4j.agentic.scope.AgenticScopeCheckpointStore;
 import dev.langchain4j.agentic.scope.AgenticScopeKey;
 import dev.langchain4j.agentic.scope.AgenticScopePersister;
 import dev.langchain4j.agentic.scope.AgenticScopeSerializer;
@@ -22,6 +24,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Function;
 
 /**
  * Checks that an agentic system resumes soundly from every copy of its {@code AgenticScope} that it saves while it
@@ -36,6 +39,9 @@ import java.util.concurrent.TimeoutException;
  *     <li>not run again an agent that had completed when the copy was saved, and run the others as many times as the
  *     first run still had to.</li>
  * </ul>
+ * All of it is checked twice: with a store that keeps only the latest copy, which is given one after each agent of the
+ * root system, and with a store that keeps checkpoints, which is also given one after each agent of the nested ones.
+ * <p>
  * The copies saved once the run is over, which hold no state of a run in progress, are not resumed: a call on them
  * is a new call. What a new call on the same memory id does depends on the system, so it is only required to return
  * without failing.
@@ -102,9 +108,15 @@ public final class ResumeConformance {
     }
 
     public static void assertSoundResume(Scenario scenario, Duration timeLimit) {
+        assertSoundResume(scenario, timeLimit, RecordingStore::new);
+        assertSoundResume(scenario, timeLimit, RecordingCheckpointStore::new);
+    }
+
+    private static void assertSoundResume(
+            Scenario scenario, Duration timeLimit, Function<AgentRuns, RecordingStore> newStore) {
         try {
             AgentRuns firstRuns = new AgentRuns(true);
-            RecordingStore firstStore = new RecordingStore(firstRuns);
+            RecordingStore firstStore = newStore.apply(firstRuns);
             AgenticScopePersister.setStore(firstStore);
             Object expectedResult;
             try {
@@ -141,7 +153,7 @@ public final class ResumeConformance {
             }
             for (int i = 0; i <= lastCopyOfTheRun; i++) {
                 Save save = saves.get(i);
-                String failure = resumeFrom(scenario, save, expectedResult, expectedRuns, timeLimit);
+                String failure = resumeFrom(scenario, save, expectedResult, expectedRuns, timeLimit, newStore);
                 if (failure != null) {
                     failures.add("save #" + i + " of " + saves.size() + ", taken after " + save.completedRuns() + ": "
                             + failure);
@@ -149,7 +161,7 @@ public final class ResumeConformance {
             }
             if (!failures.isEmpty()) {
                 fail("The system does not resume soundly: " + failures.size() + " problems with the " + saves.size()
-                        + " copies of its scope saved by a run that executed " + expectedRuns + " and returned '"
+                        + " copies of its scope saved in a " + firstStore.getClass().getSimpleName() + " by a run that executed " + expectedRuns + " and returned '"
                         + expectedResult + "':\n- " + String.join("\n- ", failures));
             }
         } finally {
@@ -204,9 +216,10 @@ public final class ResumeConformance {
             Save save,
             Object expectedResult,
             Map<String, Integer> expectedRuns,
-            Duration timeLimit) {
+            Duration timeLimit,
+            Function<AgentRuns, RecordingStore> newStore) {
         AgentRuns runs = new AgentRuns(false);
-        RecordingStore store = new RecordingStore(runs);
+        RecordingStore store = newStore.apply(runs);
         store.latest.put(save.key(), save.json());
         AgenticScopePersister.setStore(store);
 
@@ -244,7 +257,8 @@ public final class ResumeConformance {
      */
     private record Save(AgenticScopeKey key, String json, Map<String, Integer> completedRuns) {}
 
-    private static final class RecordingStore implements AgenticScopeStore {
+    /** Keeps the latest copy of the scope, and records all the ones it was given for the test. */
+    private static class RecordingStore implements AgenticScopeStore {
 
         private final AgentRuns runs;
         private final List<Save> saves = new CopyOnWriteArrayList<>();
@@ -279,6 +293,30 @@ public final class ResumeConformance {
         @Override
         public Set<AgenticScopeKey> getAllKeys() {
             return latest.keySet();
+        }
+    }
+
+    /** The same for a store that keeps checkpoints, which is given the copies saved at every depth. */
+    private static final class RecordingCheckpointStore extends RecordingStore implements AgenticScopeCheckpointStore {
+
+        private RecordingCheckpointStore(AgentRuns runs) {
+            super(runs);
+        }
+
+        @Override
+        public void saveCheckpoint(
+                AgenticScopeKey key, AgenticScopeCheckpoint checkpoint, DefaultAgenticScope agenticScope) {
+            save(key, agenticScope);
+        }
+
+        @Override
+        public List<AgenticScopeCheckpoint> checkpoints(AgenticScopeKey key) {
+            return List.of();
+        }
+
+        @Override
+        public Optional<DefaultAgenticScope> loadCheckpoint(AgenticScopeKey key, long checkpointId) {
+            return Optional.empty();
         }
     }
 }

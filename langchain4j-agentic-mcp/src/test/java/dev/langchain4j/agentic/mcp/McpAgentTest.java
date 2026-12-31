@@ -17,11 +17,13 @@ import dev.langchain4j.agentic.AgenticServices;
 import dev.langchain4j.agentic.UntypedAgent;
 import dev.langchain4j.agentic.agent.AgentInvocationException;
 import dev.langchain4j.agentic.agent.MissingArgumentException;
+import dev.langchain4j.agentic.internal.AgentInvocationArguments;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.observability.AgentRequest;
 import dev.langchain4j.agentic.planner.AgentArgument;
 import dev.langchain4j.agentic.scope.AgentInvocation;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
 import dev.langchain4j.internal.Json;
 import dev.langchain4j.mcp.client.McpClient;
@@ -44,6 +46,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -409,6 +413,53 @@ class McpAgentTest {
     }
 
     @Test
+    void untyped_mcp_agent_waits_for_an_optional_input_computed_by_an_asynchronous_agent() {
+        McpClient mcpClient = mock(McpClient.class);
+        ToolSpecification tool = ToolSpecification.builder()
+                .name("optional_tool")
+                .parameters(JsonObjectSchema.builder()
+                        .addStringProperty("required")
+                        .addStringProperty("optional")
+                        .required("required")
+                        .build())
+                .build();
+        when(mcpClient.listTools()).thenReturn(List.of(tool));
+        when(mcpClient.executeTool(any()))
+                .thenAnswer(call -> ToolExecutionResult.builder()
+                        .resultText(call.getArgument(0, ToolExecutionRequest.class).arguments())
+                        .build());
+        UntypedAgent agent = McpAgent.builder(mcpClient)
+                .inputKeys("required", "optional")
+                .outputKey("sent")
+                .build();
+        CountDownLatch mcpAgentReached = new CountDownLatch(1);
+        UntypedAgent pipeline = AgenticServices.sequenceBuilder()
+                .subAgents(
+                        AgenticServices.nonAiAgentBuilder(scope -> {
+                                    try {
+                                        // completes only once the sequence moved on to the next agents
+                                        mcpAgentReached.await(5, TimeUnit.SECONDS);
+                                        Thread.sleep(100);
+                                    } catch (InterruptedException e) {
+                                        Thread.currentThread().interrupt();
+                                    }
+                                    return "computed";
+                                })
+                                .outputKey("optional")
+                                .async(true)
+                                .build(),
+                        AgenticServices.agentAction(scope -> mcpAgentReached.countDown()),
+                        agent)
+                .outputKey("sent")
+                .build();
+
+        Object sent = pipeline.invoke(Map.of("required", "given"));
+
+        assertThat(Json.fromJson((String) sent, Map.class))
+                .isEqualTo(Map.of("required", "given", "optional", "computed"));
+    }
+
+    @Test
     void untyped_mcp_agent_with_explicit_input_keys() {
         McpClient mcpClient = mockMcpClient("greet", "Generate a greeting", "name", "language");
         mockToolResult(mcpClient, "Hello, Mario!");
@@ -500,6 +551,24 @@ class McpAgentTest {
         assertThat(invokerArguments)
                 .extracting(AgentArgument::description)
                 .containsExactly("Fields to include in the search", "IDs selected by the caller");
+    }
+
+    @Test
+    void typed_mcp_agent_invoked_again_receives_the_recorded_arguments() throws Exception {
+        McpClient mcpClient = mockMcpClient("translate", "Translate text to a target language", "text", "language");
+        TypedTranslator translator =
+                McpAgent.builder(mcpClient, TypedTranslator.class).build();
+        Method translate = TypedTranslator.class.getMethod("translate", String.class, String.class);
+        McpClientAgentInvoker invoker = new McpClientAgentInvoker((McpClientInstance) translator, translate);
+        DefaultAgenticScope agenticScope = DefaultAgenticScope.ephemeralAgenticScope();
+        agenticScope.writeState("text", "what the scope holds now");
+        agenticScope.writeState("language", "es");
+
+        AgentInvocationArguments args =
+                invoker.toInvocationArguments(agenticScope, Map.of("text", "the item of a mapped copy"));
+
+        assertThat(invoker.replaysRecordedArguments()).isTrue();
+        assertThat(args.namedArgs()).containsEntry("text", "the item of a mapped copy");
     }
 
     @Test

@@ -11,7 +11,7 @@ This integration uses the official Google Gen AI SDK for Java (`com.google.genai
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-google-genai</artifactId>
-    <version>1.25.0-beta35</version>
+    <version>1.26.0-beta36</version>
 </dependency>
 ```
 
@@ -26,7 +26,7 @@ example:
 
 * `gemini-embedding-001` — text-only; supports task types and output dimensionality (128–3072).
 * `gemini-embedding-2` — natively multimodal; does not use the task type parameter (see
-  [Google AI Gemini Embeddings](/integrations/embedding-models/google-ai-gemini) for how task instructions work
+  [Google AI Gemini Embeddings](google-ai-gemini.md) for how task instructions work
   with Gemini Embedding 2).
 
 ## GoogleGenAiEmbeddingModel
@@ -97,8 +97,8 @@ EmbeddingResponse response = embeddingModel.embed(EmbeddingRequest.builder()
 Embedding embedding = response.embeddings().get(0);
 ```
 
-See [Embedding Model](/tutorials/rag#embedding-model) for the request/response API, and
-[Observability](/tutorials/observability) for listeners.
+See [Embedding Model](../../tutorials/rag.md#embedding-model) for the request/response API, and
+[Observability](../../tutorials/observability.md) for listeners.
 
 ## Learn more
 

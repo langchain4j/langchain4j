@@ -11,7 +11,6 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.util.Collections;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -46,8 +45,7 @@ class StreamableHttpMcpTransportMaxMessageSizeTest {
         startServer(contentType, writer, LIMIT);
     }
 
-    private void startServer(String contentType, ResponseWriter writer, Integer maxMessageSize)
-            throws IOException {
+    private void startServer(String contentType, ResponseWriter writer, Integer maxMessageSize) throws IOException {
         server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
         server.createContext("/mcp", exchange -> respond(exchange, contentType, writer));
         server.start();
@@ -56,20 +54,10 @@ class StreamableHttpMcpTransportMaxMessageSizeTest {
                 .setHttpVersion1_1()
                 .maxMessageSize(maxMessageSize)
                 .build();
-        transport.start(new McpOperationHandler(
-                pendingOperations,
-                Collections::emptyList,
-                transport,
-                null,
-                () -> {},
-                null,
-                () -> {},
-                null,
-                null,
-                null,
-                null,
-                null,
-                null));
+        transport.start(McpOperationHandler.builder()
+                .pendingOperations(pendingOperations)
+                .transport(transport)
+                .build());
     }
 
     private static void respond(HttpExchange exchange, String contentType, ResponseWriter writer) throws IOException {

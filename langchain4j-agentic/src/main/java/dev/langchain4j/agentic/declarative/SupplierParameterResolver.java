@@ -17,6 +17,7 @@ import java.lang.reflect.Parameter;
  * {@link RetrievalAugmentorSupplier}, {@link ChatMemorySupplier},
  * {@link ChatMemoryProviderSupplier}, {@link ToolProviderSupplier},
  * {@link ToolsSupplier}, {@link ToolSearchStrategySupplier}, {@link AgentListenerSupplier},
+ * {@link AgenticScopeStoreSupplier},
  * {@link SystemMessageProviderSupplier},
  * {@link UserMessageProviderSupplier}, {@link McpClientSupplier}, {@link PlannerSupplier},
  * {@link A2AServerUrlSupplier}, {@link A2AAgentCardHeaders} and {@link ParallelExecutor}; to the methods annotated with

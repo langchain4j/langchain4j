@@ -7,6 +7,7 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.time.temporal.IsoFields.WEEK_OF_WEEK_BASED_YEAR;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
+import static net.sf.jsqlparser.parser.CCJSqlParserConstants.EOF;
 
 import dev.langchain4j.Experimental;
 import dev.langchain4j.store.embedding.filter.Filter;
@@ -29,6 +30,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
 import net.sf.jsqlparser.JSQLParserException;
 import net.sf.jsqlparser.expression.*;
 import net.sf.jsqlparser.expression.operators.arithmetic.Addition;
@@ -38,6 +40,7 @@ import net.sf.jsqlparser.expression.operators.arithmetic.Subtraction;
 import net.sf.jsqlparser.expression.operators.conditional.AndExpression;
 import net.sf.jsqlparser.expression.operators.conditional.OrExpression;
 import net.sf.jsqlparser.expression.operators.relational.*;
+import net.sf.jsqlparser.parser.CCJSqlParser;
 import net.sf.jsqlparser.parser.CCJSqlParserUtil;
 import net.sf.jsqlparser.schema.Column;
 import net.sf.jsqlparser.statement.Statement;
@@ -203,6 +206,7 @@ public class SqlFilterParser implements FilterParser {
      *                                  if parsing it takes longer than allowed
      *                                  (see {@link Builder#parseTimeout(Duration)}),
      *                                  if it is too complex to parse,
+     *                                  if it contains more than one statement (for example {@code id = 7; id = 8}),
      *                                  or if it contains an expression that is not supported
      */
     @Override
@@ -225,8 +229,13 @@ public class SqlFilterParser implements FilterParser {
         }
 
         try {
-            Statement statement = CCJSqlParserUtil.parse(
-                    sql, parser -> parser.withTimeOut(parseTimeoutMillis).withAllowComplexParsing(false));
+            AtomicReference<CCJSqlParser> parser = new AtomicReference<>();
+            Statement statement = CCJSqlParserUtil.parse(sql, newParser -> parser.set(newParser
+                    .withTimeOut(parseTimeoutMillis)
+                    .withAllowComplexParsing(false)));
+            if (parser.get().getToken(1).kind != EOF) {
+                throw illegalArgument("The SQL filter must contain a single statement");
+            }
             return mapWhereClause(((PlainSelect) statement).getWhere());
         } catch (JSQLParserException e) {
             throw parsingFailed(e);
@@ -469,7 +478,11 @@ public class SqlFilterParser implements FilterParser {
         return !(expression instanceof AndExpression
                 || expression instanceof OrExpression
                 || expression instanceof NotExpression
-                || expression instanceof Parenthesis);
+                || isParenthesis(expression));
+    }
+
+    private static boolean isParenthesis(@Nullable Expression expression) {
+        return expression instanceof ParenthesedExpressionList<?> list && list.size() == 1;
     }
 
     private static List<Expression> inPostOrder(@Nullable Expression whereClause) {
@@ -485,8 +498,8 @@ public class SqlFilterParser implements FilterParser {
                 toVisit.add(binaryExpression.getRightExpression());
             } else if (expression instanceof NotExpression notExpression) {
                 toVisit.add(notExpression.getExpression());
-            } else if (expression instanceof Parenthesis parenthesis) {
-                toVisit.add(parenthesis.getExpression());
+            } else if (isParenthesis(expression)) {
+                toVisit.add(((ParenthesedExpressionList<?>) expression).get(0));
             }
         }
         Collections.reverse(reversedPostOrder);

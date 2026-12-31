@@ -10,19 +10,30 @@ import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.agentic.AgenticServices.AgentConfigurator;
+import dev.langchain4j.agentic.agent.AgentBuilder;
 import dev.langchain4j.agentic.agent.AgentInvocationException;
 import dev.langchain4j.agentic.agent.ErrorRecoveryResult;
 import dev.langchain4j.agentic.declarative.ChatModelSupplier;
 import dev.langchain4j.agentic.declarative.SequenceAgent;
+import dev.langchain4j.agentic.internal.SuspendedResponse;
+import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticScopeAccess;
+import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint;
+import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
+import dev.langchain4j.agentic.scope.InMemoryAgenticScopeStore;
 import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.TextContent;
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.guardrail.ToolOutputGuardrail;
 import dev.langchain4j.guardrail.ToolOutputGuardrailResult;
+import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.ChatResponseMetadata;
 import dev.langchain4j.service.IllegalConfigurationException;
+import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.UserMessage;
 import dev.langchain4j.service.V;
 import dev.langchain4j.service.tool.AiServiceTool;
@@ -682,6 +693,440 @@ public class CrossAgentCompensationTest {
         assertThat(compensationLog).containsExactly("credit:100", "uncredit:100");
     }
 
+    // ----- Agents shared by several workflows -----
+
+    /** Calls the tool each time the agent is invoked, and answers once it gets the result of the tool. */
+    static ChatModel modelThatCallsToolAtEachInvocation(String toolName, String toolArgs) {
+        return MockChatModel.thatResponds(request -> {
+                    List<ChatMessage> messages = request.messages();
+                    return messages.get(messages.size() - 1) instanceof ToolExecutionResultMessage
+                            ? AiMessage.from("done")
+                            : AiMessage.from(toolCall("call-1", toolName, toolArgs));
+                })
+                .thenRepeats();
+    }
+
+    static AgentBuilder<CreditAgentService, ?> creditAgentBuilder() {
+        return AgenticServices.agentBuilder(CreditAgentService.class)
+                .chatModel(modelThatCallsToolAtEachInvocation("credit", "{\"amount\": 100}"))
+                .tools(new CreditService())
+                .name("creditAgent");
+    }
+
+    /** Its tool fails, and the error is sent to the LLM, so the agent does not fail. */
+    static FailingAgentService agentWithFailingTool() {
+        return AgenticServices.agentBuilder(FailingAgentService.class)
+                .chatModel(modelThatCallsToolAtEachInvocation("failingTool", "{\"input\": \"test\"}"))
+                .tools(new CreditAndFailService())
+                .name("failingToolAgent")
+                .build();
+    }
+
+    static FailingAgentService failingAgent() {
+        return AgenticServices.agentBuilder(FailingAgentService.class)
+                .chatModel(throwingModel())
+                .name("failAgent")
+                .build();
+    }
+
+    interface SharingAgent {
+        String run(@V("request") String request);
+    }
+
+    static SharingAgent sharingAgent(boolean compensateOnError, Object... subAgents) {
+        return AgenticServices.<SharingAgent>sequenceBuilder(SharingAgent.class)
+                .subAgents(subAgents)
+                .compensateOnError(compensateOnError)
+                .name(compensateOnError ? "compensatingAgent" : "plainAgent")
+                .build();
+    }
+
+    @Test
+    void should_compensate_shared_agents_only_in_the_workflow_with_the_flag_when_a_tool_fails() {
+        compensationLog.clear();
+        var creditAgent = creditAgentBuilder().build();
+        var failingToolAgent = agentWithFailingTool();
+
+        SharingAgent compensatingAgent = sharingAgent(true, creditAgent, failingToolAgent);
+        SharingAgent plainAgent = sharingAgent(false, creditAgent, failingToolAgent);
+
+        plainAgent.run("test");
+        assertThat(compensationLog).containsExactly("credit:100");
+
+        compensationLog.clear();
+        compensatingAgent.run("test");
+        assertThat(compensationLog).containsExactly("credit:100", "uncredit:100");
+    }
+
+    @Test
+    void should_compensate_shared_agents_only_in_the_workflow_with_the_flag_when_an_agent_fails() {
+        compensationLog.clear();
+        var creditAgent = creditAgentBuilder().build();
+        var failAgent = failingAgent();
+
+        SharingAgent compensatingAgent = sharingAgent(true, creditAgent, failAgent);
+        SharingAgent plainAgent = sharingAgent(false, creditAgent, failAgent);
+
+        assertThrows(AgentInvocationException.class, () -> plainAgent.run("test"));
+        assertThat(compensationLog).containsExactly("credit:100");
+
+        compensationLog.clear();
+        assertThrows(AgentInvocationException.class, () -> compensatingAgent.run("test"));
+        assertThat(compensationLog).containsExactly("credit:100", "uncredit:100");
+    }
+
+    @Test
+    void should_not_compensate_when_the_failing_tool_is_of_an_agent_that_only_another_workflow_compensates() {
+        compensationLog.clear();
+        var failingToolAgent = agentWithFailingTool();
+        // another workflow compensates the agent whose tool fails
+        sharingAgent(true, failingToolAgent);
+
+        UntypedAgent compensatingAgent = AgenticServices.sequenceBuilder()
+                .subAgents(creditAgentBuilder().build())
+                .compensateOnError(true)
+                .name("compensatingAgent")
+                .build();
+        SharingAgent plainAgent = sharingAgent(false, compensatingAgent, failingToolAgent);
+
+        plainAgent.run("test");
+
+        // the nested workflow completed, and the workflow of the agent whose tool failed after it does not compensate
+        assertThat(compensationLog).containsExactly("credit:100");
+    }
+
+    @Test
+    void should_keep_compensating_an_agent_built_with_the_flag_when_its_builder_is_reused_without_it() {
+        compensationLog.clear();
+        // the agent credits, then one of its tools fails, which is what its own flag compensates
+        var creditAgentBuilder = AgenticServices.agentBuilder(CreditAgentService.class)
+                .chatModel(modelThatCallsToolsSequentially(
+                        "credit", "{\"amount\": 100}",
+                        "failingTool", "{\"input\": \"test\"}"))
+                .tools(new CreditAndFailService())
+                .name("creditAgent")
+                .compensateOnError(true);
+        var creditAgent = creditAgentBuilder.build();
+        creditAgentBuilder.compensateOnError(false).build();
+
+        SharingAgent plainAgent = sharingAgent(false, creditAgent);
+
+        plainAgent.run("test");
+        assertThat(compensationLog).containsExactly("credit:100", "uncredit:100");
+    }
+
+    public interface CreditAllAgent {
+        @Agent(description = "Credits the accounts of the requests", outputKey = "credits")
+        List<String> creditAll(@V("requests") List<String> requests);
+    }
+
+    @Test
+    void should_compensate_the_shared_agent_of_a_parallel_mapper_in_the_workflow_with_the_flag() {
+        compensationLog.clear();
+        var creditAgent = creditAgentBuilder().build();
+        CreditAllAgent creditAllAgent = AgenticServices.parallelMapperBuilder(CreditAllAgent.class)
+                .subAgents(creditAgent)
+                .build();
+
+        interface TestAgent {
+            String run(@V("requests") List<String> requests, @V("request") String request);
+        }
+
+        TestAgent compensatingAgent = AgenticServices.<TestAgent>sequenceBuilder(TestAgent.class)
+                .subAgents(creditAllAgent, failingAgent())
+                .compensateOnError(true)
+                .name("compensatingAgent")
+                .build();
+        // the last workflow that gets the agent does not compensate
+        sharingAgent(false, creditAgent);
+
+        assertThrows(AgentInvocationException.class, () -> compensatingAgent.run(List.of("first", "second"), "test"));
+
+        assertThat(compensationLog)
+                .containsExactlyInAnyOrder("credit:100", "credit:100", "uncredit:100", "uncredit:100");
+    }
+
+    @Test
+    void should_not_compensate_the_shared_agent_of_a_parallel_mapper_in_the_workflow_without_the_flag() {
+        compensationLog.clear();
+        var creditAgent = creditAgentBuilder().build();
+        CreditAllAgent creditAllAgent = AgenticServices.parallelMapperBuilder(CreditAllAgent.class)
+                .subAgents(creditAgent)
+                .build();
+
+        interface TestAgent {
+            String run(@V("requests") List<String> requests, @V("request") String request);
+        }
+
+        TestAgent plainAgent = AgenticServices.<TestAgent>sequenceBuilder(TestAgent.class)
+                .subAgents(creditAllAgent, failingAgent())
+                .name("plainAgent")
+                .build();
+        // the last workflow that gets the agent compensates
+        sharingAgent(true, creditAgent);
+
+        assertThrows(AgentInvocationException.class, () -> plainAgent.run(List.of("first", "second"), "test"));
+
+        assertThat(compensationLog).containsExactly("credit:100", "credit:100");
+    }
+
+    @Test
+    void should_compensate_a_shared_agent_built_for_each_agentic_scope_only_in_the_workflow_with_the_flag() {
+        compensationLog.clear();
+        // an agent reading its context from the agentic scope is built again for each scope
+        var creditAgent =
+                creditAgentBuilder().context(agenticScope -> "context").build();
+        var failAgent = failingAgent();
+
+        SharingAgent compensatingAgent = sharingAgent(true, creditAgent, failAgent);
+        SharingAgent plainAgent = sharingAgent(false, creditAgent, failAgent);
+
+        assertThrows(AgentInvocationException.class, () -> plainAgent.run("test"));
+        assertThat(compensationLog).containsExactly("credit:100");
+
+        compensationLog.clear();
+        assertThrows(AgentInvocationException.class, () -> compensatingAgent.run("test"));
+        assertThat(compensationLog).containsExactly("credit:100", "uncredit:100");
+    }
+
+    // ----- Workflows shared by several workflows -----
+
+    /** A workflow built without the flag: it compensates when the workflow that invokes it does. */
+    static UntypedAgent nestedWorkflow(Object... subAgents) {
+        return AgenticServices.sequenceBuilder()
+                .subAgents(subAgents)
+                .name("nestedAgent")
+                .build();
+    }
+
+    @Test
+    void should_compensate_a_shared_nested_workflow_only_in_the_workflow_with_the_flag_when_it_got_it_first() {
+        compensationLog.clear();
+        UntypedAgent nestedAgent = nestedWorkflow(creditAgentBuilder().build());
+
+        SharingAgent compensatingAgent = sharingAgent(true, nestedAgent, failingAgent());
+        // the last workflow that gets the nested workflow does not compensate
+        SharingAgent plainAgent = sharingAgent(false, nestedAgent, failingAgent());
+
+        assertThrows(AgentInvocationException.class, () -> compensatingAgent.run("test"));
+        assertThat(compensationLog).containsExactly("credit:100", "uncredit:100");
+
+        compensationLog.clear();
+        assertThrows(AgentInvocationException.class, () -> plainAgent.run("test"));
+        assertThat(compensationLog).containsExactly("credit:100");
+    }
+
+    @Test
+    void should_compensate_a_shared_nested_workflow_only_in_the_workflow_with_the_flag_when_it_got_it_last() {
+        compensationLog.clear();
+        UntypedAgent nestedAgent = nestedWorkflow(creditAgentBuilder().build());
+
+        SharingAgent plainAgent = sharingAgent(false, nestedAgent, failingAgent());
+        // the last workflow that gets the nested workflow compensates
+        SharingAgent compensatingAgent = sharingAgent(true, nestedAgent, failingAgent());
+
+        assertThrows(AgentInvocationException.class, () -> plainAgent.run("test"));
+        assertThat(compensationLog).containsExactly("credit:100");
+
+        compensationLog.clear();
+        assertThrows(AgentInvocationException.class, () -> compensatingAgent.run("test"));
+        assertThat(compensationLog).containsExactly("credit:100", "uncredit:100");
+    }
+
+    @Test
+    void should_compensate_a_workflow_nested_twice_only_in_the_workflow_with_the_flag() {
+        compensationLog.clear();
+        // neither nested workflow has the flag: the decision of the invocation goes down through both of them
+        UntypedAgent nestedAgent = nestedWorkflow(nestedWorkflow(creditAgentBuilder().build()));
+
+        SharingAgent compensatingAgent = sharingAgent(true, nestedAgent, failingAgent());
+        SharingAgent plainAgent = sharingAgent(false, nestedAgent, failingAgent());
+
+        assertThrows(AgentInvocationException.class, () -> compensatingAgent.run("test"));
+        assertThat(compensationLog).containsExactly("credit:100", "uncredit:100");
+
+        compensationLog.clear();
+        assertThrows(AgentInvocationException.class, () -> plainAgent.run("test"));
+        assertThat(compensationLog).containsExactly("credit:100");
+    }
+
+    @Test
+    void should_compensate_a_shared_parallel_workflow_only_in_the_workflow_with_the_flag() {
+        compensationLog.clear();
+        // its agents run on the threads of its executor, where nothing tells which workflow invoked it
+        UntypedAgent parallelAgent = AgenticServices.parallelBuilder()
+                .subAgents(
+                        creditAgentBuilder().build(),
+                        AgenticServices.agentBuilder(DebitAgentService.class)
+                                .chatModel(modelThatCallsToolAtEachInvocation("debit", "{\"amount\": 50}"))
+                                .tools(new DebitService())
+                                .name("debitAgent")
+                                .build())
+                .name("parallelAgent")
+                .build();
+
+        SharingAgent compensatingAgent = sharingAgent(true, parallelAgent, failingAgent());
+        SharingAgent plainAgent = sharingAgent(false, parallelAgent, failingAgent());
+
+        assertThrows(AgentInvocationException.class, () -> compensatingAgent.run("test"));
+        assertThat(compensationLog)
+                .containsExactlyInAnyOrder("credit:100", "debit:50", "uncredit:100", "undebit:50");
+
+        compensationLog.clear();
+        assertThrows(AgentInvocationException.class, () -> plainAgent.run("test"));
+        assertThat(compensationLog).containsExactlyInAnyOrder("credit:100", "debit:50");
+    }
+
+    @Test
+    void should_not_compensate_a_workflow_invoked_on_its_own_when_only_a_workflow_that_got_it_compensates() {
+        compensationLog.clear();
+        UntypedAgent nestedAgent = nestedWorkflow(creditAgentBuilder().build(), failingAgent());
+        sharingAgent(true, nestedAgent);
+
+        assertThrows(AgentInvocationException.class, () -> nestedAgent.invoke(Map.of("request", "test")));
+
+        assertThat(compensationLog).containsExactly("credit:100");
+    }
+
+    // ----- Which failure rolls back -----
+
+    @Test
+    void should_not_compensate_a_completed_nested_workflow_with_the_flag_when_an_agent_of_a_workflow_without_it_fails() {
+        compensationLog.clear();
+        UntypedAgent compensatingAgent = AgenticServices.sequenceBuilder()
+                .subAgents(creditAgentBuilder().build())
+                .compensateOnError(true)
+                .name("compensatingAgent")
+                .build();
+        SharingAgent plainAgent = sharingAgent(false, compensatingAgent, failingAgent());
+
+        assertThrows(AgentInvocationException.class, () -> plainAgent.run("test"));
+
+        // the nested workflow completed, and the workflow of the agent that failed after it does not compensate: as
+        // when a tool of that agent fails
+        assertThat(compensationLog).containsExactly("credit:100");
+    }
+
+    @Test
+    void should_not_compensate_an_agent_built_with_the_flag_when_another_agent_of_a_workflow_without_it_fails() {
+        // the flag of an agent compensates when one of its own tools fails: a failure of another agent, or of a tool
+        // of another agent, only rolls back when the invocation it happens in compensates
+        compensationLog.clear();
+        SharingAgent failingTool =
+                sharingAgent(false, creditAgentBuilder().compensateOnError(true).build(), agentWithFailingTool());
+
+        failingTool.run("test");
+        assertThat(compensationLog).containsExactly("credit:100");
+
+        compensationLog.clear();
+        SharingAgent failingAgent =
+                sharingAgent(false, creditAgentBuilder().compensateOnError(true).build(), failingAgent());
+
+        assertThrows(AgentInvocationException.class, () -> failingAgent.run("test"));
+        assertThat(compensationLog).containsExactly("credit:100");
+    }
+
+    @Test
+    void should_compensate_a_nested_workflow_with_the_flag_that_fails_in_a_workflow_without_it() {
+        compensationLog.clear();
+        UntypedAgent compensatingAgent = AgenticServices.sequenceBuilder()
+                .subAgents(creditAgentBuilder().build(), failingAgent())
+                .compensateOnError(true)
+                .name("compensatingAgent")
+                .build();
+        SharingAgent plainAgent = sharingAgent(false, compensatingAgent);
+
+        assertThrows(AgentInvocationException.class, () -> plainAgent.run("test"));
+
+        assertThat(compensationLog).containsExactly("credit:100", "uncredit:100");
+    }
+
+    // ----- Checkpoints of a call that compensated -----
+
+    interface CheckpointedAgent extends AgenticScopeAccess {
+        String run(@MemoryId String memoryId, @V("request") String request);
+    }
+
+    @Test
+    void should_refuse_a_rollback_to_the_result_of_an_agent_whose_tool_was_compensated() {
+        compensationLog.clear();
+        UntypedAgent compensating = AgenticServices.sequenceBuilder()
+                .subAgents(creditAgentBuilder().build(), failingAgent())
+                .compensateOnError(true)
+                .build();
+        CheckpointedAgent agent = AgenticServices.<CheckpointedAgent>sequenceBuilder(CheckpointedAgent.class)
+                .subAgents(
+                        AgenticServices.nonAiAgentBuilder(scope -> "checked")
+                                .name("check")
+                                .outputKey("check")
+                                .build(),
+                        compensating)
+                .agenticScopeStore(new InMemoryAgenticScopeStore())
+                .build();
+
+        assertThrows(AgentInvocationException.class, () -> agent.run("memory", "test"));
+
+        assertThat(compensationLog).containsExactly("credit:100", "uncredit:100");
+        AgenticScope scope = agent.getAgenticScope("memory");
+        assertThat(scope.history())
+                .extracting(AgenticScopeCheckpoint::agentName)
+                .containsExactly(null, "check", "creditAgent", null);
+        AgenticScopeCheckpoint failure = scope.history().get(3);
+        assertThat(failure.event()).isEqualTo(AgenticScopeCheckpoint.Event.CALL_FAILED);
+        assertThat(failure.compensatedSince())
+                .isEqualTo(scope.history().get(1).id());
+        assertThatThrownBy(() -> scope.rollback(scope.history().get(2).id()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("were compensated");
+
+        scope.rollback(failure.compensatedSince());
+        assertThrows(AgentInvocationException.class, () -> agent.run("memory", "test"));
+        assertThat(compensationLog)
+                .as("the credit is made again")
+                .containsExactly("credit:100", "uncredit:100", "credit:100", "uncredit:100");
+    }
+
+    /**
+     * A tool that fails compensates the others at once, also when its error is sent to the LLM and the call ends with
+     * a result: the checkpoints of that call hold the results of agents whose tools were undone, as the ones of a
+     * call that failed do.
+     */
+    @Test
+    void should_refuse_a_rollback_to_the_result_of_an_agent_whose_tool_was_compensated_by_a_call_that_ended_with_a_result() {
+        compensationLog.clear();
+        CheckpointedAgent agent = AgenticServices.<CheckpointedAgent>sequenceBuilder(CheckpointedAgent.class)
+                .subAgents(
+                        AgenticServices.nonAiAgentBuilder(scope -> "checked")
+                                .name("check")
+                                .outputKey("check")
+                                .build(),
+                        creditAgentBuilder().build(),
+                        agentWithFailingTool())
+                .compensateOnError(true)
+                .agenticScopeStore(new InMemoryAgenticScopeStore())
+                .build();
+
+        agent.run("memory", "test");
+
+        assertThat(compensationLog).containsExactly("credit:100", "uncredit:100");
+        AgenticScope scope = agent.getAgenticScope("memory");
+        assertThat(scope.history())
+                .extracting(AgenticScopeCheckpoint::agentName)
+                .containsExactly(null, "check", "creditAgent", "failingToolAgent", null);
+        AgenticScopeCheckpoint end = scope.history().get(4);
+        assertThat(end.event()).isEqualTo(AgenticScopeCheckpoint.Event.CALL_ENDED);
+        assertThat(end.compensatedSince()).isEqualTo(scope.history().get(1).id());
+        assertThatThrownBy(() -> scope.rollback(scope.history().get(2).id()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("were compensated");
+
+        scope.rollback(end.compensatedSince());
+        agent.run("memory", "test");
+        assertThat(compensationLog)
+                .as("the credit is made again")
+                .containsExactly("credit:100", "uncredit:100", "credit:100", "uncredit:100");
+    }
+
     // ----- Declarative annotation test -----
 
     public interface DeclarativeCreditAgent {
@@ -730,5 +1175,79 @@ public class CrossAgentCompensationTest {
 
         assertThat(creditService.credited).isTrue();
         assertThat(creditService.compensated).isTrue();
+    }
+
+    public interface ApprovalAgentService {
+        @Agent(description = "Checks the approval", outputKey = "approvalResult")
+        @UserMessage("Check the approval of the request: {{request}}")
+        String execute(@V("request") String request);
+    }
+
+    static class ApprovalService {
+
+        @Tool("returns the approval of the request")
+        String approval(InvocationContext invocationContext) {
+            AgenticScope scope = (AgenticScope) invocationContext.managedParameters().get(AgenticScope.class);
+            return (String) scope.readState("approval");
+        }
+    }
+
+    public interface SuspendableAgent extends AgenticScopeAccess {
+        String run(@MemoryId String memoryId, @V("request") String request);
+    }
+
+    /**
+     * A tool that reads an answer still to be given suspends the agentic system. That is no failure of the tool: what
+     * the tools of the agents before it did is not undone, since those agents are not invoked again when the system
+     * is resumed, while the agent of that tool is.
+     */
+    @Test
+    void should_not_compensate_when_a_tool_suspends_the_system_by_reading_an_answer_still_to_be_given() {
+        compensationLog.clear();
+        var creditAgent = AgenticServices.agentBuilder(CreditAgentService.class)
+                .chatModel(modelThatCallsTool("credit", "{\"amount\": 50}"))
+                .tools(new CreditService())
+                .name("creditAgent")
+                .build();
+        var approvalAgent = AgenticServices.agentBuilder(ApprovalAgentService.class)
+                .chatModel(MockChatModel.thatResponds(request -> {
+                            List<ChatMessage> messages = request.messages();
+                            return messages.get(messages.size() - 1) instanceof ToolExecutionResultMessage result
+                                    ? AiMessage.from("approval: " + result.text())
+                                    : AiMessage.from(toolCall("call-1", "approval", "{}"));
+                        })
+                        .thenRepeats())
+                .tools(new ApprovalService())
+                .name("approvalAgent")
+                .build();
+        var askApproval = AgenticServices.humanInTheLoopBuilder()
+                .description("Asks to approve the request")
+                .outputKey("approval")
+                .async(true)
+                .responseProvider(scope -> {
+                    try {
+                        // the question is left while the agent that follows is running
+                        Thread.sleep(100);
+                    } catch (InterruptedException e) {
+                        throw new IllegalStateException(e);
+                    }
+                    return new SuspendedResponse<>("approval");
+                })
+                .build();
+        SuspendableAgent sequenceAgent = AgenticServices.sequenceBuilder(SuspendableAgent.class)
+                .subAgents(creditAgent, askApproval, approvalAgent)
+                .compensateOnError(true)
+                .outputKey("approvalResult")
+                .agenticScopeStore(new InMemoryAgenticScopeStore())
+                .build();
+
+        assertThatThrownBy(() -> sequenceAgent.run("memory", "test"))
+                .isInstanceOf(AgenticSystemSuspendedException.class);
+        assertThat(compensationLog).containsExactly("credit:50");
+
+        sequenceAgent.getAgenticScope("memory").completePendingResponse("approval", "granted");
+
+        assertThat(sequenceAgent.run("memory", "test")).isEqualTo("approval: granted");
+        assertThat(compensationLog).containsExactly("credit:50");
     }
 }

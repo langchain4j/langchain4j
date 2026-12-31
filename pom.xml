@@ -4,7 +4,7 @@
 
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-aggregator</artifactId>
-    <version>1.26.0-beta36-SNAPSHOT</version>
+    <version>1.27.0-beta37-SNAPSHOT</version>
     <packaging>pom</packaging>
     <name>LangChain4j :: Aggregator</name>
 
@@ -154,8 +154,8 @@
     </modules>
 
     <properties>
-        <langchain4j.stable.version>1.26.0-SNAPSHOT</langchain4j.stable.version>
-        <langchain4j.beta.version>1.26.0-beta36-SNAPSHOT</langchain4j.beta.version>
+        <langchain4j.stable.version>1.27.0-SNAPSHOT</langchain4j.stable.version>
+        <langchain4j.beta.version>1.27.0-beta37-SNAPSHOT</langchain4j.beta.version>
         <gib.disable>true</gib.disable>
     </properties>
 
@@ -301,6 +301,15 @@
         </profile>
 
         <profile>
+            <id>docs</id>
+            <!-- The code snippets of the documentation. They are compiled to check the documentation and are never
+                 published: no release workflow turns this profile on, and the docs parent has guards against publishing. -->
+            <modules>
+                <module>docs</module>
+            </modules>
+        </profile>
+
+        <profile>
             <id>openrewrite</id>
             <!-- `mvn -Popenrewrite -Dspotless.check.skip=true org.openrewrite.maven:rewrite-maven-plugin:run` -->
             <build>
@@ -308,7 +317,7 @@
                     <plugin>
                         <groupId>org.openrewrite.maven</groupId>
                         <artifactId>rewrite-maven-plugin</artifactId>
-                        <version>5.47.3</version>
+                        <version>6.46.1</version>
                         <configuration>
                             <activeRecipes>
                                 <recipe>org.openrewrite.java.testing.cleanup.TestsShouldNotBePublic</recipe>
@@ -321,7 +330,7 @@
                             <dependency>
                                 <groupId>org.openrewrite.recipe</groupId>
                                 <artifactId>rewrite-testing-frameworks</artifactId>
-                                <version>2.20.1</version>
+                                <version>3.44.0</version>
                             </dependency>
                         </dependencies>
                     </plugin>
@@ -336,7 +345,7 @@
                     <plugin>
                         <groupId>com.diffplug.spotless</groupId>
                         <artifactId>spotless-maven-plugin</artifactId>
-                        <version>2.46.1</version>
+                        <version>3.12.0</version>
                         <configuration>
                             <ratchetFrom>origin/main</ratchetFrom>
                             <pom>

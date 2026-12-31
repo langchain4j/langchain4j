@@ -187,6 +187,7 @@ class FileSystemDocumentLoaderTest implements WithAssertions {
                         "dev.langchain4j.spi.services.CompletableFutureAdapter",
                         "dev.langchain4j.spi.services.DecisionServicesFactory",
                         "dev.langchain4j.spi.services.PublisherAdapter",
+                        "dev.langchain4j.spi.services.TokenStreamAdapter",
                         "dev.langchain4j.service.guardrail.spi.ToolGuardrailServiceBuilderFactory");
 
         // when-then

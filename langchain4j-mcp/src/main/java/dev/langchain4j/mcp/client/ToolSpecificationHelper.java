@@ -3,6 +3,7 @@ package dev.langchain4j.mcp.client;
 import static dev.langchain4j.mcp.client.McpToolMetadataKeys.*;
 
 import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.internal.JsonSchemaElementJsonUtils;
 import dev.langchain4j.mcp.client.transport.McpJson;
 import dev.langchain4j.model.chat.request.json.JsonAnyOfSchema;
 import dev.langchain4j.model.chat.request.json.JsonArraySchema;
@@ -15,6 +16,7 @@ import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import dev.langchain4j.model.chat.request.json.JsonReferenceSchema;
 import dev.langchain4j.model.chat.request.json.JsonSchemaElement;
 import dev.langchain4j.model.chat.request.json.JsonStringSchema;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -25,6 +27,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -35,11 +39,31 @@ class ToolSpecificationHelper {
     private static final List<String> HINTS =
             List.of(DESTRUCTIVE_HINT, IDEMPOTENT_HINT, OPEN_WORLD_HINT, READ_ONLY_HINT);
     static final int DEFAULT_MAX_TOOL_SCHEMA_SIZE = 10_000_000;
-    // the metadata key McpToolCallPolicy reads: only McpToolProvider sets it, never the MCP server
+    // the metadata key of trusted tool hints: only McpToolProvider sets it, never the MCP server
     private static final String TRUSTED_TOOL_HINTS = "langchain4j.mcp.trustedToolHints";
     private static final int SCHEMA_NODE_SIZE = 20;
     private static final int MAX_NESTED_REFS = 64;
     private static final int MAX_INLINING_DEPTH = 500;
+
+    private static <T> void applyTypedEnum(
+            Map<String, Object> node,
+            String nodeType,
+            Class<T> valueClass,
+            Predicate<Object> fitsType,
+            Consumer<List<T>> setEnumValues,
+            RefInlining refInlining) {
+        if (!node.containsKey("enum")) {
+            return;
+        }
+        if (node.get("enum") instanceof List<?> values && values.stream().allMatch(fitsType)) {
+            setEnumValues.accept(values.stream().map(valueClass::cast).toList());
+        } else {
+            refInlining.warnOnce(
+                    "Ignoring 'enum' {} while converting a tool input schema: it is not an array of values of type '"
+                            + nodeType + "'",
+                    node.get("enum"));
+        }
+    }
 
     /**
      * Converts the 'tools' element from a ListToolsResult MCP message
@@ -57,8 +81,17 @@ class ToolSpecificationHelper {
      */
     static List<ToolSpecification> toolSpecificationListFromMcpResponse(
             List<Map<String, Object>> tools, int maxToolSchemaSize) {
+        return toolSpecificationListFromMcpResponse(tools, new RefInlining(maxToolSchemaSize));
+    }
+
+    /**
+     * Converts the 'tools' element from a ListToolsResult MCP message to a list of ToolSpecification objects,
+     * counting the '$ref' inlining against the given budget. Pass the same budget for all pages of one tool list,
+     * so that the pages share {@code maxToolSchemaSize}.
+     */
+    static List<ToolSpecification> toolSpecificationListFromMcpResponse(
+            List<Map<String, Object>> tools, RefInlining refInlining) {
         List<ToolSpecification> result = new ArrayList<>();
-        RefInlining refInlining = new RefInlining(maxToolSchemaSize);
         for (Map<String, Object> tool : tools) {
             String toolName = string(tool.get("name"));
             final ToolSpecification.Builder builder = ToolSpecification.builder();
@@ -229,12 +262,24 @@ class ToolSpecificationHelper {
         } else if (typeNode instanceof String) {
             String nodeType = (String) typeNode;
             if (nodeType.equals("string")) {
-                if (node.containsKey("enum")) {
+                // only the string values of an enum apply to a string: a nullable enum also lists null
+                List<Object> values = array(node.get("enum"));
+                List<String> enumValues = values.stream()
+                        .filter(String.class::isInstance)
+                        .map(String.class::cast)
+                        .toList();
+                if (values.stream().anyMatch(value -> value != null && !(value instanceof String))) {
+                    refInlining.warnOnce(
+                            "Ignoring the values that are not strings in 'enum' {} while converting a tool input"
+                                    + " schema",
+                            node.get("enum"));
+                }
+                if (!enumValues.isEmpty()) {
                     JsonEnumSchema.Builder builder = JsonEnumSchema.builder();
                     if (node.containsKey("description")) {
                         builder.description(string(node.get("description")));
                     }
-                    builder.enumValues(toStringArray(node.get("enum")));
+                    builder.enumValues(enumValues);
                     return builder.build();
                 } else {
                     JsonStringSchema.Builder builder = JsonStringSchema.builder();
@@ -245,18 +290,29 @@ class ToolSpecificationHelper {
                 }
             } else if (nodeType.equals("number")) {
                 JsonNumberSchema.Builder builder = JsonNumberSchema.builder();
+                applyTypedEnum(
+                        node, nodeType, Number.class, Number.class::isInstance, builder::enumValues, refInlining);
                 if (node.containsKey("description")) {
                     builder.description(string(node.get("description")));
                 }
                 return builder.build();
             } else if (nodeType.equals("integer")) {
                 JsonIntegerSchema.Builder builder = JsonIntegerSchema.builder();
+                applyTypedEnum(
+                        node,
+                        nodeType,
+                        Number.class,
+                        JsonSchemaElementJsonUtils::isIntegerValue,
+                        builder::enumValues,
+                        refInlining);
                 if (node.containsKey("description")) {
                     builder.description(string(node.get("description")));
                 }
                 return builder.build();
             } else if (nodeType.equals("boolean")) {
                 JsonBooleanSchema.Builder builder = JsonBooleanSchema.builder();
+                applyTypedEnum(
+                        node, nodeType, Boolean.class, Boolean.class::isInstance, builder::enumValues, refInlining);
                 if (node.containsKey("description")) {
                     builder.description(string(node.get("description")));
                 }
@@ -283,7 +339,7 @@ class ToolSpecificationHelper {
                 throw new IllegalArgumentException("Unknown element type: " + nodeType);
             }
         } else {
-            // this represents an array with multiple allowed types for items
+            // this represents a node with multiple allowed types
             // for example:
             // "type": "array",
             //  "items": {
@@ -306,9 +362,15 @@ class ToolSpecificationHelper {
             //       }
             //   ]
             // }
+            //
+            // Each type is converted like a single "type", so it keeps the keywords that apply to it:
+            // the Go and Rust MCP SDKs generate {"type": ["null", "array"], "items": {...}} for slices,
+            // and ["null", "object"] with "properties" for pointers.
+            // The narrowed nodes go to convertNode directly: the size of this node, including its types,
+            // was counted when it was entered.
             JsonAnyOfSchema.Builder anyOf = JsonAnyOfSchema.builder();
-            JsonSchemaElement[] types = array(typeNode).stream()
-                    .map(ToolSpecificationHelper::toTypeElement)
+            JsonSchemaElement[] types = typesAllowedByEnum(node, distinctTypeNames(typeNode)).stream()
+                    .map(type -> convertNode(singleTypeNode(node, type), definitions, refInlining))
                     .toArray(JsonSchemaElement[]::new);
             anyOf.anyOf(types);
             if (node.containsKey("description")) {
@@ -438,7 +500,7 @@ class ToolSpecificationHelper {
      * schema. A warning about a skipped 'allOf' entry is logged only once per tools/list response, because
      * each inlined copy would repeat it.
      */
-    private static final class RefInlining {
+    static final class RefInlining {
 
         private final Set<String> inliningRefs = new HashSet<>();
         private final Map<String, Set<Object>> loggedWarnings = new HashMap<>();
@@ -458,8 +520,8 @@ class ToolSpecificationHelper {
                 return false;
             }
             if (inliningRefs.size() >= MAX_NESTED_REFS) {
-                throw new SchemaTooLargeException("its input schema nests more than " + MAX_NESTED_REFS
-                        + " '$ref' definitions inside 'allOf'");
+                throw new SchemaTooLargeException(
+                        "its input schema nests more than " + MAX_NESTED_REFS + " '$ref' definitions inside 'allOf'");
             }
             inliningRefs.add(refKey);
             return true;
@@ -497,7 +559,7 @@ class ToolSpecificationHelper {
             inlinedSize += size;
             if (inlinedSize > maxInlinedSize) {
                 throw new SchemaTooLargeException("inlining the '$ref' definitions inside 'allOf' of the tools in"
-                        + " this tools/list response adds more than " + maxInlinedSize
+                        + " this tool list adds more than " + maxInlinedSize
                         + " characters of schema (see DefaultMcpClient.Builder.maxToolSchemaSize)");
             }
         }
@@ -561,27 +623,84 @@ class ToolSpecificationHelper {
         return "object".equals(node.get("type"));
     }
 
-    private static JsonSchemaElement toTypeElement(Object node) {
-        if (!(node instanceof String)) {
-            throw new IllegalArgumentException(node + " is not a string");
+    /**
+     * Returns the types of a "type" array without repeats: each type converts the subtree that applies to it,
+     * so a repeated type would convert that subtree again.
+     */
+    private static List<String> distinctTypeNames(Object typeNode) {
+        return array(typeNode).stream()
+                .distinct()
+                .map(type -> {
+                    if (!(type instanceof String name)) {
+                        throw new IllegalArgumentException(type + " is not a string");
+                    }
+                    return name;
+                })
+                .toList();
+    }
+
+    /**
+     * An "enum" limits the value whatever its type, so a type without any listed value is left out.
+     * If no type has a listed value, all the types are kept, without an enum.
+     */
+    private static List<String> typesAllowedByEnum(Map<String, Object> node, List<String> types) {
+        if (!(node.get("enum") instanceof List<?> values)) {
+            return types;
         }
-        switch ((String) node) {
-            case "string":
-                return JsonStringSchema.builder().build();
-            case "number":
-                return JsonNumberSchema.builder().build();
-            case "integer":
-                return JsonIntegerSchema.builder().build();
-            case "boolean":
-                return JsonBooleanSchema.builder().build();
-            case "array":
-                return JsonArraySchema.builder().build();
-            case "object":
-                return JsonObjectSchema.builder().build();
-            case "null":
-                return new JsonNullSchema();
-            default:
-                throw new IllegalArgumentException("Unsupported type: " + node);
+        List<String> typesWithValues = types.stream()
+                .filter(type -> values.stream().anyMatch(value -> hasType(value, type)))
+                .toList();
+        return typesWithValues.isEmpty() ? types : typesWithValues;
+    }
+
+    /**
+     * Narrows a node whose "type" lists several types to one of them. The description stays on the
+     * enclosing anyOf, the enum keeps only the values of that type, and items that accept any value
+     * ({@code {}} or {@code true}, as generated for {@code []any} or {@code Vec<serde_json::Value>}) are left
+     * out, so that the array keeps accepting any item.
+     */
+    private static Map<String, Object> singleTypeNode(Map<String, Object> node, String type) {
+        Map<String, Object> singleTypeNode = new LinkedHashMap<>(node);
+        singleTypeNode.put("type", type);
+        singleTypeNode.remove("description");
+        if ("array".equals(type) && object(node.get("items")).isEmpty()) {
+            singleTypeNode.remove("items");
+        }
+        if (node.get("enum") instanceof List<?> values) {
+            List<?> valuesOfType = values.stream()
+                    .filter(value -> hasType(value, type))
+                    .toList();
+            if (valuesOfType.isEmpty()) {
+                singleTypeNode.remove("enum");
+            } else {
+                singleTypeNode.put("enum", valuesOfType);
+            }
+        }
+        return singleTypeNode;
+    }
+
+    private static boolean hasType(Object value, String type) {
+        return switch (type) {
+            case "string" -> value instanceof String;
+            case "integer" -> value instanceof Number number && isWholeNumber(number);
+            case "number" -> value instanceof Number;
+            case "boolean" -> value instanceof Boolean;
+            case "array" -> value instanceof List;
+            case "object" -> value instanceof Map;
+            case "null" -> value == null;
+            default -> true;
+        };
+    }
+
+    /**
+     * Whole numbers beyond the range of {@code long} count as integers here, so that the integer branch
+     * omits the enum instead of quietly dropping those values.
+     */
+    private static boolean isWholeNumber(Number number) {
+        try {
+            return new BigDecimal(number.toString()).stripTrailingZeros().scale() <= 0;
+        } catch (NumberFormatException e) {
+            return false;
         }
     }
 

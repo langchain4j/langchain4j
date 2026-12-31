@@ -69,7 +69,7 @@ First, make sure you have the OpenAI module in your `pom.xml` or Gradle build fi
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai</artifactId>
-    <version>1.25.0</version>
+    <version>1.26.0</version>
 </dependency>
 ```
 
@@ -78,13 +78,13 @@ First, make sure you have the OpenAI module in your `pom.xml` or Gradle build fi
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai-spring-boot4-starter</artifactId>
-    <version>1.25.0-beta35</version>
+    <version>1.26.0-beta36</version>
 </dependency>
 ```
 
 :::note
 This starter requires **Spring Boot 4**. On **Spring Boot 3**, use `langchain4j-open-ai-spring-boot-starter` instead.
-See [Spring Boot Integration](/tutorials/spring-boot-integration#supported-versions) for details.
+See [Spring Boot Integration](../../tutorials/spring-boot-integration.md#supported-versions) for details.
 :::
 
 ## OrcaRouter
@@ -245,4 +245,4 @@ ChatModel model = OpenAiChatModel.builder()
         .build();
 ```
 
-With LangChain4j versions before 1.23.0, configure HTTP/1.1 explicitly, see [HTTP version](/tutorials/customizable-http-client#http-version).
+With LangChain4j versions before 1.23.0, configure HTTP/1.1 explicitly, see [HTTP version](../../tutorials/customizable-http-client.md#http-version).

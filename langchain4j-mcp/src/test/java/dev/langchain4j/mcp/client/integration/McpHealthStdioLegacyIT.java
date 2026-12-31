@@ -1,5 +1,6 @@
 package dev.langchain4j.mcp.client.integration;
 
+import static dev.langchain4j.mcp.client.integration.McpServerHelper.STDIO_INITIALIZATION_TIMEOUT;
 import static dev.langchain4j.mcp.client.integration.McpServerHelper.destroyProcessTree;
 import static dev.langchain4j.mcp.client.integration.McpServerHelper.getJBangCommand;
 import static dev.langchain4j.mcp.client.integration.McpServerHelper.getPathToScript;
@@ -26,12 +27,13 @@ class McpHealthStdioLegacyIT {
     static void setup() {
         StdioMcpTransport transport = new StdioMcpTransport.Builder()
                 .command(List.of(
-                        getJBangCommand(), "--quiet", "--fresh", "run", getPathToScript("logging_mcp_server.java")))
+                        getJBangCommand(), "--quiet", "run", getPathToScript("logging_mcp_server.java")))
                 .logEvents(true)
                 .build();
         McpHealthStdioLegacyIT.transport = transport;
         mcpClient = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .initializationTimeout(STDIO_INITIALIZATION_TIMEOUT)
                 .toolExecutionTimeout(Duration.ofSeconds(4))
                 .protocolVersion("2025-11-25")
                 .build();

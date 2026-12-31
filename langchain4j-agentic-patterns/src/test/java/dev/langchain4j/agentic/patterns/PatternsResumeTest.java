@@ -37,6 +37,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
@@ -531,6 +532,82 @@ class PatternsResumeTest {
                         0.5))
                 .build()
                 .ask(MEMORY_ID, "in"));
+    }
+
+    // ── Patterns nested in a workflow, which save the scope at each of their own steps ──
+
+    @Test
+    void voting_nested_in_a_sequence() {
+        assertSoundResume(runs -> AgenticServices.sequenceBuilder(Workflow.class)
+                .subAgents(
+                        agent(runs, "a", "input", "x"),
+                        AgenticServices.plannerBuilder()
+                                .subAgents(
+                                        voter(runs, "voter1", "A", 0),
+                                        voter(runs, "voter2", "B", 300),
+                                        voter(runs, "voter3", "B", 600))
+                                .outputKey("vote")
+                                .planner(VotingPlanner::new)
+                                .build(),
+                        agent(runs, "r", "vote", "goal"))
+                .outputKey("goal")
+                .build()
+                .run(MEMORY_ID, "in"));
+    }
+
+    @Test
+    void goal_oriented_nested_in_a_sequence() {
+        assertSoundResume(runs -> AgenticServices.sequenceBuilder(Workflow.class)
+                .subAgents(
+                        AgenticServices.plannerBuilder()
+                                .subAgents(chain(runs))
+                                .outputKey("goal")
+                                .planner(GoalOrientedPlanner::new)
+                                .build(),
+                        agent(runs, "r", "goal", "out"))
+                .outputKey("out")
+                .build()
+                .run(MEMORY_ID, "in"));
+    }
+
+    /** A decision router needs a typed interface, whose arguments are the input of its decision. */
+    public interface NestedRouter {
+
+        @Agent
+        Map<String, Object> route(@V("input") String input);
+    }
+
+    @Test
+    void decision_router_nested_in_a_sequence() {
+        assertSoundResume(runs -> AgenticServices.sequenceBuilder(Workflow.class)
+                .subAgents(
+                        AgenticServices.plannerBuilder(NestedRouter.class)
+                                .subAgents(
+                                        agent(runs, "medical", "input", "medicalAnswer"),
+                                        agent(runs, "legal", "input", "legalAnswer", 300),
+                                        agent(runs, "technical", "input", "technicalAnswer"))
+                                .outputKey("answers")
+                                .planner(() -> new DecisionRouterPlanner(
+                                        MockDecisionModel.thatAnswers(Map.of(
+                                                        "medical", YesNoAnswer.from(0.9),
+                                                        "legal", YesNoAnswer.from(0.8),
+                                                        "technical", YesNoAnswer.from(0.1)))
+                                                .thenRepeats(),
+                                        0.5))
+                                .build(),
+                        AgenticServices.<Object>nonAiAgentBuilder(scope -> {
+                                    String value = "summary of " + new TreeMap<>(
+                                            (Map<String, Object>) scope.readState("answers"));
+                                    runs.completed("summary");
+                                    return value;
+                                })
+                                .name("summary")
+                                .inputs(new AgentArgument(Map.class, "answers"))
+                                .outputKey("out")
+                                .build())
+                .outputKey("out")
+                .build()
+                .run(MEMORY_ID, "in"));
     }
 
     // ── Confidence cascade ──

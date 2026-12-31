@@ -58,6 +58,10 @@ final class JitLLMOutputParser {
         pending = "";
     }
 
+    boolean stopSequenceFound() {
+        return stopped;
+    }
+
     String answer() {
         return answer.text.toString();
     }

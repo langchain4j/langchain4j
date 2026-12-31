@@ -5,6 +5,7 @@ import dev.langchain4j.model.decision.request.MessagesInput;
 import dev.langchain4j.model.decision.request.DecisionInput;
 import static dev.langchain4j.agent.tool.SearchBehavior.ALWAYS_VISIBLE;
 import static dev.langchain4j.agent.tool.ToolSpecification.METADATA_SEARCH_BEHAVIOR;
+import static dev.langchain4j.internal.Exceptions.isConfigurationError;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureGreaterThanZero;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
@@ -14,6 +15,9 @@ import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.exception.AuthenticationException;
+import dev.langchain4j.exception.ModelNotFoundException;
+import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.internal.DecisionModelInputUtils;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.model.decision.DecisionModel;
@@ -67,7 +71,8 @@ import org.slf4j.LoggerFactory;
  * as they are stored in the chat memory, which by default includes the retrieved content.
  * <p>
  * If the user message has no text, all tools are passed on. If the decision model fails or refuses to answer, the
- * {@link FallbackStrategy} applies: by default, all tools are passed on and a warning is logged.
+ * {@link FallbackStrategy} applies: by default, all tools are passed on and a warning is logged. An error in the configuration of the decision model, such as an invalid API key, fails the call whatever
+ * the strategy (see {@link FallbackStrategy}).
  *
  * @see dev.langchain4j.service.tool.search.decision.DecisionModelToolSearchStrategy
  * @since 1.21.0
@@ -88,7 +93,13 @@ public class DecisionModelFilteringToolProvider implements ToolProvider {
     private static final int DEFAULT_MAX_MESSAGE_LENGTH = 2000;
 
     /**
-     * What the tool provider does when the decision model fails.
+     * What the tool provider does when the decision model fails or refuses to answer.
+     * <p>
+     * An error in the configuration of the decision model fails the request whatever the strategy, since it
+     * would happen again for every request: an invalid API key ({@link AuthenticationException}), an unknown model
+     * ({@link ModelNotFoundException}), an input or a feature that the decision model does not support
+     * ({@link UnsupportedFeatureException}) or an invalid argument, such as a missing model name
+     * ({@link IllegalArgumentException}).
      */
     public enum FallbackStrategy {
 
@@ -177,7 +188,7 @@ public class DecisionModelFilteringToolProvider implements ToolProvider {
         try {
             return Set.copyOf(selector.select(input, candidates));
         } catch (RuntimeException e) {
-            return switch (fallbackStrategy) {
+            return switch (isConfigurationError(e) ? FallbackStrategy.FAIL : fallbackStrategy) {
                 case ALL_TOOLS -> {
                     log.warn("Failed to select tools, all tools will be passed on", e);
                     yield null;
@@ -409,7 +420,8 @@ public class DecisionModelFilteringToolProvider implements ToolProvider {
         /**
          * Sets what happens when the decision model fails.
          * <p>
-         * Default value is {@link FallbackStrategy#ALL_TOOLS}.
+         * Default value is {@link FallbackStrategy#ALL_TOOLS}. An error in the configuration of the decision model fails
+         * the call whatever the strategy (see {@link FallbackStrategy}).
          */
         public Builder fallbackStrategy(FallbackStrategy fallbackStrategy) {
             this.fallbackStrategy = fallbackStrategy;

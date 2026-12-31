@@ -663,8 +663,11 @@ public abstract class AiServices<T> {
      *         <ul>
      *             <li>When the LLM calls multiple tools, they are executed concurrently in separate threads
      *                 using the {@link Executor}.
-     *                 Each tool is executed as soon as {@link StreamingChatResponseHandler#onCompleteToolCall(CompleteToolCall)}
-     *                 is called, without waiting for other tools or for the response streaming to complete.</li>
+     *                 Each tool is executed without waiting for other tools or for the response streaming to complete:
+     *                 once {@link StreamingChatResponseHandler#onCompleteToolCall(CompleteToolCall)} is called
+     *                 for the next tool call, or, for the last tool call, once the response is complete.
+     *                 The last tool call waits for the complete response because the output token limit
+     *                 can still cut it off.</li>
      *             <li>When the LLM calls a single tool, it is executed in a separate thread using the {@link Executor}.
      *                 We cannot execute it in the same thread because, at that point,
      *                 we do not yet know how many tools the LLM will call.</li>
@@ -762,9 +765,13 @@ public abstract class AiServices<T> {
 
     /**
      * Configures a callback to be invoked before each tool execution.
+     * <p>
+     * It is invoked before the tool input guardrails run, so it sees the arguments exactly as the LLM generated them.
+     * A guardrail can still rewrite the arguments. It can also reject the call, and then the tool is not executed.
+     * When tools are executed concurrently, the callback can be invoked from several threads at the same time.
      *
      * @param beforeToolExecution A {@link Consumer} that accepts a {@link BeforeToolExecution}
-     *                            representing the tool execution request about to be executed.
+     *                            representing the tool execution request.
      * @return builder
      * @since 1.11.0
      */

@@ -15,6 +15,7 @@ import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.exception.AsyncNotSupportedException;
+import dev.langchain4j.exception.InternalServerException;
 import dev.langchain4j.exception.ContentFilteredException;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.model.decision.listener.DecisionModelListener;
@@ -41,6 +42,12 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.Test;
+import dev.langchain4j.exception.AuthenticationException;
+import dev.langchain4j.exception.ModelNotFoundException;
+import dev.langchain4j.exception.UnsupportedFeatureException;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import java.util.stream.Stream;
 
 class DecisionModelToolCallPolicyTest {
 
@@ -482,12 +489,12 @@ class DecisionModelToolCallPolicyTest {
     @Test
     void a_failure_of_the_decision_model_is_in_the_attributes_of_each_decision() {
         DecisionModelToolCallPolicy policy =
-                new DecisionModelToolCallPolicy(MockDecisionModel.thatFails(new IllegalArgumentException("down")));
+                new DecisionModelToolCallPolicy(MockDecisionModel.thatFails(new InternalServerException("down")));
 
         assertThat(policy.decide(request(CONVERSATION, call("1", "transferMoney", "{}"))).decisions())
                 .extracting(ToolCallPolicyDecision::attributes)
                 .containsExactly(Map.of(
-                        DecisionModelToolCallPolicy.MODEL_FAILURE_ATTRIBUTE, IllegalArgumentException.class.getName()));
+                        DecisionModelToolCallPolicy.MODEL_FAILURE_ATTRIBUTE, InternalServerException.class.getName()));
     }
 
     @Test
@@ -808,5 +815,29 @@ class DecisionModelToolCallPolicyTest {
                         .build())
                 .isExactlyInstanceOf(IllegalArgumentException.class)
                 .hasMessage("The retrievedContentTemplate must contain {{userMessage}}, but was: {{documents}}");
+    }
+
+    static Stream<RuntimeException> configurationErrors() {
+        return Stream.of(
+                new AuthenticationException("invalid API key"),
+                new ModelNotFoundException("unknown model"),
+                new UnsupportedFeatureException("conversations are not supported"),
+                new IllegalArgumentException("model name must be set"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("configurationErrors")
+    void a_configuration_error_of_the_decision_model_fails_the_policy_instead_of_asking_a_person(
+            RuntimeException failure) {
+        DecisionModelToolCallPolicy policy =
+                new DecisionModelToolCallPolicy(MockDecisionModel.thatFails(failure).thenRepeats());
+
+        assertThatThrownBy(() -> policy.decide(request(CONVERSATION, call("1", "transferMoney", "{}"))))
+                .isSameAs(failure);
+        assertThat(policy.decideAsync(request(CONVERSATION, call("1", "transferMoney", "{}"))))
+                .failsWithin(Duration.ofSeconds(5))
+                .withThrowableOfType(ExecutionException.class)
+                .havingCause()
+                .isSameAs(failure);
     }
 }

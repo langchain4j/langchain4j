@@ -35,6 +35,12 @@ import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
+import dev.langchain4j.exception.AuthenticationException;
+import dev.langchain4j.exception.ModelNotFoundException;
+import dev.langchain4j.exception.UnsupportedFeatureException;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import java.util.stream.Stream;
 
 class DecisionModelToolCallApproverTest {
 
@@ -448,5 +454,38 @@ class DecisionModelToolCallApproverTest {
                                 .singleText());
         assertThat(DecisionModelToolCallApprover.DEFAULT_RETRIEVED_CONTENT_TEMPLATE)
                 .isSameAs(DecisionModelToolCallPolicy.DEFAULT_RETRIEVED_CONTENT_TEMPLATE);
+    }
+
+    static Stream<RuntimeException> configurationErrors() {
+        return Stream.of(
+                new AuthenticationException("invalid API key"),
+                new ModelNotFoundException("unknown model"),
+                new UnsupportedFeatureException("conversations are not supported"),
+                new IllegalArgumentException("model name must be set"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("configurationErrors")
+    void a_configuration_error_of_the_decision_model_fails_the_approver_instead_of_escalating(
+            RuntimeException failure) {
+        DecisionModelToolCallApprover approver =
+                new DecisionModelToolCallApprover(MockDecisionModel.thatFails(failure).thenRepeats());
+        ToolExecutionRequest transfer = call("1", "transferMoney", "{}");
+        ToolCallApproverRequest request = ToolCallApproverRequest.builder()
+                .toolCalls(List.of(PendingToolCall.builder()
+                        .toolExecutionRequest(transfer)
+                        .build()))
+                .tools(TOOLS)
+                .aiMessage(AiMessage.from(transfer))
+                .messages(CONVERSATION)
+                .invocationContext(INVOCATION_CONTEXT)
+                .build();
+
+        assertThatThrownBy(() -> approver.decide(request)).isSameAs(failure);
+        assertThat(approver.decideAsync(request))
+                .failsWithin(Duration.ofSeconds(5))
+                .withThrowableOfType(ExecutionException.class)
+                .havingCause()
+                .isSameAs(failure);
     }
 }

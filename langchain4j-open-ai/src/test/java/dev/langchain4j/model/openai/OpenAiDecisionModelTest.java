@@ -938,6 +938,7 @@ class OpenAiDecisionModelTest {
     @ParameterizedTest
     @ValueSource(
             strings = {
+                "",
                 "{\"type\": \"verdict\", \"name\": \"urgent\"}",
                 "{\"type\": \"predicate\", \"name\": \"urgent\"}",
                 "{\"type\": \"predicate\", \"name\": \"urgent\", \"probability\": 1.5}",
@@ -1117,5 +1118,14 @@ class OpenAiDecisionModelTest {
         OtherModelParameters() {
             super(DefaultDecisionRequestParameters.builder().modelName("other-model"));
         }
+    }
+
+    @Test
+    void should_leave_custom_parameter_values_out_of_to_string() {
+        OpenAiDecisionRequestParameters parameters = OpenAiDecisionRequestParameters.builder()
+                .customParameters(Map.of("input", "Patient John Doe"))
+                .build();
+
+        assertThat(parameters.toString()).contains("input").doesNotContain("John Doe");
     }
 }

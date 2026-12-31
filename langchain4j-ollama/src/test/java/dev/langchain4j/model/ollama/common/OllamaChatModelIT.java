@@ -92,7 +92,7 @@ class OllamaChatModelIT extends AbstractChatModelIT {
             .temperature(0.0)
             .logRequests(false) // base64-encoded images are huge in logs
             .logResponses(true)
-            .timeout(ofSeconds(180))
+            .timeout(ofSeconds(300))
             .build();
 
     static final OpenAiChatModel OPEN_AI_CHAT_MODEL_WITH_TOOLS = OpenAiChatModel.builder()
@@ -110,7 +110,7 @@ class OllamaChatModelIT extends AbstractChatModelIT {
             .temperature(0.0)
             .logRequests(false) // base64-encoded images are huge in logs
             .logResponses(true)
-            .timeout(ofSeconds(180))
+            .timeout(ofSeconds(300))
             .build();
 
     @Override

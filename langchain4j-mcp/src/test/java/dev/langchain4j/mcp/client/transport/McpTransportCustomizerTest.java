@@ -22,7 +22,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
 import javax.net.ssl.SSLContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -195,11 +194,16 @@ class McpTransportCustomizerTest {
     void should_let_a_customizer_read_the_url_and_name_of_a_websocket_transport() throws Exception {
         register(Recording.class);
 
-        WebSocketMcpTransport.builder().url(WEBSOCKET_URL).name("weather").build().close();
+        WebSocketMcpTransport.builder()
+                .url(WEBSOCKET_URL)
+                .name("weather")
+                .build()
+                .close();
         WebSocketMcpTransport.builder().url(WEBSOCKET_URL).build().close();
 
         assertThat(NOTIFICATIONS)
-                .containsExactly("websocket " + WEBSOCKET_URL + " named weather", "websocket " + WEBSOCKET_URL + " named null");
+                .containsExactly(
+                        "websocket " + WEBSOCKET_URL + " named weather", "websocket " + WEBSOCKET_URL + " named null");
     }
 
     @Test
@@ -261,7 +265,10 @@ class McpTransportCustomizerTest {
             }
             field.setAccessible(true);
             Object value = field.get(builder);
-            assertThat(value).as("%s is set by the test", field.getName()).isNotNull().isNotEqualTo(false);
+            assertThat(value)
+                    .as("%s is set by the test", field.getName())
+                    .isNotNull()
+                    .isNotEqualTo(false);
             assertThat(field.get(copy)).as("%s is copied", field.getName()).isSameAs(value);
         }
     }
@@ -285,20 +292,7 @@ class McpTransportCustomizerTest {
     }
 
     private String requestedUrl() throws Exception {
-        transport.start(new McpOperationHandler(
-                new ConcurrentHashMap<>(),
-                List::of,
-                transport,
-                null,
-                () -> {},
-                null,
-                () -> {},
-                null,
-                null,
-                null,
-                null,
-                null,
-                null));
+        transport.start(McpOperationHandler.builder().transport(transport).build());
         CompletableFuture<String> initialized = transport.sendInitializeRequest(new McpInitializeRequest(0L));
         StreamExchange exchange = httpClient.nextExchange();
         initialized.cancel(true);

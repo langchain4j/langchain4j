@@ -327,6 +327,19 @@ class GeminiDecisionMapper {
             GeminiDecisionResponse response,
             @Nullable SuccessfulHttpResponse rawHttpResponse,
             DecisionRequest request) {
+        try {
+            return mapDecisionResponse(response, rawHttpResponse, request);
+        } catch (IllegalArgumentException e) {
+            // an answer that cannot be built, for example a blank choice, is an invalid response, not an invalid argument
+            throw new InvalidDecisionResponseException(
+                    "The response of the Gemini Decisions API is invalid: " + e.getMessage(), e);
+        }
+    }
+
+    private static DecisionResponse mapDecisionResponse(
+            GeminiDecisionResponse response,
+            @Nullable SuccessfulHttpResponse rawHttpResponse,
+            DecisionRequest request) {
         GeminiDecisionResponse.@Nullable PromptFeedback promptFeedback =
                 isBlocked(response) ? response.promptFeedback() : null;
         DecisionResponse.Builder builder = DecisionResponse.builder()

@@ -5,9 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.langchain4j.exception.JsonException;
-import java.util.List;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
@@ -18,20 +16,9 @@ import org.mockito.Mockito;
 class McpOperationHandlerRobustnessTest {
 
     private McpOperationHandler handler() {
-        return new McpOperationHandler(
-                new ConcurrentHashMap<>(),
-                List::of,
-                Mockito.mock(McpTransport.class),
-                m -> {},
-                () -> {},
-                () -> {},
-                () -> {},
-                u -> {},
-                null,
-                null,
-                null,
-                null,
-                null);
+        return McpOperationHandler.builder()
+                .transport(Mockito.mock(McpTransport.class))
+                .build();
     }
 
     @Test
@@ -59,8 +46,7 @@ class McpOperationHandlerRobustnessTest {
 
     @Test
     void ignores_a_batch_array_rather_than_failing() {
-        assertThatCode(() -> handler().onMessage("[{\"id\":1,\"result\":{}}]"))
-                .doesNotThrowAnyException();
+        assertThatCode(() -> handler().onMessage("[{\"id\":1,\"result\":{}}]")).doesNotThrowAnyException();
     }
 
     @Test
@@ -76,8 +62,7 @@ class McpOperationHandlerRobustnessTest {
 
     @Test
     void ignores_an_unusable_id_rather_than_failing() {
-        assertThatCode(() -> handler().onMessage("{\"id\":{},\"result\":{}}"))
-                .doesNotThrowAnyException();
+        assertThatCode(() -> handler().onMessage("{\"id\":{},\"result\":{}}")).doesNotThrowAnyException();
     }
 
     @Test

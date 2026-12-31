@@ -5,6 +5,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import dev.langchain4j.agentic.planner.AgentArgument;
 import dev.langchain4j.model.chat.request.json.JsonAnyOfSchema;
 import dev.langchain4j.model.chat.request.json.JsonArraySchema;
+import dev.langchain4j.model.chat.request.json.JsonBooleanSchema;
+import dev.langchain4j.model.chat.request.json.JsonIntegerSchema;
+import dev.langchain4j.model.chat.request.json.JsonNumberSchema;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import dev.langchain4j.model.chat.request.json.JsonReferenceSchema;
 import dev.langchain4j.model.chat.request.json.JsonSchemaElement;
@@ -17,6 +20,25 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 class McpSchemaToTypeTest {
+
+    @Test
+    void enum_constraints_do_not_change_primitive_argument_types() {
+        JsonObjectSchema parameters = JsonObjectSchema.builder()
+                .addProperty(
+                        "count",
+                        JsonIntegerSchema.builder().enumValues(List.of(1)).build())
+                .addProperty(
+                        "ratio",
+                        JsonNumberSchema.builder().enumValues(List.of(0.5)).build())
+                .addProperty(
+                        "enabled",
+                        JsonBooleanSchema.builder().enumValues(List.of(true)).build())
+                .build();
+
+        assertThat(McpSchemaToType.arguments(parameters, new String[] {"count", "ratio", "enabled"}))
+                .extracting(AgentArgument::type)
+                .containsExactly(Integer.class, Double.class, Boolean.class);
+    }
 
     @Test
     @Timeout(value = 10, unit = TimeUnit.SECONDS)

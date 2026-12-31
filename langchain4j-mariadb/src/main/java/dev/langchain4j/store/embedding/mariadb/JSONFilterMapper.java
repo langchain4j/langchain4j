@@ -8,7 +8,8 @@ class JSONFilterMapper extends MariaDbFilterMapper {
     }
 
     String formatKey(String key) {
-        String escapedKey = key.replace("\\", "\\\\").replace("'", "''");
-        return "JSON_VALUE(" + this.metadataColumn + ", '$." + escapedKey + "')";
+        String jsonPath = "$.\"" + key.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+        String sqlLiteral = jsonPath.replace("\\", "\\\\").replace("'", "''");
+        return "JSON_VALUE(" + this.metadataColumn + ", '" + sqlLiteral + "')";
     }
 }

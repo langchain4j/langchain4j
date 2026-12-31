@@ -33,6 +33,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -466,6 +467,50 @@ class DetachedAsyncAgentTest {
     }
 
     @Test
+    void root_call_from_the_listener_notified_of_the_suspension_of_a_detached_agent_is_refused() throws Exception {
+        SuspendingRemediation remediation = new SuspendingRemediation();
+        AtomicReference<Throwable> refusal = new AtomicReference<>();
+        CountDownLatch called = new CountDownLatch(1);
+        AtomicReference<RolloutAnalysisWithMemory> workflow = new AtomicReference<>();
+        workflow.set(AgenticServices.sequenceBuilder(RolloutAnalysisWithMemory.class)
+                .subAgents(new Analysis(), remediation)
+                .outputKey("decision")
+                .listener(new AgentListener() {
+                    @Override
+                    public void onAgenticSystemSuspended(AgenticScope agenticScope) {
+                        // notified by the thread of the remediation, which is telling its completion: the scope
+                        // still tracks that agent as running, so this call would wait for itself forever
+                        try {
+                            workflow.get().analyze("rollout-1", "again");
+                        } catch (Exception e) {
+                            refusal.set(e);
+                        } finally {
+                            called.countDown();
+                        }
+                    }
+                })
+                .build());
+
+        assertThat(workflow.get().analyze("rollout-1", "canary")).isEqualTo("promote canary");
+        remediation.release.countDown();
+
+        assertThat(called.await(10, SECONDS)).as("call of the listener over").isTrue();
+        assertThat(refusal.get())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Cannot call the root agent on the AgenticScope 'rollout-1'")
+                .hasMessageContaining("'remediate'");
+
+        // the scope is not left waiting for the remediation: the next call on the same memory id resumes it
+        AgenticScope scope = workflow.get().getAgenticScope("rollout-1");
+        scope.completePendingResponse("remediate:task-1", "more input");
+        CompletableFuture<String> nextCall =
+                CompletableFuture.supplyAsync(() -> workflow.get().analyze("rollout-1", "canary"));
+        assertThat(nextCall.get(10, SECONDS)).isEqualTo("promote canary");
+        await().atMost(10, SECONDS)
+                .until(() -> "fixed with more input".equals(scope.state().get("fix")));
+    }
+
+    @Test
     void a_later_agent_reading_the_result_of_a_suspending_async_agent_suspends_the_root_call() {
         SuspendingRemediation remediation = new SuspendingRemediation();
         remediation.release.countDown();
@@ -579,16 +624,19 @@ class DetachedAsyncAgentTest {
         assertThat(workflow.analyze("rollout-1", "canary")).isEqualTo("promote canary");
 
         String savedAtRootEnd = store.getJson(key);
-        assertThat(savedAtRootEnd).contains("\"decision\":\"promote canary\"").doesNotContain("\"fix\"");
+        assertThat(savedAtRootEnd).contains("\"decision\":\"promote canary\"").doesNotContain("\"fix\":\"");
         // the invocation of the pending agent is saved too, with its output still pending
         assertThat(savedAtRootEnd).contains("\"agentName\":\"remediate\"").contains("\"output\":\"<pending>\"");
+        // and so is the record that it is still running, for a call on a scope loaded from this copy to invoke it again
+        assertThat(savedAtRootEnd).contains("pendingAsyncInvocations").contains("\"outputKey\":\"fix\"");
 
         remediation.release.countDown();
-        await().atMost(10, SECONDS).until(() -> store.getJson(key).contains("\"fix\""));
+        await().atMost(10, SECONDS).until(() -> store.getJson(key).contains("\"fix\":\""));
 
         assertThat(store.getJson(key))
                 .contains("\"fix\":\"fixed after promote canary\"")
-                .doesNotContain("<pending>");
+                .doesNotContain("<pending>")
+                .doesNotContain("pendingAsyncInvocations");
     }
 
     @Test

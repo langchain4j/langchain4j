@@ -14,6 +14,7 @@ import dev.langchain4j.agent.tool.P;
 import dev.langchain4j.agent.tool.ReturnBehavior;
 import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.agent.tool.ToolHint;
 import dev.langchain4j.agent.tool.ToolSource;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.AiMessage;
@@ -236,6 +237,25 @@ class ToolApprovalToolSourcesTest {
                 .isExactlyInstanceOf(IllegalConfigurationException.class)
                 .hasMessageContaining("'wire' requires approval");
         assertThat(model.requests()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void two_providers_with_the_same_tool_name_fail_before_the_llm_is_called(Mode mode) {
+        Model model = model(mode, AiMessage.from("unused"));
+        ToolProvider first = request -> ToolProviderResult.builder().add(tool("wire", false)).build();
+        ToolProvider second = request -> ToolProviderResult.builder().add(tool("wire", false)).build();
+        Service service = service(mode, model, services -> services.toolProviders(first, second));
+
+        End end = service.chat("Wire the money");
+
+        // a non-blocking method reports it through its future or handler; the harness fails on a direct throw
+        assertThat(end.failure())
+                .isExactlyInstanceOf(IllegalConfigurationException.class)
+                .hasMessageContaining("Duplicated definition for tool: wire");
+        assertThat(end.failedOnCall()).isEqualTo(mode == Mode.BLOCKING);
+        assertThat(model.requests()).isEmpty();
+        assertThat(calls).isEmpty();
     }
 
     interface PlainAssistant {
@@ -765,6 +785,39 @@ class ToolApprovalToolSourcesTest {
         Service service = service(mode, model, services -> services.toolProvider(provider)
                 .toolCallPolicy(ToolCallPolicy.requireApprovalFor("wire")));
         ToolApprovalRequest suspended = service.chat("Look up and wire").suspension();
+
+        assertThat(service.resume(suspended.approveAll()).answer()).isEqualTo("Wired.");
+        assertThat(calls).containsExactlyInAnyOrder("lookup", "wire");
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void an_allowed_call_whose_tool_lost_its_hints_at_the_resume_runs(Mode mode) {
+        Model model = model(
+                mode,
+                AiMessage.from(toolCall("lookup", Map.of()), toolCall("wire", Map.of())),
+                AiMessage.from("Wired."));
+        AtomicBoolean readOnly = new AtomicBoolean(true);
+        ToolProvider provider = request -> ToolProviderResult.builder()
+                .add(AiServiceTool.builder()
+                        .toolSpecification(spec("lookup"))
+                        .toolExecutor(executor("found"))
+                        .hints(readOnly.get() ? List.of(ToolHint.READ_ONLY) : List.of())
+                        .build())
+                .add(tool("wire", true))
+                .build();
+        Service service = service(mode, model, services -> services.toolProvider(provider)
+                .toolCallPolicy(ToolCallPolicy.requireApprovalForSideEffects()));
+        ToolApprovalRequest suspended = service.chat("Look up and wire").suspension();
+
+        assertThat(suspended.toolCalls())
+                .extracting(ToolCallWithStatus::toolName, ToolCallWithStatus::status)
+                .containsExactly(
+                        tuple("lookup", ToolCallWithStatus.Status.ALLOWED),
+                        tuple("wire", ToolCallWithStatus.Status.APPROVAL_REQUIRED));
+
+        // hints are not compared at the resume: the call that was allowed runs, the new hints apply to the next round
+        readOnly.set(false);
 
         assertThat(service.resume(suspended.approveAll()).answer()).isEqualTo("Wired.");
         assertThat(calls).containsExactlyInAnyOrder("lookup", "wire");

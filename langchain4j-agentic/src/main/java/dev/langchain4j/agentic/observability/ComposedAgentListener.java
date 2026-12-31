@@ -2,6 +2,7 @@ package dev.langchain4j.agentic.observability;
 
 import dev.langchain4j.Internal;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Iterator;
@@ -124,6 +125,12 @@ public class ComposedAgentListener implements AgentListener {
         notifyEachInReverse(listener -> listener.onAgenticSystemSuspended(agenticScope));
     }
 
+    @Override
+    public void afterAgenticScopeRolledBack(
+            final AgenticScope agenticScope, final AgenticScopeCheckpoint checkpoint) {
+        notifyEach(listener -> listener.afterAgenticScopeRolledBack(agenticScope, checkpoint));
+    }
+
     private void notifyEach(Consumer<AgentListener> notification) {
         notifyEach(listeners.iterator(), notification);
     }
@@ -177,6 +184,20 @@ public class ComposedAgentListener implements AgentListener {
             return listeners.containsAll(composed.listeners);
         }
         return listeners.contains(listener);
+    }
+
+    /**
+     * @return whether the given listener is not registered yet in the current one of an agent, which can be a
+     *         composition of several listeners
+     */
+    public static boolean isNewListener(AgentListener currentListener, AgentListener newListener) {
+        if (newListener == currentListener) {
+            return false;
+        }
+        if (currentListener instanceof ComposedAgentListener composed) {
+            return !composed.contains(newListener);
+        }
+        return true;
     }
 
     @Override

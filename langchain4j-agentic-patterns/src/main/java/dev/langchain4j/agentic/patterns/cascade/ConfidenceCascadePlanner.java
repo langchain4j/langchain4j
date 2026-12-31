@@ -1,15 +1,17 @@
 package dev.langchain4j.agentic.patterns.cascade;
 
+import static dev.langchain4j.agentic.internal.AgentUtil.intState;
 import static dev.langchain4j.internal.Exceptions.illegalArgument;
+import static dev.langchain4j.internal.Exceptions.isConfigurationError;
+import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
+import dev.langchain4j.agentic.patterns.internal.DecisionInputs;
 import dev.langchain4j.Experimental;
 import dev.langchain4j.agentic.internal.DelayedResponse;
-import dev.langchain4j.agentic.internal.SuspendedResponse;
 import dev.langchain4j.agentic.planner.Action;
-import dev.langchain4j.agentic.planner.AgentArgument;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.AgenticSystemTopology;
 import dev.langchain4j.agentic.planner.InitPlanningContext;
@@ -17,17 +19,24 @@ import dev.langchain4j.agentic.planner.Planner;
 import dev.langchain4j.agentic.planner.PlanningContext;
 import dev.langchain4j.agentic.scope.AgentInvocation;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
 import dev.langchain4j.data.message.Content;
-import dev.langchain4j.internal.Json;
+import dev.langchain4j.exception.AuthenticationException;
+import dev.langchain4j.exception.ModelNotFoundException;
+import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.model.decision.DecisionModel;
 import dev.langchain4j.model.decision.request.DecisionRequest;
 import dev.langchain4j.model.decision.request.YesNoQuestion;
 import dev.langchain4j.model.decision.response.DecisionResponse;
-import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CancellationException;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -65,8 +74,11 @@ import org.slf4j.LoggerFactory;
  * an answer addresses the request, but it cannot verify facts. Probabilities are not calibrated in the same way by
  * every decision model, so the acceptance threshold must be tuned on the decision model in use and tuned again when
  * it changes. The request and the answers are untrusted input to the grade, so a crafted request or answer can
- * influence it: the cascade trades cost against quality, it is not a security or review boundary. A failure of the
- * decision model fails the invocation of the cascade.
+ * influence it: the cascade trades cost against quality, it is not a security or review boundary.
+ * <p>
+ * By default, a failure of the decision model fails the invocation of the cascade. With a
+ * {@link Builder#fallbackStrategy(FallbackStrategy) fallback strategy}, the cascade can instead return the answer of
+ * the tier without a grade, or escalate to the next tier, when the answer cannot be graded.
  * <p>
  * A planner instance holds the state of a single invocation and is not thread-safe, so the agentic system must be
  * given a supplier creating a new instance at each invocation, for example
@@ -74,7 +86,7 @@ import org.slf4j.LoggerFactory;
  * that is initialized a second time fails with an {@link IllegalStateException}.
  * <p>
  * A planner is created with one of the constructors, or through its {@link #builder() builder}, which also allows
- * replacing the text of the question.
+ * replacing the text of the question and setting a fallback strategy.
  */
 @Experimental
 public class ConfidenceCascadePlanner implements Planner {
@@ -91,6 +103,36 @@ public class ConfidenceCascadePlanner implements Planner {
      */
     public static final String QUESTION_NAME = "accepted";
 
+    /**
+     * What the cascade does when the answer of a tier cannot be graded.
+     * <p>
+     * An answer cannot be graded when the call to the decision model fails for this request, for instance because of
+     * a timeout, a rate limit, a server or network error, an invalid response, or because the decision model refuses
+     * to answer. Errors in the configuration fail the invocation of the cascade with every strategy, since they would
+     * happen again for every request: an invalid API key ({@link AuthenticationException}), an unknown model
+     * ({@link ModelNotFoundException}), an input that the decision model does not support
+     * ({@link UnsupportedFeatureException}) or an invalid argument, such as a missing model name
+     * ({@link IllegalArgumentException}).
+     * A cancellation or an interruption also always fails the invocation.
+     */
+    public enum FallbackStrategy {
+
+        /**
+         * Fail the invocation of the cascade with the error of the decision model.
+         */
+        FAIL,
+
+        /**
+         * Return the answer of the tier without a grade, as if it was accepted, and log a warning.
+         */
+        ACCEPT,
+
+        /**
+         * Try the next tier, as if the answer was rejected, and log a warning.
+         */
+        ESCALATE
+    }
+
     static final String ANSWER_KEY = "candidateAnswer";
 
     private static final String CONFIDENCE_CASCADE_KEY_PREFIX = "confidence-cascade-";
@@ -102,6 +144,7 @@ public class ConfidenceCascadePlanner implements Planner {
     private final DecisionModel decisionModel;
     private final double acceptanceThreshold;
     private final YesNoQuestion question;
+    private final FallbackStrategy fallbackStrategy;
 
     private List<String> inputKeys;
     private List<AgentInstance> tiers;
@@ -179,6 +222,7 @@ public class ConfidenceCascadePlanner implements Planner {
                 .text(ensureNotBlank(getOrDefault(builder.question, DEFAULT_QUESTION), "question"))
                 .yesWhen(builder.acceptanceCriterion)
                 .build();
+        this.fallbackStrategy = getOrDefault(builder.fallbackStrategy, FallbackStrategy.FAIL);
     }
 
     public static Builder builder() {
@@ -193,11 +237,7 @@ public class ConfidenceCascadePlanner implements Planner {
                     + "at each invocation, for example "
                     + "planner(() -> new ConfidenceCascadePlanner(decisionModel, 0.5))");
         }
-        // framework-provided arguments, like @MemoryId, are not part of the request
-        this.inputKeys = initPlanningContext.plannerAgent().arguments().stream()
-                .map(AgentArgument::name)
-                .filter(name -> !name.startsWith("@"))
-                .toList();
+        this.inputKeys = DecisionInputs.keys(initPlanningContext.plannerAgent());
         if (inputKeys.isEmpty()) {
             throw new IllegalArgumentException("ConfidenceCascadePlanner requires a typed agent interface whose "
                     + "method arguments are the request graded together with the answer of each tier");
@@ -259,13 +299,19 @@ public class ConfidenceCascadePlanner implements Planner {
 
         Object answer = invocation.output();
         if (scopeOutput(current, planningContext.agenticScope()) instanceof DelayedResponse<?> delayedResponse) {
-            if (!delayedResponse.isDone() && delayedResponse instanceof SuspendedResponse<?>) {
+            if (delayedResponse.suspendsTheSystem()) {
                 // the answer, for instance from a human, will be graded when the cascade is resumed
                 pending = true;
                 return suspend();
             }
             // an asynchronous tier: the grade has to wait for its answer
-            answer = planningContext.agenticScope().readState(current.outputKey());
+            try {
+                answer = planningContext.agenticScope().readState(current.outputKey());
+            } catch (AgenticSystemSuspendedException e) {
+                // the asynchronous tier left a question, whose answer will be graded when the cascade is resumed
+                pending = true;
+                return suspend();
+            }
         } else if (DelayedResponse.PENDING.equals(answer)) {
             throw new IllegalStateException("The answer of the tier '" + current.name() + "' is not available yet, "
                     + "but the tier has no output key where ConfidenceCascadePlanner can read it when it arrives: "
@@ -286,7 +332,22 @@ public class ConfidenceCascadePlanner implements Planner {
             return done(answer);
         }
 
-        double probability = acceptance(planningContext, answer);
+        DecisionRequest request = gradingRequest(planningContext, answer);
+        DecisionResponse response;
+        try {
+            response = decisionModel.decide(request);
+        } catch (RuntimeException failure) {
+            if (fallbackStrategy == FallbackStrategy.FAIL || mustNotFallBack(failure)) {
+                throw failure;
+            }
+            return fallBack(current, answer, "the decision model failed", failure);
+        }
+        planningContext.reportDecisionModelResponse(response);
+        if (fallbackStrategy != FallbackStrategy.FAIL && response.isRefused(QUESTION_NAME)) {
+            return fallBack(current, answer, "the decision model refused to answer", null);
+        }
+
+        double probability = response.yesNo(QUESTION_NAME).probability();
         if (probability >= acceptanceThreshold) {
             LOG.info("Accepting the answer of the tier '{}', graded {}", current.name(), probability);
             return done(answer);
@@ -300,40 +361,59 @@ public class ConfidenceCascadePlanner implements Planner {
         return call(next);
     }
 
-    private double acceptance(PlanningContext planningContext, Object answer) {
+    private DecisionRequest gradingRequest(PlanningContext planningContext, Object answer) {
         AgenticScope agenticScope = planningContext.agenticScope();
         Map<String, Object> input = new LinkedHashMap<>();
         inputKeys.forEach(key -> input.put(key, agenticScope.readState(key)));
-        input.put(ANSWER_KEY, answerValue(answer));
-        DecisionResponse response = decisionModel.decide(DecisionRequest.builder()
+        input.put(ANSWER_KEY, DecisionInputs.plainValue(answer));
+        return DecisionRequest.builder()
                 .inputFields(input)
                 .question(QUESTION_NAME, question)
-                .build());
-        planningContext.reportDecisionModelResponse(response);
-        return response.yesNo(QUESTION_NAME).probability();
+                .build();
     }
 
     /**
-     * The answer as the decision model accepts it: a plain value is sent as it is, any other object is converted to
-     * maps and lists through a JSON round trip.
+     * Applies the fallback strategy to an answer that could not be graded.
+     *
+     * @param failure the failure of the decision model, or {@code null} when it refused to answer
      */
-    private static Object answerValue(Object answer) {
-        return isPlain(answer) ? answer : Json.fromJson(Json.toJson(answer), Object.class);
+    private Action fallBack(AgentInstance current, Object answer, String reason, @Nullable RuntimeException failure) {
+        if (fallbackStrategy == FallbackStrategy.ACCEPT) {
+            LOG.warn(
+                    "Could not grade the answer of the tier '{}' ({}), returning it without a grade",
+                    current.name(),
+                    reason,
+                    failure);
+            return done(answer);
+        }
+        AgentInstance next = tiers.get(++tier);
+        LOG.warn(
+                "Could not grade the answer of the tier '{}' ({}), escalating to '{}'",
+                current.name(),
+                reason,
+                next.name(),
+                failure);
+        return call(next);
     }
 
-    private static boolean isPlain(Object value) {
-        if (value == null
-                || value instanceof String
-                || value instanceof Number
-                || value instanceof Boolean
-                || value instanceof Content) {
+    /**
+     * Whether a failure of the decision model must fail the cascade whatever the fallback strategy: an error in the
+     * configuration, which would happen again for every request, a cancellation or an interruption.
+     */
+    private static boolean mustNotFallBack(RuntimeException failure) {
+        Throwable cause = unwrapCompletionException(failure);
+        if (isConfigurationError(cause)
+                || cause instanceof CancellationException
+                || Thread.currentThread().isInterrupted()) {
             return true;
         }
-        if (value instanceof Map<?, ?> map) {
-            return map.values().stream().allMatch(ConfidenceCascadePlanner::isPlain);
+        Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>()); // a cause chain can have a cycle
+        for (Throwable t = cause; t != null && seen.add(t); t = t.getCause()) {
+            if (t instanceof InterruptedException) {
+                return true;
+            }
         }
-        return value instanceof Collection<?> collection
-                && collection.stream().allMatch(ConfidenceCascadePlanner::isPlain);
+        return false;
     }
 
     /** The latest answer obtained, read from the scope after a restore. */
@@ -367,18 +447,14 @@ public class ConfidenceCascadePlanner implements Planner {
 
     @Override
     public void restoreExecutionState(Map<String, Object> state) {
-        if (state.get(TIER_STATE_KEY) instanceof Number savedTier) {
-            this.tier = savedTier.intValue();
-        }
+        this.tier = intState(state, TIER_STATE_KEY, tier);
         if (state.get(PENDING_STATE_KEY) instanceof Boolean savedPending) {
             this.pending = savedPending;
         }
         if (state.get(TIER_NAME_STATE_KEY) instanceof String savedTierName) {
             this.restoredTierName = savedTierName;
         }
-        if (state.get(ANSWERED_STATE_KEY) instanceof Number savedAnswered) {
-            this.answered = savedAnswered.intValue();
-        }
+        this.answered = intState(state, ANSWERED_STATE_KEY, answered);
     }
 
     @Override
@@ -392,6 +468,7 @@ public class ConfidenceCascadePlanner implements Planner {
         private Double acceptanceThreshold;
         private String acceptanceCriterion;
         private String question;
+        private FallbackStrategy fallbackStrategy;
 
         private Builder() {}
 
@@ -433,6 +510,18 @@ public class ConfidenceCascadePlanner implements Planner {
          */
         public Builder question(String question) {
             this.question = question;
+            return this;
+        }
+
+        /**
+         * Sets what the cascade does when the answer of a tier cannot be graded, because the decision model fails or
+         * refuses to answer: fail, return the answer without a grade, or try the next tier. Errors in the
+         * configuration fail the cascade with every strategy, see {@link FallbackStrategy}.
+         * <p>
+         * Default value is {@link FallbackStrategy#FAIL}.
+         */
+        public Builder fallbackStrategy(FallbackStrategy fallbackStrategy) {
+            this.fallbackStrategy = fallbackStrategy;
             return this;
         }
 

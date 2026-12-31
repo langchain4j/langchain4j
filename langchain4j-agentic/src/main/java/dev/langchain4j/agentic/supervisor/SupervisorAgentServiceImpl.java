@@ -15,6 +15,7 @@ import dev.langchain4j.agentic.internal.AgentHelpers;
 import dev.langchain4j.agentic.internal.Context;
 import dev.langchain4j.agentic.internal.CurrentPlanningContext;
 import dev.langchain4j.agentic.internal.ResolvedParameters;
+import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.AgenticService;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.memory.ChatMemory;
@@ -23,6 +24,7 @@ import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.service.IllegalConfigurationException;
 import java.lang.reflect.Method;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.List;
 import java.util.function.Function;
 
@@ -40,8 +42,6 @@ public class SupervisorAgentServiceImpl<T> extends AbstractServiceBuilder<T, Sup
 
     private Function<AgenticScope, String> requestGenerator;
     private String supervisorContext;
-    private ChatModel contextSummarizerModel;
-    private Context.ContextSummarizer contextSummarizer;
 
     public SupervisorAgentServiceImpl(Class<T> agentServiceClass, Method agenticMethod) {
         this(agentServiceClass, agenticMethod, null);
@@ -78,17 +78,21 @@ public class SupervisorAgentServiceImpl<T> extends AbstractServiceBuilder<T, Sup
 
         Context.ContextSummarizer summarizer = contextSummarizer();
         AtomicBoolean subagentsDescriptionsChecked = new AtomicBoolean();
-        return build(() -> new SupervisorPlanner(
+        // its planners are created before the supervisor itself, the first one while it is being built, and ask for
+        // its agent id later
+        AtomicReference<AgentInstance> supervisor = new AtomicReference<>();
+        T agent = build(() -> new SupervisorPlanner(
                 chatModel,
                 chatMemoryProvider,
                 maxAgentsInvocations,
                 contextStrategy,
                 responseStrategy,
                 requestGenerator,
-                outputKey,
-                output,
                 summarizer,
-                subagentsDescriptionsChecked));
+                subagentsDescriptionsChecked,
+                () -> supervisor.get().agentId()));
+        supervisor.set((AgentInstance) agent);
+        return agent;
     }
 
     public static SupervisorAgentService<SupervisorAgent> builder() {
@@ -151,19 +155,19 @@ public class SupervisorAgentServiceImpl<T> extends AbstractServiceBuilder<T, Sup
         return "Supervisor";
     }
 
-    private synchronized Context.ContextSummarizer contextSummarizer() {
+    /**
+     * @return the summarizer of the context of the supervisor being built, shared by the planners of all its
+     *         invocations, or {@code null} when its context strategy does not summarize
+     */
+    private Context.ContextSummarizer contextSummarizer() {
         if (contextStrategy == SupervisorContextStrategy.CHAT_MEMORY) {
             return null;
         }
-        if (contextSummarizer == null || contextSummarizerModel != chatModel) {
-            if (chatModel == null) {
-                throw new IllegalConfigurationException(
-                        "A ChatModel is required to summarize context for a supervisor agent.");
-            }
-            contextSummarizerModel = chatModel;
-            contextSummarizer = Context.createSummarizer(chatModel, CurrentPlanningContext::reportChatModelResponse);
+        if (chatModel == null) {
+            throw new IllegalConfigurationException(
+                    "A ChatModel is required to summarize context for a supervisor agent.");
         }
-        return contextSummarizer;
+        return Context.createSummarizer(chatModel, CurrentPlanningContext::reportChatModelResponse);
     }
 
     /**
@@ -181,10 +185,7 @@ public class SupervisorAgentServiceImpl<T> extends AbstractServiceBuilder<T, Sup
                 .ifPresent(this::requestGenerator);
 
         boolean chatModelSupplied = helpers.select(ChatModelSupplier.class)
-                .map(helper -> {
-                    checkReturnType(helper.method(), ChatModel.class);
-                    return invokeSupplierWithResolvers(agentServiceClass, helper, ChatModel.class);
-                })
+                .map(helper -> invokeSupplierWithResolvers(agentServiceClass, helper, ChatModel.class))
                 .map(this::chatModel)
                 .isPresent();
 

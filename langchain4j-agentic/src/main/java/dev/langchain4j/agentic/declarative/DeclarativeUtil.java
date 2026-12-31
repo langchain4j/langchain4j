@@ -1,6 +1,7 @@
 package dev.langchain4j.agentic.declarative;
 
 import static dev.langchain4j.agentic.internal.AgentUtil.getAnnotatedMethodOnClass;
+import static dev.langchain4j.agentic.internal.AgentUtil.rethrowSuspension;
 import static dev.langchain4j.agentic.internal.AgentUtil.validateAgentClass;
 
 import dev.langchain4j.Internal;
@@ -22,6 +23,7 @@ import dev.langchain4j.agentic.planner.AgentCondition;
 import dev.langchain4j.agentic.planner.AgenticService;
 import dev.langchain4j.agentic.planner.AgenticSystemConfigurationException;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticScopeStore;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.model.chat.ChatModel;
@@ -116,9 +118,9 @@ public class DeclarativeUtil {
     private static boolean configureAgentFeatures(AgentHelpers helpers, AgentBuilder<?, ?> agentBuilder) {
         Class<?> agentType = helpers.agentType();
         checkNoDecisionSuppliers(helpers);
+        checkNoAgenticScopeStoreSupplier(helpers);
 
         helpers.select(ToolsSupplier.class).ifPresent(helper -> {
-            checkReturnType(helper.method(), Object.class);
             Object tools = invokeSupplierWithResolvers(agentType, helper, Object.class);
             if (tools instanceof Map) {
                 agentBuilder.tools((Map<ToolSpecification, ToolExecutor>) tools);
@@ -130,12 +132,10 @@ public class DeclarativeUtil {
         });
 
         helpers.select(ToolProviderSupplier.class).ifPresent(helper -> {
-            checkReturnType(helper.method(), ToolProvider.class);
             agentBuilder.toolProvider(invokeSupplierWithResolvers(agentType, helper, ToolProvider.class));
         });
 
         helpers.select(ToolSearchStrategySupplier.class).ifPresent(helper -> {
-            checkReturnType(helper.method(), ToolSearchStrategy.class);
             agentBuilder.toolSearchStrategy(invokeSupplierWithResolvers(agentType, helper, ToolSearchStrategy.class));
         });
 
@@ -147,12 +147,10 @@ public class DeclarativeUtil {
         });
 
         helpers.select(ContentRetrieverSupplier.class).ifPresent(helper -> {
-            checkReturnType(helper.method(), ContentRetriever.class);
             agentBuilder.contentRetriever(invokeSupplierWithResolvers(agentType, helper, ContentRetriever.class));
         });
 
         helpers.select(RetrievalAugmentorSupplier.class).ifPresent(helper -> {
-            checkReturnType(helper.method(), RetrievalAugmentor.class);
             agentBuilder.retrievalAugmentor(invokeSupplierWithResolvers(agentType, helper, RetrievalAugmentor.class));
         });
 
@@ -164,7 +162,6 @@ public class DeclarativeUtil {
         });
 
         helpers.select(ChatMemorySupplier.class).ifPresent(helper -> {
-            checkReturnType(helper.method(), ChatMemory.class);
             agentBuilder.chatMemory(invokeSupplierWithResolvers(agentType, helper, ChatMemory.class));
         });
 
@@ -262,6 +259,7 @@ public class DeclarativeUtil {
 
     private static void configureDecisionAgentFeatures(AgentHelpers helpers, DecisionAgentBuilder<?> builder) {
         Class<?> agentType = helpers.agentType();
+        checkNoAgenticScopeStoreSupplier(helpers);
         for (Class<? extends Annotation> chatModelAnnotation :
                 List.of(ChatModelSupplier.class, StreamingChatModelSupplier.class)) {
             if (helpers.select(chatModelAnnotation).isPresent()) {
@@ -336,6 +334,7 @@ public class DeclarativeUtil {
         try {
             return (T) method.invoke(null, args);
         } catch (IllegalAccessException | InvocationTargetException e) {
+            rethrowSuspension(e);
             throw new RuntimeException(e);
         }
     }
@@ -377,8 +376,8 @@ public class DeclarativeUtil {
 
     /**
      * Applies to the builder of a workflow, planner or supervisor agent the helpers common to every kind of them:
-     * the {@link BeforeCall}, the {@link ErrorHandler}, the {@link AgentListenerSupplier} and the
-     * {@link ActivationCondition} without value.
+     * the {@link BeforeCall}, the {@link ErrorHandler}, the {@link AgentListenerSupplier}, the
+     * {@link AgenticScopeStoreSupplier} and the {@link ActivationCondition} without value.
      *
      * @throws AgenticSystemConfigurationException if the agent has a helper method applying only to an AI agent or a
      * decision agent, which would be silently ignored
@@ -389,9 +388,30 @@ public class DeclarativeUtil {
         buildBeforeCall(helpers).ifPresent(builder::beforeCall);
         buildErrorHandler(helpers).ifPresent(builder::errorHandler);
         buildListener(helpers, builder::listener);
+        helpers.select(AgenticScopeStoreSupplier.class).ifPresent(helper -> {
+            builder.agenticScopeStore(
+                    invokeSupplierWithResolvers(helpers.agentType(), helper, AgenticScopeStore.class));
+        });
         AgentCondition activationCondition = activationCondition(helpers);
         if (activationCondition != null) {
             builder.activationCondition(activationCondition.description(), activationCondition.predicate());
+        }
+    }
+
+    /**
+     * Checks that the given agent, which orchestrates no subagents and so has no scope of its own, has no helper
+     * method annotated with {@link AgenticScopeStoreSupplier}, which would be silently ignored.
+     *
+     * @throws AgenticSystemConfigurationException if it has
+     */
+    public static void checkNoAgenticScopeStoreSupplier(AgentHelpers helpers) {
+        if (helpers.select(AgenticScopeStoreSupplier.class).isPresent()) {
+            throw new AgenticSystemConfigurationException("The agent "
+                    + helpers.agentType().getName() + " declares a method annotated with @"
+                    + AgenticScopeStoreSupplier.class.getSimpleName()
+                    + ", which applies only to a workflow, a supervisor or a planner agent. This agent orchestrates no "
+                    + "subagents, so it works on the scope of the agentic system it is part of: declare the store on the "
+                    + "root agent of that system.");
         }
     }
 
@@ -472,10 +492,8 @@ public class DeclarativeUtil {
     }
 
     public static Optional<Executor> parallelExecutor(AgentHelpers helpers) {
-        return helpers.select(ParallelExecutor.class).map(helper -> {
-            checkReturnType(helper.method(), Executor.class);
-            return invokeSupplierWithResolvers(helpers.agentType(), helper, Executor.class);
-        });
+        return helpers.select(ParallelExecutor.class)
+                .map(helper -> invokeSupplierWithResolvers(helpers.agentType(), helper, Executor.class));
     }
 
     private static Optional<Function<ErrorContext, ErrorRecoveryResult>> buildErrorHandler(AgentHelpers helpers) {
@@ -504,10 +522,7 @@ public class DeclarativeUtil {
      */
     public static AgentListener agentListener(AgentHelpers helpers) {
         return helpers.select(AgentListenerSupplier.class)
-                .map(helper -> {
-                    checkReturnType(helper.method(), AgentListener.class);
-                    return invokeSupplierWithResolvers(helpers.agentType(), helper, AgentListener.class);
-                })
+                .map(helper -> invokeSupplierWithResolvers(helpers.agentType(), helper, AgentListener.class))
                 .orElse(null);
     }
 
@@ -544,9 +559,11 @@ public class DeclarativeUtil {
      * Invokes a supplier method, a static method of the agent type or an instance method of a helper object: all its
      * parameters must be provided by the registered {@link SupplierParameterResolver}s.
      *
+     * @throws IllegalArgumentException if the method does not return the given type
      * @throws AgenticSystemConfigurationException if a parameter is not supported by any resolver
      */
     public static <T> T invokeSupplierWithResolvers(Class<?> agentType, HelperMethod helper, Class<T> targetClass) {
+        checkReturnType(helper.method(), targetClass);
         if (helper.method().getParameterCount() == 0) {
             return helper.invoke();
         }
@@ -575,6 +592,7 @@ public class DeclarativeUtil {
                         .positionalArgs();
                 return (T) functionMethod.invoke(helper.target(), args);
             } catch (Exception e) {
+                rethrowSuspension(e);
                 throw new RuntimeException("Error invoking method: " + functionMethod.getName(), e);
             }
         };

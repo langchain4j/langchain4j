@@ -7,6 +7,7 @@ import dev.langchain4j.Experimental;
 import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.exception.UnsupportedFeatureException;
+import dev.langchain4j.guardrail.InputGuardrailException;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.PartialResponse;
 import dev.langchain4j.model.chat.response.PartialResponseContext;
@@ -167,7 +168,11 @@ public interface TokenStream {
     }
 
     /**
-     * The provided consumer will be invoked right before a tool is executed.
+     * The provided consumer will be invoked before each tool execution.
+     * <p>
+     * It is invoked before the tool input guardrails run, so it sees the arguments exactly as the LLM generated them.
+     * A guardrail can still rewrite the arguments. It can also reject the call, and then the tool is not executed.
+     * When tools are executed concurrently, the consumer can be invoked from several threads at the same time.
      *
      * @param beforeToolExecutionHandler lambda that consumes {@link BeforeToolExecution}
      * @return token stream instance used to configure or start stream processing
@@ -183,19 +188,29 @@ public interface TokenStream {
      * {@link #onPartialThinking(Consumer)} or {@link #onToolExecuted(Consumer)}).
      * <p>
      * This acts as an escape hatch for provider-specific events that langchain4j does not model, such as
-     * server-tool lifecycle events (e.g., OpenAI's {@code web_search_call.in_progress}). Events that are already
-     * delivered as partial responses, thinking or tool calls are not repeated here.
+     * server-tool lifecycle events (e.g., OpenAI's {@code response.web_search_call.in_progress}).
      * <p>
+     * An event that causes a typed callback is not repeated here. This is decided for each event separately, so another
+     * event can still contain data that a typed callback has already delivered: for example, OpenAI sends the complete
+     * text and the complete tool call once more at the end. The events delivered here can also change between releases,
+     * when more of them get a typed callback.
+     * <p>
+     * Raw events are unfiltered provider data. They can contain, for example, thinking that the model is configured
+     * not to return.
+     * They are delivered immediately, also when output guardrails hold back the partial responses,
+     * so they can contain text that the output guardrails have not checked yet.
+     * <p>
+     * Not all model integrations deliver raw events.
      * The event type depends on the provider implementation. Implementations using the
      * {@code dev.langchain4j.http.client.HttpClient} abstraction (e.g., OpenAI, Anthropic, Google AI Gemini)
      * typically expose {@code ServerSentEvent}; other implementations can expose provider-specific event objects
      * (e.g., the OpenAI official Responses model exposes the SDK's {@code ResponseStreamEvent}).
      *
-     * @param rawEventHandler lambda that consumes raw provider streaming events
+     * @param rawEventHandler lambda that consumes raw provider streaming events. It can be set at most once.
      * @return token stream instance used to configure or start stream processing
+     * @throws UnsupportedOperationException if this implementation of {@code TokenStream} does not support raw events
      * @since 1.17.0
      */
-    @Experimental
     default TokenStream onUnmappedRawEvent(Consumer<Object> rawEventHandler) {
         throw new UnsupportedOperationException("not implemented");
     }
@@ -263,9 +278,15 @@ public interface TokenStream {
      * call, including an invalid request, is passed to this consumer and is not thrown from {@link #start()}. The
      * consumer can be called before {@link #start()} returns.
      * <p>
-     * If this consumer throws an {@link Exception}, it is logged and not thrown from {@link #start()}. An
-     * {@link Error} that it throws on the calling thread before {@link #start()} returns comes out of
-     * {@link #start()}.
+     * Any failure that happens when the AI Service method is called, before the stream starts, is passed to this
+     * consumer too, when {@link #start()} is called: for example a failed input guardrail, a failure of the retrieval
+     * augmentor or of the chat memory, a configuration error (such as two tools with the same name), or a new message
+     * while tool calls wait for approval. The AI Service method does not throw it. If {@link #start()} is never
+     * called, the application does not receive it.
+     * <p>
+     * If this consumer throws on the thread that calls {@link #start()}, before {@link #start()} returns, the exception
+     * comes out of {@link #start()} (a checked exception wrapped in a {@link RuntimeException}). If it throws later, or
+     * on another thread, the exception is logged.
      *
      * @param errorHandler lambda that will be invoked when an error occurs
      * @return token stream instance used to configure or start stream processing
@@ -304,10 +325,11 @@ public interface TokenStream {
     }
 
     /**
-     * Every failure that would be passed to {@link #onError(Consumer)}, before or during streaming, including an
-     * invalid request, is ignored and logged with the WARN level. It is not thrown from {@link #start()}, except a
-     * {@link ToolApprovalStateException} when the invocation cannot start because of tool approval (for example a new
-     * message while tool calls wait for approval): {@link #start()} throws it. After a
+     * Every failure that would be passed to {@link #onError(Consumer)} during streaming, including an invalid
+     * request, is ignored and logged with the WARN level. It is not thrown from {@link #start()}. A failure that
+     * happens before the model is called (see {@link #onError(Consumer)} and {@link #start()}) is not ignored:
+     * {@link #start()} throws it,
+     * for example an {@link InputGuardrailException} or a {@link ToolApprovalStateException}. After a
      * failure of the model call, no other callback is called, so code that waits for
      * {@link #onCompleteResponse(Consumer)} would wait forever: to also finish on a failure, use
      * {@link #onError(Consumer)} instead.
@@ -324,13 +346,16 @@ public interface TokenStream {
      * A failure of the model call, including an invalid request, is passed to {@link #onError(Consumer)} (possibly
      * before this method returns) and is not thrown from this method. This method throws an
      * {@link IllegalConfigurationException} if this token stream is not configured correctly, for example if neither
-     * or both of {@link #onError(Consumer)} and {@link #ignoreErrors()} were called. With {@link #ignoreErrors()}, it
-     * throws a {@link ToolApprovalStateException} when the invocation cannot start because of tool approval. It also
-     * throws what the {@link #onRetrieved(Consumer)} callback or the chat request transformer of the AI Service throws.
+     * or both of {@link #onError(Consumer)} and {@link #ignoreErrors()} were called. Any other failure before the
+     * model call, for example a failure of the AI Service method call (see {@link #onError(Consumer)}), of the
+     * {@link #onRetrieved(Consumer)} callback or of the chat request transformer of the AI Service, is passed to
+     * {@link #onError(Consumer)}. With {@link #ignoreErrors()}, this method throws it.
      * <p>
      * Each call is a separate AI Service invocation with its own invocation id. A second call reuses the retrieved
      * contents, the result of the input guardrails and the messages prepared when the AI Service method was called:
-     * only the model call, the tools and the output guardrails run again.
+     * only the model call, the tools and the output guardrails run again. When the AI Service method call itself failed
+     * (see {@link #onError(Consumer)}), the invocation ended with that failure already: each call of this method passes
+     * the same failure to {@link #onError(Consumer)}, and the model is not called.
      * <p>
      * When this token stream resumes a suspended invocation (it was returned by a resume method of the AI Service, see
      * {@link #onToolApprovalRequested(Consumer)}), this method first runs the approved and allowed tool calls of the

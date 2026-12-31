@@ -3,6 +3,7 @@ package dev.langchain4j.agentic.observability;
 import dev.langchain4j.Internal;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -110,8 +111,11 @@ public class AgentMonitor implements AgentListener {
     @Override
     public void beforeAgentInvocation(AgentRequest agentRequest) {
         Object memoryId = agentRequest.agenticScope().memoryId();
-        MonitoredExecution candidate = new MonitoredExecution(agentRequest);
-        MonitoredExecution existing = ongoingExecutions.putIfAbsent(memoryId, candidate);
+        MonitoredExecution existing = ongoingExecutions.get(memoryId);
+        if (existing == null) {
+            // null unless another thread started one in the meantime
+            existing = ongoingExecutions.putIfAbsent(memoryId, new MonitoredExecution(agentRequest));
+        }
         if (existing != null) {
             existing.beforeAgentInvocation(agentRequest);
         }
@@ -121,12 +125,16 @@ public class AgentMonitor implements AgentListener {
      * Notified by the agentic system when an asynchronous agent is submitted to its executor, on the submitting
      * thread, before the {@link #beforeAgentInvocation} of the agent is notified on the thread of the executor: the
      * invocation is nested under its parent, still ongoing at that point, also when the executor starts the agent
-     * after the parent completed.
+     * after the parent completed. An agent submitted while no execution is in progress is an execution of its own.
      */
     @Internal
     public void asyncAgentSubmitted(AgentRequest agentRequest) {
-        MonitoredExecution execution =
-                ongoingExecutions.get(agentRequest.agenticScope().memoryId());
+        Object memoryId = agentRequest.agenticScope().memoryId();
+        MonitoredExecution execution = ongoingExecutions.get(memoryId);
+        if (execution == null) {
+            // null unless another thread started one in the meantime
+            execution = ongoingExecutions.putIfAbsent(memoryId, MonitoredExecution.ofAsyncAgent(agentRequest));
+        }
         if (execution != null) {
             execution.asyncAgentSubmitted(agentRequest);
         }
@@ -165,6 +173,11 @@ public class AgentMonitor implements AgentListener {
         MonitoredExecution execution = ongoingExecutions.get(memoryId);
         if (execution != null) {
             execution.asyncAgentCompleted(agentId, failed);
+            if (execution.suspendedByItsAsyncAgent()) {
+                // nothing can resume it, so the next root call on that memory id is a new execution
+                ongoingExecutions.remove(memoryId, execution);
+                return;
+            }
             finalizeExecution(memoryId, execution);
         }
     }
@@ -186,6 +199,19 @@ public class AgentMonitor implements AgentListener {
      */
     @Override
     public void beforeAgenticScopeDestroyed(AgenticScope agenticScope) {
+        dropSuspendedExecution(agenticScope);
+    }
+
+    /**
+     * Drops the execution of the rolled back scope if it is suspended: the scope is not at the point where that
+     * execution was suspended anymore, so the next root call on that memory id is a new execution.
+     */
+    @Override
+    public void afterAgenticScopeRolledBack(AgenticScope agenticScope, AgenticScopeCheckpoint checkpoint) {
+        dropSuspendedExecution(agenticScope);
+    }
+
+    private void dropSuspendedExecution(AgenticScope agenticScope) {
         Object memoryId = agenticScope.memoryId();
         MonitoredExecution execution = ongoingExecutions.get(memoryId);
         if (execution != null && execution.suspended()) {
@@ -214,18 +240,10 @@ public class AgentMonitor implements AgentListener {
         }
         // the root call does not wait for an asynchronous agent whose result nobody reads, so such an agent can fail
         // for good after the root call completed: the execution is then recorded as failed anyway
-        if (execution.done() && !execution.hasUnrecoveredAsyncFailure()) {
-            synchronized (successfulExecutions) {
-                successfulExecutions
-                        .computeIfAbsent(memoryId, k -> new ArrayList<>())
-                        .add(execution);
-            }
-        } else {
-            synchronized (failedExecutions) {
-                failedExecutions
-                        .computeIfAbsent(memoryId, k -> new ArrayList<>())
-                        .add(execution);
-            }
+        var executions =
+                execution.done() && !execution.hasUnrecoveredAsyncFailure() ? successfulExecutions : failedExecutions;
+        synchronized (executions) {
+            executions.computeIfAbsent(memoryId, k -> new ArrayList<>()).add(execution);
         }
     }
 

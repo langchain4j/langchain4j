@@ -441,6 +441,17 @@ class GoogleGenAiDecisionMapper {
 
     static DecisionResponse toDecisionResponse(
             CreateDecisionResponse response, @Nullable CreateDecisionResponse rawResponse, DecisionRequest request) {
+        try {
+            return mapDecisionResponse(response, rawResponse, request);
+        } catch (IllegalArgumentException e) {
+            // an answer that cannot be built, for example a blank choice, is an invalid response, not an invalid argument
+            throw new InvalidDecisionResponseException(
+                    "The response of the Gemini Decisions API is invalid: " + e.getMessage(), e);
+        }
+    }
+
+    private static DecisionResponse mapDecisionResponse(
+            CreateDecisionResponse response, @Nullable CreateDecisionResponse rawResponse, DecisionRequest request) {
         PromptFeedback promptFeedback =
                 isBlocked(response) ? response.promptFeedback().orElse(null) : null;
         DecisionResponse.Builder builder = DecisionResponse.builder()

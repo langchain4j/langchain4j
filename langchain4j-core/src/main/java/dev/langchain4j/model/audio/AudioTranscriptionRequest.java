@@ -1,12 +1,10 @@
 package dev.langchain4j.model.audio;
 
-import dev.langchain4j.Experimental;
 import dev.langchain4j.data.audio.Audio;
 
 /**
  * Request to transcribe audio.
  */
-@Experimental
 public class AudioTranscriptionRequest {
 
     private final Audio audio;
@@ -29,21 +27,21 @@ public class AudioTranscriptionRequest {
     }
 
     /**
-     * @return An optional prompt to guide the model's transcription
+     * @return The prompt to guide the model's transcription, or {@code null} if it was not set
      */
     public String prompt() {
         return prompt;
     }
 
     /**
-     * @return An optional language code to use for the transcription
+     * @return The language code to use for the transcription, or {@code null} if it was not set
      */
     public String language() {
         return language;
     }
 
     /**
-     * @return An optional temperature parameter for the transcription (0.0-1.0)
+     * @return The temperature for the transcription (0.0-1.0), or {@code null} if it was not set
      */
     public Double temperature() {
         return temperature;

@@ -45,6 +45,12 @@ import java.util.concurrent.ExecutionException;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.Test;
+import dev.langchain4j.exception.AuthenticationException;
+import dev.langchain4j.exception.ModelNotFoundException;
+import dev.langchain4j.exception.UnsupportedFeatureException;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import java.util.stream.Stream;
 
 class ChatModelToolCallApproverTest {
 
@@ -821,5 +827,35 @@ class ChatModelToolCallApproverTest {
                 .doesNotContain("<retrieved_content>")
                 .doesNotContain("<document>");
         assertThat(sent.get(3)).isEqualTo(sent.get(0));
+    }
+
+    static Stream<RuntimeException> configurationErrors() {
+        return Stream.of(
+                new AuthenticationException("invalid API key"),
+                new ModelNotFoundException("unknown model"),
+                new UnsupportedFeatureException("conversations are not supported"),
+                new IllegalArgumentException("model name must be set"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("configurationErrors")
+    void a_configuration_error_of_the_chat_model_fails_the_approver_instead_of_escalating(RuntimeException failure) {
+        ChatModelToolCallApprover approver =
+                new ChatModelToolCallApprover(MockChatModel.thatFails(failure).thenRepeats());
+        ToolExecutionRequest transfer = call("1", "transferMoney", "{}");
+        ToolCallApproverRequest request = ToolCallApproverRequest.builder()
+                .toolCalls(List.of(toApprove(transfer)))
+                .tools(TOOLS)
+                .aiMessage(AiMessage.from(transfer))
+                .messages(CONVERSATION)
+                .invocationContext(INVOCATION_CONTEXT)
+                .build();
+
+        assertThatThrownBy(() -> approver.decide(request)).isSameAs(failure);
+        assertThat(approver.decideAsync(request))
+                .failsWithin(Duration.ofSeconds(5))
+                .withThrowableOfType(ExecutionException.class)
+                .havingCause()
+                .isSameAs(failure);
     }
 }

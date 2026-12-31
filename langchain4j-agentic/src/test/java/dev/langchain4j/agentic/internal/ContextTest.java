@@ -79,6 +79,47 @@ class ContextTest {
     }
 
     @Test
+    void summarizer_should_summarize_the_same_context_only_once() {
+        AgenticScope agenticScope = mock(AgenticScope.class);
+        when(agenticScope.contextAsConversation("expert")).thenReturn("expert conversation");
+        RecordingChatModel model = new RecordingChatModel("the summary");
+        Context.Summarizer summarizer = new Context.Summarizer(agenticScope, model, "expert");
+
+        // as at each round of the tool loop of an agent, whose request is transformed every time
+        assertThat(summarizer.transformUserMessage("question", "memory")).contains("the summary");
+        assertThat(summarizer.transformUserMessage("question", "memory")).contains("the summary");
+
+        assertThat(model.invocations()).isEqualTo(1);
+    }
+
+    @Test
+    void summarizer_should_summarize_again_when_the_context_changed() {
+        AgenticScope agenticScope = mock(AgenticScope.class);
+        when(agenticScope.contextAsConversation("expert"))
+                .thenReturn("expert conversation", "expert conversation, with one more answer");
+        RecordingChatModel model = new RecordingChatModel("the summary");
+        Context.Summarizer summarizer = new Context.Summarizer(agenticScope, model, "expert");
+
+        summarizer.transformUserMessage("question", "memory");
+        summarizer.transformUserMessage("question", "memory");
+
+        assertThat(model.invocations()).isEqualTo(2);
+    }
+
+    @Test
+    void summarizer_should_not_keep_a_blank_summary() {
+        AgenticScope agenticScope = mock(AgenticScope.class);
+        when(agenticScope.contextAsConversation("expert")).thenReturn("expert conversation");
+        MockChatModel model = MockChatModel.thatResponds(" ").thenRepeats();
+        Context.Summarizer summarizer = new Context.Summarizer(agenticScope, model, "expert");
+
+        summarizer.transformUserMessage("question", "memory");
+        summarizer.transformUserMessage("question", "memory");
+
+        assertThat(model.requests()).hasSize(2);
+    }
+
+    @Test
     void summarizer_should_not_invoke_model_when_context_is_blank() {
         AgenticScope agenticScope = mock(AgenticScope.class);
         when(agenticScope.contextAsConversation("expert")).thenReturn("");

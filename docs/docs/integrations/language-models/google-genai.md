@@ -47,7 +47,7 @@ https://github.com/googleapis/java-genai
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-google-genai</artifactId>
-    <version>1.25.0-beta35</version>
+    <version>1.26.0-beta36</version>
 </dependency>
 ```
 
@@ -570,8 +570,25 @@ ChatModel gemini = GoogleGenAiChatModel.builder()
 > [!NOTE]
 > Previously, thinking was configured using a token-based `thinkingBudget`. The `thinkingBudget` parameter is now considered legacy, though still supported. You cannot specify both `thinkingLevel` and `thinkingBudget` at the same time.
 
-> [!TIP]
-> The LangChain4j `google-genai` integration seamlessly manages the complex state required for multi-turn tool execution with thinking models. It automatically persists and injects the necessary hidden `thought_signature` tokens across conversation turns, ensuring robust and uninterrupted agentic workflows!
+### Thought signatures
+
+Gemini returns encrypted [thought signatures](https://ai.google.dev/gemini-api/docs/thought-signatures) with its
+responses and needs them back in follow-up requests, for example to continue a conversation with tool calls.
+This works without any configuration: when a part of a response carries a thought signature, all parts of the
+response are kept, in order, in the `content_parts` attribute of the `AiMessage` (see `AiMessage.attributes()`),
+and sent back in follow-up requests in the same order, so that each signature stays in its part.
+The attribute is a list of maps with the field names of the Gemini API.
+It holds the whole response (text, tool calls and their arguments, code execution results, generated media),
+so it makes stored messages larger.
+
+For this to work, keep the `AiMessage` as it was returned, for example in a `ChatMemory`.
+A chat memory store that serializes messages with `ChatMessageSerializer` keeps the attributes.
+The `content_parts_fingerprint` attribute holds a hash of the text and thinking of the `AiMessage`,
+to see later whether they were changed.
+If you change the text, the thinking or the tool calls of an `AiMessage`, it is sent with the changed text,
+thinking and tool calls, and some of its thought signatures can be lost.
+The `langchain4j-google-ai-gemini` module stores both attributes in the same format,
+so a conversation can continue with either module when both call the Gemini Developer API.
 
 ### Thought summaries
 
@@ -597,13 +614,12 @@ String answer = response.aiMessage().text();
 When streaming, thought summaries are delivered through `StreamingChatResponseHandler.onPartialThinking()`
 while the answer continues to arrive through `onPartialResponse()`.
 
-To send thought summaries back to the model in follow-up requests, set `sendThinking(true)`. The
-`thought_signature` tokens required for multi-turn tool execution are handled independently and are always
-preserved, regardless of this setting.
+To send thought summaries back to the model in follow-up requests, set `sendThinking(true)`.
+Thought signatures (see above) are always kept and sent back, regardless of `returnThinking` and `sendThinking`.
 
 > [!NOTE]
 > `returnThinking` is disabled by default. Thought summaries returned by the model are then discarded and
-> never appear in `AiMessage.text()`.
+> never appear in `AiMessage.text()` or in the `content_parts` attribute.
 
 ## Token Usage & Automatic Continuation
 
@@ -756,7 +772,7 @@ DecisionResponse response = decisionModel.decide(DecisionRequest.builder()
 double probability = response.yesNo("urgent").probability();
 ```
 
-See [Google Gen AI Decision Models](/integrations/decision-models/google-genai) for full details.
+See [Google Gen AI Decision Models](../decision-models/google-genai.md) for full details.
 
 ## Batch API
 
@@ -1040,16 +1056,17 @@ System.out.println("Tokens: " + tokenCount);
 
 ## Model Catalog
 
-You can query the list of available Gemini models programmatically using the `GoogleGenAiModelCatalog`. This is helpful for discovering model capabilities, context windows, and supported methods dynamically.
+You can query the list of available Gemini models programmatically using the `GoogleGenAiModelCatalog`. This is helpful for discovering model types and token limits dynamically.
 
 ```java
 GoogleGenAiModelCatalog catalog = GoogleGenAiModelCatalog.builder()
     .apiKey(System.getenv("GOOGLE_AI_GEMINI_API_KEY"))
     .build();
 
-List<Model> availableModels = catalog.listModels();
+List<ModelDescription> availableModels = catalog.listModels();
 availableModels.forEach(model -> {
     System.out.println("Model Name: " + model.name());
-    System.out.println("Supported Generation Methods: " + model.supportedGenerationMethods());
+    System.out.println("Type: " + model.type());
+    System.out.println("Max Input Tokens: " + model.maxInputTokens());
 });
 ```

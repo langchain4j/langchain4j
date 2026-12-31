@@ -20,7 +20,7 @@ It looks beyond the surface-level matching of terms to consider the deeper inter
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-jina</artifactId>
-    <version>1.25.0-beta35</version>
+    <version>1.26.0-beta36</version>
 </dependency>
 ```
 
@@ -52,5 +52,8 @@ return AiServices.builder(Assistant.class)
 
 ## Observability
 
-Attach [listeners](/tutorials/observability#scoringmodel-listener) with `JinaScoringModel.builder().listeners(...)` to observe
+Attach [listeners](../../tutorials/observability.md#scoringmodel-listener) with `JinaScoringModel.builder().listeners(...)` to observe
 requests, responses and errors.
+
+The `langchain4j-jina` module also provides `JinaEmbeddingModel` (see [Jina embeddings](../embedding-models/jina.md))
+and `JinaDecisionModel` (see [Jina decision model](../decision-models/jina.md)).

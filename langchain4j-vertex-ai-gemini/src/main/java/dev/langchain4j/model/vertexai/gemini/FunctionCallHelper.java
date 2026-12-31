@@ -113,7 +113,11 @@ class FunctionCallHelper {
             }
 
             if (toolSpecification.parameters() != null) {
-                fnBuilder.setParameters(SchemaHelper.from(toolSpecification.parameters()));
+                if (SchemaHelper.containsNonStringEnum(toolSpecification.parameters())) {
+                    fnBuilder.setParametersJsonSchema(SchemaHelper.toJsonSchemaValue(toolSpecification.parameters()));
+                } else {
+                    fnBuilder.setParameters(SchemaHelper.from(toolSpecification.parameters()));
+                }
             }
 
             tool.addFunctionDeclarations(fnBuilder.build());

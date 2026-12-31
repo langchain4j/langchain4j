@@ -245,6 +245,16 @@ public final class DecisionMapper {
     }
 
     public static DecisionResponse toDecisionResponse(DecisionCreateResponse response, DecisionRequest request) {
+        try {
+            return mapDecisionResponse(response, request);
+        } catch (IllegalArgumentException e) {
+            // an answer that cannot be built, for example a blank choice, is an invalid response, not an invalid argument
+            throw new InvalidDecisionResponseException(
+                    "The response of the OpenAI Decisions API is invalid: " + e.getMessage(), e);
+        }
+    }
+
+    private static DecisionResponse mapDecisionResponse(DecisionCreateResponse response, DecisionRequest request) {
         List<String> questionNames = new ArrayList<>(request.questions().keySet());
         List<DecisionCreateResponse.Answer> answers = response.answers == null ? List.of() : response.answers;
         DecisionResponse.Builder builder = DecisionResponse.builder().modelName(response.model);

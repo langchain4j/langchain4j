@@ -3,6 +3,7 @@ package dev.langchain4j.agentic.internal;
 import dev.langchain4j.agentic.agent.MissingArgumentException;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import java.lang.reflect.Method;
+import java.util.Map;
 
 public final class MethodAgentInvoker extends AbstractAgentInvoker {
 
@@ -11,8 +12,14 @@ public final class MethodAgentInvoker extends AbstractAgentInvoker {
     }
 
     @Override
-    public AgentInvocationArguments toInvocationArguments(AgenticScope agenticScope) throws MissingArgumentException {
-        return AgentUtil.agentInvocationArguments(agenticScope, arguments());
+    public boolean replaysRecordedArguments() {
+        return true;
+    }
+
+    @Override
+    public AgentInvocationArguments toInvocationArguments(
+            AgenticScope agenticScope, Map<String, Object> recordedArguments) throws MissingArgumentException {
+        return AgentUtil.agentInvocationArguments(agenticScope, arguments(), recordedArguments);
     }
 
     @Override

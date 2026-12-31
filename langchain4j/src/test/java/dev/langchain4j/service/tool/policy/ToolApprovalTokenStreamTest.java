@@ -176,14 +176,19 @@ class ToolApprovalTokenStreamTest {
     }
 
     @Test
-    void a_new_message_while_calls_wait_for_approval_is_thrown_by_start_when_there_is_no_error_handler()
+    void a_new_message_while_calls_wait_for_approval_fails_start_with_a_configuration_error_when_errors_are_not_handled()
             throws Exception {
         Assistant assistant = assistant(balanceAndTransferThen("unused"));
         run(assistant.chat("Pay Bob 5 EUR"));
 
+        // neither onError nor ignoreErrors
         TokenStream stream = assistant.chat("Hello?").onToolApprovalRequested(ignored -> {});
 
-        assertThatThrownBy(stream::start).isExactlyInstanceOf(ToolApprovalStateException.class);
+        assertThatThrownBy(stream::start)
+                .isExactlyInstanceOf(IllegalConfigurationException.class)
+                .satisfies(error ->
+                        assertThat(error.getSuppressed()).singleElement().isInstanceOf(ToolApprovalStateException.class));
+        assertThat(bank.calls).isEmpty();
     }
 
     @Test

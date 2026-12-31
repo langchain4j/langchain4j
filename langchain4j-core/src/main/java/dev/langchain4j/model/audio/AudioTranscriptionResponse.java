@@ -1,11 +1,9 @@
 package dev.langchain4j.model.audio;
 
-import dev.langchain4j.Experimental;
 
 /**
  * Response containing the transcription of an audio file.
  */
-@Experimental
 public class AudioTranscriptionResponse {
 
     private final String text;
@@ -13,14 +11,14 @@ public class AudioTranscriptionResponse {
     /**
      * Creates a new response with the given text.
      *
-     * @param text The transcribed text
+     * @param text The transcribed text, or {@code null} if the model returned no text
      */
     public AudioTranscriptionResponse(String text) {
         this.text = text;
     }
 
     /**
-     * @return The transcribed text
+     * @return The transcribed text, or {@code null} if the model returned no text
      */
     public String text() {
         return text;
@@ -29,7 +27,7 @@ public class AudioTranscriptionResponse {
     /**
      * Creates a new response with the given text.
      *
-     * @param text The transcribed text
+     * @param text The transcribed text, or {@code null} if the model returned no text
      * @return A new response
      */
     public static AudioTranscriptionResponse from(String text) {

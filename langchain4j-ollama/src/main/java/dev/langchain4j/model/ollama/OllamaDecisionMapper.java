@@ -168,6 +168,16 @@ class OllamaDecisionMapper {
     }
 
     static DecisionResponse toDecisionResponse(OllamaDecisionResponse response, DecisionRequest request) {
+        try {
+            return mapDecisionResponse(response, request);
+        } catch (IllegalArgumentException e) {
+            // an answer that cannot be built, for example a blank choice, is an invalid response, not an invalid argument
+            throw new InvalidDecisionResponseException(
+                    "The response of the Ollama Decisions API is invalid: " + e.getMessage(), e);
+        }
+    }
+
+    private static DecisionResponse mapDecisionResponse(OllamaDecisionResponse response, DecisionRequest request) {
         Map<String, OllamaDecisionResponse.Answer> answers = getOrDefault(response.getAnswers(), Map.of());
         DecisionResponse.Builder builder = DecisionResponse.builder().modelName(response.getModel());
         if (response.getUsage() != null) {

@@ -30,6 +30,16 @@ class SchemaMapper {
      * reported as not mappable, so a new element type takes the alternative instead of throwing.
      */
     static boolean canBeMapped(JsonSchemaElement jsonSchema) {
+        // Gemini's typed schema represents enum entries as strings; use the JSON Schema path
+        // rather than coercing numeric/boolean values or dropping the constraint.
+        if ((jsonSchema instanceof JsonIntegerSchema integer
+                        && !integer.enumValues().isEmpty())
+                || (jsonSchema instanceof JsonNumberSchema number
+                        && !number.enumValues().isEmpty())
+                || (jsonSchema instanceof JsonBooleanSchema bool
+                        && !bool.enumValues().isEmpty())) {
+            return false;
+        }
         if (jsonSchema instanceof JsonObjectSchema jsonObjectSchema) {
             // Definitions exist to be referenced, and a reference has no typed form.
             return jsonObjectSchema.definitions().isEmpty()

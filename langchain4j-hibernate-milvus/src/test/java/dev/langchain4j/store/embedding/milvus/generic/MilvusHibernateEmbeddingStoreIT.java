@@ -16,6 +16,7 @@ import dev.langchain4j.store.embedding.EmbeddingSearchResult;
 import dev.langchain4j.store.embedding.EmbeddingStore;
 import dev.langchain4j.store.embedding.EmbeddingStoreWithFilteringIT;
 import dev.langchain4j.store.embedding.filter.Filter;
+import dev.langchain4j.store.embedding.generic.JsonPathMetadataKeys;
 import dev.langchain4j.store.embedding.hibernate.DistanceFunction;
 import dev.langchain4j.store.embedding.hibernate.HibernateEmbeddingStore;
 import dev.langchain4j.store.embedding.hibernate.milvus.MilvusDatabaseKind;
@@ -38,7 +39,7 @@ import org.testcontainers.milvus.MilvusContainer;
 @Testcontainers
 class MilvusHibernateEmbeddingStoreIT extends EmbeddingStoreWithFilteringIT {
 
-    static final String MILVUS_DOCKER_IMAGE = System.getProperty("milvus.image", "milvusdb/milvus:v2.6.27");
+    static final String MILVUS_DOCKER_IMAGE = System.getProperty("milvus.image", "milvusdb/milvus:v2.6.28");
 
     @Container
     static MilvusContainer databaseContainer =
@@ -269,5 +270,10 @@ class MilvusHibernateEmbeddingStoreIT extends EmbeddingStoreWithFilteringIT {
         match = searchResult.matches().get(0);
         // It must retrieve the second embedding
         assertThat(match.embeddingId()).isEqualTo(ids.get(1));
+    }
+
+    @Test
+    void should_reject_metadata_keys_with_json_path_characters() {
+        JsonPathMetadataKeys.assertKeysWithJsonPathCharactersAreRejected(embeddingStore(), embeddingModel());
     }
 }

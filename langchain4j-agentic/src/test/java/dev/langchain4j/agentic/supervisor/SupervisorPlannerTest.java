@@ -25,10 +25,9 @@ class SupervisorPlannerTest {
                         SupervisorContextStrategy.SUMMARIZATION,
                         SupervisorResponseStrategy.SUMMARY,
                         null,
-                        "output",
                         null,
-                        null,
-                        new AtomicBoolean()))
+                        new AtomicBoolean(),
+                        () -> "supervisor"))
                 .withMessage("A ContextSummarizer is required for the SUMMARIZATION context strategy.");
     }
 
@@ -41,10 +40,9 @@ class SupervisorPlannerTest {
                 SupervisorContextStrategy.CHAT_MEMORY,
                 SupervisorResponseStrategy.SUMMARY,
                 null,
-                "output",
                 null,
-                null,
-                new AtomicBoolean());
+                new AtomicBoolean(),
+                () -> "supervisor");
 
         assertThat(planner).isNotNull();
     }

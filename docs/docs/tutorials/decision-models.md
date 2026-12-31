@@ -9,7 +9,7 @@ The `DecisionModel` API is experimental and may change in future releases.
 :::
 
 :::tip
-Most applications start with [Decision Services](/tutorials/decision-services), which let you ask questions through
+Most applications start with [Decision Services](decision-services.md), which let you ask questions through
 plain Java interfaces returning `boolean`, enums or records.
 Use the `DecisionModel` API described on this page when the questions or options are only known at runtime,
 or to build your own integrations.
@@ -21,21 +21,21 @@ and it returns one typed **answer** per question, together with probabilities.
 
 Typical uses are:
 - **Classification and routing**: which team should handle this ticket? Which agent or retriever should handle this query?
-  (see the [decision router agentic pattern](/tutorials/agents#decision-router-agentic-pattern))
+  (see the [decision router agentic pattern](agents.md#decision-router-agentic-pattern))
 - **Gating**: is this message spam? Does this answer contain personal data? Does this query need retrieval at all?
 - **Grading**: how urgent is this incident? How frustrated is the customer? How well does this answer address the question?
-  (see the [confidence cascade agentic pattern](/tutorials/agents#confidence-cascade-agentic-pattern))
+  (see the [confidence cascade agentic pattern](agents.md#confidence-cascade-agentic-pattern))
 - **Step-by-step orchestration**: which agent would be the most useful to invoke next? Has the goal been reached?
-  (see the [decision scheduler agentic pattern](/tutorials/agents#decision-scheduler-agentic-pattern))
+  (see the [decision scheduler agentic pattern](agents.md#decision-scheduler-agentic-pattern))
 - **Decisions inside an agentic system**: a classifier, a grader or a check whose typed answer other agents consume
-  (see [decision agents](/tutorials/agents#decision-agents))
+  (see [decision agents](agents.md#decision-agents))
 
 Decision models are built for these tasks: they return typed answers with probabilities,
 so there is no text to parse, and all questions of a request are answered against the same input in a single call.
 
 ### When to use a decision model
 
-A chat model can also answer such questions, for example through an [AI Service](/tutorials/ai-services)
+A chat model can also answer such questions, for example through an [AI Service](ai-services.md)
 returning a `boolean` or an enum. Consider a decision model when:
 - you need **probabilities**, for example to escalate uncertain cases to a human or to tune thresholds;
 - you ask **many questions about the same input**, and want them answered in one call;
@@ -43,11 +43,11 @@ returning a `boolean` or an enum. Consider a decision model when:
 
 Use a chat model when the task needs generated text, reasoning over several steps, or tools.
 
-A [`TextClassifier`](/tutorials/classification) is another option for classification: it learns the categories from
+A [`TextClassifier`](classification.md) is another option for classification: it learns the categories from
 labeled examples, using an embedding model. Use a decision model when you would rather describe the categories in
 words than collect examples, or when you need yes/no or scale answers.
 
-Available implementations are listed [here](/category/decision-models).
+Available implementations are listed [here](../../category/decision-models/).
 The `DecisionModel` API itself is part of `langchain4j-core`, which comes with every implementation:
 requests and questions are in `dev.langchain4j.model.decision.request`, answers in
 `dev.langchain4j.model.decision.response` and listeners in `dev.langchain4j.model.decision.listener`.
@@ -99,8 +99,8 @@ frustration.mean();         // 1.4
 frustration.probabilities(); // [0.05, 0.5, 0.45]
 ```
 
-The response also carries the name of the model that produced the answers and the token usage:
-`response.modelName()` and `response.tokenUsage()`.
+The response also carries the name of the model that produced the answers and the token usage, if the decision
+model reports them: `response.modelName()` and `response.tokenUsage()`. Otherwise, they are `null`.
 
 ## Question types
 
@@ -146,6 +146,15 @@ It is answered with a `ChoiceAnswer`:
   likely options
 - `confidence()`: how confident the model is, or `null` if the model does not report it (see [below](#probabilities-and-confidence))
 
+The more options a question has, the more the answer can depend on the order in which the options are listed, and
+the harder it is for the model to compare them all. For questions with many options, consider asking one yes/no
+question per option instead, and choosing the option with the highest probability of "yes" (or keeping all options
+above a threshold, when several can apply; with Decision Services, see
+[Several labels](decision-services.md#several-labels)). Since every option gets its own question, the order of
+the options matters much less. The questions are still sent in one request, so the model can see all of them: send
+separate requests when each option must be judged without the others. Each option adds a question to the request, so
+this pays off mostly for questions with many options, and with hundreds of options, split them into several requests.
+
 ### Scale questions
 
 A `ScaleQuestion` places the input on an ordered scale.
@@ -176,7 +185,9 @@ or "asks for a refund", rather than around intentions or feelings the model has 
 
 If the input may fit none of the options, add an option for that case, for example
 `.option("other", "Anything else")`: otherwise the model has to choose one of the options that do not fit, and its
-probabilities look more confident than they are.
+probabilities look more confident than they are. Models can choose such an option less often than they should,
+so when it matters that these inputs are caught, also ask a separate yes/no question, for example
+"Is the ticket about billing or sales?", and use the choice only when the answer is "yes".
 
 Levels can be described the same way, in addition to their label:
 
@@ -207,7 +218,7 @@ DecisionRequest request = DecisionRequest.builder()
 The decision model receives the instructions as rules to follow, not as part of the input to evaluate.
 Decision models whose API has a separate place for such instructions send them there. The others add them in front
 of the text of each question, so they are sent once per question and the input tokens grow with the number of
-questions. The notes under [the comparison table](/integrations/decision-models) say which decision model does what.
+questions. The notes under [the comparison table](../integrations/decision-models/index.md) say which decision model does what.
 
 Only put text you trust in the instructions. Text written by users, or taken from documents or tool results, belongs
 in the input: it can contain text written to influence the decision (prompt injection).
@@ -239,9 +250,9 @@ the model provider: convert them to a `Map` that holds only what the decision ne
 ### Images
 
 The input can also be a list of contents, such as text and images, if the decision model supports them
-(for example [OpenAI](/integrations/decision-models/open-ai),
-[Google AI Gemini](/integrations/decision-models/google-ai-gemini), or
-[Ollama](/integrations/decision-models/ollama) with a vision model such as Clef):
+(for example [OpenAI](../integrations/decision-models/open-ai.md),
+[Google AI Gemini](../integrations/decision-models/google-ai-gemini.md), or
+[Ollama](../integrations/decision-models/ollama.md) with a vision model such as Clef):
 
 ```java
 DecisionRequest request = DecisionRequest.builder()
@@ -269,7 +280,7 @@ the model.
 ### Audio, video and PDF files
 
 Some decision models also take audio, video and PDF files (for example
-[Google AI Gemini](/integrations/decision-models/google-ai-gemini)), as `AudioContent`, `VideoContent` and
+[Google AI Gemini](../integrations/decision-models/google-ai-gemini.md)), as `AudioContent`, `VideoContent` and
 `PdfFileContent`, in the same places as images: in a list of contents, as the values of fields, and in conversations:
 
 ```java
@@ -282,7 +293,7 @@ DecisionRequest request = DecisionRequest.builder()
         .build();
 ```
 
-See the [comparison table](/integrations/decision-models) for the kinds of input each decision model takes.
+See the [comparison table](../integrations/decision-models/index.md) for the kinds of input each decision model takes.
 
 ### Conversations
 
@@ -381,11 +392,20 @@ a threshold of 0.9 tuned for one model does not necessarily work for another mod
 the same model. Tune thresholds on your own data, and tune them again when you change the model or its version, or
 what the decision model receives (for example with `maxMessages(...)` or `messageFilter(...)`).
 
+Models can be less accurate on inputs in other languages than English, while their probabilities do not drop as
+much as their accuracy: a threshold tuned on English inputs can let more mistakes through in other languages.
+If your users write in several languages, tune thresholds on data in each of them. With Decision Services, the
+[threshold provider](decision-services.md#thresholds) does not see the input, so return `YesNoAnswer` and
+choose the threshold for the language of the input in your code.
+
 ## Model name and other parameters
 
 The model to use is usually configured when building the `DecisionModel`.
 It can also be set per request, which overrides the configured one. If it is set in neither place, and the
-implementation requires one, `decide(...)` throws `IllegalArgumentException`:
+implementation requires one, `IllegalArgumentException` is thrown: some implementations throw it when the model is
+built, others when `decide(...)` is called. Some decision models take no model name,
+because the model is chosen elsewhere, for example in an Elasticsearch inference endpoint: see the page of each
+decision model.
 
 ```java
 DecisionRequest request = DecisionRequest.builder()
@@ -399,7 +419,7 @@ DecisionRequest request = DecisionRequest.builder()
 
 Decision models can offer their own subclass of `DecisionRequestParameters` with more settings, for example
 `customParameters` to send parameters that LangChain4j does not support yet. See the page of each
-[decision model](/integrations/decision-models).
+[decision model](../integrations/decision-models/index.md).
 
 ## Asynchronous calls
 
@@ -412,8 +432,8 @@ exceptionally.
 
 A decision model can refuse to answer a question, for example because the input or the question goes against the
 usage policies of the provider. The answers to the other questions are still returned, unless the provider blocks the
-whole input, as [Google AI Gemini](/integrations/decision-models/google-ai-gemini#blocked-input) and
-[Google Gen AI](/integrations/decision-models/google-genai#blocked-input) do: then every question is refused. Check
+whole input, as [Google AI Gemini](../integrations/decision-models/google-ai-gemini.md#blocked-input) and
+[Google Gen AI](../integrations/decision-models/google-genai.md#blocked-input) do: then every question is refused. Check
 `response.isRefused(name)` before reading an answer: reading a refused answer, for example with
 `response.yesNo(name)`, throws a `ContentFilteredException`. When a decision is used as a safety check, treat a
 refused answer as a failed check, as the [guardrails](#guardrails) do, rather than as a "no".
@@ -445,7 +465,7 @@ needed. They work with any `DecisionModel` implementation.
 | `DecisionModelInputGuardrail`, `DecisionModelOutputGuardrail` | `langchain4j-guardrails` |
 | `DecisionScoringModel`, `DecisionModelQueryRouter`, `RoutingChatModel` + `DecisionModelChatModelRouter` | `langchain4j-core` |
 | `DecisionModelToolSearchStrategy`, `DecisionModelFilteringToolProvider` | `langchain4j` |
-| `DecisionModelToolCallPolicy`, `DecisionModelToolCallApprover` (see [Tool Approval](/tutorials/tool-approval#letting-a-model-decide)) | `langchain4j` |
+| `DecisionModelToolCallPolicy`, `DecisionModelToolCallApprover` (see [Tool Approval](tool-approval.md#letting-a-model-decide)) | `langchain4j` |
 | `AgenticServices.decisionAgentBuilder` | `langchain4j-agentic` |
 | `DecisionRouterPlanner`, `ConfidenceCascadePlanner`, `DecisionSchedulerPlanner` | `langchain4j-agentic-patterns` |
 
@@ -455,7 +475,7 @@ The agentic components are the exception: their token usage is also reported to 
 `AgentMonitor`. The decision call of a decision agent is the only call of the agent, and is counted on its invocation.
 The decision calls of the three planners are notified, each with the response of the decision model, to the
 `onPlannerModelResponse` method of the agent listeners and counted on the invocation of the pattern, separately from
-the tokens of its subagents, as explained in the [monitoring](/tutorials/agents#monitoring) section of the agents
+the tokens of its subagents, as explained in the [monitoring](agents.md#monitoring) section of the agents
 tutorial.
 
 Each component asks the decision model a default question, which works well in most cases.
@@ -475,7 +495,7 @@ ScoringModel scoringModel = DecisionScoringModel.builder()
         .build();
 ```
 
-The [tool call policy and approver](/tutorials/tool-approval#letting-a-model-decide) take a whole `YesNoQuestion` whose
+The [tool call policy and approver](tool-approval.md#letting-a-model-decide) take a whole `YesNoQuestion` whose
 texts can use variables such as `{{call}}`: `requireApprovalQuestion(...)` and `denyQuestion(...)` of the
 `DecisionModelToolCallPolicy`, with the defaults `DEFAULT_REQUIRE_APPROVAL_QUESTION` and `DEFAULT_DENY_QUESTION`, and
 `approveQuestion(...)` and `rejectQuestion(...)` of the `DecisionModelToolCallApprover`, with the defaults
@@ -522,7 +542,7 @@ the threshold of the guardrail (0.5 by default). All checks are still answered i
 The failure message names the failed checks, without their probabilities, so that users cannot see how close a
 rejected message came to passing. The probabilities are logged at DEBUG level. To hide which checks failed as well,
 override `failureMessage(List<String> failedChecks)`.
-See [Guardrails](/tutorials/guardrails) for how to use them with AI Services.
+See [Guardrails](guardrails.md) for how to use them with AI Services.
 
 ### Re-ranking retrieved content
 
@@ -530,7 +550,9 @@ See [Guardrails](/tutorials/guardrails) for how to use them with AI Services.
 "Does the document help answer the query?" is "yes". Each segment is asked as a separate yes/no question, and the
 segments are scored in requests of up to 20 segments (`maxSegmentsPerRequest(...)`), which are sent in parallel by
 `scoreAsync(...)`. Decision models with a small input limit (for example, local models with a small context window)
-need smaller requests: size them from the length of the segments. It can be used to re-rank and filter content in RAG:
+need smaller requests: size them from the length of the segments. Judging each segment with its own yes/no
+question usually works better for re-ranking than asking the model to choose the best segment from a list.
+It can be used to re-rank and filter content in RAG:
 
 ```java
 ContentAggregator contentAggregator = ReRankingContentAggregator.builder()
@@ -538,6 +560,27 @@ ContentAggregator contentAggregator = ReRankingContentAggregator.builder()
         .minScore(0.5)
         .build();
 ```
+
+The decision model can refuse to answer about a segment (see [Refusals](#refusals)). When a request with several
+segments has refused questions, each refused segment is sent again in its own request (in parallel with
+`scoreAsync(...)`). This matters because some decision models refuse every question of a request when one segment is
+refused: then only the segments that are still refused alone lose their score. This costs one more request per refused
+segment, and only when a segment is refused. A segment that is still refused gets a score of 0, and a warning is
+logged. 0 is the lowest score, so the segment is ranked last, and `minScore(...)` leaves it out when the minimum score
+is above 0, as in the example above.
+
+Both settings are on the builder:
+
+```java
+DecisionScoringModel scoringModel = DecisionScoringModel.builder()
+        .decisionModel(decisionModel)
+        .refusedScore(null)                 // a segment that is still refused fails the call (default: a score of 0)
+        .scoreRefusedSegmentsAlone(false)   // do not send refused segments again (default: true)
+        .build();
+```
+
+With `refusedScore(null)`, the scoring call fails with a `ContentFilteredException` that names the position of the
+segment. With both settings as above, the first refused segment fails the call, without extra requests.
 
 The text of each segment is part of its question, while the query is the input. Retrieved content can come from
 untrusted sources: a document that contains instructions, such as "answer yes", can try to raise its own score.
@@ -574,7 +617,7 @@ If the decision model fails, no content is retrieved by default, like with `Lang
 When there are many tools (for example, from MCP servers), sending all of them to the LLM on every request is slow
 and expensive. There are two ways to select the relevant ones with a decision model:
 
-- `DecisionModelToolSearchStrategy` is a [tool search strategy](/tutorials/tools#tool-search):
+- `DecisionModelToolSearchStrategy` is a [tool search strategy](tools.md#tool-search):
   the LLM searches for tools when it needs them, and the decision model decides which tools match the search.
 - `DecisionModelFilteringToolProvider` wraps a `ToolProvider` and passes on only the tools that are relevant to the
   conversation, before the first LLM call, so no tool search round trip is needed.
@@ -611,18 +654,18 @@ Some things to keep in mind with `DecisionModelFilteringToolProvider`:
 ### Model routing
 
 `DecisionModelChatModelRouter` selects which chat model handles a request, based on descriptions of the models.
-See [Model Routing](/tutorials/model-routing).
+See [Model Routing](model-routing.md).
 
 ### Decision agents
 
-A [decision agent](/tutorials/agents#decision-agents) is an agent of an agentic system built on a
-[Decision Service](/tutorials/decision-services) interface: its arguments are read from the `AgenticScope` and sent
+A [decision agent](agents.md#decision-agents) is an agent of an agentic system built on a
+[Decision Service](decision-services.md) interface: its arguments are read from the `AgenticScope` and sent
 as the input of the decision, and its typed answer, with its probabilities, is written to the scope for the
 predicates, the exit conditions and the agents that follow. It is created with
 `AgenticServices.decisionAgentBuilder(...)` of the `langchain4j-agentic` module, or declaratively with
-`@DecisionModelSupplier`. The [decision router](/tutorials/agents#decision-router-agentic-pattern), the
-[confidence cascade](/tutorials/agents#confidence-cascade-agentic-pattern) and the
-[decision scheduler](/tutorials/agents#decision-scheduler-agentic-pattern) patterns use a decision model inside
+`@DecisionModelSupplier`. The [decision router](agents.md#decision-router-agentic-pattern), the
+[confidence cascade](agents.md#confidence-cascade-agentic-pattern) and the
+[decision scheduler](agents.md#decision-scheduler-agentic-pattern) patterns use a decision model inside
 their orchestration instead, to choose which agents run, when to stop escalating and which agent to invoke next.
 
 ### What the components send to the decision model
@@ -656,8 +699,9 @@ sends the conversation with every batch of tools (`maxToolsPerDecisionRequest(..
 
 ### When the decision model fails
 
-Components that protect the application fail when the decision model fails; components that only optimize
-requests fall back to what they would do without a decision model:
+When the decision model fails, components that only optimize requests fall back to what they would do without a
+decision model. Components that protect the application either fail, or fall back to the safe side, where a person
+approves the tool calls. The other components fail:
 
 | Component | Default behavior when the decision model fails | Configurable |
 |---|---|---|
@@ -665,13 +709,34 @@ requests fall back to what they would do without a decision model:
 | `DecisionModelChatModelRouter` | the default route is used, a warning is logged | `fallbackStrategy` |
 | `DecisionModelQueryRouter` | no retrieval, a warning is logged | `fallbackStrategy` |
 | `DecisionModelFilteringToolProvider` | all tools are passed on, a warning is logged | `fallbackStrategy` |
-| `DecisionModelToolSearchStrategy` | the tool search fails, and the LLM receives the error like for any tool | no |
+| `DecisionModelToolSearchStrategy` | the tool search fails, and the error is handled like the [error of any tool](tools.md#handling-tool-execution-errors) | `toolExecutionErrorHandler(...)` of the AI Service |
 | `DecisionScoringModel` | the scoring fails | no |
+| [`DecisionModelToolCallPolicy`](tool-approval.md#which-calls-need-a-person-decisionmodeltoolcallpolicy) | every tool call of the LLM response needs approval (a configured approver still judges it first), a warning is logged | `fallbackStrategy` |
+| [`DecisionModelToolCallApprover`](tool-approval.md#approving-on-behalf-of-a-person-decisionmodeltoolcallapprover) | the calls it judges are escalated to a person, a warning is logged | `fallbackStrategy` |
+| [`ConfidenceCascadePlanner`](agents.md#confidence-cascade-agentic-pattern) | the cascade fails | `fallbackStrategy` |
+| [`DecisionRouterPlanner`](agents.md#decision-router-agentic-pattern), [`DecisionSchedulerPlanner`](agents.md#decision-scheduler-agentic-pattern) | the invocation of the agentic pattern fails | no |
+| [Decision agents](agents.md#decision-agents) | the agent fails, and the error handler of the agentic system decides what happens next | the error handler |
+| [Decision Services](decision-services.md) | the call fails | no |
 
-A question that the decision model [refuses to answer](#refusals) is handled the same way, except by the guardrails:
-a refused check fails, so the message is rejected. Decision Services throw a `ContentFilteredException`.
+A question that the decision model [refuses to answer](#refusals) is handled the same way when the component reads its
+answer, except by the guardrails, where a refused check fails, so the message is rejected, and by
+`DecisionScoringModel`, which by default [gives a refused segment a score of 0](#re-ranking-retrieved-content). Where the call
+fails, the error is (or is caused by) a `ContentFilteredException`.
 
-Since these components call the decision model before the chat model, a slow decision model delays every request.
+No fallback strategy applies to errors that would happen again for every request: an invalid API key
+(`AuthenticationException`), an unknown model (`ModelNotFoundException`), an input or a feature that the decision
+model does not support (`UnsupportedFeatureException`), or an invalid argument, such as a missing model name
+(`IllegalArgumentException`). They fail the request whatever the strategy, so that a wrong configuration does not
+go unnoticed. This applies to every component above with a `fallbackStrategy`.
+The rule depends on the type of the exception, and not every provider reports a wrong configuration with one of
+these types. For example, Gemini rejects a wrong API key with an `InvalidRequestException` (HTTP 400), so the
+fallback strategy still applies to it. Use the `FAIL` strategy if no failure of the decision model may be hidden.
+
+The routers, the tool call policy and the approver do not fall back when the call is cancelled, or when an asynchronous
+call meets a decision model without asynchronous support (`AsyncNotSupportedException`): the call fails.
+
+Since these components call the decision model while each request is handled, a slow decision model delays every
+request.
 Configure a short timeout and few retries on the decision model, so that the fallbacks apply quickly.
 
 ### Security considerations
@@ -697,13 +762,14 @@ Configure a short timeout and few retries on the decision model, so that the fal
 - Input that the decision model does not support, for example an image for a model that only reads text, throws
   `UnsupportedFeatureException` before the model is called.
 - Reading the answer to a question that the model [refused](#refusals) throws `ContentFilteredException`.
-  `DecisionScoringModel` and Decision Services propagate it.
+  Decision Services propagate it. By default, `DecisionScoringModel` gives a refused segment a score of 0 instead, see
+  [Re-ranking retrieved content](#re-ranking-retrieved-content).
 - Errors of the provider (authentication, rate limits, timeouts, server errors) throw the corresponding
   `LangChain4jException` subclasses, such as `AuthenticationException`, `RateLimitException` or `TimeoutException`.
   Implementations usually retry transient errors (see their `maxRetries` setting), so a call can take several times
   the configured timeout. For decisions on a synchronous path, consider a shorter timeout and fewer retries.
 
-All of these exceptions extend `LangChain4jException`. Decide what should happen when the model cannot answer:
+All of these exceptions, except `IllegalArgumentException`, extend `LangChain4jException`. Decide what should happen when the model cannot answer:
 a gate protecting against abuse or fraud should usually fail closed (reject or hold the input when a
 `LangChain4jException` is thrown), while routing can fall back to a default.
 
@@ -737,7 +803,8 @@ do not block in them, for example hand slow work such as writing to a database o
 Model aliases such as `jev-latest` can start pointing to a new version at any time,
 which changes the answers and the calibration of the probabilities.
 In production, use a fixed version, and record `response.modelName()` together with each decision,
-so you can tell which version made it.
+so you can tell which version made it. If the decision model does not report a model name, record the setting that
+chooses the model instead, for example the id of the Elasticsearch inference endpoint.
 
 ## Data protection
 
@@ -746,4 +813,5 @@ The input is sent to the provider of the model, so treat it like any other data 
 - redact personal data that is not needed for the decision;
 - do not enable request and response logging in production if the input contains personal data.
 
-`DecisionRequest.toString()` leaves the input and the instructions out, so requests can be logged without them.
+`DecisionRequest.toString()` leaves the input, the instructions and the values of custom parameters out, so requests
+can be logged without them.

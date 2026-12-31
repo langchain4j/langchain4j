@@ -9,6 +9,7 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 import dev.langchain4j.Experimental;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.agent.tool.ToolSource;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.exception.HttpException;
 import dev.langchain4j.exception.JsonException;
@@ -16,6 +17,7 @@ import dev.langchain4j.exception.ToolArgumentsException;
 import dev.langchain4j.exception.ToolExecutionException;
 import dev.langchain4j.internal.DefaultExecutorProvider;
 import dev.langchain4j.invocation.InvocationContext;
+import dev.langchain4j.mcp.McpToolProvider;
 import dev.langchain4j.mcp.client.logging.DefaultMcpLogMessageHandler;
 import dev.langchain4j.mcp.client.logging.McpLogMessageHandler;
 import dev.langchain4j.mcp.client.progress.McpProgressHandler;
@@ -53,14 +55,18 @@ import dev.langchain4j.mcp.protocol.McpSubscribeResourceRequest;
 import dev.langchain4j.mcp.protocol.McpSubscriptionsListenParams;
 import dev.langchain4j.mcp.protocol.McpSubscriptionsListenRequest;
 import dev.langchain4j.mcp.protocol.McpUnsubscribeResourceRequest;
+import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.ToolExecutionResult;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.spi.CapturedContext;
 import dev.langchain4j.spi.ExecutorProvider;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -86,14 +92,13 @@ import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import dev.langchain4j.agent.tool.ToolSource;
-import dev.langchain4j.mcp.McpToolCallPolicy;
-import dev.langchain4j.mcp.McpToolProvider;
 
 public class DefaultMcpClient implements McpClient {
 
     private static final Logger log = LoggerFactory.getLogger(DefaultMcpClient.class);
     private static final int DEFAULT_MULTI_ROUND_TRIP_MAX_RETRIES = 3;
+    private static final int DEFAULT_MAX_LIST_PAGES = 1_000;
+    private static final int DEFAULT_MAX_LIST_SIZE = 50_000_000;
     private static final int JSON_RPC_METHOD_NOT_FOUND = -32601;
 
     /**
@@ -158,6 +163,8 @@ public class DefaultMcpClient implements McpClient {
     private volatile @Nullable McpInitializeResult initializeResult;
     private final int multiRoundTripMaxRetries;
     private final int maxToolSchemaSize;
+    private final int maxListPages;
+    private final int maxListSize;
     private final boolean subscribeToToolListChanges;
     private final boolean subscribeToPromptListChanges;
     private final boolean subscribeToResourceListChanges;
@@ -174,6 +181,9 @@ public class DefaultMcpClient implements McpClient {
         maxToolSchemaSize = ensureGreaterThanZero(
                 getOrDefault(builder.maxToolSchemaSize, ToolSpecificationHelper.DEFAULT_MAX_TOOL_SCHEMA_SIZE),
                 "maxToolSchemaSize");
+        maxListPages =
+                ensureGreaterThanZero(getOrDefault(builder.maxListPages, DEFAULT_MAX_LIST_PAGES), "maxListPages");
+        maxListSize = ensureGreaterThanZero(getOrDefault(builder.maxListSize, DEFAULT_MAX_LIST_SIZE), "maxListSize");
         try {
             key = getOrDefault(builder.key, () -> UUID.randomUUID().toString());
             hasExplicitKey = builder.key != null;
@@ -219,53 +229,55 @@ public class DefaultMcpClient implements McpClient {
             subscribeToToolListChanges = getOrDefault(builder.subscribeToToolListChanges, Boolean.TRUE);
             subscribeToPromptListChanges = getOrDefault(builder.subscribeToPromptListChanges, Boolean.TRUE);
             subscribeToResourceListChanges = getOrDefault(builder.subscribeToResourceListChanges, Boolean.TRUE);
-            messageHandler = new McpOperationHandler(
-                    pendingOperations,
-                    mcpRoots::get,
-                    transport,
-                    message -> {
+            messageHandler = McpOperationHandler.builder()
+                    .pendingOperations(pendingOperations)
+                    .roots(mcpRoots::get)
+                    .transport(transport)
+                    .onLogMessage(message -> {
                         logHandler.handleLogMessage(message);
                         notifyListeners(l -> l.onNotificationMessage(message));
-                    },
-                    () -> {
+                    })
+                    .onToolListUpdate(() -> {
                         toolListRefs.set(null);
                         onListChangeSubscriptionLive();
                         notifyListeners(l -> l.onNotificationToolsListChanged());
-                    },
-                    () -> {
+                    })
+                    .onResourceListUpdate(() -> {
                         resourceRefs.set(null);
                         resourceTemplateRefs.set(null);
                         onListChangeSubscriptionLive();
                         notifyListeners(l -> l.onNotificationResourcesListChanged());
-                    },
-                    () -> {
+                    })
+                    .onPromptListUpdate(() -> {
                         promptRefs.set(null);
                         onListChangeSubscriptionLive();
                         notifyListeners(l -> l.onNotificationPromptsListChanged());
-                    },
-                    uri -> {
+                    })
+                    .onResourceUpdate(uri -> {
                         if (onResourceUpdated != null) {
                             onResourceUpdated.accept(this, uri);
                         }
                         notifyListeners(l -> l.onNotificationResourceUpdated(uri));
-                    },
-                    notification -> {
+                    })
+                    .progressHandler(notification -> {
                         if (progressHandler != null) {
                             progressHandler.onProgress(notification);
                         }
                         notifyListeners(l -> l.onNotificationProgress(notification));
-                    },
-                    () -> notifyListeners(l -> l.onServerPing()),
-                    () -> notifyListeners(l -> l.onServerRootsList()),
-                    (requestId, reason) -> notifyListeners(l -> l.onNotificationCancelled(requestId, reason)),
-                    (subscriptionId, message) -> {
+                    })
+                    .onServerPing(() -> notifyListeners(l -> l.onServerPing()))
+                    .onServerRootsList(() -> notifyListeners(l -> l.onServerRootsList()))
+                    .onServerCancelled(
+                            (requestId, reason) -> notifyListeners(l -> l.onNotificationCancelled(requestId, reason)))
+                    .onSubscriptionAcknowledged((subscriptionId, message) -> {
                         CompletableFuture<Map<String, Object>> ackFuture =
                                 pendingSubscriptionAcks.remove(subscriptionId);
                         if (ackFuture != null) {
                             ackFuture.complete(message);
                         }
-                    },
-                    serverMessage -> notifyListeners(l -> l.onServerMessage(serverMessage)));
+                    })
+                    .onServerMessage(serverMessage -> notifyListeners(l -> l.onServerMessage(serverMessage)))
+                    .build();
             transport.onFailure(() -> {
                 if (!closed) {
                     try {
@@ -847,7 +859,7 @@ public class DefaultMcpClient implements McpClient {
             applyMeta(retryOperation, retryContext);
             CompletableFuture<String> resultFuture = executeViaTransport(retryContext);
             try {
-                result = resultFuture.get(timeoutMillis, TimeUnit.MILLISECONDS);
+                result = awaitResponse(retryContext, resultFuture, timeoutMillis);
             } catch (TimeoutException timeout) {
                 throw new McpOperationTimeoutException(retryOperationId, resultFuture, timeout);
             }
@@ -860,6 +872,28 @@ public class DefaultMcpClient implements McpClient {
             throw new RuntimeException("Unexpected resultType for " + operationName + ": " + resultType);
         }
         return result;
+    }
+
+    private String awaitResponse(McpCallContext context, CompletableFuture<String> future, long timeoutMillis)
+            throws InterruptedException, ExecutionException, TimeoutException {
+        try {
+            return future.get(timeoutMillis, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException interrupted) {
+            // Cancel the round that was interrupted. The original request may already have
+            // returned input_required, in which case it has a different ID and future.
+            if (context.message() instanceof McpCallToolRequest request) {
+                try {
+                    if (future.cancel(true)) {
+                        sendCancellationNotification(request.getId(), "Interrupted", context.invocationContext());
+                    }
+                } catch (RuntimeException cleanupFailure) {
+                    interrupted.addSuppressed(cleanupFailure);
+                } finally {
+                    pendingOperations.remove(request.getId());
+                }
+            }
+            throw interrupted;
+        }
     }
 
     private void cancelTimedOutOperation(
@@ -976,7 +1010,7 @@ public class DefaultMcpClient implements McpClient {
             notifyListeners(l -> l.beforeExecuteTool(context));
             applyMeta(operation, context);
             resultFuture = executeViaTransport(context);
-            result = resultFuture.get(timeoutMillis, TimeUnit.MILLISECONDS);
+            result = awaitResponse(context, resultFuture, timeoutMillis);
 
             final Map<String, Object> finalArguments = arguments;
             result = handleMultiRoundTrip(
@@ -1697,7 +1731,11 @@ public class DefaultMcpClient implements McpClient {
                 new McpCallContext(invocationContext, new McpListToolsRequest(idGenerator.getAndIncrement(), null));
         notifyListeners(l -> l.beforeToolsList(listenerContext));
         try {
+            // all pages of the list share one limit, so that many pages cannot add up to more than maxToolSchemaSize
+            ToolSpecificationHelper.RefInlining schemaBudget =
+                    new ToolSpecificationHelper.RefInlining(maxToolSchemaSize);
             List<ToolSpecification> list = fetchPaginatedList(
+                    "tools/list",
                     (id, cursor) -> new McpListToolsRequest(id, cursor),
                     toolExecutionTimeout,
                     invocationContext,
@@ -1714,7 +1752,7 @@ public class DefaultMcpClient implements McpClient {
                         }
                         return new McpPage<>(
                                 ToolSpecificationHelper.toolSpecificationListFromMcpResponse(
-                                        parsed.getTools(), maxToolSchemaSize),
+                                        parsed.getTools(), schemaBudget),
                                 parsed.getNextCursor());
                     });
             toolListRefs.set(list);
@@ -1732,6 +1770,7 @@ public class DefaultMcpClient implements McpClient {
         notifyListeners(l -> l.beforeResourcesList(listenerContext));
         try {
             List<McpResource> list = fetchPaginatedList(
+                    "resources/list",
                     (id, cursor) -> new McpListResourcesRequest(id, cursor),
                     resourcesTimeout,
                     invocationContext,
@@ -1751,6 +1790,7 @@ public class DefaultMcpClient implements McpClient {
         notifyListeners(l -> l.beforeResourceTemplatesList(listenerContext));
         try {
             List<McpResourceTemplate> list = fetchPaginatedList(
+                    "resources/templates/list",
                     (id, cursor) -> new McpListResourceTemplatesRequest(id, cursor),
                     resourcesTimeout,
                     invocationContext,
@@ -1770,6 +1810,7 @@ public class DefaultMcpClient implements McpClient {
         notifyListeners(l -> l.beforePromptsList(listenerContext));
         try {
             List<McpPrompt> list = fetchPaginatedList(
+                    "prompts/list",
                     (id, cursor) -> new McpListPromptsRequest(id, cursor),
                     promptsTimeout,
                     invocationContext,
@@ -1818,14 +1859,30 @@ public class DefaultMcpClient implements McpClient {
     }
 
     private <T> List<T> fetchPaginatedList(
+            String listMethod,
             BiFunction<Long, String, McpClientRequest> requestFactory,
             Duration timeout,
             InvocationContext invocationContext,
             Function<String, McpPage<T>> pageParser) {
         long timeoutMillis = timeout.toMillis() == 0 ? Integer.MAX_VALUE : timeout.toMillis();
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
         List<T> allItems = new ArrayList<>();
+        Set<String> seenCursors = new HashSet<>();
+        int pages = 0;
+        long totalSize = 0;
         String cursor = null;
         do {
+            if (pages == maxListPages) {
+                throw new IllegalResponseException("The MCP server returned more than " + maxListPages
+                        + " pages for " + listMethod + ". If the server really has that many entries, raise the limit"
+                        + " with DefaultMcpClient.Builder.maxListPages(...)");
+            }
+            long remainingNanos = deadline - System.nanoTime();
+            if (remainingNanos <= 0) {
+                throw new RuntimeException(new TimeoutException(
+                        "The MCP server did not return all pages for " + listMethod + " within " + timeout));
+            }
+            pages++;
             McpClientRequest operation = requestFactory.apply(idGenerator.getAndIncrement(), cursor);
             McpCallContext context = new McpCallContext(invocationContext, operation);
             applyMeta(operation, context);
@@ -1833,7 +1890,7 @@ public class DefaultMcpClient implements McpClient {
             CompletableFuture<String> resultFuture = null;
             try {
                 resultFuture = executeViaTransport(context);
-                result = resultFuture.get(timeoutMillis, TimeUnit.MILLISECONDS);
+                result = resultFuture.get(remainingNanos, TimeUnit.NANOSECONDS);
             } catch (TimeoutException e) {
                 cancelTimedOutOperation(e, operation.getId(), resultFuture, invocationContext);
                 throw new RuntimeException(e);
@@ -1844,6 +1901,12 @@ public class DefaultMcpClient implements McpClient {
                 throw new RuntimeException(e);
             } finally {
                 pendingOperations.remove(operation.getId());
+            }
+            totalSize += result == null ? 0 : result.length();
+            if (totalSize > maxListSize) {
+                throw new IllegalResponseException("The responses of the MCP server for " + listMethod
+                        + " are larger than " + maxListSize + " characters in total. If the server really has that"
+                        + " many entries, raise the limit with DefaultMcpClient.Builder.maxListSize(...)");
             }
             // An error response carries no "result", so it has to be raised before anything reads that field.
             McpErrorHelper.checkForErrors(result);
@@ -1865,6 +1928,10 @@ public class DefaultMcpClient implements McpClient {
             McpPage<T> page = pageParser.apply(result);
             allItems.addAll(page.items());
             cursor = page.nextCursor();
+            if (cursor != null && !seenCursors.add(cursor)) {
+                throw new IllegalResponseException("The MCP server returned the same cursor twice for " + listMethod
+                        + ", so the list would never end");
+            }
         } while (cursor != null);
         return allItems;
     }
@@ -2098,6 +2165,8 @@ public class DefaultMcpClient implements McpClient {
 
         private Integer multiRoundTripMaxRetries;
         private Integer maxToolSchemaSize;
+        private Integer maxListPages;
+        private Integer maxListSize;
         private Boolean subscribeToToolListChanges;
         private Boolean subscribeToPromptListChanges;
         private Boolean subscribeToResourceListChanges;
@@ -2140,9 +2209,10 @@ public class DefaultMcpClient implements McpClient {
          * consider tool annotations to be untrusted unless they come from trusted servers". Set it to {@code true}
          * only for a server you control or trust.
          * <p>
-         * {@link McpToolCallPolicy#requireApprovalForSideEffects()} relaxes approval only for the tools of a client
-         * that trusts the hints of its server; the hints are in the {@link ToolSpecification#metadata() metadata} of
-         * each tool in both cases. The default is {@code false}.
+         * {@link McpToolProvider} turns the hints into the {@link AiServiceTool#hints() hints} of the tools only for a
+         * client that trusts the hints of its server, so {@link ToolCallPolicy#requireApprovalForSideEffects()}
+         * relaxes approval only for the tools of such a client. The hints are in the
+         * {@link ToolSpecification#metadata() metadata} of each tool in both cases. The default is {@code false}.
          *
          * @param trustToolHints whether the hints of the MCP server can be trusted
          * @return this builder
@@ -2225,6 +2295,7 @@ public class DefaultMcpClient implements McpClient {
         /**
          * Sets the timeout for tool execution.
          * This value applies to each tool execution individually.
+         * It also applies to listing the tools: there, it covers all pages of the list together.
          * The default value is 60 seconds.
          * A value of zero means no timeout.
          */
@@ -2235,6 +2306,7 @@ public class DefaultMcpClient implements McpClient {
 
         /**
          * Sets the timeout for resource-related operations (listing resources as well as reading the contents of a resource).
+         * When listing resources or resource templates, it covers all pages of the list together.
          * The default value is 60 seconds.
          * A value of zero means no timeout.
          */
@@ -2245,6 +2317,7 @@ public class DefaultMcpClient implements McpClient {
 
         /**
          * Sets the timeout for prompt-related operations (listing prompts as well as rendering the contents of a prompt).
+         * When listing prompts, it covers all pages of the list together.
          * The default value is 60 seconds.
          * A value of zero means no timeout.
          */
@@ -2493,14 +2566,14 @@ public class DefaultMcpClient implements McpClient {
         }
 
         /**
-         * The maximum size, in characters, that the client adds to the tool input schemas of one tools/list
-         * response (one page of the tool list) when it inlines the {@code $ref} definitions inside {@code allOf}.
+         * The maximum size, in characters, that the client adds to the tool input schemas of one tool list
+         * (all its pages together) when it inlines the {@code $ref} definitions inside {@code allOf}.
          * Inlining copies the referenced definition each time it is used, so a small schema can expand into
          * millions of schema nodes, use up memory and CPU, and make every request to the model very large.
          * The size is an estimate of the JSON text of the copies: each schema node, its description, property
          * names, required names and enum values.
-         * The tools of one response share this limit, in the order the server lists them.
-         * When the limit is reached, the tool that goes over it, and every later tool in the same response
+         * All tools of the list share this limit, in the order the server lists them, also across pages.
+         * When the limit is reached, the tool that goes over it, and every later tool of the list
          * that inlines {@code $ref} definitions, is left out of the tool list with a warning in the log.
          * Schemas without such {@code $ref} definitions are not counted.
          * Defaults to 10,000,000.
@@ -2517,6 +2590,50 @@ public class DefaultMcpClient implements McpClient {
          */
         public Builder maxToolSchemaSize(Integer maxToolSchemaSize) {
             this.maxToolSchemaSize = maxToolSchemaSize;
+            return this;
+        }
+
+        /**
+         * The maximum number of pages that the client requests for one list operation: listing the tools,
+         * resources, resource templates or prompts of the server.
+         * A server returns a long list in pages, and the client requests the next page as long as the server
+         * returns a cursor for it. This limit protects your application from a server that never stops
+         * returning cursors.
+         * When the server returns more pages, the list operation fails with an {@link IllegalResponseException}.
+         * The list operation also fails when the server returns the same cursor twice, independently of this limit.
+         * Defaults to 1,000.
+         *
+         * @param maxListPages the maximum number of pages, must be greater than zero;
+         *                     {@code null} means the default. {@link #build()} throws an
+         *                     {@link IllegalArgumentException} for zero or a negative value.
+         * @return this builder
+         * @see #maxListSize(Integer)
+         * @since 1.25.1
+         */
+        public Builder maxListPages(Integer maxListPages) {
+            this.maxListPages = maxListPages;
+            return this;
+        }
+
+        /**
+         * The maximum total size, in characters, of the server responses for one list operation: listing the tools,
+         * resources, resource templates or prompts of the server.
+         * The size of all pages of the list operation is added up.
+         * This limit protects your application from a server that keeps returning pages until it runs out of memory.
+         * Each response counts once the client has received all of it, so this limit does not limit the size of
+         * one response.
+         * When the responses are larger, the list operation fails with an {@link IllegalResponseException}.
+         * Defaults to 50,000,000.
+         *
+         * @param maxListSize the maximum total size in characters, must be greater than zero;
+         *                    {@code null} means the default. {@link #build()} throws an
+         *                    {@link IllegalArgumentException} for zero or a negative value.
+         * @return this builder
+         * @see #maxListPages(Integer)
+         * @since 1.25.1
+         */
+        public Builder maxListSize(Integer maxListSize) {
+            this.maxListSize = maxListSize;
             return this;
         }
 

@@ -1,5 +1,6 @@
 package dev.langchain4j.service;
 
+import static dev.langchain4j.internal.Exceptions.restoreInterruptIfInterrupted;
 import static dev.langchain4j.internal.Utils.copy;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotEmpty;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
@@ -8,7 +9,6 @@ import static dev.langchain4j.service.AiServiceParamsUtil.chatRequestParameters;
 import dev.langchain4j.Experimental;
 import dev.langchain4j.service.tool.policy.ToolApprovalMarker;
 import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
-import dev.langchain4j.service.tool.policy.ToolApprovalStateException;
 import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
 import dev.langchain4j.Internal;
 import dev.langchain4j.agent.tool.ToolSpecification;
@@ -46,9 +46,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 @Internal
 public class AiServiceTokenStream implements TokenStream {
+
+    private static final Logger LOG = LoggerFactory.getLogger(AiServiceTokenStream.class);
 
     private final List<ChatMessage> messages;
 
@@ -267,11 +271,24 @@ public class AiServiceTokenStream implements TokenStream {
         if (startedAgain) {
             cancellation = run;
         }
+        run.startsOnCurrentThread();
+        try {
+            startRun(run, runContext, startedAgain);
+        } catch (Throwable t) {
+            run.startReturns(t);
+            throw t;
+        }
+        run.startReturns(null);
+    }
+
+    private void startRun(TokenStreamCancellation run, InvocationContext runContext, boolean startedAgain) {
+        boolean configured = false;
         try {
             if (startedAgain) {
                 fireStartedEvent(runContext);
             }
             validateConfiguration();
+            configured = true;
             if (startedAgain && toolApprovalResponse == null && context.toolService.isToolApprovalEnabled()) {
                 // the earlier run can have suspended in the same chat memory
                 ToolApprovalMarker.ensureNoSuspendedRound(
@@ -283,22 +300,28 @@ public class AiServiceTokenStream implements TokenStream {
             start(runContext, run);
         } catch (VirtualMachineError e) {
             throw e;
-        } catch (ToolApprovalStateException e) {
-            boolean endedTheRun = fireErrorUnlessEnded(run, runContext, e);
-            if (errorHandler == null) {
-                throw e;
-            }
-            if (endedTheRun || !run.isCancelled()) {
-                errorHandler.accept(e); // like the suspension checks of a new stream
-            } // else the run ended as cancelled, and the application was told so: it is not told a failure too
         } catch (Throwable t) {
-            fireErrorUnlessEnded(run, runContext, t);
-            throw t;
+            if (configured && run.isCancelled()) {
+                // cancelled before or while it was prepared: it ends as cancelled, and is not told a failure too
+                LOG.debug("Ignored an error that followed the cancellation", t);
+                fireCancelledUnlessEnded(run, runContext);
+            } else if (fireErrorUnlessEnded(run, runContext, t)) {
+                if (!configured || errorHandler == null) {
+                    // the handlers are set in a wrong way, or errors are ignored: nothing can take the failure
+                    throw t;
+                }
+                restoreInterruptIfInterrupted(t);
+                AiServiceStreamingResponseHandler.notifyError(errorHandler, t, run);
+            } else {
+                // the run ended before, and the application was told how: for example, a model reported a failure to
+                // the handler and then threw it
+                throw t;
+            }
         }
     }
 
     /**
-     * Ends the run with the failure that start() throws, unless it has ended already: a cancellation that comes later,
+     * Ends the run with the failure of start(), unless it has ended already: a cancellation that comes later,
      * for example in a finally block of the caller, then finds nothing to settle or to roll back.
      *
      * @return whether the failure ended the run

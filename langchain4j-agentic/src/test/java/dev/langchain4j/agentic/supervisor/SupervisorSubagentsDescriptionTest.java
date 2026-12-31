@@ -139,10 +139,9 @@ class SupervisorSubagentsDescriptionTest {
                 SupervisorContextStrategy.CHAT_MEMORY,
                 SupervisorResponseStrategy.LAST,
                 null,
-                "output",
                 null,
-                null,
-                subagentsDescriptionsChecked);
+                subagentsDescriptionsChecked,
+                () -> "supervisor");
     }
 
     @Test

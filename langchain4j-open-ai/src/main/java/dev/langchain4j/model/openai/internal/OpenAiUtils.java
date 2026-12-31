@@ -88,6 +88,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 @Internal
 public class OpenAiUtils {
@@ -460,10 +461,11 @@ public class OpenAiUtils {
     }
 
     /**
-     * Returns the provider's error message if the given JSON has a top-level {@code error}, otherwise {@code null}.
+     * Returns the provider's error message if the given JSON has a non-empty top-level {@code error},
+     * otherwise {@code null}. An empty error ({@code {}} or a blank string) is not treated as an error.
      * Some OpenAI-compatible providers return such errors with HTTP 200, either as a plain body or as an SSE event.
      */
-    public static String providerErrorMessageFrom(String json) {
+    public static @Nullable String providerErrorMessageFrom(String json) {
         if (isNullOrBlank(json) || !json.contains("\"error\"")) {
             return null;
         }
@@ -473,13 +475,14 @@ public class OpenAiUtils {
         } catch (Exception e) {
             return null;
         }
-        if (error instanceof Map<?, ?> errorMap
-                && errorMap.get("message") instanceof String message
-                && isNotNullOrBlank(message)) {
-            return message;
+        if (error instanceof Map<?, ?> errorMap) {
+            if (errorMap.get("message") instanceof String message && isNotNullOrBlank(message)) {
+                return message;
+            }
+            return errorMap.isEmpty() ? null : json.strip();
         }
-        if (error instanceof String message && isNotNullOrBlank(message)) {
-            return message;
+        if (error instanceof String message) {
+            return isNotNullOrBlank(message) ? message : null;
         }
         return error != null ? json.strip() : null;
     }

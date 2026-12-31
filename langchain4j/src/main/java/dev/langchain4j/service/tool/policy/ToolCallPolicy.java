@@ -1,12 +1,16 @@
 package dev.langchain4j.service.tool.policy;
 
 import dev.langchain4j.Experimental;
+import dev.langchain4j.agent.tool.ToolHint;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.internal.AsyncNotSupported;
+import dev.langchain4j.service.AiServices;
+import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.policy.chat.ChatModelToolCallApprover;
 import dev.langchain4j.service.tool.policy.decision.DecisionModelToolCallApprover;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiFunction;
+import java.util.function.Function;
 
 /**
  * Decides, for the tool calls of one LLM response, which calls may run, which do not run, and which must be approved
@@ -183,6 +187,153 @@ public interface ToolCallPolicy {
      */
     static ToolCallPolicy requireApprovalForAll() {
         return RequireApprovalForAllPolicy.INSTANCE;
+    }
+
+    /**
+     * Creates a policy that lets the calls of tools without side effects to approve run, and requires approval for
+     * every other call. The {@link AiServiceTool#hints() hints} of the tool decide. A call runs without approval when
+     * its tool is:
+     * <ul>
+     *     <li>{@link ToolHint#READ_ONLY}, whatever its other hints are, or</li>
+     *     <li>both {@link ToolHint#NON_DESTRUCTIVE} and {@link ToolHint#CLOSED_WORLD}.</li>
+     * </ul>
+     * This follows the meaning of the MCP tool annotations that the hints come from: a read-only tool changes nothing,
+     * and a non-destructive tool of a closed world only adds to data inside its own domain. Every other call must be
+     * approved, also the call of a tool without hints:
+     * <table>
+     *     <caption>Decisions of requireApprovalForSideEffects()</caption>
+     *     <tr><th>Hints of the tool</th><th>Decision</th></tr>
+     *     <tr><td>{@code READ_ONLY} (with any other hints)</td><td>allow</td></tr>
+     *     <tr><td>{@code NON_DESTRUCTIVE} and {@code CLOSED_WORLD}</td><td>allow</td></tr>
+     *     <tr><td>{@code NON_DESTRUCTIVE} only</td><td>require approval</td></tr>
+     *     <tr><td>{@code CLOSED_WORLD} only</td><td>require approval</td></tr>
+     *     <tr><td>none</td><td>require approval</td></tr>
+     * </table>
+     * The {@link ToolCallPolicyDecision#approvalRequiredReason() approval reason} says what the tool may do, for
+     * example "The tool may change data (no READ_ONLY hint) and may reach the outside world (no CLOSED_WORLD hint)."
+     * <p>
+     * For example, with these tools, {@code getBalance} and {@code addNote} run without approval, and every call of
+     * {@code transferMoney} must be approved:
+     * <pre>{@code
+     * class BankTools {
+     *
+     *     private final BankService bank; // your own service
+     *
+     *     BankTools(BankService bank) {
+     *         this.bank = bank;
+     *     }
+     *
+     *     @Tool(description = "Returns the balance of an account", hints = {ToolHint.READ_ONLY, ToolHint.CLOSED_WORLD})
+     *     double getBalance(String accountId) {
+     *         return bank.balance(accountId);
+     *     }
+     *
+     *     @Tool(description = "Adds a note to an account", hints = {ToolHint.NON_DESTRUCTIVE, ToolHint.CLOSED_WORLD})
+     *     void addNote(String accountId, String note) {
+     *         bank.addNote(accountId, note);
+     *     }
+     *
+     *     @Tool("Transfers money between two accounts")
+     *     void transferMoney(String fromAccountId, String toAccountId, double amount) {
+     *         bank.transfer(fromAccountId, toAccountId, amount);
+     *     }
+     * }
+     *
+     * ToolCallPolicy policy = ToolCallPolicy.requireApprovalForSideEffects();
+     * }</pre>
+     * The tools of an {@code McpToolProvider} have hints only when their MCP client trusts the hints of its server, so
+     * every call of a tool that an untrusted MCP server offers must be approved. The synthetic tools that present MCP
+     * resources are the exception: their hints come from the application, not from a server.
+     * <p>
+     * Hints only let this policy allow a call. A tool that requires approval ({@code @Tool(requiresApproval = true)} or
+     * {@link AiServiceTool.Builder#requiresApproval(boolean)}) waits for approval whatever its hints are.
+     * <p>
+     * <b>Warning:</b> the hints are claims of whoever describes the tool; LangChain4j does not check them. A read-only
+     * tool runs without approval also when it reaches the outside world, such as a web search or fetching a URL: it
+     * changes nothing, but its arguments can carry data from the conversation to a third party, and what it returns
+     * can contain instructions for the LLM. To require approval for these calls too, use the stricter
+     * {@link #requireApprovalUnlessAll(ToolHint...)}:
+     * <pre>{@code
+     * ToolCallPolicy policy = ToolCallPolicy.requireApprovalUnlessAll(ToolHint.NON_DESTRUCTIVE, ToolHint.CLOSED_WORLD);
+     * }</pre>
+     * Or combine this policy with one that names tools, with {@link #strictest(ToolCallPolicy...)}:
+     * <pre>{@code
+     * ToolCallPolicy policy = ToolCallPolicy.strictest(
+     *         ToolCallPolicy.requireApprovalForSideEffects(),
+     *         ToolCallPolicy.requireApprovalFor("searchWeb"));
+     * }</pre>
+     * A call of a tool that the AI Service does not know ({@link RequestedToolCall#tool()} is {@code null}) is allowed:
+     * there is no tool to run, so the AI Service handles it as every call of an unknown tool (see
+     * {@link AiServices#hallucinatedToolNameStrategy(Function)}). If that strategy runs a tool itself, no policy
+     * judges that call. The policy works with every kind of AI Service, including asynchronous, streaming and reactive
+     * ones.
+     *
+     * @return the policy.
+     * @since 1.26.0
+     */
+    static ToolCallPolicy requireApprovalForSideEffects() {
+        return RequireApprovalForSideEffectsPolicy.INSTANCE;
+    }
+
+    /**
+     * Whether a call of the tool must be approved under {@link #requireApprovalForSideEffects()}: {@code false} when
+     * the {@link AiServiceTool#hints() hints} of the tool contain {@link ToolHint#READ_ONLY}, or both
+     * {@link ToolHint#NON_DESTRUCTIVE} and {@link ToolHint#CLOSED_WORLD}, and {@code true} otherwise.
+     * <p>
+     * For code that runs tool calls itself, outside an AI Service, and wants the same rule as the policy. Like the
+     * policy, it reads only the hints: it does not check whether the tool
+     * {@link AiServiceTool#requiresApproval() requires approval}, so check that too, as AI Services do. For example,
+     * with the tools of an {@code McpToolProvider}:
+     * <pre>{@code
+     * for (ToolExecutionRequest request : aiMessage.toolExecutionRequests()) {
+     *     AiServiceTool tool = toolsByName.get(request.name());
+     *     if (tool == null) {
+     *         continue; // the LLM asked for a tool that does not exist
+     *     }
+     *     boolean approvalRequired = tool.requiresApproval() || ToolCallPolicy.hasSideEffectsToApprove(tool);
+     *     if (approvalRequired && !userApproves(request)) {
+     *         continue; // userApproves: your own code that asks the user
+     *     }
+     *     ToolExecutionResult result = tool.toolExecutor().executeWithContext(request, invocationContext);
+     * }
+     * }</pre>
+     *
+     * @param tool the tool; not {@code null}.
+     * @return {@code true} if a call of the tool must be approved under {@link #requireApprovalForSideEffects()}.
+     * @throws IllegalArgumentException if {@code tool} is {@code null}
+     * @since 1.26.0
+     */
+    static boolean hasSideEffectsToApprove(AiServiceTool tool) {
+        return RequireApprovalForSideEffectsPolicy.hasSideEffectsToApprove(tool);
+    }
+
+    /**
+     * Creates a policy under which a call runs without approval only when its tool has <b>all</b> the given
+     * {@link AiServiceTool#hints() hints}. Every other call must be approved. For example, to let only the tools that
+     * read and stay inside the application run without approval:
+     * <pre>{@code
+     * ToolCallPolicy policy = ToolCallPolicy.requireApprovalUnlessAll(ToolHint.READ_ONLY, ToolHint.CLOSED_WORLD);
+     * }</pre>
+     * With this policy, a web search marked {@link ToolHint#READ_ONLY} must be approved, because it is not
+     * {@link ToolHint#CLOSED_WORLD}. Removing a hint from the list lets more calls run without approval, not fewer.
+     * <p>
+     * The {@link ToolCallPolicyDecision#approvalRequiredReason() approval reason} says what the tool may do because it
+     * does not have a hint, for example "The tool may reach the outside world (no CLOSED_WORLD hint)." For the common
+     * rule, see {@link #requireApprovalForSideEffects()}.
+     * <p>
+     * The hints are claims of whoever describes the tool; LangChain4j does not check them. A call of a tool that the
+     * AI Service does not know ({@link RequestedToolCall#tool()} is {@code null}) is allowed, as with
+     * {@link #requireApprovalForSideEffects()}. The policy works with every kind of AI Service, including
+     * asynchronous, streaming and reactive ones.
+     *
+     * @param hints the hints a tool must all have for its calls to run without approval; at least one, none
+     *              {@code null}.
+     * @return the policy.
+     * @throws IllegalArgumentException if {@code hints} is {@code null} or empty, or one of them is {@code null}
+     * @since 1.26.0
+     */
+    static ToolCallPolicy requireApprovalUnlessAll(ToolHint... hints) {
+        return new RequireApprovalUnlessAllPolicy(hints);
     }
 
     /**

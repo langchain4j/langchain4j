@@ -1,0 +1,16 @@
+[
+  {
+    "extension": "revapi.differences",
+    "configuration": {
+      "ignore": true,
+      "differences": [
+        {
+          "ignore": true,
+          "code": "java.class.externalClassExposedInAPI",
+          "new": "missing-class com.azure.core.credential.TokenCredential",
+          "justification": "SessionsREPLTool.Builder.credential(TokenCredential) takes the Azure credential interface on purpose, so that any Azure credential can authenticate the tool. azure-core is already a compile dependency of this module."
+        }
+      ]
+    }
+  }
+]
