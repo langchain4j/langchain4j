@@ -648,6 +648,26 @@ ChatRequest chatRequest = ChatRequest.builder()
         .build();
 ```
 
+Use `customParameters(Map<String, Object>)` to send additional top-level JSON fields with either a
+synchronous or a streaming Responses request. For example:
+
+```java
+ChatRequest chatRequest = ChatRequest.builder()
+        .messages(UserMessage.from("Hello"))
+        .parameters(OpenAiResponsesChatRequestParameters.builder()
+                .customParameters(Map.of("metadata", Map.of("scenario", "search")))
+                .build())
+        .build();
+```
+
+Use strings, booleans, finite numbers, null, string-keyed maps, or lists as values. Use lists instead of
+Java arrays; model-specific objects are not accepted. Nested maps and lists are copied when you build the request parameters.
+
+These fields apply only to that request. If the model specifies defaults, a non-empty per-request map
+replaces the default custom map rather than merging it. Use typed settings for fields supported by
+the model: custom entries for reserved fields such as `model`, `store`, `stream`, and `stream_options`
+are ignored, even if an optional typed field is not configured.
+
 ### Configuring built-in / server tools
 
 The OpenAI Responses API integration supports OpenAI built-in tools through `serverTools`.

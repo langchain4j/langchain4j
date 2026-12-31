@@ -5,6 +5,11 @@ import static dev.langchain4j.internal.Utils.getOrDefault;
 
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.model.chat.request.DefaultChatRequestParameters;
+import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -33,6 +38,7 @@ public class OpenAiResponsesChatRequestParameters extends DefaultChatRequestPara
     private final Boolean strictTools;
     private final Boolean strictJsonSchema;
     private final List<Map<String, Object>> serverTools;
+    private final Map<String, Object> customParameters;
 
     private OpenAiResponsesChatRequestParameters(Builder builder) {
         super(builder);
@@ -55,6 +61,48 @@ public class OpenAiResponsesChatRequestParameters extends DefaultChatRequestPara
         this.strictTools = builder.strictTools;
         this.strictJsonSchema = builder.strictJsonSchema;
         this.serverTools = copy(builder.serverTools);
+        this.customParameters = snapshotJsonObject(builder.customParameters);
+    }
+
+    private static Map<String, Object> snapshotJsonObject(Map<?, ?> object) {
+        if (object == null || object.isEmpty()) {
+            return Map.of();
+        }
+
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        object.forEach((key, value) -> {
+            if (!(key instanceof String name)) {
+                throw new IllegalArgumentException("Custom Responses parameter keys must be strings");
+            }
+            snapshot.put(name, snapshotJsonValue(value));
+        });
+        return Collections.unmodifiableMap(snapshot);
+    }
+
+    private static Object snapshotJsonValue(Object value) {
+        if (value instanceof Map<?, ?> object) {
+            return snapshotJsonObject(object);
+        }
+        if (value instanceof List<?> list) {
+            List<Object> snapshot = new ArrayList<>(list.size());
+            list.forEach(item -> snapshot.add(snapshotJsonValue(item)));
+            return Collections.unmodifiableList(snapshot);
+        }
+        if (value == null
+                || value instanceof String
+                || value instanceof Boolean
+                || value instanceof Byte
+                || value instanceof Short
+                || value instanceof Integer
+                || value instanceof Long
+                || value.getClass() == BigInteger.class
+                || value.getClass() == BigDecimal.class
+                || (value instanceof Float floatValue && Float.isFinite(floatValue))
+                || (value instanceof Double doubleValue && Double.isFinite(doubleValue))) {
+            return value;
+        }
+        throw new IllegalArgumentException("Custom Responses parameters must be JSON values, but found "
+                + value.getClass().getName());
     }
 
     public String previousResponseId() {
@@ -143,6 +191,15 @@ public class OpenAiResponsesChatRequestParameters extends DefaultChatRequestPara
         return serverTools;
     }
 
+    /**
+     * Additional top-level JSON fields for the Responses request. Fields owned by the model
+     * or its transport (such as {@code store} and {@code stream}) are ignored here.
+     * Nested maps and lists are unmodifiable.
+     */
+    public Map<String, Object> customParameters() {
+        return customParameters;
+    }
+
     @Override
     public OpenAiResponsesChatRequestParameters overrideWith(ChatRequestParameters that) {
         return OpenAiResponsesChatRequestParameters.builder()
@@ -183,7 +240,8 @@ public class OpenAiResponsesChatRequestParameters extends DefaultChatRequestPara
                 && Objects.equals(store, that.store)
                 && Objects.equals(strictTools, that.strictTools)
                 && Objects.equals(strictJsonSchema, that.strictJsonSchema)
-                && Objects.equals(serverTools, that.serverTools);
+                && Objects.equals(serverTools, that.serverTools)
+                && Objects.equals(customParameters, that.customParameters);
     }
 
     @Override
@@ -208,7 +266,8 @@ public class OpenAiResponsesChatRequestParameters extends DefaultChatRequestPara
                 store,
                 strictTools,
                 strictJsonSchema,
-                serverTools);
+                serverTools,
+                customParameters);
     }
 
     public static Builder builder() {
@@ -236,6 +295,7 @@ public class OpenAiResponsesChatRequestParameters extends DefaultChatRequestPara
         private Boolean strictTools;
         private Boolean strictJsonSchema;
         private List<Map<String, Object>> serverTools;
+        private Map<String, Object> customParameters;
 
         @Override
         public Builder overrideWith(ChatRequestParameters parameters) {
@@ -260,6 +320,7 @@ public class OpenAiResponsesChatRequestParameters extends DefaultChatRequestPara
                 strictTools(getOrDefault(p.strictTools(), strictTools));
                 strictJsonSchema(getOrDefault(p.strictJsonSchema(), strictJsonSchema));
                 serverTools(getOrDefault(p.serverTools(), serverTools));
+                customParameters(getOrDefault(p.customParameters(), customParameters));
             }
             return this;
         }
@@ -359,6 +420,16 @@ public class OpenAiResponsesChatRequestParameters extends DefaultChatRequestPara
 
         public Builder serverTools(List<Map<String, Object>> serverTools) {
             this.serverTools = serverTools;
+            return this;
+        }
+
+        /**
+         * Sets additional top-level JSON fields. A non-empty map on a request replaces the
+         * model's default custom fields. Use typed settings for fields already supported by the model.
+         * Values must be JSON scalars, string-keyed maps or lists. Nested containers are copied when built.
+         */
+        public Builder customParameters(Map<String, Object> customParameters) {
+            this.customParameters = customParameters;
             return this;
         }
 
