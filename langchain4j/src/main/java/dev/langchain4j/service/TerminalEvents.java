@@ -2,6 +2,7 @@ package dev.langchain4j.service;
 
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.invocation.InvocationEnd;
+import dev.langchain4j.invocation.UsageBudgets;
 import dev.langchain4j.observability.api.AiServiceListenerRegistrar;
 import dev.langchain4j.observability.api.event.AiServiceCancelledEvent;
 import dev.langchain4j.observability.api.event.AiServiceCompletedEvent;
@@ -21,6 +22,7 @@ final class TerminalEvents {
         if (!InvocationEnd.markEnded(invocationContext)) {
             return false;
         }
+        UsageBudgets.end(invocationContext);
         registrar.fireEvent(AiServiceCompletedEvent.builder()
                 .invocationContext(invocationContext)
                 .result(result)
@@ -33,6 +35,7 @@ final class TerminalEvents {
         if (!InvocationEnd.markEnded(invocationContext)) {
             return false;
         }
+        UsageBudgets.end(invocationContext);
         registrar.fireEvent(AiServiceErrorEvent.builder()
                 .invocationContext(invocationContext)
                 .error(error)
@@ -44,6 +47,7 @@ final class TerminalEvents {
         if (!InvocationEnd.markEnded(invocationContext)) {
             return false;
         }
+        UsageBudgets.end(invocationContext);
         registrar.fireEvent(AiServiceCancelledEvent.builder()
                 .invocationContext(invocationContext)
                 .build());

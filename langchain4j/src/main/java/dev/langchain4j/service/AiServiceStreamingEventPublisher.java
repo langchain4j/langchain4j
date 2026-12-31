@@ -10,14 +10,6 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.service.AiServiceParamsUtil.chatRequestParameters;
 import static dev.langchain4j.service.tool.ToolService.shouldReturnImmediately;
 
-import dev.langchain4j.service.tool.policy.ToolCallWithStatus;
-import java.util.Optional;
-import dev.langchain4j.service.tool.policy.ToolCallPolicy;
-import dev.langchain4j.service.tool.policy.ToolApprovalStateException;
-import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
-import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
-import dev.langchain4j.service.tool.policy.ToolApprovalMarker;
-import dev.langchain4j.service.AiServiceStreamingEvent.ToolApprovalRequestedEvent;
 import dev.langchain4j.Internal;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
@@ -30,12 +22,14 @@ import dev.langchain4j.guardrail.OutputGuardrailRequest;
 import dev.langchain4j.internal.CurrentInvocation;
 import dev.langchain4j.invocation.CapturedContextSupport;
 import dev.langchain4j.invocation.InvocationContext;
+import dev.langchain4j.invocation.UsageBudgets;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
-import dev.langchain4j.model.chat.StreamingChatModelHelper;
 import dev.langchain4j.model.chat.StreamingChatModel;
+import dev.langchain4j.model.chat.StreamingChatModelHelper;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
+import dev.langchain4j.model.chat.response.ChatModelStreamingEvent;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.CompleteResponse;
 import dev.langchain4j.model.chat.response.CompleteToolCall;
@@ -43,7 +37,6 @@ import dev.langchain4j.model.chat.response.PartialResponse;
 import dev.langchain4j.model.chat.response.PartialThinking;
 import dev.langchain4j.model.chat.response.PartialToolCall;
 import dev.langchain4j.model.chat.response.RawStreamingEvent;
-import dev.langchain4j.model.chat.response.ChatModelStreamingEvent;
 import dev.langchain4j.model.output.TokenUsage;
 import dev.langchain4j.observability.api.event.AiServiceRequestIssuedEvent;
 import dev.langchain4j.observability.api.event.AiServiceResponseReceivedEvent;
@@ -58,6 +51,7 @@ import dev.langchain4j.service.AiServiceStreamingEvent.PartialThinkingEvent;
 import dev.langchain4j.service.AiServiceStreamingEvent.PartialToolCallEvent;
 import dev.langchain4j.service.AiServiceStreamingEvent.RawEvent;
 import dev.langchain4j.service.AiServiceStreamingEvent.RetrievedContentsEvent;
+import dev.langchain4j.service.AiServiceStreamingEvent.ToolApprovalRequestedEvent;
 import dev.langchain4j.service.memory.ChatMemoryService;
 import dev.langchain4j.service.tool.BeforeToolExecution;
 import dev.langchain4j.service.tool.ToolExecution;
@@ -65,14 +59,19 @@ import dev.langchain4j.service.tool.ToolExecutionResult;
 import dev.langchain4j.service.tool.ToolExecutionRound;
 import dev.langchain4j.service.tool.ToolService;
 import dev.langchain4j.service.tool.ToolServiceContext;
+import dev.langchain4j.service.tool.policy.ToolApprovalMarker;
+import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
+import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
+import dev.langchain4j.service.tool.policy.ToolCallWithStatus;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
-import org.jspecify.annotations.Nullable;
 import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -80,6 +79,7 @@ import mutiny.zero.BackpressureStrategy;
 import mutiny.zero.Tube;
 import mutiny.zero.TubeConfiguration;
 import mutiny.zero.ZeroPublisher;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -225,49 +225,54 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
         TubeConfiguration config = new TubeConfiguration()
                 .withBackpressureStrategy(BackpressureStrategy.BUFFER)
                 .withBufferSize(bufferSize);
-        return ZeroPublisher.create(config, tube -> events.subscribe(new Flow.Subscriber<>() {
+        return ZeroPublisher.create(
+                config,
+                tube -> events.subscribe(new Flow.Subscriber<>() {
 
-            @Override
-            public void onSubscribe(Flow.Subscription subscription) {
-                if (tube.cancelled()) {
-                    subscription.cancel();
-                    return;
-                }
-                tube.whenTerminates(subscription::cancel);
-                subscription.request(Long.MAX_VALUE);
-            }
+                    @Override
+                    public void onSubscribe(Flow.Subscription subscription) {
+                        if (tube.cancelled()) {
+                            subscription.cancel();
+                            return;
+                        }
+                        tube.whenTerminates(subscription::cancel);
+                        subscription.request(Long.MAX_VALUE);
+                    }
 
-            @Override
-            public void onNext(AiServiceStreamingEvent event) {
-                if (tube.cancelled()) {
-                    return;
-                }
-                if (hasOutputGuardrails) {
-                    if (event instanceof FinalResponseEvent finalResponseEvent) {
-                        String text = finalResponseEvent.chatResponse().aiMessage().text();
-                        if (text != null) {
-                            tube.send(text);
+                    @Override
+                    public void onNext(AiServiceStreamingEvent event) {
+                        if (tube.cancelled()) {
+                            return;
+                        }
+                        if (hasOutputGuardrails) {
+                            if (event instanceof FinalResponseEvent finalResponseEvent) {
+                                String text = finalResponseEvent
+                                        .chatResponse()
+                                        .aiMessage()
+                                        .text();
+                                if (text != null) {
+                                    tube.send(text);
+                                }
+                            }
+                        } else if (event instanceof PartialResponseEvent partialResponseEvent) {
+                            tube.send(partialResponseEvent.partialResponse().text());
                         }
                     }
-                } else if (event instanceof PartialResponseEvent partialResponseEvent) {
-                    tube.send(partialResponseEvent.partialResponse().text());
-                }
-            }
 
-            @Override
-            public void onError(Throwable error) {
-                if (!tube.cancelled()) {
-                    tube.fail(error);
-                }
-            }
+                    @Override
+                    public void onError(Throwable error) {
+                        if (!tube.cancelled()) {
+                            tube.fail(error);
+                        }
+                    }
 
-            @Override
-            public void onComplete() {
-                if (!tube.cancelled()) {
-                    tube.complete();
-                }
-            }
-        }));
+                    @Override
+                    public void onComplete() {
+                        if (!tube.cancelled()) {
+                            tube.complete();
+                        }
+                    }
+                }));
     }
 
     /**
@@ -410,72 +415,75 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                 return null;
             });
 
-            CurrentInvocation.callWith(invocationContext, () -> streamingChatModel().chat(chatRequest))
+            CurrentInvocation.callWith(
+                            invocationContext, () -> streamingChatModel().chat(chatRequest))
                     .subscribe(new Flow.Subscriber<>() {
 
-                private ChatResponse roundResponse;
+                        private ChatResponse roundResponse;
 
-                @Override
-                public void onSubscribe(Flow.Subscription subscription) {
-                    modelSubscription.set(subscription);
-                    if (tube.cancelled()) {
-                        subscription.cancel();
-                        return;
-                    }
-                    subscription.request(Long.MAX_VALUE);
-                }
-
-                @Override
-                public void onNext(ChatModelStreamingEvent event) {
-                    handleNext(event);
-                }
-
-                private void handleNext(ChatModelStreamingEvent event) {
-                    if (tube.cancelled()) {
-                        return;
-                    }
-                    if (event instanceof CompleteResponse completeResponse) {
-                        this.roundResponse = completeResponse.chatResponse();
-                    } else if (event instanceof PartialResponse partialResponse) {
-                        if (!hasOutputGuardrails) {
-                            tube.send(new PartialResponseEvent(partialResponse, invocationContext));
+                        @Override
+                        public void onSubscribe(Flow.Subscription subscription) {
+                            modelSubscription.set(subscription);
+                            if (tube.cancelled()) {
+                                subscription.cancel();
+                                return;
+                            }
+                            subscription.request(Long.MAX_VALUE);
                         }
-                    } else if (event instanceof PartialThinking partialThinking) {
-                        tube.send(new PartialThinkingEvent(partialThinking, invocationContext));
-                    } else if (event instanceof PartialToolCall partialToolCall) {
-                        tube.send(new PartialToolCallEvent(partialToolCall, invocationContext));
-                    } else if (event instanceof CompleteToolCall completeToolCall) {
-                        tube.send(new CompleteToolCallEvent(completeToolCall, invocationContext));
-                        if (decidesToolCalls) {
-                            return;
-                        }
-                        // the latest announced call may have been cut off by the output token limit: it starts once
-                        // the next call is announced, or once the response shows that it was not cut off
-                        CompleteToolCall previous = startedRound.heldBackCall().getAndSet(completeToolCall);
-                        if (previous != null) {
-                            startEagerly(previous, startedRound);
-                        }
-                    } else if (event instanceof RawStreamingEvent rawStreamingEvent) {
-                        tube.send(new RawEvent(rawStreamingEvent, invocationContext));
-                    }
-                }
 
-                @Override
-                public void onError(Throwable error) {
-                    fail(error);
-                }
+                        @Override
+                        public void onNext(ChatModelStreamingEvent event) {
+                            handleNext(event);
+                        }
 
-                @Override
-                public void onComplete() {
-                    if (tube.cancelled()) {
-                        return;
-                    }
-                    try {
-                        processRound(chatRequest, currentToolContext, parameters, roundResponse, startedRound);
-                    } catch (Throwable error) {
-                        fail(error);
-                    }
-                }
+                        private void handleNext(ChatModelStreamingEvent event) {
+                            if (tube.cancelled()) {
+                                return;
+                            }
+                            if (event instanceof CompleteResponse completeResponse) {
+                                this.roundResponse = completeResponse.chatResponse();
+                            } else if (event instanceof PartialResponse partialResponse) {
+                                if (!hasOutputGuardrails) {
+                                    tube.send(new PartialResponseEvent(partialResponse, invocationContext));
+                                }
+                            } else if (event instanceof PartialThinking partialThinking) {
+                                tube.send(new PartialThinkingEvent(partialThinking, invocationContext));
+                            } else if (event instanceof PartialToolCall partialToolCall) {
+                                tube.send(new PartialToolCallEvent(partialToolCall, invocationContext));
+                            } else if (event instanceof CompleteToolCall completeToolCall) {
+                                tube.send(new CompleteToolCallEvent(completeToolCall, invocationContext));
+                                if (decidesToolCalls) {
+                                    return;
+                                }
+                                // the latest announced call may have been cut off by the output token limit: it starts
+                                // once
+                                // the next call is announced, or once the response shows that it was not cut off
+                                CompleteToolCall previous =
+                                        startedRound.heldBackCall().getAndSet(completeToolCall);
+                                if (previous != null) {
+                                    startEagerly(previous, startedRound);
+                                }
+                            } else if (event instanceof RawStreamingEvent rawStreamingEvent) {
+                                tube.send(new RawEvent(rawStreamingEvent, invocationContext));
+                            }
+                        }
+
+                        @Override
+                        public void onError(Throwable error) {
+                            fail(error);
+                        }
+
+                        @Override
+                        public void onComplete() {
+                            if (tube.cancelled()) {
+                                return;
+                            }
+                            try {
+                                processRound(chatRequest, currentToolContext, parameters, roundResponse, startedRound);
+                            } catch (Throwable error) {
+                                fail(error);
+                            }
+                        }
                     });
         }
 
@@ -500,8 +508,8 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                         context.toolService.maxToolCallingRoundTrips());
             }
 
-            ResponseTruncatedException truncatedToolCalls =
-                    ToolService.truncatedToolCallsError(chatResponse, !startedRound.tools().isEmpty());
+            ResponseTruncatedException truncatedToolCalls = ToolService.truncatedToolCallsError(
+                    chatResponse, !startedRound.tools().isEmpty());
             if (truncatedToolCalls != null) {
                 if (startedRound.tools().isEmpty()) {
                     throw truncatedToolCalls;
@@ -518,7 +526,8 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                     ? context.toolService.toolCallPolicy(currentToolContext)
                     : Optional.empty();
             if (policy.isPresent()) {
-                decideThenContinue(chatRequest, currentToolContext, parameters, chatResponse, startedRound, policy.get());
+                decideThenContinue(
+                        chatRequest, currentToolContext, parameters, chatResponse, startedRound, policy.get());
                 return;
             }
 
@@ -652,7 +661,11 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                     .whenComplete((decidedCalls, decisionError) -> {
                         try {
                             continueAfterDecision(
-                                    currentToolContext, parameters, chatResponse, startedRound, decidedCalls,
+                                    currentToolContext,
+                                    parameters,
+                                    chatResponse,
+                                    startedRound,
+                                    decidedCalls,
                                     decisionError);
                         } catch (Throwable t) {
                             fail(t);
@@ -701,8 +714,9 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
             }
             Optional<ToolApprovalRequest> suspension =
                     ToolService.toolApprovalRequest(decidedCalls, currentToolContext);
-            AiMessage stored =
-                    suspension.map(suspended -> ToolApprovalMarker.mark(aiMessage, suspended)).orElse(aiMessage);
+            AiMessage stored = suspension
+                    .map(suspended -> ToolApprovalMarker.mark(aiMessage, suspended))
+                    .orElse(aiMessage);
             getMemory().addAsync(List.of(stored)).whenComplete((ignored, storeError) -> {
                 if (storeError != null) {
                     fail(storeError);
@@ -726,11 +740,9 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                 try {
                     if (suspension.isPresent()) {
                         tube.send(new IntermediateResponseEvent(chatResponse, invocationContext));
-                        completeWithToolApprovalRequested(
-                                buildFinalResponse(chatResponse, stored), suspension.get());
+                        completeWithToolApprovalRequested(buildFinalResponse(chatResponse, stored), suspension.get());
                     } else {
-                        afterAiMessageAdded(
-                                currentToolContext, parameters, chatResponse, aiMessage, startedRound);
+                        afterAiMessageAdded(currentToolContext, parameters, chatResponse, aiMessage, startedRound);
                     }
                 } catch (Throwable t) {
                     fail(t);
@@ -788,7 +800,9 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                             afterAiMessageAdded(
                                     currentToolContext,
                                     parameters,
-                                    ChatResponse.builder().aiMessage(suspendedAiMessage).build(),
+                                    ChatResponse.builder()
+                                            .aiMessage(suspendedAiMessage)
+                                            .build(),
                                     suspendedAiMessage,
                                     startedRound);
                         } catch (Throwable t) {
@@ -842,12 +856,12 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                             ? startedRound.round().completeAsync()
                             : completeStartedRound(toolRequests, startedRound))
                     .whenComplete((outcome, error) -> {
-                if (error != null) {
-                    toolResultsFuture.completeExceptionally(error);
-                } else {
-                    toolResultsFuture.complete(outcome);
-                }
-            });
+                        if (error != null) {
+                            toolResultsFuture.completeExceptionally(error);
+                        } else {
+                            toolResultsFuture.complete(outcome);
+                        }
+                    });
 
             toolResultsFuture.whenComplete((outcome, error) -> {
                 // anything that throws here (collecting the round for compensation included) must end the stream:
@@ -1150,7 +1164,8 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                                 return;
                             }
 
-                            tokenUsage = TokenUsage.sum(tokenUsage, chatResponse.metadata().tokenUsage());
+                            tokenUsage = TokenUsage.sum(
+                                    tokenUsage, chatResponse.metadata().tokenUsage());
 
                             ToolService.NextChatRequest next = context.toolService.prepareNextChatRequest(
                                     context,
@@ -1182,8 +1197,9 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
                 return;
             }
 
-            GuardrailRequestParams guardrailParams =
-                    commonGuardrailParams.toBuilder().chatMemory(ChatMemoryService.unwrap(getMemory())).build();
+            GuardrailRequestParams guardrailParams = commonGuardrailParams.toBuilder()
+                    .chatMemory(ChatMemoryService.unwrap(getMemory()))
+                    .build();
 
             ChatExecutor toolAwareRepromptExecutor = ToolAwareRepromptExecutor.wrapAsync(
                     chatExecutor,
@@ -1294,6 +1310,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
         }
 
         private void fireRequestIssuedEvent(ChatRequest chatRequest) {
+            UsageBudgets.beforeModelRequest(invocationContext);
             context.eventListenerRegistrar.fireEvent(AiServiceRequestIssuedEvent.builder()
                     .invocationContext(invocationContext)
                     .request(chatRequest)
@@ -1301,6 +1318,7 @@ public class AiServiceStreamingEventPublisher implements Flow.Publisher<AiServic
         }
 
         private void fireResponseReceivedEvent(ChatRequest chatRequest, ChatResponse chatResponse) {
+            UsageBudgets.afterModelResponse(invocationContext, chatResponse == null ? null : chatResponse.tokenUsage());
             context.eventListenerRegistrar.fireEvent(AiServiceResponseReceivedEvent.builder()
                     .invocationContext(invocationContext)
                     .request(chatRequest)
