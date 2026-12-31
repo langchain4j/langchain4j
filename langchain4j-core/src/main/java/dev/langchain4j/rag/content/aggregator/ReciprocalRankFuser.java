@@ -54,7 +54,7 @@ public class ReciprocalRankFuser {
                 Content content = singleListOfContent.get(i);
                 double currentScore = scores.getOrDefault(content, 0.0);
                 int rank = i + 1;
-                double newScore = currentScore + 1.0 / (k + rank);
+                double newScore = currentScore + 1.0 / ((long) k + rank);
                 scores.put(content, newScore);
             }
         }

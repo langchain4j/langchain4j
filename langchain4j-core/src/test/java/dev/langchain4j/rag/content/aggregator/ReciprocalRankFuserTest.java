@@ -1,6 +1,7 @@
 package dev.langchain4j.rag.content.aggregator;
 
 import dev.langchain4j.rag.content.Content;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -88,6 +89,19 @@ class ReciprocalRankFuserTest {
                         asList(A, C, B, D)))
 
                 .build();
+    }
+
+    @Test
+    void should_not_overflow_when_k_is_max_int() {
+        // k + rank must not wrap around to a negative int
+        var rankings = asList(list(A, B), list(C, B));
+        assertThat(fuse(rankings, Integer.MAX_VALUE)).isEqualTo(asList(B, A, C));
+    }
+
+    @Test
+    void should_not_overflow_when_k_is_near_max_int() {
+        var rankings = asList(list(A, B), list(C, B));
+        assertThat(fuse(rankings, Integer.MAX_VALUE - 1)).isEqualTo(asList(B, A, C));
     }
 
     private static List<Content> list(Content... contents) {
