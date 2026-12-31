@@ -424,8 +424,8 @@ const FIXTURE_TABLES = [
     '| `template` | `Map<String, List<String>>` | `` "a `b` \\| c" `` | '
         + 'Uses \\{\\{it\\}\\} in &lt;b&gt;a&lt;/b&gt; \\| \\*b\\* \\[c\\] &amp; d\\_e, see 1.26.0-beta36. Since next. |',
     '',
-    'An empty *Default* means that the code has no fixed default for this option. The value may then come from other '
-        + 'settings or from the provider: see the description.',
+    'An empty *Default* means that there is no single fixed default: the option may have none, or one that depends '
+        + 'on other settings or on the provider. See the description.',
     '',
     '**`FixtureChatModel` contract test results (tested models)** (from the contract tests `FixtureChatModelIT`, `FixtureChatModelSmallIT`)',
     '',
@@ -534,8 +534,8 @@ test('renders one options table per builder factory, headed by the factory call,
         '| --- | --- | --- | --- |',
         '| `table` | `String` | `"items"` |  |',
         '',
-        'An empty *Default* means that the code has no fixed default for this option. The value may then come from other '
-            + 'settings or from the provider: see the description.',
+        'An empty *Default* means that there is no single fixed default: the option may have none, or one that depends '
+            + 'on other settings or on the provider. See the description.',
         '',
     ].join('\n'));
 });

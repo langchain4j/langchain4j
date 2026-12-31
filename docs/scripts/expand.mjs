@@ -67,8 +67,8 @@ const SPRING_BOOT_STARTER = /-spring-boot\d*-starter$/;
 const COORDINATE = /^(?:([A-Za-z0-9_.-]+):)?([A-Za-z0-9_.-]+)$/;
 const CLASS_NAME = /^[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)*$/;
 const ARTIFACT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-const DEFAULT_LEGEND = 'An empty *Default* means that the code has no fixed default for this option. The value may '
-    + 'then come from other settings or from the provider: see the description.';
+const DEFAULT_LEGEND = 'An empty *Default* means that there is no single fixed default: the option may have none, or one '
+    + 'that depends on other settings or on the provider. See the description.';
 const CAPABILITY_VALUES = { true: '✅ Yes', false: '❌ No', varies: 'Varies by model or configuration', 'not-tested': 'Not tested' };
 const CAPABILITY_LEGEND = 'These results come from the integration tests of LangChain4j and apply to the models and '
     + 'configurations that these tests use. *Not tested* means that no active contract test checks it.';
