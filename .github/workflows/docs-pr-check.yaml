@@ -41,3 +41,17 @@ jobs:
             test -s docs/build/llms.txt
             test -s docs/build/llms-full.txt
           fi
+
+      # The unreleased docs (docs/docs, served at /next/) must not be found by search engines or the site search:
+      # readers who search should land on the docs of the release they use.
+      - name: Check that the unreleased docs are not indexed
+        run: |
+          grep -q 'noindex' docs/build/next/intro/index.html
+          if grep -q '"url":"/next/' docs/build/search-doc.json; then
+            echo "::error::The site search index has pages under /next/"
+            exit 1
+          fi
+          if grep -q '/next/' docs/build/sitemap.xml; then
+            echo "::error::The sitemap has pages under /next/"
+            exit 1
+          fi
