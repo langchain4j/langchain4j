@@ -75,8 +75,8 @@ import org.jspecify.annotations.Nullable;
  * - {@link Not}: {@code NOT(name = 'Klaus')} / {@code NOT name = 'Klaus'}
  * - {@link Or}: {@code name = 'Klaus' OR age = 18}
  *
- * - YEAR/MONTH/WEEKOFYEAR/DAYOFYEAR/DAYOFMONTH/DAYOFWEEK(CURDATE()): For example, {@code year = YEAR(CURDATE())} to get the current year. Provided {@link Clock} will be used to resolve {@code CURDATE()}.
- * - EXTRACT(YEAR/MONTH/WEEK/DAY/DOW/DOY/HOUR/MINUTE FROM CURRENT_DATE/CURRENT_TIME/CURRENT_TIMESTAMP): For example: {@code year = EXTRACT(YEAR FROM CURRENT_DATE)} to get the current year. Provided {@link Clock} will be used to resolve {@code CURRENT_DATE}.
+ * - YEAR/MONTH/WEEKOFYEAR/DAYOFYEAR/DAYOFMONTH/DAYOFWEEK(NOW()/CURDATE()/CURTIME()/CURRENT_DATE/CURRENT_TIME/CURRENT_TIMESTAMP/LOCALTIME/LOCALTIMESTAMP): For example, {@code year = YEAR(CURDATE())} or {@code year = YEAR(NOW())} to get the current year. Provided {@link Clock} will be used to resolve the current date/time.
+ * - EXTRACT(YEAR/MONTH/WEEK/DAY/DOW/ISODOW/DOY/HOUR/MINUTE FROM NOW()/CURDATE()/CURTIME()/CURRENT_DATE/CURRENT_TIME/CURRENT_TIMESTAMP/LOCALTIME/LOCALTIMESTAMP): For example: {@code year = EXTRACT(YEAR FROM CURRENT_DATE)} or {@code year = EXTRACT(YEAR FROM NOW())} to get the current year. Provided {@link Clock} will be used to resolve the current date/time.
  *
  * - Arithmetic: {@code +}, {@code -}, {@code *}, {@code /}. For example: {@code year = YEAR(CURDATE()) - 1} to get previous year.
  *
@@ -220,8 +220,7 @@ public class SqlFilterParser implements FilterParser {
                     preScan.nestingDepth(), maxNestingDepth);
         }
         if (preScan.unsupportedConstruct() != null) {
-            throw illegalArgument(
-                    "The SQL filter contains %s, which is not supported", preScan.unsupportedConstruct());
+            throw illegalArgument("The SQL filter contains %s, which is not supported", preScan.unsupportedConstruct());
         }
 
         if (!isKeywordAt(sql, 0, "SELECT")) {
@@ -230,9 +229,10 @@ public class SqlFilterParser implements FilterParser {
 
         try {
             AtomicReference<CCJSqlParser> parser = new AtomicReference<>();
-            Statement statement = CCJSqlParserUtil.parse(sql, newParser -> parser.set(newParser
-                    .withTimeOut(parseTimeoutMillis)
-                    .withAllowComplexParsing(false)));
+            Statement statement = CCJSqlParserUtil.parse(
+                    sql,
+                    newParser ->
+                            parser.set(newParser.withTimeOut(parseTimeoutMillis).withAllowComplexParsing(false)));
             if (parser.get().getToken(1).kind != EOF) {
                 throw illegalArgument("The SQL filter must contain a single statement");
             }
@@ -342,7 +342,8 @@ public class SqlFilterParser implements FilterParser {
 
     private static boolean isQuotedTextWithUnknownEndAt(String sql, int index) {
         boolean startsToken = index == 0 || !isIdentifierPart(sql.charAt(index - 1));
-        return startsToken && (sql.startsWith("$$", index) || sql.startsWith("q'", index) || sql.startsWith("Q'", index));
+        return startsToken
+                && (sql.startsWith("$$", index) || sql.startsWith("q'", index) || sql.startsWith("Q'", index));
     }
 
     private static @Nullable String unsupportedKeywordAt(
@@ -582,15 +583,15 @@ public class SqlFilterParser implements FilterParser {
             return column.getColumnName();
         } else if (expression instanceof Function function) {
             String name = function.getName();
-            if (name.equalsIgnoreCase("YEAR")
-                    || name.equalsIgnoreCase("MONTH")
-                    || name.equalsIgnoreCase("WEEKOFYEAR")
-                    || name.equalsIgnoreCase("DAYOFYEAR")
-                    || name.equalsIgnoreCase("DAYOFMONTH")
-                    || name.equalsIgnoreCase("DAYOFWEEK")) {
-                ExpressionList<?> parameters = function.getParameters();
-                if (parameters != null && parameters.size() == 1) {
-                    Expression parameter = parameters.get(0);
+            if (name != null
+                    && (name.equalsIgnoreCase("YEAR")
+                            || name.equalsIgnoreCase("MONTH")
+                            || name.equalsIgnoreCase("WEEKOFYEAR")
+                            || name.equalsIgnoreCase("DAYOFYEAR")
+                            || name.equalsIgnoreCase("DAYOFMONTH")
+                            || name.equalsIgnoreCase("DAYOFWEEK"))) {
+                if (hasSingleParameter(function)) {
+                    Expression parameter = function.getParameters().get(0);
                     if (parameter instanceof Column parameterColumn) {
                         return parameterColumn.getColumnName();
                     }
@@ -621,83 +622,47 @@ public class SqlFilterParser implements FilterParser {
                     return Double.parseDouble(sign + innerExpression.toString());
                 }
             }
-        } else if (expression instanceof Function) {
-            Function function = (Function) expression;
-            if (function.getName().equalsIgnoreCase("YEAR")) {
-                ExpressionList<?> parameters = function.getParameters();
-                if (parameters.size() == 1 && parameters.get(0) instanceof Function) {
-                    Function function2 = (Function) parameters.get(0);
-                    if (function2.getName().equalsIgnoreCase("CURDATE")) {
+        } else if (expression instanceof Function function) {
+            String name = function.getName();
+            if (name != null
+                    && hasSingleParameter(function)
+                    && isCurrentDateTimeExpression(function.getParameters().get(0))) {
+                switch (name.toUpperCase(Locale.ROOT)) {
+                    case "YEAR":
                         return currentYear();
-                    }
-                }
-            } else if (function.getName().equalsIgnoreCase("MONTH")) {
-                ExpressionList<?> parameters = function.getParameters();
-                if (parameters.size() == 1 && parameters.get(0) instanceof Function) {
-                    Function function2 = (Function) parameters.get(0);
-                    if (function2.getName().equalsIgnoreCase("CURDATE")) {
+                    case "MONTH":
                         return currentMonth();
-                    }
-                }
-            } else if (function.getName().equalsIgnoreCase("WEEKOFYEAR")) {
-                ExpressionList<?> parameters = function.getParameters();
-                if (parameters.size() == 1 && parameters.get(0) instanceof Function function2) {
-                    if (function2.getName().equalsIgnoreCase("CURDATE")) {
+                    case "WEEKOFYEAR":
                         return currentWeekOfYear();
-                    }
-                }
-            } else if (function.getName().equalsIgnoreCase("DAYOFYEAR")) {
-                ExpressionList<?> parameters = function.getParameters();
-                if (parameters.size() == 1 && parameters.get(0) instanceof Function) {
-                    Function function2 = (Function) parameters.get(0);
-                    if (function2.getName().equalsIgnoreCase("CURDATE")) {
+                    case "DAYOFYEAR":
                         return currentDayOfYear();
-                    }
-                }
-            } else if (function.getName().equalsIgnoreCase("DAYOFMONTH")) {
-                ExpressionList<?> parameters = function.getParameters();
-                if (parameters.size() == 1 && parameters.get(0) instanceof Function function2) {
-                    if (function2.getName().equalsIgnoreCase("CURDATE")) {
+                    case "DAYOFMONTH":
                         return currentDayOfMonth();
-                    }
-                }
-            } else if (function.getName().equalsIgnoreCase("DAYOFWEEK")) {
-                ExpressionList<?> parameters = function.getParameters();
-                if (parameters.size() == 1 && parameters.get(0) instanceof Function function2) {
-                    if (function2.getName().equalsIgnoreCase("CURDATE")) {
+                    case "DAYOFWEEK":
                         return currentDayOfWeek();
-                    }
                 }
             }
-        } else if (expression instanceof ExtractExpression) {
-            ExtractExpression extractExpression = (ExtractExpression) expression;
-            if (extractExpression.getExpression() instanceof TimeKeyExpression) {
-                TimeKeyExpression timeKeyExpression = (TimeKeyExpression) extractExpression.getExpression();
-                if (timeKeyExpression.getStringValue().equalsIgnoreCase("CURRENT_DATE")
-                        || timeKeyExpression.getStringValue().equalsIgnoreCase("CURRENT_TIME")
-                        || timeKeyExpression.getStringValue().equalsIgnoreCase("CURRENT_TIMESTAMP")) {
-                    String field = extractExpression.getName().toUpperCase(Locale.ROOT);
-                    switch (field) {
-                        case "YEAR":
-                            return currentYear();
-                        case "MONTH":
-                            return currentMonth();
-                        case "WEEK":
-                            return currentWeekOfYear();
-                        case "DAY":
-                            return currentDayOfMonth();
-                        case "DOW":
-                            return currentDayOfWeek();
-                        case "DOY":
-                            return currentDayOfYear();
-                        case "HOUR":
-                            return currentHour();
-                        case "MINUTE":
-                            return currentMinute();
-                        // TODO add other
-                    }
-                } else {
-                    // TODO parse timestamp?
+        } else if (expression instanceof ExtractExpression extractExpression) {
+            String name = extractExpression.getName();
+            if (name != null && isCurrentDateTimeExpression(extractExpression.getExpression())) {
+                switch (name.toUpperCase(Locale.ROOT)) {
+                    case "YEAR":
+                        return currentYear();
+                    case "MONTH":
+                        return currentMonth();
+                    case "WEEK":
+                        return currentWeekOfYear();
+                    case "DAY":
+                        return currentDayOfMonth();
+                    case "DOW", "ISODOW":
+                        return currentDayOfWeek();
+                    case "DOY":
+                        return currentDayOfYear();
+                    case "HOUR":
+                        return currentHour();
+                    case "MINUTE":
+                        return currentMinute();
+                    // TODO add other
                 }
             }
         } else if (isArithmetic(expression)) {
@@ -705,6 +670,63 @@ public class SqlFilterParser implements FilterParser {
         }
 
         throw unsupportedExpression(expression);
+    }
+
+    private static boolean isCurrentDateTimeExpression(@Nullable Expression expression) {
+        if (expression instanceof TimeKeyExpression timeKeyExpression) {
+            String value = timeKeyExpression.getStringValue();
+            if (value == null) {
+                return false;
+            }
+            if (value.endsWith("()")) {
+                value = value.substring(0, value.length() - 2);
+            }
+            return switch (value.toUpperCase(Locale.ROOT)) {
+                case "CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP", "LOCALTIME", "LOCALTIMESTAMP" -> true;
+                default -> false;
+            };
+        } else if (expression instanceof Function function) {
+            String name = function.getName();
+            if (name == null || !hasNoParameters(function)) {
+                return false;
+            }
+            return switch (name.toUpperCase(Locale.ROOT)) {
+                case "NOW",
+                        "CURDATE",
+                        "CURTIME",
+                        "CURRENT_DATE",
+                        "CURRENT_TIME",
+                        "CURRENT_TIMESTAMP",
+                        "LOCALTIME",
+                        "LOCALTIMESTAMP" -> true;
+                default -> false;
+            };
+        } else if (expression instanceof Column column) {
+            String columnName = column.getColumnName();
+            if (columnName == null || column.getTable() != null || column.getArrayConstructor() != null) {
+                return false;
+            }
+            return switch (columnName.toUpperCase(Locale.ROOT)) {
+                case "LOCALTIME", "LOCALTIMESTAMP" -> true;
+                default -> false;
+            };
+        }
+        return false;
+    }
+
+    private static boolean hasNoParameters(Function function) {
+        return !function.isAllColumns()
+                && (function.getParameters() == null || function.getParameters().isEmpty())
+                && (function.getNamedParameters() == null
+                        || function.getNamedParameters().isEmpty());
+    }
+
+    private static boolean hasSingleParameter(Function function) {
+        return !function.isAllColumns()
+                && function.getParameters() != null
+                && function.getParameters().size() == 1
+                && (function.getNamedParameters() == null
+                        || function.getNamedParameters().isEmpty());
     }
 
     private static boolean isArithmetic(Expression expression) {

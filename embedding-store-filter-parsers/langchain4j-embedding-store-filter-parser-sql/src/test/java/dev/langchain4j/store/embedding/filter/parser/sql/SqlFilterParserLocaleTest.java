@@ -29,10 +29,18 @@ class SqlFilterParserLocaleTest {
     @ParameterizedTest
     @ValueSource(strings = {"en-US", "tr-TR", "az-AZ"})
     void should_support_EXTRACT_independently_of_default_locale(String languageTag) {
-        withDefaultLocale(
-                languageTag,
-                () -> assertThat(parser.parse("minute = EXTRACT(minute FROM CURRENT_TIMESTAMP)"))
-                        .isEqualTo(metadataKey("minute").isEqualTo(currentMinute())));
+        withDefaultLocale(languageTag, () -> {
+            assertThat(parser.parse("minute = EXTRACT(minute FROM CURRENT_TIMESTAMP)"))
+                    .isEqualTo(metadataKey("minute").isEqualTo(currentMinute()));
+            assertThat(parser.parse("minute = extract(minute from now())"))
+                    .isEqualTo(metadataKey("minute").isEqualTo(currentMinute()));
+            assertThat(parser.parse("minute = extract(minute from curtime())"))
+                    .isEqualTo(metadataKey("minute").isEqualTo(currentMinute()));
+            assertThat(parser.parse("minute = extract(minute from localtime)"))
+                    .isEqualTo(metadataKey("minute").isEqualTo(currentMinute()));
+            assertThat(parser.parse("minute = extract(minute from localtimestamp)"))
+                    .isEqualTo(metadataKey("minute").isEqualTo(currentMinute()));
+        });
     }
 
     private long currentMinute() {
