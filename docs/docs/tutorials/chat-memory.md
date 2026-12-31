@@ -48,6 +48,15 @@ Currently, LangChain4j offers 2 out-of-the-box implementations:
   evicting older messages as needed.
   Messages are indivisible. If a message doesn't fit, it is evicted completely.
   `TokenWindowChatMemory` requires a `TokenCountEstimator` to count the tokens in each `ChatMessage`.
+  Optionally, `TokenWindowChatMemory` can clear old tool results before evicting any message:
+  the text of older `ToolExecutionResultMessage`s is replaced with a short placeholder,
+  so long tool loops don't push the user's request out of the window:
+```java
+ChatMemory chatMemory = TokenWindowChatMemory.builder()
+        .maxTokens(10_000, tokenCountEstimator)
+        .clearOldToolResults(3) // the 3 most recent tool results are never cleared
+        .build();
+```
 
 ## Persistence
 
