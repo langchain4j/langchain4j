@@ -136,7 +136,9 @@ The command expands the pages of the tag with the tag's own `scripts/expand.mjs`
 `versioned_sidebars` and `versions.json`. `versioned_inputs/<version>` keeps what the copy was made from (the page
 sources, `snippets`, `pom.xml`, `release.json` and `langchain4j-bom/pom.xml`). Its Maven files are saved as
 `pom.xml.txt`, so that dependency tools (Renovate, the GitHub dependency graph) do not read them as part of the build.
-Commit these folders in a pull request, like any other change.
+Commit these folders in a pull request, like any other change. Some pages have Windows line endings: if your git
+changes line endings (`core.autocrlf`), add the folders with `git -c core.autocrlf=false add`, so that the copy keeps
+the line endings of each page.
 
 A fix made directly in `versioned_docs` is overwritten by the next snapshot, so make the same fix in `docs` too.
 
