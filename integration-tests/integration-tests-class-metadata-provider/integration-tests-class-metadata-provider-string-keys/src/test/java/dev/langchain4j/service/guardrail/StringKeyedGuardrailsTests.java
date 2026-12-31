@@ -4,14 +4,23 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.example.StringKeyedClassMetadataProviderFactory;
+import dev.langchain4j.agent.tool.P;
+import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.classloading.ClassMetadataProvider;
 import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.guardrail.InputGuardrail;
 import dev.langchain4j.guardrail.InputGuardrailRequest;
 import dev.langchain4j.guardrail.InputGuardrailResult;
 import dev.langchain4j.guardrail.OutputGuardrail;
 import dev.langchain4j.guardrail.OutputGuardrailRequest;
 import dev.langchain4j.guardrail.OutputGuardrailResult;
+import dev.langchain4j.guardrail.ToolInputGuardrail;
+import dev.langchain4j.guardrail.ToolInputGuardrailRequest;
+import dev.langchain4j.guardrail.ToolInputGuardrailResult;
+import dev.langchain4j.guardrail.ToolOutputGuardrail;
+import dev.langchain4j.guardrail.ToolOutputGuardrailRequest;
+import dev.langchain4j.guardrail.ToolOutputGuardrailResult;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.service.AiServices;
@@ -23,6 +32,7 @@ import java.lang.reflect.Method;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -246,6 +256,52 @@ class StringKeyedGuardrailsTests {
                 .withThrowableThat()
                 .withMessageContaining("KO");
         assertThat(KO_RUNS.get()).isEqualTo(before + 1);
+    }
+
+    public interface BaseSearchTools {
+        @Tool("Searches")
+        @ToolOutputGuardrails(RedactingToolOutputGuardrail.class)
+        String search(@P(name = "q") String q);
+    }
+
+    @ToolInputGuardrails(CheckingToolInputGuardrail.class)
+    public static class SearchTools implements BaseSearchTools {
+        @Override
+        public String search(String q) {
+            return "found " + q;
+        }
+    }
+
+    public static class CheckingToolInputGuardrail implements ToolInputGuardrail {
+        @Override
+        public ToolInputGuardrailResult validate(ToolInputGuardrailRequest request) {
+            return successWithArguments(Map.of("q", request.toolArgumentsAsMap().get("q") + "-checked"));
+        }
+    }
+
+    public static class RedactingToolOutputGuardrail implements ToolOutputGuardrail {
+        @Override
+        public ToolOutputGuardrailResult validate(ToolOutputGuardrailRequest request) {
+            return successWith(request.text() + " (redacted)");
+        }
+    }
+
+    @Test
+    void toolClassAndMethodGuardrailsAreFoundAndRun() {
+        var model = MockChatModel.thatCallsTool("search", Map.of("q", "cats")).thenResponds("done");
+        var assistant = AiServices.builder(NoAnnotationsAiService.class)
+                .chatModel(model)
+                .tools(new SearchTools())
+                .build();
+
+        assertThat(assistant.hi()).isEqualTo("done");
+        assertThat(model.requests().get(1).messages())
+                .filteredOn(ToolExecutionResultMessage.class::isInstance)
+                .map(ToolExecutionResultMessage.class::cast)
+                .singleElement()
+                .extracting(ToolExecutionResultMessage::text)
+                .asString()
+                .endsWith("found cats-checked (redacted)");
     }
 
     private static MyStreamingAiService streamingAiService() {
