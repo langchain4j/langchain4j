@@ -252,6 +252,20 @@ class ValidationUtilsTest implements WithAssertions {
     }
 
     @Test
+    void should_throw_when_between_is_nan() {
+        assertThatThrownBy(() -> ensureBetween(Double.NaN, 0.0, 1.0, "test"))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("test must be between 0.0 and 1.0, but is: NaN");
+    }
+
+    @Test
+    void should_throw_when_greater_than_0_is_nan() {
+        assertThatThrownBy(() -> ensureGreaterThanZero(Double.NaN, "test"))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessage("test must be greater than zero, but is: NaN");
+    }
+
+    @Test
     void ensure_between_int() {
         {
             ValidationUtils.ensureBetween(1, 0, 1, "test");
