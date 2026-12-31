@@ -8,13 +8,16 @@ import java.io.StringWriter;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -61,6 +64,10 @@ public final class ReferenceGenerator {
     private static final Map<String, String> BOM_LINES =
             Map.of("${langchain4j.stable.version}", "core", "${langchain4j.beta.version}", "beta");
     private static final int MAX_SOURCE_ERRORS = 20;
+    private static final Set<String> OPTIONS_WITH_VALUE = Set.of("--repository", "--output", "--overrides", "--artifacts");
+    private static final String USAGE = "usage: ReferenceGenerator --repository <folder> --output <folder>"
+            + " --overrides <folder> [--artifacts <artifactId>,<artifactId>...] [--verbose]";
+    private static final Pattern ARTIFACT_ID = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]*");
     private static final Set<String> SKIPPED_FOLDERS = Set.of(".git", "target", "node_modules", "docs");
 
     private ReferenceGenerator() {}
@@ -71,10 +78,15 @@ public final class ReferenceGenerator {
         List<Module> modules = findModules(repository);
         List<Path> extraSources = List.of();
         if (options.containsKey("--artifacts")) {
-            Set<String> artifacts = Set.of(options.get("--artifacts").split(","));
+            Set<String> artifacts = new TreeSet<>(List.of(options.get("--artifacts").split(",")));
             modules = modules.stream()
                     .filter(module -> artifacts.contains(module.artifactId()))
                     .toList();
+            modules.forEach(module -> artifacts.remove(module.artifactId()));
+            if (!artifacts.isEmpty()) {
+                throw new IllegalArgumentException("--artifacts names artifacts that langchain4j-bom does not publish or"
+                        + " that have no main sources: " + String.join(", ", artifacts));
+            }
             extraSources = List.of(repository.resolve("langchain4j-core/src/main/java"));
         }
         long start = System.nanoTime();
@@ -102,15 +114,15 @@ public final class ReferenceGenerator {
         for (int i = 0; i < args.length; i++) {
             if (args[i].equals("--verbose")) {
                 options.put(args[i], "true");
-            } else if (i + 1 < args.length) {
+            } else if (OPTIONS_WITH_VALUE.contains(args[i]) && i + 1 < args.length) {
                 options.put(args[i], args[++i]);
+            } else {
+                throw new IllegalArgumentException("unknown or incomplete argument " + args[i] + "\n" + USAGE);
             }
         }
         for (String required : List.of("--repository", "--output", "--overrides")) {
             if (!options.containsKey(required)) {
-                throw new IllegalArgumentException(
-                        "usage: ReferenceGenerator --repository <folder> --output <folder> --overrides <folder>"
-                                + " [--artifacts <artifactId>,<artifactId>...] [--verbose]");
+                throw new IllegalArgumentException(required + " is missing\n" + USAGE);
             }
         }
         return options;
@@ -199,6 +211,8 @@ public final class ReferenceGenerator {
             Path modulesFile = work.resolve("modules.tsv");
             Path reportFile = work.resolve("report.json");
             Path testsFile = work.resolve("tests.txt");
+            // the doclet writes here, and the files are copied to the output folder only when the whole run succeeds
+            Path staged = work.resolve("output");
             Files.writeString(
                     testsFile,
                     Stream.concat(modules.stream().map(Module::sources), extraSources.stream())
@@ -239,7 +253,7 @@ public final class ReferenceGenerator {
                     "--tests",
                     testsFile.toString(),
                     "--output",
-                    output.toString(),
+                    staged.toString(),
                     "--overrides",
                     overrides.toString(),
                     "--report",
@@ -248,6 +262,15 @@ public final class ReferenceGenerator {
             List<Diagnostic<? extends JavaFileObject>> toolErrors = new ArrayList<>();
             List<Diagnostic<? extends JavaFileObject>> sourceErrors = new ArrayList<>();
             DocumentationTool tool = ToolProvider.getSystemDocumentationTool();
+            if (tool == null) {
+                return new Result(
+                        false,
+                        List.of("this Java has no Javadoc tool: run the generator with a JDK"),
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        Map.of());
+            }
             DocumentationTool.DocumentationTask task = tool.getTask(
                     new StringWriter(),
                     null,
@@ -289,11 +312,71 @@ public final class ReferenceGenerator {
                 problems.add("the Javadoc tool reported errors");
                 problems.addAll(toolProblems(toolErrors, sourceErrors));
             }
-            return new Result(
-                    finished && problems.isEmpty(), problems, unreadable, withoutBuilder, contractTests, statistics);
+            boolean success = finished && problems.isEmpty();
+            if (success) {
+                publish(staged, outputFolder);
+            }
+            return new Result(success, problems, unreadable, withoutBuilder, contractTests, statistics);
         } finally {
             deleteRecursively(work);
         }
+    }
+
+    /**
+     * Copies the files of a successful run to the output folder: the artifact files first (only those that changed),
+     * then it deletes the artifact files that the previous index lists and that this run did not write, and writes
+     * the index last. Other files of the output folder are left alone.
+     */
+    private static void publish(Path staged, Path output) throws IOException {
+        Files.createDirectories(output);
+        Set<Path> previous = previousArtifactFiles(output);
+        Set<Path> written = new HashSet<>();
+        try (Stream<Path> files = Files.list(staged)) {
+            for (Path file : files.sorted().toList()) {
+                Path target = output.resolve(file.getFileName().toString());
+                written.add(target);
+                if (!file.getFileName().toString().equals(ReferenceDoclet.INDEX_FILE)) {
+                    copyIfChanged(file, target);
+                }
+            }
+        }
+        for (Path path : previous) {
+            if (!written.contains(path)) {
+                Files.deleteIfExists(path);
+            }
+        }
+        copyIfChanged(staged.resolve(ReferenceDoclet.INDEX_FILE), output.resolve(ReferenceDoclet.INDEX_FILE));
+    }
+
+    private static void copyIfChanged(Path source, Path target) throws IOException {
+        if (!Files.exists(target) || Files.mismatch(source, target) != -1) {
+            Files.copy(source, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    /**
+     * The artifact files that the index of the previous run lists. Only plain file names directly in the output folder
+     * count, so an index that was edited by hand cannot make the generator delete other files.
+     */
+    private static Set<Path> previousArtifactFiles(Path output) throws IOException {
+        Path index = output.resolve(ReferenceDoclet.INDEX_FILE);
+        if (!Files.exists(index)) {
+            return Set.of();
+        }
+        Set<Path> files = new HashSet<>();
+        try {
+            if (Json.parse(Files.readString(index, UTF_8)) instanceof Map<?, ?> root
+                    && root.get("classes") instanceof Map<?, ?> classes) {
+                for (Object artifactId : classes.values()) {
+                    if (artifactId instanceof String name && ARTIFACT_ID.matcher(name).matches()) {
+                        files.add(output.resolve(name + ".json"));
+                    }
+                }
+            }
+        } catch (IllegalArgumentException e) {
+            return Set.of();
+        }
+        return files;
     }
 
     private static List<String> toolProblems(

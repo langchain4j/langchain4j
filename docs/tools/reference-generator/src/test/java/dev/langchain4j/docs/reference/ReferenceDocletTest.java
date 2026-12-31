@@ -930,6 +930,26 @@ class ReferenceDocletTest {
 
         assertThat(failed.success()).isFalse();
         assertThat(failed.problems()).anySatisfy(problem -> assertThat(problem).contains("BrokenChatModel.java:8: "));
+        // a failed run writes nothing
+        assertThat(folder.resolve("output-broken")).doesNotExist();
+    }
+
+    @Test
+    void deletes_only_artifact_files_of_the_output_folder_that_the_previous_index_lists() throws IOException {
+        Path output = folder.resolve("output-index");
+        Files.createDirectories(output);
+        Path outside = folder.resolve("outside.json");
+        Files.writeString(outside, "{}\n");
+        Files.writeString(output.resolve("langchain4j-old.json"), "{}\n");
+        Files.writeString(output.resolve("index.json"), """
+                {"classes": {"a.Old": "langchain4j-old", "a.Outside": "../outside", "a.Number": 7}}
+                """);
+
+        assertThat(generate(output, folder.resolve("no-overrides")).success()).isTrue();
+
+        assertThat(output.resolve("langchain4j-old.json")).doesNotExist();
+        assertThat(outside).exists();
+        assertThat(output.resolve(ARTIFACT + ".json")).exists();
     }
 
     @Test

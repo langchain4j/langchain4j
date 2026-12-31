@@ -1518,40 +1518,12 @@ public class ReferenceDoclet implements Doclet {
         }
     }
 
-    /**
-     * Writes the files, then deletes the artifact files that the index of the previous run lists and that were not
-     * written this time. Other files of the output folder are left alone.
-     */
+    /** Writes the files to the output folder, which {@link ReferenceGenerator} creates empty for each run. */
     private static void writeFiles(Path output, Map<Path, String> files) throws IOException {
         Files.createDirectories(output);
-        Set<Path> previous = previousArtifactFiles(output);
         for (Map.Entry<Path, String> file : files.entrySet()) {
-            if (!Files.exists(file.getKey()) || !Files.readString(file.getKey(), UTF_8).equals(file.getValue())) {
-                Files.writeString(file.getKey(), file.getValue(), UTF_8);
-            }
+            Files.writeString(file.getKey(), file.getValue(), UTF_8);
         }
-        for (Path path : previous) {
-            if (!files.containsKey(path)) {
-                Files.deleteIfExists(path);
-            }
-        }
-    }
-
-    private static Set<Path> previousArtifactFiles(Path output) throws IOException {
-        Path index = output.resolve(INDEX_FILE);
-        if (!Files.exists(index)) {
-            return Set.of();
-        }
-        Set<Path> files = new HashSet<>();
-        try {
-            if (Json.parse(Files.readString(index, UTF_8)) instanceof Map<?, ?> root
-                    && root.get("classes") instanceof Map<?, ?> classes) {
-                classes.values().forEach(artifactId -> files.add(output.resolve(artifactId + ".json")));
-            }
-        } catch (IllegalArgumentException e) {
-            return Set.of();
-        }
-        return files;
     }
 
     private void count(String counter, int amount) {
