@@ -33,6 +33,8 @@ import java.lang.reflect.TypeVariable;
 import java.lang.reflect.WildcardType;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.net.URI;
+import java.net.URL;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -40,6 +42,7 @@ import java.util.stream.Collectors;
 public class JsonSchemaElementUtils {
 
     private static final String DEFAULT_UUID_DESCRIPTION = "String in a UUID format";
+    private static final String DEFAULT_URI_DESCRIPTION = "String in a URI format";
 
     public static JsonSchemaElement jsonSchemaElementFrom(Class<?> clazz) {
         return jsonSchemaElementFrom(clazz, clazz, null, false, new LinkedHashMap<>());
@@ -313,6 +316,9 @@ public class JsonSchemaElementUtils {
         if (type == UUID.class) {
             return DEFAULT_UUID_DESCRIPTION;
         }
+        if (type == URI.class || type == URL.class) {
+            return DEFAULT_URI_DESCRIPTION;
+        }
         return descriptionFrom(type.getAnnotation(Description.class));
     }
 
@@ -585,7 +591,9 @@ public class JsonSchemaElementUtils {
                 || type == char.class
                 || type == Character.class
                 || CharSequence.class.isAssignableFrom(type)
-                || type == UUID.class;
+                || type == UUID.class
+                || type == URI.class
+                || type == URL.class;
     }
 
     static boolean isJsonArray(Class<?> type) {

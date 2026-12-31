@@ -20,6 +20,8 @@ import dev.langchain4j.invocation.InvocationContext;
 import java.lang.reflect.Method;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.net.URI;
+import java.net.URL;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -530,6 +532,55 @@ class DefaultToolExecutorTest implements WithAssertions {
                 assertThat(toolExecutor.execute(request, "DEFAULT")).isEqualTo("3");
             }
         }
+    }
+
+    private static class LinkTool {
+
+        @Tool
+        public String uri(URI arg0) {
+            return arg0.getHost() + " " + arg0.getPath();
+        }
+
+        @Tool
+        public String url(URL arg0) {
+            return arg0.getProtocol() + " " + arg0.getHost();
+        }
+
+        @Tool
+        public String uriWithDefault(@P(value = "link", defaultValue = "https://example.com/home") URI arg0) {
+            return arg0.toString();
+        }
+    }
+
+    @Test
+    void should_execute_tool_with_uri_argument() throws NoSuchMethodException {
+        assertThat(executeLinkTool("uri", URI.class, "{\"arg0\": \"https://example.com/docs\"}"))
+                .isEqualTo("example.com /docs");
+    }
+
+    @Test
+    void should_execute_tool_with_url_argument() throws NoSuchMethodException {
+        assertThat(executeLinkTool("url", URL.class, "{\"arg0\": \"https://example.com/docs\"}"))
+                .isEqualTo("https example.com");
+    }
+
+    @Test
+    void should_use_default_value_for_missing_uri_argument() throws NoSuchMethodException {
+        assertThat(executeLinkTool("uriWithDefault", URI.class, "{}")).isEqualTo("https://example.com/home");
+    }
+
+    private static String executeLinkTool(String name, Class<?> parameterType, String arguments)
+            throws NoSuchMethodException {
+        ToolExecutionRequest request = ToolExecutionRequest.builder()
+                .id("1")
+                .name(name)
+                .arguments(arguments)
+                .build();
+
+        DefaultToolExecutor executor =
+                new DefaultToolExecutor(new LinkTool(), LinkTool.class.getDeclaredMethod(name, parameterType));
+
+        return executor.execute(request, "DEFAULT");
     }
 
     private static class CustomNamedTool {

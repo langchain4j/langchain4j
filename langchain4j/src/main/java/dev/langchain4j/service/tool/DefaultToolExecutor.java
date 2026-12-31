@@ -34,6 +34,9 @@ import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.net.MalformedURLException;
+import java.net.URI;
+import java.net.URL;
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
@@ -444,7 +447,11 @@ public class DefaultToolExecutor implements ToolExecutor {
 
     static Object parseDefaultValue(
             String defaultValue, String parameterName, Class<?> parameterClass, Type parameterType) {
-        if (parameterClass == String.class || parameterClass.isEnum() || parameterClass == UUID.class) {
+        if (parameterClass == String.class
+                || parameterClass.isEnum()
+                || parameterClass == UUID.class
+                || parameterClass == URI.class
+                || parameterClass == URL.class) {
             return coerceArgument(defaultValue, parameterName, parameterClass, parameterType);
         }
         Object jsonParsed;
@@ -542,6 +549,18 @@ public class DefaultToolExecutor implements ToolExecutor {
 
         if (parameterClass == UUID.class) {
             return UUID.fromString(argument.toString());
+        }
+
+        if (parameterClass == URI.class) {
+            return URI.create(argument.toString());
+        }
+
+        if (parameterClass == URL.class) {
+            try {
+                return URI.create(argument.toString()).toURL();
+            } catch (MalformedURLException e) {
+                throw new IllegalArgumentException(e.getMessage(), e);
+            }
         }
 
         if (argument instanceof String) {
