@@ -67,7 +67,7 @@ Use `FileSystemSkillLoader` from the `langchain4j-skills` module to load skills 
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-skills</artifactId>
-    <version>1.25.1-beta35</version>
+    <version>1.26.0-beta36</version>
 </dependency>
 ```
 
@@ -180,7 +180,7 @@ Because only your pre-defined tools can be invoked, **there is no risk of arbitr
 [tool hint](tool-approval.md#approval-by-what-a-tool-does-tool-hints) `READ_ONLY`.
 `ToolCallPolicy.requireApprovalForSideEffects()` lets them run without approval. They have no `CLOSED_WORLD` hint,
 because a `Skill` or `SkillResource` of your own may read its content from outside your application. So a policy that
-requires `CLOSED_WORLD`, such as `ToolCallPolicy.requireApprovalUnlessAll(ToolHint.NON_DESTRUCTIVE, ToolHint.CLOSED_WORLD)`,
+requires `CLOSED_WORLD`, such as `ToolCallPolicy.requireApprovalUnlessAll(NON_DESTRUCTIVE, CLOSED_WORLD)`,
 requires approval for them. If you load skills that you do not trust, for example from a folder that others write to,
 require approval for these tools by name with `ToolCallPolicy.requireApprovalFor("activate_skill", "read_skill_resource")`,
 combined with your other policies through `ToolCallPolicy.strictest(...)`. These are the default names: if you renamed
@@ -482,7 +482,7 @@ Shell execution lives in a separate experimental artifact — add it to your bui
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-experimental-skills-shell</artifactId>
-    <version>1.25.1-beta35</version>
+    <version>1.26.0-beta36</version>
 </dependency>
 ```
 

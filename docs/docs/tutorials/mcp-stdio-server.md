@@ -22,7 +22,7 @@ Add BOMs (recommended):
         <dependency>
             <groupId>dev.langchain4j</groupId>
             <artifactId>langchain4j-bom</artifactId>
-            <version>1.25.1</version>
+            <version>1.26.0</version>
             <type>pom</type>
             <scope>import</scope>
         </dependency>

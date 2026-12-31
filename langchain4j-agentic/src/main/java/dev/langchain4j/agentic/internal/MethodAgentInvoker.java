@@ -12,11 +12,6 @@ public final class MethodAgentInvoker extends AbstractAgentInvoker {
     }
 
     @Override
-    public AgentInvocationArguments toInvocationArguments(AgenticScope agenticScope) throws MissingArgumentException {
-        return AgentUtil.agentInvocationArguments(agenticScope, arguments());
-    }
-
-    @Override
     public boolean replaysRecordedArguments() {
         return true;
     }

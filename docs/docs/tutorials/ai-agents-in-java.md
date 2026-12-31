@@ -149,7 +149,7 @@ StoryCreator storyCreator = AgenticServices.sequenceBuilder(StoryCreator.class)
         .outputKey("story")
         .build();
 
-String story = storyCreator.createStory("a dragon who is afraid of fire", "children");
+String story = storyCreator.createStory("a girl who builds her first robot", "children");
 ```
 
 To let a model decide which agent to call instead, give the same agents to a supervisor:
@@ -160,7 +160,7 @@ SupervisorAgent supervisor = AgenticServices.supervisorBuilder()
         .subAgents(writer, editor)
         .build();
 
-String result = supervisor.invoke("Write a story about a dragon who is afraid of fire, for children");
+String result = supervisor.invoke("Write a story about a girl who builds her first robot, for children");
 ```
 
 ## Running agents in production
@@ -221,12 +221,12 @@ For example, for workflows and the additional patterns with OpenAI models:
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-agentic-patterns</artifactId>
-    <version>1.25.1-beta35</version>
+    <version>1.26.0-beta36</version>
 </dependency>
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai</artifactId>
-    <version>1.25.1</version>
+    <version>1.26.0</version>
 </dependency>
 ```
 

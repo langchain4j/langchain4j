@@ -5,7 +5,7 @@
     <parent>
         <groupId>dev.langchain4j</groupId>
         <artifactId>langchain4j-parent</artifactId>
-        <version>1.26.0-beta36-SNAPSHOT</version>
+        <version>1.27.0-beta37-SNAPSHOT</version>
         <relativePath>../langchain4j-parent/pom.xml</relativePath>
     </parent>
     <artifactId>langchain4j-jlama</artifactId>
@@ -14,6 +14,7 @@
 
     <properties>
         <jlama.version>0.8.4</jlama.version>
+        <jinjava.version>2.7.7</jinjava.version>
         <java.version>21</java.version>
         <maven.compiler.release>${java.version}</maven.compiler.release>
         <skipJlamaITs>${skipITs}</skipJlamaITs>
@@ -24,13 +25,43 @@
         <dependency>
             <groupId>dev.langchain4j</groupId>
             <artifactId>langchain4j-core</artifactId>
-            <version>1.26.0-SNAPSHOT</version>
+            <version>1.27.0-SNAPSHOT</version>
         </dependency>
 
         <dependency>
             <groupId>com.github.tjake</groupId>
             <artifactId>jlama-core</artifactId>
             <version>${jlama.version}</version>
+            <exclusions>
+                <!-- because of CVE-2025-59340 and CVE-2026-25526, replaced by the jinjava dependency below -->
+                <exclusion>
+                    <groupId>com.hubspot.jinjava</groupId>
+                    <artifactId>jinjava</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>com.google.guava</groupId>
+                    <artifactId>guava</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+
+        <dependency>
+            <groupId>com.hubspot.jinjava</groupId>
+            <artifactId>jinjava</artifactId>
+            <version>${jinjava.version}</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>com.google.guava</groupId>
+                    <artifactId>guava</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+
+        <dependency>
+            <!-- one Guava version for jlama-core (built with 32.0.1) and jinjava (built with 33.3.1) -->
+            <groupId>com.google.guava</groupId>
+            <artifactId>guava</artifactId>
+            <version>33.8.0-jre</version>
         </dependency>
 
         <dependency>
@@ -59,7 +90,7 @@
         <dependency>
             <groupId>dev.langchain4j</groupId>
             <artifactId>langchain4j-core</artifactId>
-            <version>1.26.0-SNAPSHOT</version>
+            <version>1.27.0-SNAPSHOT</version>
             <classifier>tests</classifier>
             <type>test-jar</type>
             <scope>test</scope>
@@ -68,13 +99,13 @@
         <dependency>
             <groupId>dev.langchain4j</groupId>
             <artifactId>langchain4j</artifactId>
-            <version>1.26.0-SNAPSHOT</version>
+            <version>1.27.0-SNAPSHOT</version>
             <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>dev.langchain4j</groupId>
             <artifactId>langchain4j</artifactId>
-            <version>1.26.0-SNAPSHOT</version>
+            <version>1.27.0-SNAPSHOT</version>
             <classifier>tests</classifier>
             <type>test-jar</type>
             <scope>test</scope>

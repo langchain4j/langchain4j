@@ -22,7 +22,7 @@ This integration is experimental and may change in future releases.
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-ollama</artifactId>
-    <version>1.25.1</version>
+    <version>1.26.0</version>
 </dependency>
 ```
 
@@ -114,7 +114,7 @@ Add the starter:
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-ollama-spring-boot4-starter</artifactId>
-    <version>1.25.1-beta35</version>
+    <version>1.26.0-beta36</version>
 </dependency>
 ```
 

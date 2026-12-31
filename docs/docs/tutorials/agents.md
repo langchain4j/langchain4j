@@ -185,8 +185,8 @@ UntypedAgent novelCreator = AgenticServices
         .build();
 
 Map<String, Object> input = Map.of(
-        "topic", "dragons and wizards",
-        "style", "fantasy",
+        "topic", "a family bakery that opens an online shop",
+        "style", "humorous",
         "audience", "young adults"
 );
 
@@ -242,7 +242,7 @@ NovelCreator novelCreator = AgenticServices
         .outputKey("story")
         .build();
 
-String story = novelCreator.createNovel("dragons and wizards", "young adults", "fantasy");
+String story = novelCreator.createNovel("a family bakery that opens an online shop", "young adults", "humorous");
 ```
 
 ### Loop workflow
@@ -334,7 +334,7 @@ StyledWriter styledWriter = AgenticServices
         .outputKey("story")
         .build();
 
-String story = styledWriter.writeStoryWithStyle("dragons and wizards", "comedy");
+String story = styledWriter.writeStoryWithStyle("a family bakery that opens an online shop", "comedy");
 ```
 
 ### Parallel workflow
@@ -597,8 +597,8 @@ UntypedAgent novelCreator = AgenticServices
 
 // No "audience" key is provided, so the audienceEditor will be skipped
 Map<String, Object> input = Map.of(
-        "topic", "dragons and wizards",
-        "style", "fantasy"
+        "topic", "a family bakery that opens an online shop",
+        "style", "humorous"
 );
 
 String story = (String) novelCreator.invoke(input);
@@ -817,7 +817,7 @@ StreamingCreativeWriter creativeWriter = AgenticServices.agentBuilder(StreamingC
         .outputKey("story")
         .build();
 
-TokenStream tokenStream = creativeWriter.generateStory("dragons and wizards");
+TokenStream tokenStream = creativeWriter.generateStory("a family bakery that opens an online shop");
 ```
 
 When used inside an agentic system, a streaming agent can propagate its streaming response to the whole system only if it is the last agent to be invoked. In all other cases it behaves like an asynchronous agent, so that the subsequent agents would need to wait for the completion of its streaming response to get and use its result.
@@ -858,7 +858,7 @@ StreamingReviewedWriter novelCreator = AgenticServices.sequenceBuilder(Streaming
 When this `novelCreator` agent is invoked
 
 ```java
-TokenStream tokenStream = novelCreator.writeStory("dragons and wizards", "young adults", "fantasy");
+TokenStream tokenStream = novelCreator.writeStory("a family bakery that opens an online shop", "young adults", "humorous");
 ```
 
 the streaming responses of the first two agents are internally fully consumed before the invocation of the subsequent agents can start, and only the streaming response of the last `StyleEditor` agent is propagated as the streaming response of the whole `novelCreator` agent.
@@ -910,8 +910,8 @@ UntypedAgent novelCreator = AgenticServices
 
 Map<String, Object> input = Map.of(
         // missing "topic" entry to trigger an error
-        // "topic", "dragons and wizards",
-        "style", "fantasy",
+        // "topic", "a family bakery that opens an online shop",
+        "style", "humorous",
         "audience", "young adults"
 );
 ```
@@ -930,7 +930,7 @@ UntypedAgent novelCreator = AgenticServices.sequenceBuilder()
         .errorHandler(errorContext -> {
             if (errorContext.agentName().equals("generateStory") &&
                     errorContext.exception() instanceof MissingArgumentException mEx && mEx.argumentName().equals("topic")) {
-                errorContext.agenticScope().writeState("topic", "dragons and wizards");
+                errorContext.agenticScope().writeState("topic", "a family bakery that opens an online shop");
                 errorRecoveryCalled.set(true);
                 return ErrorRecoveryResult.retry();
             }
@@ -1190,7 +1190,7 @@ When invoking the `styledWriter` agent as follows:
 
 ```java
 Map<String, Object> input = Map.of(
-        "topic", "dragons and wizards",
+        "topic", "a family bakery that opens an online shop",
         "style", "comedy");
 String story = styledWriter.invoke(input);
 ```
@@ -1209,12 +1209,12 @@ System.out.println(execution);
 so it will reveal the nested sequence of agents invocations necessary to generate and refine the story, like it follows:
 
 ```
-AgentInvocation{agent=Sequential, startTime=2026-03-18T17:27:28.099439515, finishTime=2026-03-18T17:27:38.683498783, duration=10584 ms, tokens=0, inputs={topic=dragons and wiz..., style=comedy}, output=In a realm wher...}
-|=> AgentInvocation{agent=generateStory, startTime=2026-03-18T17:27:28.101252287, finishTime=2026-03-18T17:27:31.033561726, duration=2932 ms, tokens=127, inputs={topic=dragons and wiz...}, output=In a realm wher...}
-|=> AgentInvocation{agent=reviewLoop, startTime=2026-03-18T17:27:31.035952285, finishTime=2026-03-18T17:27:38.683438433, duration=7647 ms, tokens=0, inputs={score=0.8, topic=dragons and wiz..., style=comedy, story=In a realm wher...}, output=null}
-    |=> AgentInvocation{agent=scoreStyle, iteration=0, startTime=2026-03-18T17:27:31.036155107, finishTime=2026-03-18T17:27:31.671478699, duration=635 ms, tokens=152, inputs={style=comedy, story=In a realm wher...}, output=0.2}
-    |=> AgentInvocation{agent=editStory, iteration=0, startTime=2026-03-18T17:27:31.671711250, finishTime=2026-03-18T17:27:38.182881941, duration=6511 ms, tokens=491, inputs={style=comedy, story=In a realm wher...}, output=In a realm wher...}
-    |=> AgentInvocation{agent=scoreStyle, iteration=1, startTime=2026-03-18T17:27:38.183021641, finishTime=2026-03-18T17:27:38.683085876, duration=500 ms, tokens=439, inputs={style=comedy, story=In a realm wher...}, output=0.8}
+AgentInvocation{agent=Sequential, startTime=2026-03-18T17:27:28.099439515, finishTime=2026-03-18T17:27:38.683498783, duration=10584 ms, tokens=0, inputs={topic=a family bakery..., style=comedy}, output=When the Novak f...}
+|=> AgentInvocation{agent=generateStory, startTime=2026-03-18T17:27:28.101252287, finishTime=2026-03-18T17:27:31.033561726, duration=2932 ms, tokens=127, inputs={topic=a family bakery...}, output=When the Novak f...}
+|=> AgentInvocation{agent=reviewLoop, startTime=2026-03-18T17:27:31.035952285, finishTime=2026-03-18T17:27:38.683438433, duration=7647 ms, tokens=0, inputs={score=0.8, topic=a family bakery..., style=comedy, story=When the Novak f...}, output=null}
+    |=> AgentInvocation{agent=scoreStyle, iteration=0, startTime=2026-03-18T17:27:31.036155107, finishTime=2026-03-18T17:27:31.671478699, duration=635 ms, tokens=152, inputs={style=comedy, story=When the Novak f...}, output=0.2}
+    |=> AgentInvocation{agent=editStory, iteration=0, startTime=2026-03-18T17:27:31.671711250, finishTime=2026-03-18T17:27:38.182881941, duration=6511 ms, tokens=491, inputs={style=comedy, story=When the Novak f...}, output=When the Novak f...}
+    |=> AgentInvocation{agent=scoreStyle, iteration=1, startTime=2026-03-18T17:27:38.183021641, finishTime=2026-03-18T17:27:38.683085876, duration=500 ms, tokens=439, inputs={style=comedy, story=When the Novak f...}, output=0.8}
 ```
 
 Finally, using the static `generateReport` method exposed by `HtmlReportGenerator` class, it is also possible to generate a visual HTML report of the data collected by the `AgentMonitor` for both the topology of the agentic system and the recorded executions. For instance, generating this report for the former execution: 
@@ -1491,7 +1491,7 @@ UntypedAgent novelCreator = AgenticServices.sequenceBuilder()
         .build();
 
 Map<String, Object> input = Map.of(
-        "topic", "dragons and wizards",
+        "topic", "a family bakery that opens an online shop",
         "audience", "young adults"
 );
 
@@ -1861,7 +1861,7 @@ AgenticServices.supervisorBuilder()
 
 The agents offered to the supervisor's planner are only those whose [activation condition](#activation-conditions) holds when it is asked to choose the next one. When the supervisor nevertheless invokes an agent that is skipped, because its activation condition no longer holds or because it is optional and an argument is missing, the supervisor's planner receives, as the last response, a message saying that the agent was skipped and why, instead of a stale output, so that it can decide what to do next.
 
-The supervisor calls its chat model once for each subagent it invokes, and once more to decide that the request has been fulfilled, unless it stops because it reached the maximum number of agent invocations set with `maxAgentsInvocations`. The `SCORED` response strategy adds one call to score the two candidate responses, when the final answer of the model includes a response, and the context strategies based on summarization add one call before each step that has a context to summarize. All these calls are notified to the `onPlannerModelResponse` method of the [listeners](#observability), and the `AgentMonitor` counts their tokens on the invocation of the supervisor, separately from the ones of its subagents, as explained in the [monitoring](#monitoring) section.
+The supervisor calls its chat model once for each subagent it invokes, and once more to decide that the request has been fulfilled, unless it stops because it reached the maximum number of agent invocations set with `maxAgentsInvocations`. The `SCORED` response strategy adds one call to score the two candidate responses, when the final answer of the model includes a response, and the context strategies based on summarization add one call before each step that has a context to summarize, unless that context is the one summarized for the previous step. All these calls are notified to the `onPlannerModelResponse` method of the [listeners](#observability), and the `AgentMonitor` counts their tokens on the invocation of the supervisor, separately from the ones of its subagents, as explained in the [monitoring](#monitoring) section.
 
 When a supervisor is [resumed](#agenticscope-and-agentic-systems-recoverability) after its model chose an agent and before that agent completed, it invokes that agent without asking the model again, which could choose another one. What the supervisor already did is in the chat memory of its planner, and the default chat memory is lost with the JVM. So a supervisor using the default chat memory saves that conversation with its execution state, at every step, whatever its context generation strategy, and when it is resumed its chat memory, if empty, starts from the saved conversation. While a call of such a supervisor is in progress or suspended, its `AgenticScope` therefore contains its planning conversation, also in the store: it is removed with the execution state when the call ends. The exception is a store that keeps [checkpoints](#checkpoints-rollback-and-fork) and refuses the chat memories in them: the conversation is then not saved, and a supervisor resumed after a restart goes on without it, as one that lost the messages of its own provider does.
 
@@ -3848,7 +3848,7 @@ LegalExpertWithMemory legalExpert = AgenticServices
         .build();
 ```
 
-By doing so it internally sends a summarization prompt, similar to the one of the `ContextSummarizer` agent discussed before, to the same model of the agent where it has been defined. This also works for an agent configured with a `StreamingChatModel`: the summary is then generated with that streaming model, but it is fully collected before the agent sends its own request. In both cases the summarization is an additional, blocking LLM call that happens before the agent starts answering. It is also possible to add to this method a varargs of the names of the agents whose context should be summarized, so that the summarization is done only for those agents, and not for all the ones used in the agentic system.
+By doing so it internally sends a summarization prompt, similar to the one of the `ContextSummarizer` agent discussed before, to the same model of the agent where it has been defined. This also works for an agent configured with a `StreamingChatModel`: the summary is then generated with that streaming model, but it is fully collected before the agent sends its own request. In both cases the summarization is an additional, blocking LLM call that happens before the agent starts answering. The summary is reused as long as the context to summarize and the model instance are the same, so an agent that calls tools, whose request is sent again after each of them, makes that call once. It is also possible to add to this method a varargs of the names of the agents whose context should be summarized, so that the summarization is done only for those agents, and not for all the ones used in the agentic system.
 
 ### Memory ID of an untyped agent
 
@@ -4049,6 +4049,10 @@ For instance, stateful planners like the sequential and the loop ones implement 
 
 A planner asked again in this way can find that all its subagents had completed. If it computes its result itself, as the `VotingPlanner` does with the votes it collected, its `firstAction` has to return `done(result)` then: an action calling subagents that all completed would otherwise be completed by the loop without a result.
 
+The `nextAction` method of a custom `Planner` can read from the `AgenticScope` an answer that a [human](#human-in-the-loop) has still to give. This throws an `AgenticSystemSuspendedException`, which the planner can let out of the method: the system is suspended with the state that the planner had before that call. When the call is resumed, `firstAction` has to return the action calling the same subagents again. The ones that had completed are not invoked again, and `nextAction` is called again for the ones that the planner could not be told of, this time with the answer in the `AgenticScope`. If `firstAction` returns another action instead, the subagents that it does not call again are forgotten and a warning naming them is logged: the planner is never told that they completed, and they are invoked again if it calls them later. A planner that cannot return the same action again catches the exception, returns `suspend()`, and continues from its own `executionState()` when it is resumed.
+
+A planner that calls several subagents at once is asked for its next action each time one of them completes, and the subagents it returns then are invoked once those called together have all completed. That choice is not saved by the framework: when the call is suspended or interrupted in the meantime, the resumed planner is told only of the subagents that it was not told of yet. So a custom `Planner` that chooses what comes next before the last of them completed has to keep that choice in its `executionState()`, and return those subagents again when it is resumed, as the peer-to-peer planner does with the agents that have to run.
+
 All of this is kept in the state of the `AgenticScope`, under keys reserved to the framework that start with `__planner_state_`, from the first step of a call until it ends. An agent reading the state of the scope can see them, but they are not part of the input map that an untyped agent receives, so they are not recorded with its invocation either.
 
 Resuming is at-least-once: a subagent that was running when the scope was last saved runs again, so a subagent with side effects should be idempotent. The [compensating actions](#cross-agent-compensation) do not cover this case: the tool calls to compensate are kept in memory only, so after a restart the ones made before it are not compensated. The subagents that completed are not invoked again. What each pattern does when it is resumed in the middle of a run is the following:
@@ -4059,7 +4063,7 @@ When several instances of an application share the store, two of them can resume
 |---|---|
 | Sequence, loop | Continues with the next subagent, in the same iteration for a loop. |
 | Parallel | Invokes the subagents that had not completed. |
-| Parallel mapper | Invokes the subagent for the items that had not completed, and builds its result with the saved ones. |
+| Parallel mapper | Invokes the subagent for the items that had not completed, and builds its result with the saved ones. The number of items has to be the same as in the interrupted call, otherwise the call fails with an `IllegalStateException`, and the next one maps its items from the first one. |
 | Conditional | Invokes the selected subagents that had not completed. Once one of them completed, the conditions are not evaluated again, since it may have changed what they read. Until then they are evaluated again, as after a suspension, where the answer of a human can select another branch. |
 | Supervisor | Invokes the subagent that its model had chosen, then asks the model for the next steps, with the conversation up to that point, which it saves itself only when it uses its default chat memory. |
 | Goal oriented | Goes on with the path that it had planned, from the subagent that had not completed, without planning again. |
@@ -4279,7 +4283,7 @@ Only such a scope has a history. For a scope without one, or whose store keeps n
 After a call, the history of its scope tells what happened, step by step:
 
 ```java
-String story = styledWriter.writeStoryWithStyle("story-1", "dragons and wizards", "comedy");
+String story = styledWriter.writeStoryWithStyle("story-1", "a family bakery that opens an online shop", "comedy");
 
 AgenticScope scope = styledWriter.getAgenticScope("story-1");
 for (AgenticScopeCheckpoint checkpoint : scope.history()) {
@@ -4356,10 +4360,10 @@ AgenticScopeCheckpoint afterTheDraft = scope.checkpoints().stream()
         .findFirst().orElseThrow();
 
 scope.rollback(afterTheDraft.id());
-scope.writeState("story", "Ember the dragon filed a formal complaint with the wizards' guild: "
-        + "the wizard next door kept borrowing her fire to toast marshmallows, and never once offered her one.");
+scope.writeState("story", "The Novak family bakery put its bread online, and on the first morning "
+        + "the oven timer and the order notifications went off at exactly the same moment.");
 
-String reviewed = styledWriter.writeStoryWithStyle("story-1", "dragons and wizards", "comedy");
+String reviewed = styledWriter.writeStoryWithStyle("story-1", "a family bakery that opens an online shop", "comedy");
 ```
 
 The second call does not invoke the writer: it resumes inside the sequence, with the review loop, which scores the new draft. Nothing is removed from the history. The rollback is recorded in it, followed by the steps of the second call, and the discarded steps are still there, so a rollback can be undone by rolling back to the checkpoint that was the last one before it, here the number 7:
@@ -4509,17 +4513,17 @@ It can also be called by an agent while it runs. That agent had not completed at
 A fork answers the question of what would have happened with other inputs, without losing what did happen. It creates a new `AgenticScope` with the content of a checkpoint, registered under the memory id it is given, so that a call with that memory id goes on from the checkpoint. In the following example a story is written and edited as a comedy, then three forks of the checkpoint taken after the draft are edited in three other styles, at the same time. The draft is written once:
 
 ```java
-String comedy = styledWriter.writeStoryWithStyle("comedy", "dragons and wizards", "comedy");
+String comedy = styledWriter.writeStoryWithStyle("comedy", "a family bakery that opens an online shop", "comedy");
 
 AgenticScope origin = styledWriter.getAgenticScope("comedy");
 AgenticScopeCheckpoint afterTheDraft = origin.checkpoints().stream()
         .filter(checkpoint -> "writer".equals(checkpoint.agentName()))
         .findFirst().orElseThrow();
 
-List<CompletableFuture<String>> stories = Stream.of("horror", "noir", "fairy tale")
+List<CompletableFuture<String>> stories = Stream.of("formal", "casual", "poetic")
         .map(style -> CompletableFuture.supplyAsync(() -> {
             origin.fork(afterTheDraft.id(), style);
-            return styledWriter.writeStoryWithStyle(style, "dragons and wizards", style);
+            return styledWriter.writeStoryWithStyle(style, "a family bakery that opens an online shop", style);
         }))
         .toList();
 
@@ -4643,8 +4647,8 @@ UntypedAgent novelCreator = AgenticServices.sequenceBuilder()
         .build();
 
 String story = (String) novelCreator.invoke(Map.of(
-        "topic", "dragons and wizards",
-        "style", "fantasy",
+        "topic", "a family bakery that opens an online shop",
+        "style", "humorous",
         "audience", "young adults"));
 ```
 
@@ -4685,7 +4689,7 @@ and instantiated as usual with `AgenticServices.createAgenticSystem()`:
 ```java
 DeclarativeStoryCreator storyCreator = AgenticServices.createAgenticSystem(DeclarativeStoryCreator.class);
 
-String story = storyCreator.write("dragons and wizards", "fantasy", "young adults");
+String story = storyCreator.write("a family bakery that opens an online shop", "humorous", "young adults");
 ```
 
 When the declarative system encounters a `@RegistryAgent` annotation, it automatically loads the corresponding agent from the registry by name and wires it into the agentic system. This allows mixing locally defined agents (like `CreativeWriter` with its `@ChatModelSupplier`) and registry-provided agents in the same declarative workflow.
@@ -5138,7 +5142,7 @@ UntypedAgent storyGenerator = McpAgent.builder(mcpClient)
         .outputKey("story")
         .build();
 
-String story = (String) storyGenerator.invoke(Map.of("topic", "dragons and wizards"));
+String story = (String) storyGenerator.invoke(Map.of("topic", "a family bakery that opens an online shop"));
 ```
 
 The `toolName` specifies which tool to bind when the MCP server exposes multiple tools. If the server exposes only one tool, `toolName` can be omitted and the single available tool will be selected automatically. The `inputKeys` specify the names of the tool's input parameters. They are mandatory for an untyped agent, which could not report any argument without them until its tool is resolved, so building one without them fails with an `IllegalArgumentException`; a typed agent takes them from the parameters of its method when they are not set.
@@ -5173,7 +5177,7 @@ StoryGenerator storyGenerator = McpAgent.builder(mcpClient, StoryGenerator.class
         .outputKey("story")
         .build();
 
-String story = storyGenerator.generateStory("dragons and wizards");
+String story = storyGenerator.generateStory("a family bakery that opens an online shop");
 ```
 
 In this case, the input parameter names are derived from the method parameters (or their `@V` annotations), and the return type determines how the tool's text result is parsed.

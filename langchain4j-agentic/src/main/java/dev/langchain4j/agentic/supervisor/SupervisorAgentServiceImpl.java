@@ -42,8 +42,6 @@ public class SupervisorAgentServiceImpl<T> extends AbstractServiceBuilder<T, Sup
 
     private Function<AgenticScope, String> requestGenerator;
     private String supervisorContext;
-    private ChatModel contextSummarizerModel;
-    private Context.ContextSummarizer contextSummarizer;
 
     public SupervisorAgentServiceImpl(Class<T> agentServiceClass, Method agenticMethod) {
         this(agentServiceClass, agenticMethod, null);
@@ -90,8 +88,6 @@ public class SupervisorAgentServiceImpl<T> extends AbstractServiceBuilder<T, Sup
                 contextStrategy,
                 responseStrategy,
                 requestGenerator,
-                outputKey,
-                output,
                 summarizer,
                 subagentsDescriptionsChecked,
                 () -> supervisor.get().agentId()));
@@ -159,19 +155,19 @@ public class SupervisorAgentServiceImpl<T> extends AbstractServiceBuilder<T, Sup
         return "Supervisor";
     }
 
-    private synchronized Context.ContextSummarizer contextSummarizer() {
+    /**
+     * @return the summarizer of the context of the supervisor being built, shared by the planners of all its
+     *         invocations, or {@code null} when its context strategy does not summarize
+     */
+    private Context.ContextSummarizer contextSummarizer() {
         if (contextStrategy == SupervisorContextStrategy.CHAT_MEMORY) {
             return null;
         }
-        if (contextSummarizer == null || contextSummarizerModel != chatModel) {
-            if (chatModel == null) {
-                throw new IllegalConfigurationException(
-                        "A ChatModel is required to summarize context for a supervisor agent.");
-            }
-            contextSummarizerModel = chatModel;
-            contextSummarizer = Context.createSummarizer(chatModel, CurrentPlanningContext::reportChatModelResponse);
+        if (chatModel == null) {
+            throw new IllegalConfigurationException(
+                    "A ChatModel is required to summarize context for a supervisor agent.");
         }
-        return contextSummarizer;
+        return Context.createSummarizer(chatModel, CurrentPlanningContext::reportChatModelResponse);
     }
 
     /**
@@ -189,10 +185,7 @@ public class SupervisorAgentServiceImpl<T> extends AbstractServiceBuilder<T, Sup
                 .ifPresent(this::requestGenerator);
 
         boolean chatModelSupplied = helpers.select(ChatModelSupplier.class)
-                .map(helper -> {
-                    checkReturnType(helper.method(), ChatModel.class);
-                    return invokeSupplierWithResolvers(agentServiceClass, helper, ChatModel.class);
-                })
+                .map(helper -> invokeSupplierWithResolvers(agentServiceClass, helper, ChatModel.class))
                 .map(this::chatModel)
                 .isPresent();
 

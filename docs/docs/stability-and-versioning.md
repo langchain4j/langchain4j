@@ -21,8 +21,8 @@ Each module is either **stable** or **beta**, and its version tells you which:
 
 - A stable module has a plain version. `langchain4j-core`, `langchain4j`, several LLM provider integrations,
   such as `langchain4j-open-ai` and `langchain4j-anthropic`, and some document loaders and parsers are stable.
-- A beta module has the same version with a `-beta` suffix (for example `1.25.1-beta35`).
-  The two are released together: `1.25.1-beta35` goes with LangChain4j `1.25.1`.
+- A beta module has the same version with a `-beta` suffix (for example `1.26.0-beta36`).
+  The two are released together: `1.26.0-beta36` goes with LangChain4j `1.26.0`.
 
 To keep the versions of all modules in line, import the `langchain4j-bom`, as shown in [Get Started](get-started.md):
 it always contains matching versions of all modules, stable and beta.
@@ -52,12 +52,15 @@ after an upgrade.
 In stable modules, breaking changes are rare. Each one is decided case by case. Most of them fix a security problem
 or behavior that is clearly wrong.
 
-Every breaking change is listed in the [release notes](https://github.com/langchain4j/langchain4j/releases) under
-**Breaking Changes**, with what to do instead. This also applies to patch releases: a security fix sometimes has to
-change behavior, for example to reject input that was accepted before.
+Every breaking change is listed, with what to do instead, in the
+[release notes](https://github.com/langchain4j/langchain4j/releases) under **Breaking Changes**. When the list is long,
+it is in the upgrade notes of the release blog post, and the **Breaking Changes** section links to them. This also
+applies to patch releases: a security fix sometimes has to change behavior, for example to reject input that was
+accepted before.
 Breaking changes to beta modules are listed there too.
 
-Before you upgrade, read the "Breaking Changes" sections of all releases between your version and the new one.
+Before you upgrade, read the "Breaking Changes" sections of all releases between your version and the new one, and
+the upgrade notes that they link to.
 
 ## Deprecation
 

@@ -111,8 +111,11 @@ public class AgentMonitor implements AgentListener {
     @Override
     public void beforeAgentInvocation(AgentRequest agentRequest) {
         Object memoryId = agentRequest.agenticScope().memoryId();
-        MonitoredExecution candidate = new MonitoredExecution(agentRequest);
-        MonitoredExecution existing = ongoingExecutions.putIfAbsent(memoryId, candidate);
+        MonitoredExecution existing = ongoingExecutions.get(memoryId);
+        if (existing == null) {
+            // null unless another thread started one in the meantime
+            existing = ongoingExecutions.putIfAbsent(memoryId, new MonitoredExecution(agentRequest));
+        }
         if (existing != null) {
             existing.beforeAgentInvocation(agentRequest);
         }
@@ -237,18 +240,10 @@ public class AgentMonitor implements AgentListener {
         }
         // the root call does not wait for an asynchronous agent whose result nobody reads, so such an agent can fail
         // for good after the root call completed: the execution is then recorded as failed anyway
-        if (execution.done() && !execution.hasUnrecoveredAsyncFailure()) {
-            synchronized (successfulExecutions) {
-                successfulExecutions
-                        .computeIfAbsent(memoryId, k -> new ArrayList<>())
-                        .add(execution);
-            }
-        } else {
-            synchronized (failedExecutions) {
-                failedExecutions
-                        .computeIfAbsent(memoryId, k -> new ArrayList<>())
-                        .add(execution);
-            }
+        var executions =
+                execution.done() && !execution.hasUnrecoveredAsyncFailure() ? successfulExecutions : failedExecutions;
+        synchronized (executions) {
+            executions.computeIfAbsent(memoryId, k -> new ArrayList<>()).add(execution);
         }
     }
 

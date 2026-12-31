@@ -16,6 +16,16 @@ import java.nio.file.Path;
 import java.util.Optional;
 import java.util.UUID;
 
+/**
+ * A {@link LanguageModel} that runs a model inside the JVM with <a href="https://github.com/tjake/Jlama">Jlama</a>.
+ *
+ * @deprecated Jlama has had no release since January 2025, so this module will be removed in a future
+ * release, not before July 2027.
+ * Use another {@link LanguageModel} instead, for example {@code OllamaLanguageModel} from the
+ * {@code langchain4j-ollama} module, or a chat model such as {@code GPULlama3ChatModel} from the
+ * {@code langchain4j-gpu-llama3} module to run the model inside the JVM.
+ */
+@Deprecated(since = "1.26.0-beta36", forRemoval = true)
 public class JlamaLanguageModel implements LanguageModel {
     private final AbstractModel model;
     private final Float temperature;
@@ -76,6 +86,12 @@ public class JlamaLanguageModel implements LanguageModel {
                 r.responseText, new TokenUsage(r.promptTokens, r.generatedTokens), toFinishReason(r.finishReason));
     }
 
+    /**
+     * @deprecated JlamaLanguageModel is deprecated: Jlama has had no release since January 2025,
+     * so this module will be removed in a future release, not before July 2027.
+     * See {@link JlamaLanguageModel} for the replacements.
+     */
+    @Deprecated(since = "1.26.0-beta36", forRemoval = true)
     public static class JlamaLanguageModelBuilder {
         private Path modelCachePath;
         private String modelName;

@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.same;
@@ -19,7 +20,6 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -53,6 +53,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -95,7 +96,8 @@ public class DefaultMcpClientTest {
         final McpTransport transport = getMinimalMcpTransportMock();
         ObjectNode initializeResult = JsonNodeFactory.instance.objectNode();
         initializeResult.putObject("result").put("instructions", "Use this server for file operations.");
-        when(transport.sendInitializeRequest(any())).thenReturn(CompletableFuture.completedFuture(initializeResult.toString()));
+        when(transport.sendInitializeRequest(any()))
+                .thenReturn(CompletableFuture.completedFuture(initializeResult.toString()));
 
         // when
         final DefaultMcpClient client =
@@ -223,7 +225,8 @@ public class DefaultMcpClientTest {
                 + "\"message\":\"Unsupported protocol version\",\"data\":{\"supported\":[\"2027-01-01\"]}}}";
         when(transport.sendRequest(any(McpCallContext.class)))
                 .thenReturn(CompletableFuture.completedFuture(unsupportedVersion))
-                .thenReturn(CompletableFuture.completedFuture(getDiscoverResult().toString()));
+                .thenReturn(
+                        CompletableFuture.completedFuture(getDiscoverResult().toString()));
         ArgumentCaptor<Runnable> onFailureCaptor = ArgumentCaptor.forClass(Runnable.class);
         doNothing().when(transport).onFailure(onFailureCaptor.capture());
         DefaultMcpClient client = new DefaultMcpClient.Builder()
@@ -263,8 +266,8 @@ public class DefaultMcpClientTest {
         assertThat(client.isModernProtocol()).isFalse();
 
         // when: the reconnection fails during protocol detection, after the transport was switched to modern
-        String invalidRequest = "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32021,"
-                + "\"message\":\"Invalid request\"}}";
+        String invalidRequest =
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32021," + "\"message\":\"Invalid request\"}}";
         when(transport.sendRequest(any(McpCallContext.class)))
                 .thenReturn(CompletableFuture.completedFuture(invalidRequest));
         onFailureCaptor.getValue().run();
@@ -558,7 +561,8 @@ public class DefaultMcpClientTest {
         // given: a real subprocess that records its PID and never answers, like a server that hangs while booting
         final Path pidFile = tempDir.resolve("pid");
         final McpTransport transport = StdioMcpTransport.builder()
-                .command(List.of("sh", "-c", "echo $$ > \"$0.tmp\"; mv \"$0.tmp\" \"$0\"; exec sleep 60", pidFile.toString()))
+                .command(List.of(
+                        "sh", "-c", "echo $$ > \"$0.tmp\"; mv \"$0.tmp\" \"$0\"; exec sleep 60", pidFile.toString()))
                 .build();
         final DefaultMcpClient.Builder clientBuilder = new DefaultMcpClient.Builder()
                 .transport(transport)
@@ -644,6 +648,7 @@ public class DefaultMcpClientTest {
         final McpTransport transport = getMinimalMcpTransportMock();
         final DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2025-11-25")
                 .build();
         final ObjectNode toolsJsonResult = getToolResultJson(
@@ -669,6 +674,7 @@ public class DefaultMcpClientTest {
         final McpTransport transport = getMinimalMcpTransportMock();
         final DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2025-11-25")
                 .build();
         final ObjectNode toolsJsonResult = getToolResultJson(
@@ -707,6 +713,7 @@ public class DefaultMcpClientTest {
         final McpTransport transport = getMinimalMcpTransportMock();
         final DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2025-11-25")
                 .cacheToolList(false)
                 .build();
@@ -767,6 +774,7 @@ public class DefaultMcpClientTest {
 
         DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .listener(listener)
                 .metaSupplier(metaSupplier)
                 .build();
@@ -817,8 +825,7 @@ public class DefaultMcpClientTest {
     @Test
     public void should_use_custom_tool_result_converter_for_timeout_fallback() {
         final McpTransport transport = getMinimalMcpTransportMock();
-        when(transport.sendRequest(any(McpCallContext.class)))
-                .thenAnswer(invocation -> new CompletableFuture<>());
+        when(transport.sendRequest(any(McpCallContext.class))).thenAnswer(invocation -> new CompletableFuture<>());
 
         McpToolResultConverter converter = (content, isError) -> ToolExecutionResult.builder()
                 .resultText("custom-timeout:" + content.get(0).get("text"))
@@ -843,8 +850,7 @@ public class DefaultMcpClientTest {
     @Test
     public void should_report_a_tool_execution_timeout_as_an_error() {
         final McpTransport transport = getMinimalMcpTransportMock();
-        when(transport.sendRequest(any(McpCallContext.class)))
-                .thenAnswer(invocation -> new CompletableFuture<>());
+        when(transport.sendRequest(any(McpCallContext.class))).thenAnswer(invocation -> new CompletableFuture<>());
 
         DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
@@ -862,8 +868,7 @@ public class DefaultMcpClientTest {
     @Test
     public void should_report_a_tool_execution_timeout_as_an_error_on_the_reactive_path() throws Exception {
         final McpTransport transport = getMinimalMcpTransportMock();
-        when(transport.sendRequest(any(McpCallContext.class)))
-                .thenAnswer(invocation -> new CompletableFuture<>());
+        when(transport.sendRequest(any(McpCallContext.class))).thenAnswer(invocation -> new CompletableFuture<>());
 
         DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
@@ -913,8 +918,7 @@ public class DefaultMcpClientTest {
     private static List<String> verifyTimeoutCancellationOrder(
             java.util.function.Consumer<DefaultMcpClient> operation) {
         final McpTransport transport = getMinimalMcpTransportMock();
-        when(transport.sendRequest(any(McpCallContext.class)))
-                .thenAnswer(invocation -> new CompletableFuture<>());
+        when(transport.sendRequest(any(McpCallContext.class))).thenAnswer(invocation -> new CompletableFuture<>());
         List<String> events = java.util.Collections.synchronizedList(new ArrayList<>());
         AtomicReference<Long> toolCallId = new AtomicReference<>();
         McpClientListener listener = new McpClientListener() {
@@ -939,6 +943,7 @@ public class DefaultMcpClientTest {
         };
         DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2025-11-25")
                 .toolExecutionTimeout(java.time.Duration.ofMillis(1))
                 .listener(listener)
@@ -960,6 +965,7 @@ public class DefaultMcpClientTest {
 
         DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2025-11-25")
                 .listener(listener)
                 .toolExecutionTimeout(java.time.Duration.ofSeconds(30))
@@ -1001,6 +1007,7 @@ public class DefaultMcpClientTest {
 
         DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2025-11-25")
                 .listener(listener)
                 .toolExecutionTimeout(java.time.Duration.ofSeconds(30))
@@ -1069,6 +1076,7 @@ public class DefaultMcpClientTest {
 
         DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2025-11-25")
                 .listener(listener)
                 .toolExecutionTimeout(java.time.Duration.ofSeconds(30))
@@ -1106,7 +1114,8 @@ public class DefaultMcpClientTest {
             McpCallContext context = invocation.getArgument(0);
             if (context.message() instanceof McpCallToolRequest) {
                 toolCallContext.set(context);
-                return CompletableFuture.completedFuture(buildToolCompleteResponse("done").toString());
+                return CompletableFuture.completedFuture(
+                        buildToolCompleteResponse("done").toString());
             }
             if (context.message() instanceof McpListToolsRequest) {
                 return CompletableFuture.completedFuture(toolsListWithParamHeader());
@@ -1181,8 +1190,7 @@ public class DefaultMcpClientTest {
     @Test
     public void should_pass_the_error_flag_to_a_custom_tool_result_converter_on_timeout() {
         final McpTransport transport = getMinimalMcpTransportMock();
-        when(transport.sendRequest(any(McpCallContext.class)))
-                .thenAnswer(invocation -> new CompletableFuture<>());
+        when(transport.sendRequest(any(McpCallContext.class))).thenAnswer(invocation -> new CompletableFuture<>());
 
         McpToolResultConverter converter = (content, isError) -> ToolExecutionResult.builder()
                 .resultText(String.valueOf(content.get(0).get("text")))
@@ -1339,6 +1347,7 @@ public class DefaultMcpClientTest {
         final McpTransport transport = getMinimalMcpTransportMock();
         final DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2025-11-25")
                 .build();
 
@@ -1406,7 +1415,8 @@ public class DefaultMcpClientTest {
                 .put("type", "text")
                 .put("text", "ok");
         when(transport.sendRequest(any(McpCallContext.class)))
-                .thenReturn(CompletableFuture.completedFuture(getDiscoverResult().toString()))
+                .thenReturn(
+                        CompletableFuture.completedFuture(getDiscoverResult().toString()))
                 .thenReturn(CompletableFuture.completedFuture(toolList.toString()))
                 .thenReturn(CompletableFuture.completedFuture(toolResult.toString()));
 
@@ -1450,6 +1460,7 @@ public class DefaultMcpClientTest {
 
         DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2025-11-25")
                 .progressHandler(notification -> {})
                 .metaSupplier(context -> Map.of("tenant", "acme"))
@@ -1481,7 +1492,8 @@ public class DefaultMcpClientTest {
                 .put("text", "ok");
         // First call is server/discover, second is the tool call
         when(transport.sendRequest(any(McpCallContext.class)))
-                .thenReturn(CompletableFuture.completedFuture(getDiscoverResult().toString()))
+                .thenReturn(
+                        CompletableFuture.completedFuture(getDiscoverResult().toString()))
                 .thenReturn(CompletableFuture.completedFuture(toolResult.toString()));
 
         DefaultMcpClient client = createMcpClient(transport);
@@ -1514,12 +1526,14 @@ public class DefaultMcpClientTest {
                 .put("type", "text")
                 .put("text", "ok");
         when(transport.sendRequest(any(McpCallContext.class)))
-                .thenReturn(CompletableFuture.completedFuture(getDiscoverResult().toString()))
+                .thenReturn(
+                        CompletableFuture.completedFuture(getDiscoverResult().toString()))
                 .thenReturn(CompletableFuture.completedFuture(toolResult.toString()))
                 .thenReturn(CompletableFuture.completedFuture(toolResult.toString()));
 
         DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2026-07-28")
                 .metaSupplier(context -> Map.of(
                         "io.modelcontextprotocol/protocolVersion", "SHOULD-NOT-APPEAR",
@@ -1551,8 +1565,10 @@ public class DefaultMcpClientTest {
         ObjectNode complete = buildToolCompleteResponse("done");
 
         when(transport.sendRequest(any(McpCallContext.class)))
-                .thenReturn(CompletableFuture.completedFuture(getDiscoverResult().toString())) // discover
-                .thenReturn(CompletableFuture.completedFuture(inputRequired.toString())) // first tool call -> input_required
+                .thenReturn(
+                        CompletableFuture.completedFuture(getDiscoverResult().toString())) // discover
+                .thenReturn(CompletableFuture.completedFuture(
+                        inputRequired.toString())) // first tool call -> input_required
                 .thenReturn(CompletableFuture.completedFuture(complete.toString())); // retry -> complete
 
         DefaultMcpClient client = createMcpClient(transport);
@@ -1574,7 +1590,8 @@ public class DefaultMcpClientTest {
         when(transport.sendRequest(any(McpCallContext.class)))
                 .thenReturn(
                         CompletableFuture.completedFuture(getDiscoverResult().toString()))
-                .thenReturn(CompletableFuture.completedFuture(buildInputRequiredResponse(true, false).toString()))
+                .thenReturn(CompletableFuture.completedFuture(
+                        buildInputRequiredResponse(true, false).toString()))
                 .thenAnswer(invocation -> {
                     McpCallContext retryContext = invocation.getArgument(0);
                     Long retryRequestId = retryContext.message().getId();
@@ -1584,6 +1601,7 @@ public class DefaultMcpClientTest {
 
         DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2026-07-28")
                 .toolExecutionTimeout(java.time.Duration.ofMillis(100))
                 .subscribeToToolListChanges(false)
@@ -1624,7 +1642,8 @@ public class DefaultMcpClientTest {
         ObjectNode inputRequired = buildInputRequiredResponse(true, true);
 
         when(transport.sendRequest(any(McpCallContext.class)))
-                .thenReturn(CompletableFuture.completedFuture(getDiscoverResult().toString()))
+                .thenReturn(
+                        CompletableFuture.completedFuture(getDiscoverResult().toString()))
                 .thenReturn(CompletableFuture.completedFuture(inputRequired.toString()));
 
         DefaultMcpClient client = createMcpClient(transport);
@@ -1644,7 +1663,8 @@ public class DefaultMcpClientTest {
         ObjectNode inputRequired = buildInputRequiredResponse(true, false);
 
         when(transport.sendRequest(any(McpCallContext.class)))
-                .thenReturn(CompletableFuture.completedFuture(getDiscoverResult().toString()))
+                .thenReturn(
+                        CompletableFuture.completedFuture(getDiscoverResult().toString()))
                 .thenReturn(CompletableFuture.completedFuture(inputRequired.toString())) // attempt 1
                 .thenReturn(CompletableFuture.completedFuture(inputRequired.toString())) // retry 1
                 .thenReturn(CompletableFuture.completedFuture(inputRequired.toString())) // retry 2
@@ -1665,7 +1685,8 @@ public class DefaultMcpClientTest {
         final McpTransport transport = getModernMcpTransportMock();
         ObjectNode inputRequired = buildInputRequiredResponse(true, false);
         when(transport.sendRequest(any(McpCallContext.class)))
-                .thenReturn(CompletableFuture.completedFuture(getDiscoverResult().toString()))
+                .thenReturn(
+                        CompletableFuture.completedFuture(getDiscoverResult().toString()))
                 .thenReturn(CompletableFuture.completedFuture(inputRequired.toString()));
         McpClientListener listener = mock(McpClientListener.class);
         DefaultMcpClient client = createMcpClient(transport, listener);
@@ -1686,7 +1707,8 @@ public class DefaultMcpClientTest {
         final McpTransport transport = getModernMcpTransportMock();
         ObjectNode inputRequired = buildInputRequiredResponse(true, false);
         when(transport.sendRequest(any(McpCallContext.class)))
-                .thenReturn(CompletableFuture.completedFuture(getDiscoverResult().toString()))
+                .thenReturn(
+                        CompletableFuture.completedFuture(getDiscoverResult().toString()))
                 .thenReturn(CompletableFuture.completedFuture(inputRequired.toString()));
         McpClientListener listener = mock(McpClientListener.class);
         DefaultMcpClient client = createMcpClient(transport, listener);
@@ -1698,14 +1720,21 @@ public class DefaultMcpClientTest {
         assertThat(error.getValue()).hasMessageContaining("retry limit");
     }
 
-    @Test
-    public void interrupted_tool_execution_should_be_reported_to_listeners() {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    public void interrupted_tool_execution_should_be_reported_to_listeners(boolean cancellationFails) {
         final McpTransport transport = getMinimalMcpTransportMock();
-        when(transport.sendRequest(any(McpCallContext.class)))
-                .thenAnswer(invocation -> new CompletableFuture<>());
+        if (cancellationFails) {
+            doThrow(new IllegalStateException("transport closed"))
+                    .when(transport)
+                    .sendMessage(any(McpCancellationNotification.class));
+        }
+        CompletableFuture<String> pending = new CompletableFuture<>();
+        when(transport.sendRequest(any(McpCallContext.class))).thenReturn(pending);
         McpClientListener listener = mock(McpClientListener.class);
         DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2025-11-25")
                 .listener(listener)
                 .build();
@@ -1717,12 +1746,53 @@ public class DefaultMcpClientTest {
                             .arguments("{}")
                             .build()))
                     .hasCauseInstanceOf(InterruptedException.class);
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
         } finally {
             // clear the interrupt flag, so that it doesn't affect other tests
             Thread.interrupted();
         }
 
+        assertThat(pending.isCancelled()).isTrue();
+        verify(transport).sendMessage(any(McpCancellationNotification.class));
         verify(listener).onExecuteToolError(any(McpCallContext.class), any(RuntimeException.class));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    public void interrupt_during_tool_retry_cancels_only_the_in_flight_request(boolean sharedChannel) throws Exception {
+        McpTransport transport = getModernStdioTransportMock();
+        when(transport.requiresCancellationNotification()).thenReturn(sharedChannel);
+        CountDownLatch retrySent = new CountDownLatch(1);
+        CompletableFuture<String> pending = new CompletableFuture<>();
+        when(transport.sendRequest(any(McpCallContext.class)))
+                .thenReturn(
+                        CompletableFuture.completedFuture(getDiscoverResult().toString()))
+                .thenReturn(CompletableFuture.completedFuture(
+                        buildInputRequiredResponse(true, false).toString()))
+                .thenAnswer(invocation -> {
+                    retrySent.countDown();
+                    return pending;
+                });
+
+        try (DefaultMcpClient client = createMcpClient(transport)) {
+            ToolExecutionRequest request =
+                    ToolExecutionRequest.builder().name("test").arguments("{}").build();
+            assertInterruptStatusRestored(() -> client.executeTool(request), retrySent);
+            assertThat(pending.isCancelled()).isTrue();
+        }
+
+        if (sharedChannel) {
+            ArgumentCaptor<McpCallContext> calls = ArgumentCaptor.forClass(McpCallContext.class);
+            verify(transport, times(3)).sendRequest(calls.capture());
+            ArgumentCaptor<McpClientMessage> sent = ArgumentCaptor.forClass(McpClientMessage.class);
+            verify(transport).sendMessage(sent.capture());
+            McpCancellationParams params =
+                    (McpCancellationParams) ((McpCancellationNotification) sent.getValue()).getParams();
+            assertThat(params.getRequestId())
+                    .isEqualTo(calls.getValue().message().getId());
+        } else {
+            verify(transport, never()).sendMessage(any(McpCancellationNotification.class));
+        }
     }
 
     @Test
@@ -1747,10 +1817,10 @@ public class DefaultMcpClientTest {
 
     private static DefaultMcpClient createClientWithPendingOperations(McpClientListener listener) {
         final McpTransport transport = getMinimalMcpTransportMock();
-        when(transport.sendRequest(any(McpCallContext.class)))
-                .thenAnswer(invocation -> new CompletableFuture<>());
+        when(transport.sendRequest(any(McpCallContext.class))).thenAnswer(invocation -> new CompletableFuture<>());
         return new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2025-11-25")
                 .listener(listener)
                 .build();
@@ -1769,8 +1839,7 @@ public class DefaultMcpClientTest {
     @Test
     public void tool_timeout_cancellation_is_supplied_with_the_invocation_context_of_the_tool_call() {
         final McpTransport transport = getMinimalMcpTransportMock();
-        when(transport.sendRequest(any(McpCallContext.class)))
-                .thenAnswer(invocation -> new CompletableFuture<>());
+        when(transport.sendRequest(any(McpCallContext.class))).thenAnswer(invocation -> new CompletableFuture<>());
         InvocationContext invocationContext = InvocationContext.builder().build();
         AtomicReference<McpCallContext> cancellationContext = new AtomicReference<>();
         DefaultMcpClient client = new DefaultMcpClient.Builder()
@@ -1814,6 +1883,7 @@ public class DefaultMcpClientTest {
     private static DefaultMcpClient createMcpClient(McpTransport transport, McpClientListener listener) {
         return new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2026-07-28")
                 .subscribeToPromptListChanges(false)
                 .subscribeToResourceListChanges(false)
@@ -1825,6 +1895,7 @@ public class DefaultMcpClientTest {
     private static DefaultMcpClient createMcpClient(McpTransport transport) {
         DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2026-07-28")
                 .subscribeToPromptListChanges(false)
                 .subscribeToResourceListChanges(false)
@@ -1840,7 +1911,8 @@ public class DefaultMcpClientTest {
         ObjectNode inputRequired = buildInputRequiredResponse(false, false);
 
         when(transport.sendRequest(any(McpCallContext.class)))
-                .thenReturn(CompletableFuture.completedFuture(getDiscoverResult().toString()))
+                .thenReturn(
+                        CompletableFuture.completedFuture(getDiscoverResult().toString()))
                 .thenReturn(CompletableFuture.completedFuture(inputRequired.toString()));
 
         DefaultMcpClient client = createMcpClient(transport);
@@ -1863,7 +1935,8 @@ public class DefaultMcpClientTest {
         result.putArray("content").addObject().put("type", "text").put("text", "ok");
 
         when(transport.sendRequest(any(McpCallContext.class)))
-                .thenReturn(CompletableFuture.completedFuture(getDiscoverResult().toString()))
+                .thenReturn(
+                        CompletableFuture.completedFuture(getDiscoverResult().toString()))
                 .thenReturn(CompletableFuture.completedFuture(unknownType.toString()));
 
         DefaultMcpClient client = createMcpClient(transport);
@@ -1904,8 +1977,7 @@ public class DefaultMcpClientTest {
     public void silent_server_falls_back_to_legacy_within_the_protocol_detection_timeout() {
         // a server that simply ignores the unknown server/discover request
         McpTransport transport = getMinimalMcpTransportMock();
-        when(transport.sendRequest(any(McpCallContext.class)))
-                .thenAnswer(invocation -> new CompletableFuture<>());
+        when(transport.sendRequest(any(McpCallContext.class))).thenAnswer(invocation -> new CompletableFuture<>());
 
         long start = System.currentTimeMillis();
         DefaultMcpClient client = new DefaultMcpClient.Builder()
@@ -1927,8 +1999,7 @@ public class DefaultMcpClientTest {
     @Test
     public void protocol_detection_falls_back_to_the_initialization_timeout() throws Exception {
         McpTransport transport = getMinimalMcpTransportMock();
-        when(transport.sendRequest(any(McpCallContext.class)))
-                .thenAnswer(invocation -> new CompletableFuture<>());
+        when(transport.sendRequest(any(McpCallContext.class))).thenAnswer(invocation -> new CompletableFuture<>());
 
         DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
@@ -1990,6 +2061,7 @@ public class DefaultMcpClientTest {
 
         DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2025-11-25")
                 .build();
 
@@ -2008,6 +2080,7 @@ public class DefaultMcpClientTest {
         });
         DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2025-11-25")
                 .pingTimeout(java.time.Duration.ofSeconds(30))
                 .build();
@@ -2028,6 +2101,7 @@ public class DefaultMcpClientTest {
                 });
         DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2026-07-28")
                 .pingTimeout(java.time.Duration.ofSeconds(30))
                 .subscribeToToolListChanges(false)
@@ -2048,6 +2122,7 @@ public class DefaultMcpClientTest {
         });
         DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2025-11-25")
                 .toolExecutionTimeout(java.time.Duration.ofSeconds(30))
                 .build();
@@ -2055,20 +2130,18 @@ public class DefaultMcpClientTest {
         assertInterruptStatusRestored(() -> client.listTools(), listSent);
     }
 
-    private static void assertInterruptStatusRestored(Runnable operation, CountDownLatch requestSent) throws Exception {
-        CompletableFuture<Boolean> interruptStatus = new CompletableFuture<>();
-        Thread thread = new Thread(() -> {
-            try {
-                operation.run();
-                interruptStatus.completeExceptionally(new AssertionError("operation unexpectedly completed"));
-            } catch (RuntimeException expected) {
-                interruptStatus.complete(Thread.currentThread().isInterrupted());
-            }
+    private static void assertInterruptStatusRestored(ThrowingCallable operation, CountDownLatch requestSent)
+            throws Exception {
+        FutureTask<Boolean> interruptStatus = new FutureTask<>(() -> {
+            assertThatThrownBy(operation).hasCauseInstanceOf(InterruptedException.class);
+            return Thread.currentThread().isInterrupted();
         });
-
+        Thread thread = new Thread(interruptStatus);
         thread.start();
         try {
             assertThat(requestSent.await(5, TimeUnit.SECONDS)).isTrue();
+            // Sending the request can finish before the caller parks in the timed Future.get().
+            await().atMost(5, TimeUnit.SECONDS).until(() -> thread.getState() == Thread.State.TIMED_WAITING);
             thread.interrupt();
             assertThat(interruptStatus.get(5, TimeUnit.SECONDS)).isTrue();
         } finally {
@@ -2220,7 +2293,8 @@ public class DefaultMcpClientTest {
         McpTransport transport = mock(McpTransport.class);
         when(transport.requiresCancellationNotification()).thenReturn(true);
         ObjectNode emptyJsonNode = JsonNodeFactory.instance.objectNode();
-        when(transport.sendInitializeRequest(any())).thenReturn(CompletableFuture.completedFuture(emptyJsonNode.toString()));
+        when(transport.sendInitializeRequest(any()))
+                .thenReturn(CompletableFuture.completedFuture(emptyJsonNode.toString()));
         return transport;
     }
 
@@ -2255,7 +2329,8 @@ public class DefaultMcpClientTest {
         McpTransport transport = mock(McpTransport.class);
         when(transport.requiresCancellationNotification()).thenReturn(false);
         ObjectNode emptyJsonNode = JsonNodeFactory.instance.objectNode();
-        when(transport.sendInitializeRequest(any())).thenReturn(CompletableFuture.completedFuture(emptyJsonNode.toString()));
+        when(transport.sendInitializeRequest(any()))
+                .thenReturn(CompletableFuture.completedFuture(emptyJsonNode.toString()));
         return transport;
     }
 
@@ -2317,13 +2392,15 @@ public class DefaultMcpClientTest {
         // The subscription request gets a future that never completes (simulating an open SSE stream)
         CompletableFuture<String> sseStream = new CompletableFuture<>();
         when(transport.sendRequest(any(McpCallContext.class)))
-                .thenReturn(CompletableFuture.completedFuture(getDiscoverResult().toString()))
+                .thenReturn(
+                        CompletableFuture.completedFuture(getDiscoverResult().toString()))
                 .thenAnswer(invocation -> {
                     McpCallContext ctx = invocation.getArgument(0);
                     handlerRef
                             .get()
                             .onMessage(buildSubscriptionAcknowledgedNotification(
-                                    ctx.message().getId(), "file:///test").toString());
+                                            ctx.message().getId(), "file:///test")
+                                    .toString());
                     return sseStream;
                 });
 
@@ -2344,13 +2421,15 @@ public class DefaultMcpClientTest {
 
         CompletableFuture<String> sseStream = new CompletableFuture<>();
         when(transport.sendRequest(any(McpCallContext.class)))
-                .thenReturn(CompletableFuture.completedFuture(getDiscoverResult().toString()))
+                .thenReturn(
+                        CompletableFuture.completedFuture(getDiscoverResult().toString()))
                 .thenAnswer(invocation -> {
                     McpCallContext ctx = invocation.getArgument(0);
                     handlerRef
                             .get()
                             .onMessage(buildSubscriptionAcknowledgedNotification(
-                                    ctx.message().getId(), "file:///test").toString());
+                                            ctx.message().getId(), "file:///test")
+                                    .toString());
                     return sseStream;
                 });
 
@@ -2375,18 +2454,21 @@ public class DefaultMcpClientTest {
 
         CompletableFuture<String> sseStream = new CompletableFuture<>();
         when(transport.sendRequest(any(McpCallContext.class)))
-                .thenReturn(CompletableFuture.completedFuture(getDiscoverResult().toString()))
+                .thenReturn(
+                        CompletableFuture.completedFuture(getDiscoverResult().toString()))
                 .thenAnswer(invocation -> {
                     McpCallContext ctx = invocation.getArgument(0);
                     handlerRef
                             .get()
                             .onMessage(buildSubscriptionAcknowledgedNotification(
-                                    ctx.message().getId(), "file:///test").toString());
+                                            ctx.message().getId(), "file:///test")
+                                    .toString());
                     return sseStream;
                 });
 
         DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2026-07-28")
                 .subscribeToToolListChanges(false)
                 .subscribeToPromptListChanges(false)
@@ -2407,18 +2489,21 @@ public class DefaultMcpClientTest {
 
         CompletableFuture<String> sseStream = new CompletableFuture<>();
         when(transport.sendRequest(any(McpCallContext.class)))
-                .thenReturn(CompletableFuture.completedFuture(getDiscoverResult().toString()))
+                .thenReturn(
+                        CompletableFuture.completedFuture(getDiscoverResult().toString()))
                 .thenAnswer(invocation -> {
                     McpCallContext ctx = invocation.getArgument(0);
                     handlerRef
                             .get()
                             .onMessage(buildSubscriptionAcknowledgedNotification(
-                                    ctx.message().getId(), "file:///test").toString());
+                                            ctx.message().getId(), "file:///test")
+                                    .toString());
                     return sseStream;
                 });
 
         DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2026-07-28")
                 .subscribeToToolListChanges(false)
                 .subscribeToPromptListChanges(false)
@@ -2443,7 +2528,8 @@ public class DefaultMcpClientTest {
         error.put("code", -32602);
         error.put("message", "Unknown resource URI");
         when(transport.sendRequest(any(McpCallContext.class)))
-                .thenReturn(CompletableFuture.completedFuture(getDiscoverResult().toString()))
+                .thenReturn(
+                        CompletableFuture.completedFuture(getDiscoverResult().toString()))
                 .thenReturn(CompletableFuture.completedFuture(errorResponse.toString()));
 
         DefaultMcpClient client = createMcpClient(transport);
@@ -2464,7 +2550,8 @@ public class DefaultMcpClientTest {
         CompletableFuture<String> failed = new CompletableFuture<>();
         failed.completeExceptionally(new RuntimeException("Connection refused"));
         when(transport.sendRequest(any(McpCallContext.class)))
-                .thenReturn(CompletableFuture.completedFuture(getDiscoverResult().toString()))
+                .thenReturn(
+                        CompletableFuture.completedFuture(getDiscoverResult().toString()))
                 .thenReturn(failed);
 
         DefaultMcpClient client = createMcpClient(transport);
@@ -2484,14 +2571,16 @@ public class DefaultMcpClientTest {
         // Simulates an open SSE stream that stays open for the lifetime of the subscription
         CompletableFuture<String> sseStream = new CompletableFuture<>();
         when(transport.sendRequest(any(McpCallContext.class)))
-                .thenReturn(CompletableFuture.completedFuture(getDiscoverResult().toString()))
+                .thenReturn(
+                        CompletableFuture.completedFuture(getDiscoverResult().toString()))
                 .thenAnswer(invocation -> {
                     McpCallContext ctx = invocation.getArgument(0);
                     // The server acknowledges the subscription right after accepting the request
                     handlerRef
                             .get()
                             .onMessage(buildSubscriptionAcknowledgedNotification(
-                                    ctx.message().getId(), "file:///test").toString());
+                                            ctx.message().getId(), "file:///test")
+                                    .toString());
                     return sseStream;
                 });
 
@@ -2514,7 +2603,8 @@ public class DefaultMcpClientTest {
 
         CompletableFuture<String> sseStream = new CompletableFuture<>();
         when(transport.sendRequest(any(McpCallContext.class)))
-                .thenReturn(CompletableFuture.completedFuture(getDiscoverResult().toString()))
+                .thenReturn(
+                        CompletableFuture.completedFuture(getDiscoverResult().toString()))
                 .thenAnswer(invocation -> {
                     McpCallContext ctx = invocation.getArgument(0);
                     capturedSubscriptionId.set(ctx.message().getId());
@@ -2534,7 +2624,8 @@ public class DefaultMcpClientTest {
 
             handlerRef
                     .get()
-                    .onMessage(buildSubscriptionAcknowledgedNotification(capturedSubscriptionId.get(), "file:///test").toString());
+                    .onMessage(buildSubscriptionAcknowledgedNotification(capturedSubscriptionId.get(), "file:///test")
+                            .toString());
 
             long subscriptionId = subscribeFuture.get(2, java.util.concurrent.TimeUnit.SECONDS);
             assertThat(subscriptionId).isEqualTo(capturedSubscriptionId.get());
@@ -2551,7 +2642,8 @@ public class DefaultMcpClientTest {
 
         CompletableFuture<String> sseStream = new CompletableFuture<>();
         when(transport.sendRequest(any(McpCallContext.class)))
-                .thenReturn(CompletableFuture.completedFuture(getDiscoverResult().toString()))
+                .thenReturn(
+                        CompletableFuture.completedFuture(getDiscoverResult().toString()))
                 .thenAnswer(invocation -> {
                     McpCallContext ctx = invocation.getArgument(0);
                     capturedSubscriptionId.set(ctx.message().getId());
@@ -2560,6 +2652,7 @@ public class DefaultMcpClientTest {
 
         DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2026-07-28")
                 .subscribeToToolListChanges(false)
                 .subscribeToPromptListChanges(false)
@@ -2575,8 +2668,9 @@ public class DefaultMcpClientTest {
         // It must be ignored rather than throw or resurrect the timed-out subscription.
         assertThatCode(() -> handlerRef
                         .get()
-                        .onMessage(buildSubscriptionAcknowledgedNotification(
-                                capturedSubscriptionId.get(), "file:///test").toString()))
+                        .onMessage(
+                                buildSubscriptionAcknowledgedNotification(capturedSubscriptionId.get(), "file:///test")
+                                        .toString()))
                 .doesNotThrowAnyException();
     }
 
@@ -2587,11 +2681,13 @@ public class DefaultMcpClientTest {
         // The stream never completes and the server never acknowledges
         CompletableFuture<String> sseStream = new CompletableFuture<>();
         when(transport.sendRequest(any(McpCallContext.class)))
-                .thenReturn(CompletableFuture.completedFuture(getDiscoverResult().toString()))
+                .thenReturn(
+                        CompletableFuture.completedFuture(getDiscoverResult().toString()))
                 .thenReturn(sseStream);
 
         DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2026-07-28")
                 .subscribeToToolListChanges(false)
                 .subscribeToPromptListChanges(false)
@@ -2627,11 +2723,13 @@ public class DefaultMcpClientTest {
         // The stream stays open but the server never sends notifications/subscriptions/acknowledged
         CompletableFuture<String> sseStream = new CompletableFuture<>();
         when(transport.sendRequest(any(McpCallContext.class)))
-                .thenReturn(CompletableFuture.completedFuture(getDiscoverResult().toString()))
+                .thenReturn(
+                        CompletableFuture.completedFuture(getDiscoverResult().toString()))
                 .thenReturn(sseStream);
 
         DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2026-07-28")
                 .subscribeToToolListChanges(false)
                 .subscribeToPromptListChanges(false)
@@ -2656,7 +2754,8 @@ public class DefaultMcpClientTest {
 
         CompletableFuture<String> sseStream = new CompletableFuture<>();
         when(transport.sendRequest(any(McpCallContext.class)))
-                .thenReturn(CompletableFuture.completedFuture(getDiscoverResult().toString()))
+                .thenReturn(
+                        CompletableFuture.completedFuture(getDiscoverResult().toString()))
                 .thenAnswer(invocation -> {
                     McpCallContext ctx = invocation.getArgument(0);
                     // The server acknowledges the subscription, but the acknowledgement carries none
@@ -2664,13 +2763,15 @@ public class DefaultMcpClientTest {
                     handlerRef
                             .get()
                             .onMessage(buildSubscriptionAcknowledgedNotification(
-                                    ctx.message().getId()).toString());
+                                            ctx.message().getId())
+                                    .toString());
                     return sseStream;
                 });
 
         List<Throwable> reportedErrors = new ArrayList<>();
         DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2026-07-28")
                 .subscribeToToolListChanges(false)
                 .subscribeToPromptListChanges(false)
@@ -2699,11 +2800,13 @@ public class DefaultMcpClientTest {
 
         CompletableFuture<String> sseStream = new CompletableFuture<>();
         when(transport.sendRequest(any(McpCallContext.class)))
-                .thenReturn(CompletableFuture.completedFuture(getDiscoverResult().toString()))
+                .thenReturn(
+                        CompletableFuture.completedFuture(getDiscoverResult().toString()))
                 .thenReturn(sseStream);
 
         DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2026-07-28")
                 .subscribeToToolListChanges(false)
                 .subscribeToPromptListChanges(false)
@@ -2742,12 +2845,14 @@ public class DefaultMcpClientTest {
 
         CompletableFuture<String> sseStream = new CompletableFuture<>();
         when(transport.sendRequest(any(McpCallContext.class)))
-                .thenReturn(CompletableFuture.completedFuture(getDiscoverResult().toString()))
+                .thenReturn(
+                        CompletableFuture.completedFuture(getDiscoverResult().toString()))
                 .thenReturn(sseStream);
 
         List<Throwable> reportedErrors = new ArrayList<>();
         DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2026-07-28")
                 .subscribeToToolListChanges(false)
                 .subscribeToPromptListChanges(false)
@@ -2787,12 +2892,14 @@ public class DefaultMcpClientTest {
         McpTransport transport = getModernMcpTransportMock();
 
         when(transport.sendRequest(any(McpCallContext.class)))
-                .thenReturn(CompletableFuture.completedFuture(getDiscoverResult().toString()))
+                .thenReturn(
+                        CompletableFuture.completedFuture(getDiscoverResult().toString()))
                 .thenThrow(new IllegalStateException("Transport is reconnecting"));
 
         List<Throwable> reportedErrors = new ArrayList<>();
         DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2026-07-28")
                 .subscribeToToolListChanges(false)
                 .subscribeToPromptListChanges(false)
@@ -2824,11 +2931,13 @@ public class DefaultMcpClientTest {
         malformedError.putObject("error");
 
         when(transport.sendRequest(any(McpCallContext.class)))
-                .thenReturn(CompletableFuture.completedFuture(getDiscoverResult().toString()))
+                .thenReturn(
+                        CompletableFuture.completedFuture(getDiscoverResult().toString()))
                 .thenReturn(CompletableFuture.completedFuture(malformedError.toString()));
 
         DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2026-07-28")
                 .subscribeToToolListChanges(false)
                 .subscribeToPromptListChanges(false)
@@ -2857,13 +2966,15 @@ public class DefaultMcpClientTest {
 
         CompletableFuture<String> sseStream = new CompletableFuture<>();
         when(transport.sendRequest(any(McpCallContext.class)))
-                .thenReturn(CompletableFuture.completedFuture(getDiscoverResult().toString()))
+                .thenReturn(
+                        CompletableFuture.completedFuture(getDiscoverResult().toString()))
                 .thenAnswer(invocation -> {
                     McpCallContext ctx = invocation.getArgument(0);
                     handlerRef
                             .get()
                             .onMessage(buildSubscriptionAcknowledgedNotification(
-                                    ctx.message().getId(), "file:///test").toString());
+                                            ctx.message().getId(), "file:///test")
+                                    .toString());
                     return sseStream;
                 });
 
@@ -2879,11 +2990,13 @@ public class DefaultMcpClientTest {
 
         CompletableFuture<String> neverCompletes = new CompletableFuture<>();
         when(transport.sendRequest(any(McpCallContext.class)))
-                .thenReturn(CompletableFuture.completedFuture(getDiscoverResult().toString()))
+                .thenReturn(
+                        CompletableFuture.completedFuture(getDiscoverResult().toString()))
                 .thenReturn(neverCompletes);
 
         DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2026-07-28")
                 .toolExecutionTimeout(java.time.Duration.ofMillis(100))
                 .subscribeToToolListChanges(false)
@@ -2904,11 +3017,13 @@ public class DefaultMcpClientTest {
 
         CompletableFuture<String> neverCompletes = new CompletableFuture<>();
         when(transport.sendRequest(any(McpCallContext.class)))
-                .thenReturn(CompletableFuture.completedFuture(getDiscoverResult().toString()))
+                .thenReturn(
+                        CompletableFuture.completedFuture(getDiscoverResult().toString()))
                 .thenReturn(neverCompletes);
 
         DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2026-07-28")
                 .toolExecutionTimeout(java.time.Duration.ofMillis(100))
                 .subscribeToToolListChanges(false)
@@ -2928,11 +3043,13 @@ public class DefaultMcpClientTest {
 
         CompletableFuture<String> neverCompletes = new CompletableFuture<>();
         when(transport.sendRequest(any(McpCallContext.class)))
-                .thenReturn(CompletableFuture.completedFuture(getDiscoverResult().toString()))
+                .thenReturn(
+                        CompletableFuture.completedFuture(getDiscoverResult().toString()))
                 .thenReturn(neverCompletes);
 
         DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2026-07-28")
                 .toolExecutionTimeout(java.time.Duration.ofMillis(100))
                 .subscribeToToolListChanges(false)
@@ -2955,6 +3072,7 @@ public class DefaultMcpClientTest {
 
         DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2025-11-25")
                 .toolExecutionTimeout(java.time.Duration.ofMillis(100))
                 .build();
@@ -2972,11 +3090,13 @@ public class DefaultMcpClientTest {
 
         CompletableFuture<String> neverCompletes = new CompletableFuture<>();
         when(transport.sendRequest(any(McpCallContext.class)))
-                .thenReturn(CompletableFuture.completedFuture(getDiscoverResult().toString()))
+                .thenReturn(
+                        CompletableFuture.completedFuture(getDiscoverResult().toString()))
                 .thenReturn(neverCompletes);
 
         DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2026-07-28")
                 .toolExecutionTimeout(java.time.Duration.ofMillis(100))
                 .subscribeToToolListChanges(false)
@@ -3000,6 +3120,7 @@ public class DefaultMcpClientTest {
 
         DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2025-11-25")
                 .toolExecutionTimeout(java.time.Duration.ofMillis(100))
                 .build();
@@ -3017,11 +3138,13 @@ public class DefaultMcpClientTest {
 
         CompletableFuture<String> neverCompletes = new CompletableFuture<>();
         when(transport.sendRequest(any(McpCallContext.class)))
-                .thenReturn(CompletableFuture.completedFuture(getDiscoverResult().toString()))
+                .thenReturn(
+                        CompletableFuture.completedFuture(getDiscoverResult().toString()))
                 .thenReturn(neverCompletes);
 
         DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2026-07-28")
                 .resourcesTimeout(java.time.Duration.ofMillis(100))
                 .subscribeToToolListChanges(false)
@@ -3041,11 +3164,13 @@ public class DefaultMcpClientTest {
 
         CompletableFuture<String> neverCompletes = new CompletableFuture<>();
         when(transport.sendRequest(any(McpCallContext.class)))
-                .thenReturn(CompletableFuture.completedFuture(getDiscoverResult().toString()))
+                .thenReturn(
+                        CompletableFuture.completedFuture(getDiscoverResult().toString()))
                 .thenReturn(neverCompletes);
 
         DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2026-07-28")
                 .resourcesTimeout(java.time.Duration.ofMillis(100))
                 .subscribeToToolListChanges(false)
@@ -3068,6 +3193,7 @@ public class DefaultMcpClientTest {
 
         DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2025-11-25")
                 .promptsTimeout(java.time.Duration.ofMillis(100))
                 .build();
@@ -3087,6 +3213,7 @@ public class DefaultMcpClientTest {
 
         DefaultMcpClient client = new DefaultMcpClient.Builder()
                 .transport(transport)
+                .autoHealthCheck(false)
                 .protocolVersion("2025-11-25")
                 .resourcesTimeout(java.time.Duration.ofMillis(100))
                 .build();

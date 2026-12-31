@@ -6,6 +6,8 @@ import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.beforeA
 import static dev.langchain4j.agentic.scope.DefaultAgenticScope.ephemeralAgenticScope;
 
 import dev.langchain4j.Internal;
+import dev.langchain4j.agentic.agent.ErrorContext;
+import dev.langchain4j.agentic.agent.ErrorRecoveryResult;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint.Event;
 import java.time.Instant;
@@ -16,6 +18,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -47,6 +50,13 @@ public class AgenticScopeRegistry {
          *         has its own memory id there
          */
         Set<String> memoryIdKeys();
+
+        /**
+         * @return what the root agent does about the failure of one of its agents, or {@code null} when it was
+         *         given no error handler
+         */
+        @Nullable
+        Function<ErrorContext, ErrorRecoveryResult> errorHandler();
     }
 
     private final String agentId;
@@ -392,6 +402,15 @@ public class AgenticScopeRegistry {
 
     private AgentListener listener() {
         return owner == null ? null : owner.listener();
+    }
+
+    /**
+     * @return what the error handler of the agentic system that this registry belongs to does about the given
+     *         failure of an agent, which is to rethrow it when there is no such handler
+     */
+    ErrorRecoveryResult handleError(ErrorContext errorContext) {
+        Function<ErrorContext, ErrorRecoveryResult> errorHandler = owner == null ? null : owner.errorHandler();
+        return errorHandler == null ? ErrorRecoveryResult.throwException() : errorHandler.apply(errorContext);
     }
 
     public DefaultAgenticScope get(Object memoryId) {

@@ -1,6 +1,7 @@
 package dev.langchain4j.agentic.workflow.impl;
 
 import static dev.langchain4j.agentic.internal.AgentUtil.hasSuspendedResponses;
+import static dev.langchain4j.agentic.internal.AgentUtil.intState;
 
 import java.util.List;
 import java.util.Map;
@@ -27,8 +28,6 @@ public class LoopPlanner implements Planner {
 
     private List<AgentInstance> agents;
     private int agentCursor = 0;
-    // whether the agent under the cursor completed and the loop waits for an answer, for instance from a human
-    private boolean pending;
 
     public LoopPlanner(int maxIterations, boolean testExitAtLoopEnd, BiPredicate<AgenticScope, Integer> exitCondition, String exitConditionDescription) {
         this.maxIterations = maxIterations;
@@ -44,39 +43,24 @@ public class LoopPlanner implements Planner {
 
     @Override
     public Action firstAction(PlanningContext planningContext) {
-        if (pending) {
-            // resumed now that the answer is there
-            pending = false;
-            return nextAction(planningContext);
-        }
         return call(agents.get(agentCursor));
     }
 
     @Override
     public Action nextAction(PlanningContext planningContext) {
         if (hasSuspendedResponses(planningContext.agenticScope())) {
-            // the exit condition can read the answer, so it is tested when the system is resumed
-            pending = true;
-            return suspend();
+            // the exit condition can read the answer that the scope is waiting for: when the system is resumed, the
+            // loop is told again of the agent that just completed, and tests the condition then
+            throw new AgenticSystemSuspendedException(planningContext.agenticScope());
         }
-        int completedAgentCursor = agentCursor;
         agentCursor = (agentCursor+1) % agents.size();
-        try {
-            if (agentCursor == 0) {
-                if (iterationsCounter >= maxIterations || exitCondition.test(planningContext.agenticScope(), iterationsCounter)) {
-                    return done();
-                }
-                iterationsCounter++;
-            } else if (!testExitAtLoopEnd && exitCondition.test(planningContext.agenticScope(), iterationsCounter)) {
+        if (agentCursor == 0) {
+            if (iterationsCounter >= maxIterations || exitCondition.test(planningContext.agenticScope(), iterationsCounter)) {
                 return done();
             }
-        } catch (AgenticSystemSuspendedException e) {
-            // the exit condition read a response that is still to be completed, which was not in the scope when it
-            // was checked above, like the question that an asynchronous agent leaves when it completes: the loop
-            // waits for the answer as it does there
-            agentCursor = completedAgentCursor;
-            pending = true;
-            return suspend();
+            iterationsCounter++;
+        } else if (!testExitAtLoopEnd && exitCondition.test(planningContext.agenticScope(), iterationsCounter)) {
+            return done();
         }
         return call(agents.get(agentCursor));
     }
@@ -88,10 +72,9 @@ public class LoopPlanner implements Planner {
 
     @Override
     public <T extends AgentInstance> T as(Class<T> agentInstanceClass, AgentInstance agentInstance) {
-        if (agentInstanceClass != LoopAgentInstance.class) {
-            throw new ClassCastException("Cannot cast to " + agentInstanceClass.getName() + ": incompatible type");
-        }
-        return (T) new DefaultLoopAgentInstance(agentInstance, this);
+        return agentInstanceClass == LoopAgentInstance.class
+                ? (T) new DefaultLoopAgentInstance(agentInstance, this)
+                : Planner.super.as(agentInstanceClass, agentInstance);
     }
 
     public int maxIterations() {
@@ -108,23 +91,15 @@ public class LoopPlanner implements Planner {
 
     @Override
     public Map<String, Object> executionState() {
-        // Save the current cursor and iteration counter, which firstAction() restarts from: it calls the agent
-        // under the cursor again, or, when the loop was waiting for an answer, goes on with nextAction().
-        return pending
-                ? Map.of("cursor", agentCursor, "iteration", iterationsCounter, "pending", true)
-                : Map.of("cursor", agentCursor, "iteration", iterationsCounter);
+        // Save the current cursor and iteration counter.
+        // LoopPlanner's firstAction() does NOT advance state (it just calls agents.get(agentCursor)),
+        // so the saved values can be restored directly.
+        return Map.of("cursor", agentCursor, "iteration", iterationsCounter);
     }
 
     @Override
     public void restoreExecutionState(Map<String, Object> state) {
-        Object savedCursor = state.get("cursor");
-        if (savedCursor instanceof Number n) {
-            this.agentCursor = n.intValue();
-        }
-        Object savedIteration = state.get("iteration");
-        if (savedIteration instanceof Number n) {
-            this.iterationsCounter = n.intValue();
-        }
-        this.pending = Boolean.TRUE.equals(state.get("pending"));
+        this.agentCursor = intState(state, "cursor", agentCursor);
+        this.iterationsCounter = intState(state, "iteration", iterationsCounter);
     }
 }

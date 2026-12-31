@@ -1,7 +1,9 @@
 package dev.langchain4j.agentic.agent;
 
 import static dev.langchain4j.agentic.internal.AgentUtil.MEMORY_ID_ARG_NAME;
+import static dev.langchain4j.agentic.internal.AgentUtil.argToMap;
 import static dev.langchain4j.agentic.observability.ComposedAgentListener.composeWithInherited;
+import static dev.langchain4j.agentic.observability.ComposedAgentListener.isNewListener;
 import static dev.langchain4j.agentic.observability.ComposedAgentListener.listenerOfType;
 import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.afterAgentInvocation;
 import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.afterAgentToolExecution;
@@ -22,7 +24,6 @@ import dev.langchain4j.agentic.internal.CurrentAgentInvocation;
 import dev.langchain4j.agentic.internal.InternalAgent;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.observability.AgentMonitor;
-import dev.langchain4j.agentic.observability.ComposedAgentListener;
 import dev.langchain4j.agentic.observability.MonitoredAgent;
 import dev.langchain4j.agentic.planner.AgentArgument;
 import dev.langchain4j.agentic.planner.AgentCondition;
@@ -46,14 +47,12 @@ import dev.langchain4j.observability.api.listener.AiServiceListener;
 import dev.langchain4j.observability.api.listener.AiServiceResponseReceivedListener;
 import dev.langchain4j.service.AiServiceContext;
 import dev.langchain4j.service.AiServices;
-import dev.langchain4j.service.ParameterNameResolver;
 import dev.langchain4j.service.memory.ChatMemoryAccess;
 import dev.langchain4j.service.memory.ChatMemoryService;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Type;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -226,7 +225,7 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent,
         if (method.getDeclaringClass() == Object.class) {
             return switch (method.getName()) {
                 case "equals" -> proxy == args[0];
-                case "toString" -> "Agent<" + builder.agentServiceClass.getSimpleName() + ">";
+                case "toString" -> toString();
                 case "hashCode" -> System.identityHashCode(agent);
                 default ->
                     throw new UnsupportedOperationException("Unknown method on Object class : " + method.getName());
@@ -285,20 +284,6 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent,
             }
         }
         return result;
-    }
-
-    private static Map<String, Object> argToMap(Method method, Object[] args) {
-        if (method.getParameterCount() == 1 && Map.class.isAssignableFrom(method.getParameters()[0].getType())) {
-            return (Map<String, Object>) args[0];
-        }
-        if (args == null || args.length == 0) {
-            return Map.of();
-        }
-        Map<String, Object> namedArgs = new HashMap<>();
-        for (int i = 0; i < args.length; i++) {
-            namedArgs.put(ParameterNameResolver.name(method.getParameters()[i]), args[i]);
-        }
-        return namedArgs;
     }
 
     @Override
@@ -530,16 +515,6 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent,
         public void shouldThrowExceptionOnEventError(boolean shouldThrowExceptionOnEventError) {
             delegate.shouldThrowExceptionOnEventError(shouldThrowExceptionOnEventError);
         }
-    }
-
-    private static boolean isNewListener(AgentListener currentListener, AgentListener newListener) {
-        if (newListener == currentListener) {
-            return false;
-        }
-        if (currentListener instanceof ComposedAgentListener composed) {
-            return !composed.contains(newListener);
-        }
-        return true;
     }
 
     @Override

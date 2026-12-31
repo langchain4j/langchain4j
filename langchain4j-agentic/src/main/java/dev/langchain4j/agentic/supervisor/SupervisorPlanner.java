@@ -1,6 +1,7 @@
 package dev.langchain4j.agentic.supervisor;
 
 import static dev.langchain4j.agentic.internal.AgentUtil.hasSuspendedResponses;
+import static dev.langchain4j.agentic.internal.AgentUtil.intState;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static java.util.stream.Collectors.toMap;
 
@@ -72,7 +73,6 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
     private static final String LOOP_COUNT_KEY = "loopCount";
     private static final String NEXT_AGENT_KEY = "nextAgent";
     private static final String LAST_RESPONSE_KEY = "lastResponse";
-    private static final String AWAITED_AGENT_KEY = "awaitedAgent";
     private static final String CONVERSATION_KEY = "conversation";
 
     private final int maxAgentsInvocations;
@@ -82,11 +82,6 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
     // The agent that the model chose for the next step, until it completes: saved with the last response, so that a
     // supervisor resumed before it completed invokes it without asking the model again
     private String nextAgentId;
-
-    // The agent that the supervisor invoked last, when the scope is waiting for an answer that it left, like a
-    // human-in-the-loop step: the response of that agent is the answer, which a resumed supervisor reads from its
-    // output key
-    private String awaitedAgentId;
 
     // The conversation of the planner agent as it was saved, in JSON, until it is handed over to the planner agent
     // at the first action: what a resumed supervisor remembers of the steps already done when its chat memory did
@@ -102,9 +97,7 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
 
     private final Function<AgenticScope, String> requestGenerator;
 
-    private final String outputKey;
-
-    private final Function<AgenticScope, Object> output;
+    private String outputKey;
 
     private Map<String, AgentInstance> agents;
     private List<AgentInstance> subagents;
@@ -126,7 +119,7 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
 
     /**
      * Creates a supervisor planner reusing a pre-built {@link Context.ContextSummarizer}, so that
-     * planners created for separate invocations can share the same summarizer AI service.
+     * planners created for separate invocations can share the same summarizer.
      *
      * @param subagentsDescriptionsChecked whether the subagents have already been checked for a missing description,
      *        shared by the planners of all the invocations of the same supervisor
@@ -143,8 +136,6 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
             SupervisorContextStrategy contextStrategy,
             SupervisorResponseStrategy responseStrategy,
             Function<AgenticScope, String> requestGenerator,
-            String outputKey,
-            Function<AgenticScope, Object> output,
             Context.ContextSummarizer contextSummarizer,
             AtomicBoolean subagentsDescriptionsChecked,
             Supplier<String> supervisorAgentId) {
@@ -159,8 +150,6 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
         this.contextStrategy = contextStrategy;
         this.responseStrategy = responseStrategy;
         this.requestGenerator = requestGenerator;
-        this.outputKey = outputKey;
-        this.output = output;
         this.subagentsDescriptionsChecked = subagentsDescriptionsChecked;
         this.supervisorAgentId = supervisorAgentId;
     }
@@ -168,6 +157,7 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
     @Override
     public void init(final InitPlanningContext initPlanningContext) {
         this.supervisorName = initPlanningContext.plannerAgent().name();
+        this.outputKey = initPlanningContext.plannerAgent().outputKey();
         this.agenticScope = initPlanningContext.agenticScope();
         warnAboutSubagentsWithoutDescription(initPlanningContext);
         this.agents =
@@ -240,28 +230,20 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
     }
 
     /**
-     * A supervisor resumed after its model chose an agent, and before that agent completed, invokes it without
-     * asking the model again, which could choose another one.
+     * A supervisor resumed after its model chose an agent, and before it was told that the agent completed, calls
+     * that agent again without asking the model, which could choose another one. The execution loop invokes the
+     * agent only if it had not completed: one that had left a question, like a human-in-the-loop step, is not
+     * asked again, and the supervisor is told of its completion with the answer as its response.
      */
     @Override
     public Action firstAction(PlanningContext planningContext) {
         if (savedConversation != null) {
             restoreConversation(planningContext.agenticScope());
         }
-        if (nextAgentId != null && !hasSuspendedResponses(planningContext.agenticScope())) {
+        if (nextAgentId != null) {
             AgentInstance nextAgent = agents.get(nextAgentId);
             if (nextAgent != null) {
                 return call(nextAgent);
-            }
-        }
-        if (awaitedAgentId != null) {
-            // resumed once the answer that the last agent was waiting for is there: it is the response of that
-            // agent, which the model receives as the last response to choose what comes next
-            AgentInstance awaitedAgent = agents.get(awaitedAgentId);
-            awaitedAgentId = null;
-            if (awaitedAgent != null && !isNullOrBlank(awaitedAgent.outputKey())) {
-                Object answer = planningContext.agenticScope().readState(awaitedAgent.outputKey());
-                lastResponse = answer == null ? "" : answer.toString();
             }
         }
         return nextAction(planningContext);
@@ -272,17 +254,13 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
         // the agent chosen for this step has been invoked: a supervisor resumed from here on must not invoke it again
         nextAgentId = null;
 
-        // HITL / SuspendedResponse writes an incomplete deferred value into scope, then notifies the
-        // planner via onSubagentInvoked. Sequential planners must still advance their cursor here;
-        // the supervisor must not call the LLM with lastResponse="<pending:…>" — that burns a turn,
-        // pollutes chat memory, and commonly re-selects the same ask-user agent after resume.
         dev.langchain4j.agentic.scope.AgentInvocation previousInvocation = planningContext.previousAgentInvocation();
         if (hasSuspendedResponses(planningContext.agenticScope())) {
-            // the response of the agent that was just invoked is read from its output key when the supervisor is
-            // resumed, since it is the answer that the scope is waiting for
-            awaitedAgentId =
-                    previousInvocation == null || previousInvocation.skipped() ? null : previousInvocation.agentId();
-            return suspend();
+            // the agent that was just invoked left a question, like a human-in-the-loop step: the supervisor must
+            // not ask its model with a response that is still to be completed, which burns a turn, pollutes its
+            // chat memory, and commonly selects the same agent again. It is told of that agent again when it is
+            // resumed, with the answer as its response
+            throw new AgenticSystemSuspendedException(planningContext.agenticScope());
         }
 
         if (previousInvocation != null && !previousInvocation.skipped()) {
@@ -293,14 +271,10 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
                     && planningContext.agenticScope().state().get(previousAgent.outputKey())
                             instanceof DelayedResponse<?>) {
                 // the response is not there yet, like the one of an agent running asynchronously: the model cannot
-                // choose what comes next without it, so it is waited for
-                try {
-                    response = planningContext.agenticScope().readState(previousAgent.outputKey());
-                } catch (AgenticSystemSuspendedException e) {
-                    // that agent left a question in the meantime: its answer is read when the supervisor is resumed
-                    awaitedAgentId = previousInvocation.agentId();
-                    return suspend();
-                }
+                // choose what comes next without it, so it is waited for. When that agent left a question in the
+                // meantime, reading it suspends the supervisor, which is told of that agent again, with the answer,
+                // when it is resumed
+                response = planningContext.agenticScope().readState(previousAgent.outputKey());
             } else {
                 response = previousInvocation.output();
             }
@@ -548,7 +522,8 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
                 agenticScope.writeState(outputKey, result);
             }
         }
-        return done(output != null ? output.apply(agenticScope) : result);
+        // an output function of the supervisor is applied by the execution loop, as for every agentic system
+        return done(result);
     }
 
     private PlannerAgent planner(AgenticScope agenticScope) {
@@ -700,9 +675,6 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
             state.put(NEXT_AGENT_KEY, nextAgentId);
             state.put(LAST_RESPONSE_KEY, lastResponse);
         }
-        if (awaitedAgentId != null) {
-            state.put(AWAITED_AGENT_KEY, awaitedAgentId);
-        }
         // a chat memory provider set on the builder is what has to keep its messages: the conversation is saved, and
         // so copied into the scope at every step, only for the default chat memory, which is lost with the JVM
         if (chatMemoryProvider == null && !chatMemoriesAreRefused()) {
@@ -716,18 +688,12 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
 
     @Override
     public void restoreExecutionState(Map<String, Object> state) {
-        Object savedLoopCount = state.get(LOOP_COUNT_KEY);
-        if (savedLoopCount instanceof Number n) {
-            this.loopCount = n.intValue();
-        }
+        this.loopCount = intState(state, LOOP_COUNT_KEY, loopCount);
         if (state.get(NEXT_AGENT_KEY) instanceof String savedNextAgent) {
             this.nextAgentId = savedNextAgent;
         }
         if (state.get(LAST_RESPONSE_KEY) instanceof String savedLastResponse) {
             this.lastResponse = savedLastResponse;
-        }
-        if (state.get(AWAITED_AGENT_KEY) instanceof String savedAwaitedAgent) {
-            this.awaitedAgentId = savedAwaitedAgent;
         }
         if (state.get(CONVERSATION_KEY) instanceof String conversation && !chatMemoriesAreRefused()) {
             this.savedConversation = conversation;

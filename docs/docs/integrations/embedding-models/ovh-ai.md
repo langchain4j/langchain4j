@@ -17,7 +17,7 @@ OVHcloud AI Endpoints models are compatible with the OpenAI API, so you can use 
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai</artifactId>
-    <version>1.25.1</version>
+    <version>1.26.0</version>
 </dependency>
 ```
 

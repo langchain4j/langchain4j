@@ -130,7 +130,7 @@ adjusting and customizing more and more aspects.
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-easy-rag</artifactId>
-    <version>1.25.1-beta35</version>
+    <version>1.26.0-beta36</version>
 </dependency>
 ```
 On Windows, Easy RAG needs a recent JDK, because it runs an in-process embedding model.
@@ -705,7 +705,7 @@ It is in the `langchain4j-embedding-store-filter-parser-sql` module:
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-embedding-store-filter-parser-sql</artifactId>
-    <version>1.25.1-beta35</version>
+    <version>1.26.0-beta36</version>
 </dependency>
 ```
 

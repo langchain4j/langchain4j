@@ -1,9 +1,9 @@
 package dev.langchain4j.agentic.patterns.voting;
 
+import static dev.langchain4j.agentic.internal.AgentUtil.intState;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
 
 import dev.langchain4j.agentic.internal.DelayedResponse;
-import dev.langchain4j.agentic.internal.SuspendedResponse;
 import dev.langchain4j.agentic.planner.Action;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.AgenticSystemConfigurationException;
@@ -148,7 +148,8 @@ public class VotingPlanner implements Planner {
         if (!awaitedVotes.isEmpty()) {
             if (awaitedVotes.stream()
                     .anyMatch(key ->
-                            agenticScope.state().get(key) instanceof SuspendedResponse<?> vote && !vote.isDone())) {
+                            agenticScope.state().get(key) instanceof DelayedResponse<?> vote
+                                    && vote.suspendsTheSystem())) {
                 // at once, without waiting for the voters still running
                 return suspend();
             }
@@ -188,9 +189,7 @@ public class VotingPlanner implements Planner {
 
     @Override
     public void restoreExecutionState(Map<String, Object> state) {
-        if (state.get(COMPLETED_VOTERS_KEY) instanceof Number completedVoters) {
-            this.completedCount = completedVoters.intValue();
-        }
+        this.completedCount = intState(state, COMPLETED_VOTERS_KEY, completedCount);
         if (state.get(VOTES_KEY) instanceof List<?> savedVotes) {
             savedVotes.forEach(vote -> this.votes.add(PersistedDecisionAnswers.fromPersisted(vote)));
         }

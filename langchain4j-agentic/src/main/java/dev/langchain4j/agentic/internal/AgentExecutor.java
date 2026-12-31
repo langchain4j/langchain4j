@@ -1,5 +1,6 @@
 package dev.langchain4j.agentic.internal;
 
+import static dev.langchain4j.agentic.internal.AgentUtil.withDescendants;
 import static dev.langchain4j.agentic.observability.ComposedAgentListener.listenerOfType;
 import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.agentError;
 import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.agentSkipped;
@@ -196,7 +197,8 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
             if (planner != null) {
                 // a new value for the planners that computed the previous one, unless this agent is an agentic
                 // system whose own agents computed it. The planner of this agent records it again as its own
-                agenticScope.forgetWhoComputed(outputKey, this::isOrContains);
+                agenticScope.forgetWhoComputed(outputKey, plannerAgentId -> withDescendants(List.of(this))
+                        .anyMatch(descendant -> plannerAgentId.equals(descendant.agentId())));
             }
             agenticScope.settleState(outputKey, stateValue);
         }
@@ -224,15 +226,6 @@ public record AgentExecutor(AgentInvoker agentInvoker, Object agent) implements 
             settleInvocation.run();
         }
         return response;
-    }
-
-    private boolean isOrContains(String agentId) {
-        return isOrContains(this, agentId);
-    }
-
-    private static boolean isOrContains(AgentInstance agent, String agentId) {
-        return agentId.equals(agent.agentId())
-                || agent.subagents().stream().anyMatch(subagent -> isOrContains(subagent, agentId));
     }
 
     /**

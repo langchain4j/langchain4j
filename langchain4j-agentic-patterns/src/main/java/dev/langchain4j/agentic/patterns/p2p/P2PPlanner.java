@@ -1,11 +1,12 @@
 package dev.langchain4j.agentic.patterns.p2p;
 
 import static dev.langchain4j.agentic.internal.AgentUtil.hasSuspendedResponses;
+import static dev.langchain4j.agentic.internal.AgentUtil.intState;
 import static dev.langchain4j.agentic.patterns.p2p.P2PAgent.P2P_REQUEST_KEY;
 import static java.util.stream.Collectors.toMap;
 
 import dev.langchain4j.agentic.planner.Action;
-import dev.langchain4j.agentic.planner.AgentArgument;
+import dev.langchain4j.agentic.patterns.internal.AgentActivator;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.AgenticSystemTopology;
 import dev.langchain4j.agentic.planner.InitPlanningContext;
@@ -126,10 +127,11 @@ public class P2PPlanner implements Planner {
         AgentInvocation lastInvocation = planningContext.previousAgentInvocation();
         AgentActivator lastExecutedAgent = agentActivators.get(lastInvocation.agentId());
         if (lastExecutedAgent != null) {
+            LOG.info("Stopping agent: {}", lastExecutedAgent.agent().agentId());
             lastExecutedAgent.finishExecution();
             // a skipped agent didn't change the state, so it doesn't activate other agents
             if (!lastInvocation.skipped()) {
-                agentActivators.values().forEach(a -> a.onStateChanged(lastExecutedAgent.agent.outputKey()));
+                agentActivators.values().forEach(a -> a.onStateChanged(lastExecutedAgent.agent().outputKey()));
             }
         }
 
@@ -139,7 +141,10 @@ public class P2PPlanner implements Planner {
     private Action nextCallAction(PlanningContext planningContext) {
         AgentInstance[] agentsToCall = agentActivators.values().stream()
                 .filter(agentActivator -> agentActivator.canActivate(planningContext))
-                .peek(AgentActivator::startExecution)
+                .peek(agentActivator -> {
+                    LOG.info("Starting agent: {}", agentActivator.agent().agentId());
+                    agentActivator.startExecution();
+                })
                 .map(AgentActivator::agent)
                 .toArray(AgentInstance[]::new);
 
@@ -156,66 +161,6 @@ public class P2PPlanner implements Planner {
 
     private boolean terminated(AgenticScope agenticScope) {
         return invocationCounter >= maxAgentsInvocations || exitCondition.test(agenticScope, invocationCounter);
-    }
-
-    private static class AgentActivator {
-        private final AgentInstance agent;
-        private final List<String> argumentNames;
-
-        private volatile boolean executing = false;
-        private volatile boolean shouldExecute = true;
-
-        AgentActivator(AgentInstance agent) {
-            this.agent = agent;
-            this.argumentNames =
-                    agent.arguments().stream().map(AgentArgument::name).toList();
-        }
-
-        private AgentInstance agent() {
-            return agent;
-        }
-
-        private boolean canActivate(PlanningContext planningContext) {
-            return !executing
-                    && shouldExecute
-                    && argumentNames.stream().allMatch(planningContext.agenticScope()::hasState)
-                    && planningContext.isActive(agent);
-        }
-
-        private void startExecution() {
-            LOG.info("Starting agent: {}", agent.agentId());
-            shouldExecute = false;
-            executing = true;
-        }
-
-        private void finishExecution() {
-            LOG.info("Stopping agent: {}", agent.agentId());
-            executing = false;
-        }
-
-        private boolean isExecuting() {
-            return executing;
-        }
-
-        private void onStateChanged(String state) {
-            boolean inputChanged = argumentNames.contains(state);
-            // if the input changed, mark the agent to be executed again
-            shouldExecute = shouldExecute || inputChanged;
-        }
-
-        private List<String> argumentNames() {
-            return argumentNames;
-        }
-
-        /** An agent that was running when the state was saved did not complete, so it has to run again. */
-        private boolean hasToRun() {
-            return shouldExecute || executing;
-        }
-
-        private void restore(boolean hasToRun) {
-            shouldExecute = hasToRun;
-            executing = false;
-        }
     }
 
     private static VariablesExtractorAgent createVariablesExtractorAgent(
@@ -243,22 +188,16 @@ public class P2PPlanner implements Planner {
         if (agentActivators == null) {
             return Map.of(INVOCATION_COUNTER_KEY, invocationCounter);
         }
-        List<String> agentsToRun = agentActivators.entrySet().stream()
-                .filter(entry -> entry.getValue().hasToRun())
-                .map(Map.Entry::getKey)
-                .toList();
-        long running = agentActivators.values().stream()
-                .filter(AgentActivator::isExecuting)
-                .count();
-        return Map.of(INVOCATION_COUNTER_KEY, (int) (invocationCounter - running), AGENTS_TO_RUN_KEY, agentsToRun);
+        return Map.of(
+                INVOCATION_COUNTER_KEY,
+                invocationCounter - AgentActivator.executing(agentActivators),
+                AGENTS_TO_RUN_KEY,
+                AgentActivator.agentsToRun(agentActivators));
     }
 
     @Override
     public void restoreExecutionState(Map<String, Object> state) {
-        Object savedCounter = state.get(INVOCATION_COUNTER_KEY);
-        if (savedCounter instanceof Number n) {
-            this.invocationCounter = n.intValue();
-        }
+        this.invocationCounter = intState(state, INVOCATION_COUNTER_KEY, invocationCounter);
         if (state.get(AGENTS_TO_RUN_KEY) instanceof List<?> agentsToRun) {
             agentActivators.forEach((agentId, activator) -> activator.restore(agentsToRun.contains(agentId)));
             this.resumed = true;

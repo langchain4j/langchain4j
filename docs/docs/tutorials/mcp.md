@@ -629,7 +629,7 @@ URL does: it changes nothing, but its arguments can carry data from the conversa
 approval for these calls too, use the stricter policy:
 
 ```java
-ToolCallPolicy policy = ToolCallPolicy.requireApprovalUnlessAll(ToolHint.NON_DESTRUCTIVE, ToolHint.CLOSED_WORLD);
+ToolCallPolicy policy = ToolCallPolicy.requireApprovalUnlessAll(NON_DESTRUCTIVE, CLOSED_WORLD);
 ```
 
 Also, even a trusted server can describe a tool wrongly. Then require approval by tool name as well:
@@ -692,6 +692,13 @@ When a tool response uses `content[]`, the default `McpToolResultConverter` pres
 Image results require a model integration that supports native images in tool results, such as Anthropic or OpenAI Responses. OpenAI Chat Completions rejects non-text tool results with `UnsupportedFeatureException`. Image bytes are not encoded as plain base64 text in the prompt.
 
 Embedded binary resources, audio and other unsupported content types fail explicitly. Applications that need them can set a custom converter with `DefaultMcpClient.Builder.toolResultConverter(...)`. Responses with `structuredContent` are handled separately and do not invoke this converter.
+
+### Interrupting a blocking tool call
+
+If a thread waiting in `DefaultMcpClient.executeTool(...)` is interrupted, the client cancels the
+in-flight transport request and restores the thread's interrupt flag. On a shared channel such as
+stdio it also sends a cancellation notification for that request. Cancellation is best effort.
+Check the outcome of a tool with side effects before retrying it.
 
 ### MCP tool result metadata
 
