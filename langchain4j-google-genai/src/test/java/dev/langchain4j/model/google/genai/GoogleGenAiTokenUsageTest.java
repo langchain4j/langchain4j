@@ -183,4 +183,33 @@ class GoogleGenAiTokenUsageTest {
                 .contains("toolUsePromptTokenCount = 4")
                 .contains("initialPromptTokenCount = 8");
     }
+
+    @Test
+    void should_include_thoughts_in_output_token_count_including_thinking() {
+        GoogleGenAiTokenUsage tokenUsage = fullyPopulated().build();
+
+        assertThat(tokenUsage.outputTokenCount()).isEqualTo(20);
+        assertThat(tokenUsage.outputTokenCountIncludingThinking()).isEqualTo(35);
+    }
+
+    @Test
+    void should_return_output_token_count_including_thinking_when_thoughts_are_not_reported() {
+        GoogleGenAiTokenUsage tokenUsage =
+                GoogleGenAiTokenUsage.builder().outputTokenCount(20).build();
+
+        assertThat(tokenUsage.outputTokenCountIncludingThinking()).isEqualTo(20);
+        assertThat(GoogleGenAiTokenUsage.builder().build().outputTokenCountIncludingThinking())
+                .isNull();
+    }
+
+    @Test
+    void should_keep_thoughts_in_output_token_count_including_thinking_after_adding() {
+        GoogleGenAiTokenUsage tokenUsage = fullyPopulated().build();
+
+        TokenUsage sumWithBaseOnTheLeft = new TokenUsage(1, 2, 3).add(tokenUsage);
+        TokenUsage sumOfTwo = tokenUsage.add(tokenUsage);
+
+        assertThat(sumWithBaseOnTheLeft.outputTokenCountIncludingThinking()).isEqualTo(37);
+        assertThat(sumOfTwo.outputTokenCountIncludingThinking()).isEqualTo(70);
+    }
 }

@@ -156,7 +156,7 @@ public class MicrometerMetricsChatModelListener implements ChatModelListener {
         addTokenMetric(
                 responseContext,
                 OTelGenAiTokenType.OUTPUT,
-                responseContext.chatResponse().tokenUsage().outputTokenCount());
+                responseContext.chatResponse().tokenUsage().outputTokenCountIncludingThinking());
     }
 
     private void addTokenMetric(
@@ -167,10 +167,11 @@ public class MicrometerMetricsChatModelListener implements ChatModelListener {
             // Skip recording a token type whose count is unknown instead of failing the whole response.
             return;
         }
-        chatTokenSummary.withTags(Tags.of(OTelGenAiAttributes.PROVIDER_NAME.value(), getProviderName(responseContext))
-                .and(OTelGenAiAttributes.REQUEST_MODEL.value(), getRequestModelName(responseContext))
-                .and(OTelGenAiAttributes.RESPONSE_MODEL.value(), getResponseModelName(responseContext))
-                .and(OTelGenAiAttributes.TOKEN_TYPE.value(), tokenType.value()))
+        chatTokenSummary
+                .withTags(Tags.of(OTelGenAiAttributes.PROVIDER_NAME.value(), getProviderName(responseContext))
+                        .and(OTelGenAiAttributes.REQUEST_MODEL.value(), getRequestModelName(responseContext))
+                        .and(OTelGenAiAttributes.RESPONSE_MODEL.value(), getResponseModelName(responseContext))
+                        .and(OTelGenAiAttributes.TOKEN_TYPE.value(), tokenType.value()))
                 .record(tokenCount);
     }
 

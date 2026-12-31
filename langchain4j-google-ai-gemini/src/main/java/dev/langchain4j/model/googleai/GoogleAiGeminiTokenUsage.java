@@ -22,6 +22,17 @@ public class GoogleAiGeminiTokenUsage extends TokenUsage {
         return thoughtsTokenCount;
     }
 
+    /**
+     * Returns {@link #outputTokenCount()} plus {@link #thoughtsTokenCount()}, as Gemini reports thinking
+     * tokens separately from the output tokens but bills both as output.
+     *
+     * @return the output token count including thinking tokens, or {@code null} if both are unknown
+     */
+    @Override
+    public Integer outputTokenCountIncludingThinking() {
+        return sum(outputTokenCount(), thoughtsTokenCount);
+    }
+
     @Override
     public GoogleAiGeminiTokenUsage add(TokenUsage that) {
         if (that == null) {
