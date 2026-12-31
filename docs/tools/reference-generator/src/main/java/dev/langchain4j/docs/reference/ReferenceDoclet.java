@@ -583,6 +583,26 @@ public class ReferenceDoclet implements Doclet {
                 .anyMatch(name -> name.equals(simpleName) || name.endsWith("." + simpleName));
     }
 
+    /**
+     * A {@code long}, {@code float}, {@code double} or {@code char} value as the Java literal of its type ({@code 10L},
+     * {@code 1.0}), so that the default still compiles when it is passed to a parameter of the boxed type.
+     */
+    private static Object javaLiteral(Object value) {
+        if (value instanceof Long number) {
+            return new JavaExpression(number + "L");
+        }
+        if (value instanceof Float number) {
+            return new JavaExpression(number + "f");
+        }
+        if (value instanceof Double number) {
+            return new JavaExpression(number.toString());
+        }
+        if (value instanceof Character character) {
+            return new JavaExpression(character == '\'' || character == '\\' ? "'\\" + character + "'" : "'" + character + "'");
+        }
+        return value;
+    }
+
     private Map<String, Object> option(String name, List<Map<String, Object>> signatures, DefaultValue defaultValue) {
         signatures.sort(Comparator.comparing((Map<String, Object> signature) ->
                         ((List<?>) signature.get("parameters")).size())
@@ -593,7 +613,7 @@ public class ReferenceDoclet implements Doclet {
         Map<String, Object> option = new LinkedHashMap<>();
         option.put("name", name);
         if (defaultValue != null && defaultValue.isKnown()) {
-            Object value = defaultValue.value();
+            Object value = javaLiteral(defaultValue.value());
             option.put("default", value instanceof JavaExpression expression ? expression.text() : value);
             option.put("defaultSource", "code");
             option.put("defaultExpression", value instanceof JavaExpression);

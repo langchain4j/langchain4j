@@ -117,6 +117,8 @@ class ReferenceDocletTest {
                         Integer maxRetries = getOrDefault(builder.maxRetries, DEFAULT_MAX_RETRIES);
                         Duration timeout = getOrDefault(builder.timeout, Duration.ofSeconds(5));
                         Double temperature = getOrDefault(builder.temperature, -0.5);
+                        Double topP = getOrDefault(builder.topP, 1.0);
+                        Long maxWait = getOrDefault(builder.maxWait, 10L);
                         String baseUrl = getOrDefault(builder.baseUrl, FixtureDefaults.BASE_URL);
                         Integer topK = getOrDefault(builder.topK, 1);
                         Integer otherTopK = getOrDefault(builder.topK, 2);
@@ -133,6 +135,8 @@ class ReferenceDocletTest {
                         Integer maxRetries;
                         Duration timeout;
                         Double temperature;
+                        Double topP;
+                        Long maxWait;
                         String baseUrl;
                         Integer topK;
 
@@ -149,6 +153,14 @@ class ReferenceDocletTest {
                         }
 
                         public Builder temperature(Double temperature) {
+                            return this;
+                        }
+
+                        public Builder topP(Double topP) {
+                            return this;
+                        }
+
+                        public Builder maxWait(Long maxWait) {
                             return this;
                         }
 
@@ -427,6 +439,7 @@ class ReferenceDocletTest {
                 "listeners",
                 "logRequests",
                 "maxRetries",
+                "maxWait",
                 "modelName",
                 "newOption",
                 "oldOption",
@@ -434,7 +447,8 @@ class ReferenceDocletTest {
                 "seed",
                 "temperature",
                 "timeout",
-                "topK");
+                "topK",
+                "topP");
 
         Map<String, Object> signature = signatures("logRequests").get(0);
         assertThat(signature)
@@ -447,7 +461,10 @@ class ReferenceDocletTest {
     @Test
     void reads_literal_and_constant_defaults_and_never_guesses_the_others() {
         assertThat(option("maxRetries")).containsEntry("default", 3L).containsEntry("defaultSource", "code");
-        assertThat(option("temperature")).containsEntry("default", new BigDecimal("-0.5"));
+        // long and double defaults keep the literal of their type, so that they compile for a Long or Double parameter
+        assertThat(option("temperature")).containsEntry("default", "-0.5").containsEntry("defaultExpression", true);
+        assertThat(option("topP")).containsEntry("default", "1.0").containsEntry("defaultExpression", true);
+        assertThat(option("maxWait")).containsEntry("default", "10L").containsEntry("defaultExpression", true);
         assertThat(option("baseUrl")).containsEntry("default", "https://fixture.example.com");
 
         assertThat(option("maxRetries")).containsEntry("defaultExpression", false);
@@ -458,7 +475,7 @@ class ReferenceDocletTest {
         assertThat(option("topK")).containsEntry("default", null);
         assertThat(option("seed")).containsEntry("default", null);
         assertThat(result.statistics())
-                .contains(entry("options with a default from the code", 5L))
+                .contains(entry("options with a default from the code", 7L))
                 .contains(entry("options with several different defaults in the code", 1L));
     }
 
