@@ -32,27 +32,30 @@ By default, scoring (reranking) model uses the CPU.
 </dependency>
 ```
 ```java
-OnnxScoringModel scoringModel = OnnxScoringModel.builder()
+try (OnnxScoringModel scoringModel = OnnxScoringModel.builder()
         .pathToModel("/home/langchain4j/model.onnx")
         .pathToTokenizer("/home/langchain4j/tokenizer.json")
-        .build();
+        .build()) {
 
-Response<Double> response = scoringModel.score("passage", "query");
-Double score = response.content();
+    Response<Double> response = scoringModel.score("passage", "query");
+    Double score = response.content();
+}
 ```
 
 The builder also has these options:
 
 - `modelMaxLength(...)`: the maximum input length of the model, in tokens. The query and the passage are truncated
-  together to this value minus 2 tokens. Default: 510. The value your model supports is `model_max_length` in its
+  together to at most this value minus 2 tokens. Default: 510. The value your model supports is `model_max_length` in its
   `tokenizer_config.json`.
 - `normalize(...)`: `true` returns scores from 0 to 1 (with the sigmoid function). Default: `false`, the raw scores of
-  the model.
+  the model. The score is the first output value of the model for each query and passage, so use a model that gives
+  its relevance score there (a cross-encoder with one output).
 - `sessionOptions(...)`: the ONNX runtime session options, for example to use the GPU (see below).
 - `listeners(...)`: the `ScoringModelListener`s notified before each scoring request, after each response and on
   errors.
 
 `OnnxScoringModel` implements `AutoCloseable`; close it when it is no longer needed to release its native resources.
+Loading a model takes time, so an application usually creates it once, reuses it, and closes it at shutdown.
 
 :::note Windows
 ONNX runtime needs version 14.40 or newer of the Microsoft Visual C++ runtime library `msvcp140.dll`.
@@ -90,16 +93,18 @@ String pathToModel = "/home/langchain4j/model.onnx";
 String pathToTokenizer = "/home/langchain4j/tokenizer.json";
 
 OrtSession.SessionOptions options = new OrtSession.SessionOptions();
-options.addCUDA(0);
+options.addCUDA(0); // throws the checked OrtException
 
-OnnxScoringModel scoringModel = OnnxScoringModel.builder()
+try (OnnxScoringModel scoringModel = OnnxScoringModel.builder()
         .pathToModel(pathToModel)
         .pathToTokenizer(pathToTokenizer)
         .sessionOptions(options)
-        .build();
+        .build()) {
 
-Response<Double> response = scoringModel.score("passage", "query");
-Double score = response.content();
+    Response<Double> response = scoringModel.score("passage", "query");
+    Double score = response.content();
+}
 ```
 
-`build()` closes the session options after it loads the model, so create new `SessionOptions` for each model.
+`build()` closes the session options when it loads the model, also when loading fails, so create new
+`SessionOptions` for each model and for each new attempt.
