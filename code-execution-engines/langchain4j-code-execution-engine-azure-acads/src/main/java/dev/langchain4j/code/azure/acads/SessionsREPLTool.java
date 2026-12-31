@@ -11,6 +11,7 @@ import com.azure.identity.DefaultAzureCredential;
 import com.azure.identity.DefaultAzureCredentialBuilder;
 import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.code.CodeExecutionEngine;
+import dev.langchain4j.exception.HttpException;
 import dev.langchain4j.http.client.HttpClient;
 import dev.langchain4j.http.client.HttpClientBuilder;
 import dev.langchain4j.http.client.HttpClientBuilderLoader;
@@ -423,19 +424,19 @@ public class SessionsREPLTool implements CodeExecutionEngine {
             try {
                 SuccessfulHttpResponse response = langchainHttpClient.execute(request);
 
-                if (response.statusCode() == 404) {
-                    return "File not found: " + remoteFilePath;
-                }
-
                 // Convert response body to Base64 from the canonical raw bytes.
                 // Using response.body() would round-trip through a decoded String and corrupt
                 // binary files (images, xlsx, etc.) whose bytes are not valid UTF-8.
                 return Base64.getEncoder().encodeToString(response.bodyBytes());
 
-            } catch (Exception e) {
-                if (e.getMessage().contains("404")) {
+            } catch (HttpException e) {
+                // The HTTP client reports non-2xx responses as HttpException, whose message is the response body.
+                // The status code is the only reliable signal that the file is missing.
+                if (e.statusCode() == 404) {
                     return "File not found: " + remoteFilePath;
                 }
+                throw new RuntimeException("Failed to download file: " + e.getMessage() + " API URL: " + apiUrl, e);
+            } catch (Exception e) {
                 throw new RuntimeException("Failed to download file: " + e.getMessage() + " API URL: " + apiUrl, e);
             }
         }

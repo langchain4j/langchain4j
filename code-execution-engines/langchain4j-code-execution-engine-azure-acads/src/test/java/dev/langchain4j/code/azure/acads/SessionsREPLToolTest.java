@@ -189,6 +189,37 @@ class SessionsREPLToolTest {
     }
 
     @Test
+    void downloadFile_should_report_missing_file_when_404_body_does_not_mention_status_code() {
+        SessionsREPLTool sessionsREPLTool = tool(MockHttpClient.thatAlwaysFails(
+                new HttpException(404, "{\"error\":{\"code\":\"FileNotFound\",\"message\":\"File not found.\"}}")));
+
+        String result = sessionsREPLTool.new DefaultFileDownloader().downloadFile("missing.txt");
+
+        assertThat(result).isEqualTo("File not found: missing.txt");
+    }
+
+    @Test
+    void downloadFile_should_not_report_missing_file_when_other_error_body_contains_404() {
+        SessionsREPLTool sessionsREPLTool = tool(MockHttpClient.thatAlwaysFails(
+                new HttpException(500, "{\"error\":{\"message\":\"Internal error\",\"traceId\":\"a1404b7\"}}")));
+
+        assertThatThrownBy(() -> sessionsREPLTool.new DefaultFileDownloader().downloadFile("notes.txt"))
+                .isExactlyInstanceOf(RuntimeException.class)
+                .hasMessageStartingWith("Failed to download file: ")
+                .hasCauseInstanceOf(HttpException.class);
+    }
+
+    @Test
+    void downloadFile_should_wrap_failure_without_message() {
+        SessionsREPLTool sessionsREPLTool = tool(MockHttpClient.thatAlwaysFails(new IllegalStateException()));
+
+        assertThatThrownBy(() -> sessionsREPLTool.new DefaultFileDownloader().downloadFile("notes.txt"))
+                .isExactlyInstanceOf(RuntimeException.class)
+                .hasMessageStartingWith("Failed to download file: ")
+                .hasCauseInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
     void uploadFile_should_send_multipart_request_through_configured_http_client() throws Exception {
         byte[] fileBytes = new byte[] {(byte) 0xFF, (byte) 0xFE, (byte) 0x00, (byte) 0x01, (byte) 0xC0};
         Path file = Files.write(tempDir.resolve("data.bin"), fileBytes);
