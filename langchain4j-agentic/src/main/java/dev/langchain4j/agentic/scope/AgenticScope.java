@@ -434,7 +434,8 @@ public interface AgenticScope extends LangChain4jManaged {
      * a listener of that call either. As a call does, it first waits for the asynchronous agents of the last call that
      * are still running, so one of them cannot ask for it: on the thread it runs on it is refused, while what it runs
      * on another thread, like a tool executed concurrently by an executor, is not recognized as its own and waits for
-     * it forever. A resume and a call of the root agent, or two resumes, that start at the same time are not excluded
+     * it forever. Of the resumes that start at the same time only the first one runs, and the others are refused as
+     * when a call is running. A resume and a call of the root agent that start at the same time are not excluded
      * from each other: the caller has to start one once the other has returned. It does not wait for a
      * {@code TokenStream} that the last call returned and that is still open: consume it first.
      *
@@ -465,8 +466,9 @@ public interface AgenticScope extends LangChain4jManaged {
      * what {@link #resume(Class)} goes on with, and what a call of the root agent with the memory id of this scope
      * resumes instead of starting a new one.
      * <p>
-     * A call is in progress on the scope of a call that was interrupted, like one loaded from its store after a
-     * crash, on a suspended scope, whether its pending response was completed or not, and on a scope
+     * A call is in progress from when it starts, before its first agent, which is also when it is saved with its
+     * inputs. So one is in progress on the scope of a call that was interrupted, like one loaded from its store after
+     * a crash, on a suspended scope, whether its pending response was completed or not, and on a scope
      * {@link #rollback(long) rolled back} to a checkpoint taken in the middle of a call or
      * {@link #fork(long, Object) forked} from one. It is also while the call is still running, when resuming is
      * refused. None is in progress once a call ended, with a result or with a failure, nor on a scope that was just

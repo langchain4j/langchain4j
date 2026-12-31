@@ -1119,16 +1119,23 @@ public class DefaultAgenticScope implements AgenticScope {
                     + " agentic system. Resume the scope that an agentic system returns from"
                     + " getAgenticScope(memoryId), or a fork of it.");
         }
-        if (rootCallsRunning.get() > 0) {
+        // counted as running from here, in one step: of the resumes that start at the same time only the first one
+        // gets past this, and the others find the scope taken, as do the ones that come while its call runs
+        if (!rootCallsRunning.compareAndSet(0, 1)) {
             throw new IllegalStateException("Cannot resume the AgenticScope '" + memoryId
                     + "' while a call of the root agent is running on it");
         }
-        if (!registry.hasCallInProgress(this)) {
-            throw new IllegalStateException("Cannot resume the AgenticScope '" + memoryId + "': no call of its root"
-                    + " agent is in progress on it, so there is nothing to go on from. Its last call ended, or the"
-                    + " scope was rolled back to where none had started. Call the root agent to start a new call.");
+        try {
+            if (!registry.hasCallInProgress(this)) {
+                throw new IllegalStateException("Cannot resume the AgenticScope '" + memoryId + "': no call of its"
+                        + " root agent is in progress on it, so there is nothing to go on from. Its last call ended,"
+                        + " or the scope was rolled back to where none had started. Call the root agent to start a"
+                        + " new call.");
+            }
+            return registry.resume(this, resultType);
+        } finally {
+            rootCallsRunning.decrementAndGet();
         }
-        return registry.resume(this, resultType);
     }
 
     @Override
@@ -1600,8 +1607,8 @@ public class DefaultAgenticScope implements AgenticScope {
     /**
      * Saves the current state of this scope to the store of its agentic system. This is a no-op for a scope that
      * is not persistent. For a persistent one, it acquires the write lock and flushes the current state to the
-     * store. It is called after each step by the execution loop of every agentic system working on this scope: the
-     * root one, and the ones nested in it.
+     * store. It is called by the root agent when a call starts, and after each step by the execution loop of every
+     * agentic system working on this scope: the root one, and the ones nested in it.
      *
      * @param event what the scope is saved for, which describes the checkpoint when the store keeps checkpoints
      * @param agentName the name of the agent that the event is about

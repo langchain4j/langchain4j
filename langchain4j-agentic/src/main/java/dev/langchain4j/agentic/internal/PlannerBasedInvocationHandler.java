@@ -477,6 +477,14 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         if (!resumedFromScope) {
             writeAgenticScope(currentScope, method, args);
         }
+        // a new call of the root agent is in progress from here, before anything of it runs: one that suspends
+        // before its first agent is then resumed like any other
+        boolean startingRootCall = isRootCall() && !interruptedCall;
+        if (startingRootCall) {
+            Map<String, Object> started = new HashMap<>();
+            started.put(PlannerLoop.CALL_STARTED_KEY, true);
+            currentScope.writeState(EXECUTION_STATE_PREFIX + agentId(), started);
+        }
         boolean suspendedBeforeCall = false;
         try {
             beforeCall.accept(currentScope);
@@ -484,6 +492,22 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
             // it read a response that is still to be completed, as when the call is made again before the answer:
             // the call suspends as it does then, without asking its planner
             suspendedBeforeCall = true;
+        } catch (RuntimeException e) {
+            if (startingRootCall) {
+                // the call never started, and nothing was saved of it
+                forgetExecutionStates(currentScope);
+            }
+            throw e;
+        }
+        if (startingRootCall) {
+            // with its inputs, before its first agent: until that agent completes this is all there is of the call
+            // in the store, for whoever finds the scope there after a crash
+            try {
+                currentScope.save(Event.CALL_STARTED, null, null);
+            } catch (RuntimeException e) {
+                forgetExecutionStates(currentScope);
+                throw e;
+            }
         }
 
         Map<String, Object> namedArgs =

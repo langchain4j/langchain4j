@@ -4028,7 +4028,7 @@ Recoverability is based on two mechanisms working together: **per-step checkpoin
 
 After each agent invocation, the current `AgenticScope` is automatically checkpointed to the configured store. This means that all intermediate state written by agents (via `writeState`) is durably persisted. Additionally, the execution loop saves the planner's internal position (e.g., which agent in a sequence has been reached) so that on recovery the workflow resumes from the correct step rather than restarting from scratch.
 
-The store is called after each agent of the root agentic system that completes, is skipped or suspends the system, each time with the whole `AgenticScope`. A nested agentic system is one of those agents, so it is saved when it completes, and a system interrupted in the middle of a nested one runs that one again from its start. The styled writer made of a writer followed by a review loop, for instance, is saved after the writer and after the whole loop: interrupted in the second iteration of the loop, it resumes with the first one.
+The store is called when a call of the root agent starts, with the inputs of that call, and then after each agent of the root agentic system that completes, is skipped or suspends the system, each time with the whole `AgenticScope`. So a call interrupted before its first agent completed is found in the store too, and resumes with its inputs. A nested agentic system is one of those agents, so it is saved when it completes, and a system interrupted in the middle of a nested one runs that one again from its start. The styled writer made of a writer followed by a review loop, for instance, is saved when its call starts, after the writer and after the whole loop: interrupted in the second iteration of the loop, it resumes with the first one.
 
 A store that keeps [checkpoints](#checkpoints-rollback-and-fork) is called after the agents of the nested agentic systems too, at any depth, with the position of their own planner and of the ones around it. With such a store the same styled writer, interrupted right after the story was scored again in the second iteration, resumes by invoking only the editor of that iteration. The price is one more write for each agent at every depth, which is why the other stores are not asked for it.
 
@@ -4300,12 +4300,13 @@ for (AgenticScopeCheckpoint checkpoint : scope.history()) {
 
 ```
 1 CREATED null
-2 AGENT_COMPLETED writer
-3 AGENT_COMPLETED scorer
-4 AGENT_COMPLETED editor
-5 AGENT_COMPLETED scorer
-6 AGENT_COMPLETED Loop
-7 CALL_ENDED null
+2 CALL_STARTED null
+3 AGENT_COMPLETED writer
+4 AGENT_COMPLETED scorer
+5 AGENT_COMPLETED editor
+6 AGENT_COMPLETED scorer
+7 AGENT_COMPLETED Loop
+8 CALL_ENDED null
 ```
 
 Each `AgenticScopeCheckpoint` has an `id`, which is a number growing with each save of that scope, starting from 1 and not used again, also after a restart; the `event` it was saved for; the `agentName` and the `agentId` of the agent that the event is about, if any; the `name` it was given, for a named one; its `source`, for the ones that record a rollback or a fork; its `compensatedSince`, for the end of a call that [compensated](#rolling-back-time-travel) the tools of its agents; and the instant it was `createdAt`. The events are the following:
@@ -4316,6 +4317,7 @@ Each `AgenticScopeCheckpoint` has an `id`, which is a number growing with each s
 | `AGENT_COMPLETED` | after an agent completed, at any depth of the agentic system. A nested agentic system has one of its own when it completes, like the `Loop` above. An asynchronous agent has it when it is submitted, with its result still pending. |
 | `AGENT_SKIPPED` | after an agent was skipped, because one of its arguments was missing or its activation condition was false. |
 | `SUSPENDED` | after an agent suspended the agentic system, like a human-in-the-loop step returning a `SuspendedResponse`. It holds the pending response. |
+| `CALL_STARTED` | when a call of the root agent started, before its first agent. It holds the inputs of the call. A call that goes on with one in progress, instead of starting, has none. |
 | `CALL_ENDED`, `CALL_FAILED` | when a call of the root agent returned its result, or failed. |
 | `ASYNC_COMPLETED` | when an asynchronous agent, or an agent streaming its answer, completed after the call that invoked it had returned. |
 | `RESPONSE_COMPLETED` | when a pending response was completed with `completePendingResponse`, like the answer of a human-in-the-loop step. It holds the answer in the place of the pending response. |
@@ -4323,7 +4325,7 @@ Each `AgenticScopeCheckpoint` has an `id`, which is a number growing with each s
 | `ROLLED_BACK` | after it was rolled back. The `source` is the checkpoint it was rolled back to. |
 | `FORKED` | when it was created as a fork. It is the first checkpoint of a fork, and its `source` is the scope and the checkpoint it comes from. |
 
-A history has a cost: every checkpoint is a copy of the whole scope, with all its agent invocations and its context, and one is saved at each step. For this reason the `InMemoryAgenticScopeStore` keeps at most 100 checkpoints for each scope, or the number passed to its constructor or to its builder. When that number is exceeded it discards the oldest checkpoint saved for an agent (`AGENT_COMPLETED`, `AGENT_SKIPPED` and `ASYNC_COMPLETED`), then, when there are none left, the oldest of the ones saved for a call or for the scope itself (`CREATED`, `SUSPENDED`, `RESPONSE_COMPLETED`, `CALL_ENDED`, `CALL_FAILED`, `ROLLED_BACK` and `FORKED`), and a named one only when nothing else is left. A `ROLLED_BACK` checkpoint is kept as long as one of the steps that the rollback discarded, so that `checkpoints()` does not list that step again, and the `CALL_ENDED` or `CALL_FAILED` checkpoint of a call that [compensated](#rolling-back-time-travel) the tools of its agents as long as one of those that cannot be rolled back to because of it. The checkpoint that the scope is being rolled back to is kept for last. A checkpoint that was discarded is no longer listed. `evictAgenticScope` deletes the checkpoints together with the scope.
+A history has a cost: every checkpoint is a copy of the whole scope, with all its agent invocations and its context, and one is saved at each step. For this reason the `InMemoryAgenticScopeStore` keeps at most 100 checkpoints for each scope, or the number passed to its constructor or to its builder. When that number is exceeded it discards the oldest checkpoint saved for an agent (`AGENT_COMPLETED`, `AGENT_SKIPPED` and `ASYNC_COMPLETED`), then, when there are none left, the oldest of the ones saved for a call or for the scope itself (`CREATED`, `SUSPENDED`, `RESPONSE_COMPLETED`, `CALL_STARTED`, `CALL_ENDED`, `CALL_FAILED`, `ROLLED_BACK` and `FORKED`), and a named one only when nothing else is left. A `ROLLED_BACK` checkpoint is kept as long as one of the steps that the rollback discarded, so that `checkpoints()` does not list that step again, and the `CALL_ENDED` or `CALL_FAILED` checkpoint of a call that [compensated](#rolling-back-time-travel) the tools of its agents as long as one of those that cannot be rolled back to because of it. The checkpoint that the scope is being rolled back to is kept for last. A checkpoint that was discarded is no longer listed. `evictAgenticScope` deletes the checkpoints together with the scope.
 
 To keep the checkpoints in a durable storage, implement `AgenticScopeCheckpointStore`, which adds three methods to implement to the ones of `AgenticScopeStore`:
 
@@ -4373,22 +4375,23 @@ scope.writeState("story", "The Novak family bakery put its bread online, and on 
 String reviewed = styledWriter.writeStoryWithStyle("story-1", "a family bakery that opens an online shop", "comedy");
 ```
 
-The second call does not invoke the writer: it resumes inside the sequence, with the review loop, which scores the new draft. Nothing is removed from the history. The rollback is recorded in it, followed by the steps of the second call, and the discarded steps are still there, so a rollback can be undone by rolling back to the checkpoint that was the last one before it, here the number 7:
+The second call does not invoke the writer: it resumes inside the sequence, with the review loop, which scores the new draft. Nothing is removed from the history. The rollback is recorded in it, followed by the steps of the second call, and the discarded steps are still there, so a rollback can be undone by rolling back to the checkpoint that was the last one before it, here the number 8:
 
 ```
 ...
-7 CALL_ENDED null
-8 ROLLED_BACK null
-9 AGENT_COMPLETED scorer
-10 AGENT_COMPLETED Loop
-11 CALL_ENDED null
+8 CALL_ENDED null
+9 ROLLED_BACK null
+10 AGENT_COMPLETED scorer
+11 AGENT_COMPLETED Loop
+12 CALL_ENDED null
 ```
 
-`checkpoints()` is the list to choose a checkpoint from, as in the example above. It starts from the newest one, so the first checkpoint that matches a condition is the last time that it happened: the last draft also when the story was written by several calls. And it leaves out the discarded steps, so it lists 11, 10, 9, 8, 2 and 1 here: what led to the story that the scope holds now. After rolling back to the number 7 it lists the steps from 3 to 7 again, and no longer the ones from 8 to 11. A discarded step can still be rolled back to with its id, taken from `history()`.
+`checkpoints()` is the list to choose a checkpoint from, as in the example above. It starts from the newest one, so the first checkpoint that matches a condition is the last time that it happened: the last draft also when the story was written by several calls. And it leaves out the discarded steps, so it lists 12, 11, 10, 9, 3, 2 and 1 here: what led to the story that the scope holds now. After rolling back to the number 8 it lists the steps from 4 to 8 again, and no longer the ones from 9 to 12. A discarded step can still be rolled back to with its id, taken from `history()`.
 
 What the call after a rollback does depends on the checkpoint:
 
 - a checkpoint taken in the middle of a call, like the ones of an agent, makes the next call resume that call. What each pattern does then is in the table of the section on [recoverability](#agenticscope-and-agentic-systems-recoverability), and it holds at any depth: a rollback to a checkpoint taken inside the review loop resumes inside it, in the same iteration;
+- the `CALL_STARTED` checkpoint of a call holds its inputs and nothing of its agents, so the call starts over from its first agent. Calling the agent then writes the arguments of that call over those inputs, as always, while [resuming the scope](#resuming-from-the-scope) keeps them, or the ones written to the scope since;
 - a checkpoint taken when a call ended, or when the scope was created, leaves nothing to resume, so the next call is a new one. This is how the last answer of a conversation is regenerated, as shown below;
 - a `SUSPENDED` checkpoint leaves the scope waiting for its pending response again. Once it is completed, the next call goes on with the step after it.
 
@@ -4398,7 +4401,7 @@ A rollback is refused with an `IllegalStateException` while a call of the root a
 
 A rollback does not undo what the discarded steps did outside the `AgenticScope`: the effects of the tools they called stay, and their [compensating actions](#cross-agent-compensation) are not run. What a remote agent remembers on its server, like an A2A agent, is not reached either.
 
-The opposite case needs the same care. The checkpoints of a call that failed stay in the history like the others, and a rollback to one of them resumes that call from there, which is how a call is tried again from its last good step. When the agentic system has `compensateOnError(true)`, though, the compensating actions of the tools that the agents of that call had called were run. A checkpoint taken after those agents still holds their results, and the resumed call would not invoke them again, while what their tools did was undone: a transfer whose withdrawal was compensated would be resumed with the deposit only. So a rollback to such a checkpoint is refused with an `IllegalArgumentException`, and a fork of it too. The `CALL_FAILED` checkpoint tells where the refused ones start: its `compensatedSince()` is the id of the last checkpoint saved before the first of the compensated tools was called, or `null` when no tool was compensated, in which case nothing is refused. It is 0 when the scope had no checkpoint yet, because it was last saved before its store kept them: all the checkpoints of that call are then refused. When the store cannot save the `CALL_FAILED` checkpoint, for instance because it is not reachable when the call fails, the scope saves it before its history is read or used again and before the next call, which fail as that save does until the store takes it. An application that stops before then leaves no trace of the compensation in the store. `checkpoints()` leaves the refused ones out, so the one that it lists right after the failure is the last good step, whether or not something was compensated:
+The opposite case needs the same care. The checkpoints of a call that failed stay in the history like the others, and a rollback to one of them resumes that call from there, which is how a call is tried again from its last good step. When the agentic system has `compensateOnError(true)`, though, the compensating actions of the tools that the agents of that call had called were run. A checkpoint taken after those agents still holds their results, and the resumed call would not invoke them again, while what their tools did was undone: a transfer whose withdrawal was compensated would be resumed with the deposit only. So a rollback to such a checkpoint is refused with an `IllegalArgumentException`, and a fork of it too. The `CALL_FAILED` checkpoint tells where the refused ones start: its `compensatedSince()` is the id of the last checkpoint saved before the first of the compensated tools was called, or `null` when no tool was compensated, in which case nothing is refused. It is 0 when the scope had no checkpoint yet, as for a call resumed on a scope that was last saved before its store kept them: all the checkpoints of that call are then refused. When the store cannot save the `CALL_FAILED` checkpoint, for instance because it is not reachable when the call fails, the scope saves it before its history is read or used again and before the next call, which fail as that save does until the store takes it. An application that stops before then leaves no trace of the compensation in the store. `checkpoints()` leaves the refused ones out, so the one that it lists right after the failure is the last good step, whether or not something was compensated:
 
 ```java
 AgenticScopeCheckpoint lastGoodStep = scope.checkpoints().stream()
@@ -4408,7 +4411,7 @@ AgenticScopeCheckpoint lastGoodStep = scope.checkpoints().stream()
 scope.rollback(lastGoodStep.id());
 ```
 
-When nothing of the failed call can be kept, this is the end of the previous call, or the creation of the scope, and the next call is a new one.
+When nothing of the failed call can be kept, this is the checkpoint of its start: the call starts over, with the inputs it had.
 
 A call that ends with a result is protected in the same way. The tools of its agents are also compensated when a tool fails and the call goes on, because the LLM is sent the error or an error handler recovers. The `CALL_ENDED` checkpoint of such a call has a `compensatedSince()` too, the checkpoints saved between the two are refused, and the scope saves it later in the same way when its store cannot take it. While the call that compensated is still running the scope refuses those checkpoints itself, and `checkpoints()` already leaves them out: a fork asked for by a listener that is told of the result of that call, or of its failure, is refused as it is once the call is over.
 
@@ -4434,6 +4437,8 @@ The review loop goes on from the draft, as in the previous example, and this tim
 - a scope rolled back to a checkpoint taken in the middle of a call, like the ones of an agent, or [forked](#forking-what-if) from one;
 - a scope loaded from its store after its call was [interrupted](#agenticscope-and-agentic-systems-recoverability);
 - a [suspended](#human-in-the-loop) scope whose pending response was completed, while one that is still waiting for it suspends again.
+
+A call is in progress from the moment it starts, since it is saved then, with its inputs: one that was interrupted while its first agent was running is resumed too, and so is one that was suspended before its first agent, for instance by its `beforeCall` function. And a scope rolled back to the `CALL_STARTED` checkpoint of a call starts that call over, with the inputs it had or the ones written to the scope since.
 
 A scope with no call in progress has nothing to go on from, and `resume` refuses it with an `IllegalStateException`: one whose last call ended, with a result or with a failure, and one rolled back to where no call had started, like the `CALL_ENDED` and `CREATED` checkpoints. Another call is started by calling the agent, never by resuming. So whoever resumes the scopes of an agentic system does not run again the calls that completed, with their costs and the effects of their tools, and `hasCallInProgress()` tells which scopes to resume. This is all that a job recovering the calls interrupted by a crash needs, given the store of the agentic system:
 
@@ -4466,7 +4471,7 @@ Everything else is as for a call, with what follows from having no arguments:
 - an asynchronous agent that was lost and is [invoked again](#agenticscope-and-agentic-systems-recoverability) gets the arguments it had the first time, and not the values edited since;
 - the agentic system runs directly, and not through the object that the root agent is called on: what intercepts the calls of that object, like a proxy that checks permissions or opens a transaction, does not see it. Put such checks around the call of `resume`.
 
-A call in progress is resumed whatever the store of its agentic system, and also when it has none, as long as its scope has a memory id. `resume` is also refused with an `IllegalStateException` while a call of the root agent is running on the scope, so an agent, a tool or a listener cannot resume the scope it is working on, and for a scope that was evicted or that belongs to no agentic system, like one read from its JSON by hand. A resume and a call, or two resumes, that start at the same time on the same scope are not excluded from each other: start one once the other has returned.
+A call in progress is resumed whatever the store of its agentic system, and also when it has none, as long as its scope has a memory id. `resume` is also refused with an `IllegalStateException` while a call of the root agent is running on the scope, so an agent, a tool or a listener cannot resume the scope it is working on, and for a scope that was evicted or that belongs to no agentic system, like one read from its JSON by hand. Of the resumes that start at the same time on the same scope, as on a double click, only the first one runs: the others are refused in the same way. A resume and a call that start at the same time are not excluded from each other: start one once the other has returned.
 
 Like a call, `resume` first waits for the asynchronous agents of the previous call that are still running, so one of those agents must not ask for it, as for a [rollback](#checkpoints-rollback-and-fork): on the thread it runs on it is refused with an `IllegalStateException`, but a tool executed concurrently on another thread is not recognized as part of the agent, and waits forever. It does not wait for a `TokenStream` that the previous call returned and that is still open, so consume the stream first.
 

@@ -38,6 +38,11 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -140,7 +145,7 @@ class AgenticScopeResumeTest {
         assertThat(scope.resume(String.class)).isEqualTo("c(b(edited))");
         assertThat(runs).containsExactly("b", "c");
         assertThat(described(scope.history()))
-                .endsWith("6 ROLLED_BACK", "7 AGENT_COMPLETED b", "8 AGENT_COMPLETED c", "9 CALL_ENDED");
+                .endsWith("7 ROLLED_BACK", "8 AGENT_COMPLETED b", "9 AGENT_COMPLETED c", "10 CALL_ENDED");
     }
 
     /** A call of the root agent writes its arguments over what the scope holds under their names. */
@@ -199,6 +204,131 @@ class AgenticScopeResumeTest {
         assertThat(scope.hasCallInProgress()).isFalse();
     }
 
+    // ---- a call that started and has no step saved yet
+
+    /**
+     * A call is saved with its inputs when it starts: until its first agent completes that is all there is of it,
+     * and a job recovering the interrupted calls would otherwise find a scope that tells nothing of it.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void call_interrupted_while_its_first_agent_runs_is_resumed_with_its_inputs(boolean withHistory) {
+        AgenticScopeStore store = withHistory ? new InMemoryAgenticScopeStore() : new JsonInMemoryAgenticScopeStore();
+        AgenticScopeKey key = new AgenticScopeKey(Workflow.class.getName(), MEMORY_ID);
+        AtomicReference<String> savedWhileTheFirstAgentRuns = new AtomicReference<>();
+        Object first = AgenticServices.<Object>nonAiAgentBuilder(scope -> {
+                    savedWhileTheFirstAgentRuns.compareAndSet(
+                            null, AgenticScopeSerializer.toJson(store.load(key).orElseThrow()));
+                    runs.add("a");
+                    return "a(" + scope.readState("input") + ")";
+                })
+                .name("a")
+                .outputKey("a")
+                .build();
+        Supplier<Workflow> system = () -> AgenticServices.sequenceBuilder(Workflow.class)
+                .subAgents(first, step("b", "a"))
+                .outputKey("b")
+                .agenticScopeStore(store)
+                .build();
+        system.get().run(MEMORY_ID, "in");
+        runs.clear();
+
+        // the JVM stopped there, and another one finds what the store held
+        store.delete(key);
+        store.save(key, AgenticScopeSerializer.fromJson(savedWhileTheFirstAgentRuns.get()));
+        AgenticScope scope = system.get().getAgenticScope(MEMORY_ID);
+
+        assertThat(scope.hasCallInProgress()).isTrue();
+        assertThat(scope.readState("input")).isEqualTo("in");
+        assertThat(scope.resume(String.class)).isEqualTo("b(a(in))");
+        assertThat(runs).containsExactly("a", "b");
+    }
+
+    @Test
+    void history_has_a_checkpoint_for_the_start_of_each_call_which_holds_its_inputs() {
+        Workflow workflow = threeSteps(new InMemoryAgenticScopeStore());
+        workflow.run(MEMORY_ID, "in");
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+        assertThat(described(scope.history()))
+                .containsExactly(
+                        "1 CREATED",
+                        "2 CALL_STARTED",
+                        "3 AGENT_COMPLETED a",
+                        "4 AGENT_COMPLETED b",
+                        "5 AGENT_COMPLETED c",
+                        "6 CALL_ENDED");
+        runs.clear();
+
+        // back to where the call started: it starts over, with what is written to the scope in place of its inputs
+        scope.rollback(2);
+        assertThat(scope.hasCallInProgress()).isTrue();
+        assertThat(scope.state()).containsEntry("input", "in").doesNotContainKey("a");
+        scope.writeState("input", "edited");
+
+        assertThat(scope.resume(String.class)).isEqualTo("c(b(a(edited)))");
+        assertThat(runs).containsExactly("a", "b", "c");
+        // the call that goes on is the same one
+        assertThat(described(scope.history()))
+                .endsWith(
+                        "7 ROLLED_BACK",
+                        "8 AGENT_COMPLETED a",
+                        "9 AGENT_COMPLETED b",
+                        "10 AGENT_COMPLETED c",
+                        "11 CALL_ENDED");
+    }
+
+    /** The question is asked, and read, before the planner of the root agent is: its call has started all the same. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void call_suspended_before_its_first_agent_is_resumed_after_the_answer(boolean restarted) {
+        JsonInMemoryAgenticScopeStore store = new JsonInMemoryAgenticScopeStore();
+        Supplier<Workflow> system = () -> AgenticServices.sequenceBuilder(Workflow.class)
+                .subAgents(step("c", "approval"))
+                .outputKey("c")
+                .beforeCall(scope -> {
+                    scope.writeStateIfAbsent("approval", new SuspendedResponse<>("approval"));
+                    scope.readState("approval");
+                })
+                .agenticScopeStore(store)
+                .build();
+        Workflow workflow = system.get();
+        assertThatThrownBy(() -> workflow.run(MEMORY_ID, "in")).isInstanceOf(AgenticSystemSuspendedException.class);
+        assertThat(runs).isEmpty();
+
+        AgenticScope scope = (restarted ? system.get() : workflow).getAgenticScope(MEMORY_ID);
+        assertThat(scope.hasCallInProgress()).isTrue();
+        scope.completePendingResponse("approval", "yes");
+
+        assertThat(scope.resume(String.class)).isEqualTo("c(yes)");
+        assertThat(runs).containsExactly("c");
+    }
+
+    /** It never got to its first agent, and nothing was saved of it. */
+    @Test
+    void call_that_failed_before_its_first_agent_is_not_in_progress() {
+        AtomicBoolean failing = new AtomicBoolean(true);
+        Workflow workflow = AgenticServices.sequenceBuilder(Workflow.class)
+                .subAgents(step("a", "input"))
+                .outputKey("a")
+                .beforeCall(scope -> {
+                    if (failing.get()) {
+                        throw new IllegalStateException("not now");
+                    }
+                })
+                .agenticScopeStore(new InMemoryAgenticScopeStore())
+                .build();
+        assertThatThrownBy(() -> workflow.run(MEMORY_ID, "in")).hasMessage("not now");
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+
+        assertThat(scope.hasCallInProgress()).isFalse();
+        assertThat(described(scope.history())).containsExactly("1 CREATED");
+
+        failing.set(false);
+        assertThat(workflow.run(MEMORY_ID, "in")).isEqualTo("a(in)");
+        assertThat(described(scope.history()))
+                .containsExactly("1 CREATED", "2 CALL_STARTED", "3 AGENT_COMPLETED a", "4 CALL_ENDED");
+    }
+
     // ---- a scope with nothing to resume
 
     /**
@@ -250,10 +380,10 @@ class AgenticScopeResumeTest {
         Workflow workflow = threeSteps(new InMemoryAgenticScopeStore());
         workflow.run(MEMORY_ID, "in");
         AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
-        assertThat(described(scope.history())).startsWith("1 CREATED").endsWith("5 CALL_ENDED");
+        assertThat(described(scope.history())).startsWith("1 CREATED").endsWith("6 CALL_ENDED");
         runs.clear();
 
-        for (long betweenTwoCalls : List.of(1L, 5L)) {
+        for (long betweenTwoCalls : List.of(1L, 6L)) {
             scope.rollback(betweenTwoCalls);
 
             assertThat(scope.hasCallInProgress()).isFalse();
@@ -762,6 +892,49 @@ class AgenticScopeResumeTest {
                         + "' while a call of the root agent is running on it");
         assertThat(inProgressWhileRunning).as("it is the call in progress").isTrue();
         assertThat(runs).containsExactly("a", "resuming");
+    }
+
+    /**
+     * As on a double click: the first resume takes the scope, and the others are refused instead of running the
+     * same agents again.
+     */
+    @Test
+    void only_one_of_the_resumes_started_at_the_same_time_runs_the_agents() throws Exception {
+        Workflow workflow = threeSteps(new InMemoryAgenticScopeStore(1_000));
+        workflow.run(MEMORY_ID, "in");
+        AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+        long afterA = checkpointAfter(scope, "a");
+        int resumesAtOnce = 8;
+        ExecutorService executor = Executors.newFixedThreadPool(resumesAtOnce);
+        try {
+            for (int round = 0; round < 30; round++) {
+                scope.rollback(afterA);
+                runs.clear();
+                CountDownLatch start = new CountDownLatch(1);
+                List<Future<String>> resumes = new ArrayList<>();
+                for (int i = 0; i < resumesAtOnce; i++) {
+                    resumes.add(executor.submit(() -> {
+                        start.await();
+                        return scope.resume(String.class);
+                    }));
+                }
+                start.countDown();
+
+                int resumed = 0;
+                for (Future<String> resume : resumes) {
+                    try {
+                        assertThat(resume.get(10, TimeUnit.SECONDS)).isEqualTo("c(b(a(in)))");
+                        resumed++;
+                    } catch (ExecutionException e) {
+                        assertThat(e.getCause()).isInstanceOf(IllegalStateException.class);
+                    }
+                }
+                assertThat(resumed).as("resumes that ran in the round %s", round).isEqualTo(1);
+                assertThat(runs).containsExactly("b", "c");
+            }
+        } finally {
+            executor.shutdownNow();
+        }
     }
 
     @Test
