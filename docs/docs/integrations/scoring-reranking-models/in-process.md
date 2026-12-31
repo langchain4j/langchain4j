@@ -32,13 +32,25 @@ By default, scoring (reranking) model uses the CPU.
 </dependency>
 ```
 ```java
-String pathToModel = "/home/langchain4j/model.onnx";
-String pathToTokenizer = "/home/langchain4j/tokenizer.json";
-OnnxScoringModel scoringModel = new OnnxScoringModel(pathToModel, pathToTokenizer);
+OnnxScoringModel scoringModel = OnnxScoringModel.builder()
+        .pathToModel("/home/langchain4j/model.onnx")
+        .pathToTokenizer("/home/langchain4j/tokenizer.json")
+        .build();
 
-Response<Double> response = scoringModel.score("query", "passage");
+Response<Double> response = scoringModel.score("passage", "query");
 Double score = response.content();
 ```
+
+The builder also has these options:
+
+- `modelMaxLength(...)`: the maximum input length of the model, in tokens. The query and the passage are truncated
+  together to this value minus 2 tokens. Default: 510. The value your model supports is `model_max_length` in its
+  `tokenizer_config.json`.
+- `normalize(...)`: `true` returns scores from 0 to 1 (with the sigmoid function). Default: `false`, the raw scores of
+  the model.
+- `sessionOptions(...)`: the ONNX runtime session options, for example to use the GPU (see below).
+- `listeners(...)`: the `ScoringModelListener`s notified before each scoring request, after each response and on
+  errors.
 
 `OnnxScoringModel` implements `AutoCloseable`; close it when it is no longer needed to release its native resources.
 
@@ -79,8 +91,15 @@ String pathToTokenizer = "/home/langchain4j/tokenizer.json";
 
 OrtSession.SessionOptions options = new OrtSession.SessionOptions();
 options.addCUDA(0);
-OnnxScoringModel scoringModel = new OnnxScoringModel(pathToModel, options, pathToTokenizer);
 
-Response<Double> response = scoringModel.score("query", "passage");
+OnnxScoringModel scoringModel = OnnxScoringModel.builder()
+        .pathToModel(pathToModel)
+        .pathToTokenizer(pathToTokenizer)
+        .sessionOptions(options)
+        .build();
+
+Response<Double> response = scoringModel.score("passage", "query");
 Double score = response.content();
 ```
+
+`build()` closes the session options after it loads the model, so create new `SessionOptions` for each model.
