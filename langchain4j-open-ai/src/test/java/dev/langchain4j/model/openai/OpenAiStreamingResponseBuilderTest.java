@@ -267,6 +267,48 @@ class OpenAiStreamingResponseBuilderTest {
     }
 
     @Test
+    void should_return_tool_calls_sorted_by_index() {
+        // Given: tool calls arrive with higher index first, then lower index
+        OpenAiStreamingResponseBuilder builder = new OpenAiStreamingResponseBuilder();
+
+        ToolCall tc2 = ToolCall.builder()
+                .id("call_second")
+                .index(2)
+                .type(ToolType.FUNCTION)
+                .function(FunctionCall.builder().name("second_tool").arguments("{}").build())
+                .build();
+
+        ToolCall tc0 = ToolCall.builder()
+                .id("call_first")
+                .index(0)
+                .type(ToolType.FUNCTION)
+                .function(FunctionCall.builder().name("first_tool").arguments("{}").build())
+                .build();
+
+        ToolCall tc1 = ToolCall.builder()
+                .id("call_middle")
+                .index(1)
+                .type(ToolType.FUNCTION)
+                .function(FunctionCall.builder().name("middle_tool").arguments("{}").build())
+                .build();
+
+        builder.append(chatCompletionResponse(tc2));
+        builder.append(chatCompletionResponse(tc0));
+        builder.append(chatCompletionResponse(tc1));
+
+        // When
+        ChatResponse response = builder.build();
+
+        // Then: tool calls are returned sorted by their original index
+        List<ToolExecutionRequest> requests = response.aiMessage().toolExecutionRequests();
+        assertThat(requests).hasSize(3);
+        assertThat(requests).extracting(ToolExecutionRequest::id)
+                .containsExactly("call_first", "call_middle", "call_second");
+        assertThat(requests).extracting(ToolExecutionRequest::name)
+                .containsExactly("first_tool", "middle_tool", "second_tool");
+    }
+
+    @Test
     void should_accumulate_logprobs_across_streaming_chunks() {
         // Given: streaming chunks, each carrying one token's logprobs.content (as OpenAI sends them)
         OpenAiStreamingResponseBuilder builder = new OpenAiStreamingResponseBuilder();

@@ -299,11 +299,12 @@ public class OpenAiStreamingResponseBuilder {
         }
 
         if (!indexToToolExecutionRequestBuilder.isEmpty()) {
-            List<ToolExecutionRequest> toolRequests = indexToToolExecutionRequestBuilder.values().stream()
-                    .map(it -> ToolExecutionRequest.builder()
-                            .id(it.idBuilder.toString())
-                            .name(it.nameBuilder.toString())
-                            .arguments(it.argumentsBuilder.toString())
+            List<ToolExecutionRequest> toolRequests = indexToToolExecutionRequestBuilder.entrySet().stream()
+                    .sorted(Map.Entry.comparingByKey())
+                    .map(entry -> ToolExecutionRequest.builder()
+                            .id(entry.getValue().idBuilder.toString())
+                            .name(entry.getValue().nameBuilder.toString())
+                            .arguments(entry.getValue().argumentsBuilder.toString())
                             .build())
                     .collect(toList());
             toolExecutionRequests.addAll(toolRequests);
