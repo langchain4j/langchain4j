@@ -123,44 +123,6 @@ Only `dev.langchain4j` artifacts can be listed; show other libraries in a normal
 `scope=test`. An artifact that is in none of these places fails the build. The page does not need to import the tab
 components: they are imported for you.
 
-### Release snapshots
-
-The site keeps a copy of the docs of the latest release, made from the release tag, and serves it at `/`. The pages
-in `docs` are served at `/next/`. A change merged to `docs` therefore shows at `/next/` after the next deployment, and
-at `/` only when the next snapshot is made. The "Edit this page" link of both opens the page in `docs`, because the copy
-is made from there. Context7 (`context7.json` in the repository root) reads the copy, so it describes the release.
-
-`npm run snapshot` makes this copy after a release. This is the command that made the 1.26 copy (community
-integrations are released separately, so their version can be the one of the previous release):
-
-```bash
-npm run snapshot -- --tag 1.26.0 --core 1.26.0 --beta 1.26.0-beta36 --community 1.25.0-beta35 \
-    --spring 1.26.0-beta36 --apply <commit>
-```
-
-- `--tag`: the release tag (a git tag, not a branch or a commit). The copy contains what this tag contains, plus the
-  page changes of the `--apply` commits, never other changes from `main`.
-- `--core`, `--beta`, `--community`, `--spring`: the released version of each release line. They are written to the
-  `release.json` of the copy, and the versions in the front matter of the Get Started page must match them.
-- `--apply <commit>` (can be repeated): a commit whose page changes are applied to the tag first, in the given order.
-  The tag still shows the versions of the release before it, so pass the commit that updated the versions in the
-  pages after the release, and the commits that fixed pages of the release on `main` since. If a change does not
-  apply, nothing is written.
-
-The command runs the tag's own `scripts/expand.mjs` with your environment, so pass only tags and commits of this
-repository. Docusaurus and the other tools come from the `node_modules` of your checkout, not from the tag.
-
-The command expands the pages of the tag with the tag's own `scripts/expand.mjs` and runs
-`docusaurus docs:version` on them. The result replaces the previous release in `versioned_docs`,
-`versioned_sidebars` and `versions.json`. `versioned_inputs/<version>` keeps what the copy was made from (the page
-sources, `snippets`, `pom.xml`, `release.json` and `langchain4j-bom/pom.xml`). Its Maven files are saved as
-`pom.xml.txt`, so that dependency tools (Renovate, the GitHub dependency graph) do not read them as part of the build.
-Commit these folders in a pull request, like any other change. Some pages have Windows line endings. The command
-checks the tag out without converting them, but if your git changes line endings (`core.autocrlf`), also add the
-folders with `git -c core.autocrlf=false add`, so that the copy keeps the line endings of each page.
-
-A fix made directly in `versioned_docs` is overwritten by the next snapshot, so make the same fix in `docs` too.
-
 **Reference tables.** To show the builder options of an integration class, write a `reference` code block with one
 class per line:
 
@@ -272,6 +234,44 @@ npm run reference -- --verbose
 
 It also lists the classes without a builder factory, the builders it could not read, and the contract tests that
 were skipped or that build no class of their own module.
+
+### Release snapshots
+
+The site keeps a copy of the docs of the latest release, made from the release tag, and serves it at `/`. The pages
+in `docs` are served at `/next/`. A change merged to `docs` therefore shows at `/next/` after the next deployment, and
+at `/` only when the next snapshot is made. The "Edit this page" link of both opens the page in `docs`, because the copy
+is made from there. Context7 (`context7.json` in the repository root) reads the copy, so it describes the release.
+
+`npm run snapshot` makes this copy after a release. This is the command that made the 1.26 copy (community
+integrations are released separately, so their version can be the one of the previous release):
+
+```bash
+npm run snapshot -- --tag 1.26.0 --core 1.26.0 --beta 1.26.0-beta36 --community 1.25.0-beta35 \
+    --spring 1.26.0-beta36 --apply <commit>
+```
+
+- `--tag`: the release tag (a git tag, not a branch or a commit). The copy contains what this tag contains, plus the
+  page changes of the `--apply` commits, never other changes from `main`.
+- `--core`, `--beta`, `--community`, `--spring`: the released version of each release line. They are written to the
+  `release.json` of the copy, and the versions in the front matter of the Get Started page must match them.
+- `--apply <commit>` (can be repeated): a commit whose page changes are applied to the tag first, in the given order.
+  The tag still shows the versions of the release before it, so pass the commit that updated the versions in the
+  pages after the release, and the commits that fixed pages of the release on `main` since. If a change does not
+  apply, nothing is written.
+
+The command runs the tag's own `scripts/expand.mjs` with your environment, so pass only tags and commits of this
+repository. Docusaurus and the other tools come from the `node_modules` of your checkout, not from the tag.
+
+The command expands the pages of the tag with the tag's own `scripts/expand.mjs` and runs
+`docusaurus docs:version` on them. The result replaces the previous release in `versioned_docs`,
+`versioned_sidebars` and `versions.json`. `versioned_inputs/<version>` keeps what the copy was made from (the page
+sources, `snippets`, `pom.xml`, `release.json` and `langchain4j-bom/pom.xml`). Its Maven files are saved as
+`pom.xml.txt`, so that dependency tools (Renovate, the GitHub dependency graph) do not read them as part of the build.
+Commit these folders in a pull request, like any other change. Some pages have Windows line endings. The command
+checks the tag out without converting them, but if your git changes line endings (`core.autocrlf`), also add the
+folders with `git -c core.autocrlf=false add`, so that the copy keeps the line endings of each page.
+
+A fix made directly in `versioned_docs` is overwritten by the next snapshot, so make the same fix in `docs` too.
 
 ### Blog
 
