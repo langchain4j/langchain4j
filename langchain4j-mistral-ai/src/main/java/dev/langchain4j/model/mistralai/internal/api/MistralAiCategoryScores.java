@@ -22,8 +22,10 @@ public class MistralAiCategoryScores {
     private Double dangerousAndCriminalContent;
     private Double selfHarm;
     private Double health;
+    private Double financial;
     private Double law;
     private Double pii;
+    private Double jailbreaking;
 
     @JsonCreator
     private MistralAiCategoryScores(MistralCategoryScoresBuilder builder) {
@@ -33,8 +35,10 @@ public class MistralAiCategoryScores {
         this.dangerousAndCriminalContent = builder.dangerousAndCriminalContent;
         this.selfHarm = builder.selfHarm;
         this.health = builder.health;
+        this.financial = builder.financial;
         this.law = builder.law;
         this.pii = builder.pii;
+        this.jailbreaking = builder.jailbreaking;
     }
 
     public Double getSexual() {
@@ -61,12 +65,20 @@ public class MistralAiCategoryScores {
         return health;
     }
 
+    public Double getFinancial() {
+        return financial;
+    }
+
     public Double getLaw() {
         return law;
     }
 
     public Double getPii() {
         return pii;
+    }
+
+    public Double getJailbreaking() {
+        return jailbreaking;
     }
 
     @Override
@@ -78,8 +90,10 @@ public class MistralAiCategoryScores {
         hash = 37 * hash + Objects.hashCode(this.dangerousAndCriminalContent);
         hash = 37 * hash + Objects.hashCode(this.selfHarm);
         hash = 37 * hash + Objects.hashCode(this.health);
+        hash = 37 * hash + Objects.hashCode(this.financial);
         hash = 37 * hash + Objects.hashCode(this.law);
         hash = 37 * hash + Objects.hashCode(this.pii);
+        hash = 37 * hash + Objects.hashCode(this.jailbreaking);
         return hash;
     }
 
@@ -95,8 +109,10 @@ public class MistralAiCategoryScores {
                 && Objects.equals(this.dangerousAndCriminalContent, other.dangerousAndCriminalContent)
                 && Objects.equals(this.selfHarm, other.selfHarm)
                 && Objects.equals(this.health, other.health)
+                && Objects.equals(this.financial, other.financial)
                 && Objects.equals(this.law, other.law)
-                && Objects.equals(this.pii, other.pii);
+                && Objects.equals(this.pii, other.pii)
+                && Objects.equals(this.jailbreaking, other.jailbreaking);
     }
 
     @Override
@@ -108,8 +124,10 @@ public class MistralAiCategoryScores {
                 .add("dangerousAndCriminalContent=" + this.getDangerousAndCriminalContent())
                 .add("selfHarm=" + this.getSelfHarm())
                 .add("health=" + this.getHealth())
+                .add("financial=" + this.getFinancial())
                 .add("law=" + this.getLaw())
                 .add("pii=" + this.getPii())
+                .add("jailbreaking=" + this.getJailbreaking())
                 .toString();
     }
 
@@ -128,8 +146,10 @@ public class MistralAiCategoryScores {
         private Double dangerousAndCriminalContent;
         private Double selfHarm;
         private Double health;
+        private Double financial;
         private Double law;
         private Double pii;
+        private Double jailbreaking;
 
         private MistralCategoryScoresBuilder() {}
 
@@ -163,6 +183,11 @@ public class MistralAiCategoryScores {
             return this;
         }
 
+        public MistralCategoryScoresBuilder financial(Double financial) {
+            this.financial = financial;
+            return this;
+        }
+
         public MistralCategoryScoresBuilder law(Double law) {
             this.law = law;
             return this;
@@ -170,6 +195,11 @@ public class MistralAiCategoryScores {
 
         public MistralCategoryScoresBuilder pii(Double pii) {
             this.pii = pii;
+            return this;
+        }
+
+        public MistralCategoryScoresBuilder jailbreaking(Double jailbreaking) {
+            this.jailbreaking = jailbreaking;
             return this;
         }
 
