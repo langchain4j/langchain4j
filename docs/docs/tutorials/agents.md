@@ -4219,6 +4219,12 @@ scope.completePendingResponse("manager-approval", "APPROVED by manager");
 String result = workflow.processOrder("order-12345", "1000 widgets");
 ```
 
+When the arguments of the call are not available anymore, [resume the scope](#resuming-from-the-scope) instead of invoking the agent method again:
+
+```java
+String result = scope.resume(String.class);
+```
+
 Note that `completePendingResponse` both completes the in-memory future (unblocking any thread waiting on a `PendingResponse`) and replaces the state map entry with the resolved value (so it survives serialization), and that it saves a persistent scope with that value. If the store fails its exception is thrown, and the response is completed in that instance of the scope anyway: calling `completePendingResponse` again then returns `false`, and the answer is saved with the next save of the scope. Since it can write to the store, `completePendingResponse` can block the calling thread. The single-argument overload throws `IllegalStateException` if there is not exactly one deferred response.
 
 An `AgentMonitor` that was listening when the system was suspended continues the recorded invocations on resume, as explained in the [monitoring](#monitoring) section. A monitor created later, for instance after a restart, records the resumed call as a new execution.
@@ -4437,7 +4443,11 @@ for (AgenticScopeKey key : store.getAllKeys()) {
     if (key.agentId().equals(StyledWriter.class.getName())) {
         AgenticScope scope = styledWriter.getAgenticScope(key.memoryId());
         if (scope.hasCallInProgress()) {
-            scope.resume(String.class);
+            try {
+                scope.resume(String.class);
+            } catch (AgenticSystemSuspendedException e) {
+                // it waits for the answer of a human: resume it once the answer is there
+            }
         }
     }
 }
@@ -4445,16 +4455,20 @@ for (AgenticScopeKey key : store.getAllKeys()) {
 
 A scope waiting for the answer of a human has a call in progress too: resuming it before the answer suspends it again, without asking the question again. And so has a scope whose call is still running, which cannot be resumed: such a job is for an application that starts, before it takes other calls.
 
-The argument of `resume` is the type of its result: the type that the agentic method of the root agent returns, or a supertype of it, like `Object.class` for a caller that does not know it. It is checked before anything runs, so another type is refused with an `IllegalArgumentException` instead of failing once the agents have run. `resume` returns the result alone also when the agentic method returns a `ResultWithAgenticScope`, whose result type is then the one to ask for, and it throws an `AgenticSystemSuspendedException` when the agentic system suspends. A streaming agentic system returns its `TokenStream`. An untyped agentic system declares no type for its result, which is cast once it has run.
+The argument of `resume` is the type of its result: the type that the agentic method of the root agent returns, or a supertype of it, like `Object.class` for a caller that does not know it. It is checked before anything runs, so another type is refused with an `IllegalArgumentException` instead of failing once the agents have run. `resume` returns the result alone also when the agentic method returns a `ResultWithAgenticScope`, whose result type is then the one to ask for, and it throws an `AgenticSystemSuspendedException` when the agentic system suspends. A streaming agentic system returns its `TokenStream`. An untyped agentic system declares no type for its result, which is cast once it has run, and so is the one of a method that returns `Object`: a wrong type then fails with a `ClassCastException`, after the agents have run. For a method that returns nothing the result is `null`.
 
 Everything else is as for a call, with what follows from having no arguments:
 
 - the `beforeCall` function of the root agent runs, so an edit survives it only when the function leaves that key alone, or initializes it with `writeStateIfAbsent`;
 - the listeners of the root agent are given, as its inputs, what the scope holds under the names of its arguments, and the state of the scope for an untyped agentic system, whose arguments are not told from the rest;
 - an agent that needs a value that the scope does not hold fails, or is skipped if it is optional, as when the caller passes no value for it;
-- the `InvocationParameters` of a call stay with the scope that the call was made on, in memory, and are not saved with it. So a scope resumed in the JVM where its agentic system was called gives its agents the ones of its last call that had some, also after a rollback. A fork, and a scope loaded from its store, have none, and their agents are given empty ones, unless the scope is given some before it is resumed, with `scope.writeExecutionContext(InvocationParameters.class, parameters)`.
+- the `InvocationParameters` of a call stay with the scope that the call was made on, in memory, and are not saved with it. So a scope resumed in the JVM where its agentic system was called gives its agents the ones of its last call that had some, also after a rollback. A fork, and a scope loaded from its store, have none, and their agents are given empty ones, unless the scope is given some before it is resumed, with `scope.writeExecutionContext(InvocationParameters.class, parameters)`;
+- an asynchronous agent that was lost and is [invoked again](#agenticscope-and-agentic-systems-recoverability) gets the arguments it had the first time, and not the values edited since;
+- the agentic system runs directly, and not through the object that the root agent is called on: what intercepts the calls of that object, like a proxy that checks permissions or opens a transaction, does not see it. Put such checks around the call of `resume`.
 
-A call in progress is resumed whatever the store of its agentic system, and also when it has none, as long as its scope has a memory id. `resume` is also refused with an `IllegalStateException` while a call of the root agent is running on the scope, so an agent, a tool or a listener cannot resume the scope it is working on, and for a scope that was evicted or that belongs to no agentic system, like one read from its JSON by hand. A resume and a call that start at the same time on the same scope are not excluded from each other: start one once the other has returned.
+A call in progress is resumed whatever the store of its agentic system, and also when it has none, as long as its scope has a memory id. `resume` is also refused with an `IllegalStateException` while a call of the root agent is running on the scope, so an agent, a tool or a listener cannot resume the scope it is working on, and for a scope that was evicted or that belongs to no agentic system, like one read from its JSON by hand. A resume and a call, or two resumes, that start at the same time on the same scope are not excluded from each other: start one once the other has returned.
+
+Like a call, `resume` first waits for the asynchronous agents of the previous call that are still running, so one of those agents must not ask for it, as for a [rollback](#checkpoints-rollback-and-fork): on the thread it runs on it is refused with an `IllegalStateException`, but a tool executed concurrently on another thread is not recognized as part of the agent, and waits forever. It does not wait for a `TokenStream` that the previous call returned and that is still open, so consume the stream first.
 
 #### Chat memories
 

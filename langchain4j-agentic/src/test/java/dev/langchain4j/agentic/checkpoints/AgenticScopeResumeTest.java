@@ -13,6 +13,8 @@ import dev.langchain4j.agentic.internal.SuspendedResponse;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.observability.AgentMonitor;
 import dev.langchain4j.agentic.observability.AgentRequest;
+import dev.langchain4j.agentic.planner.AgentInstance;
+import dev.langchain4j.agentic.planner.AgenticSystemConfigurationException;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.AgenticScopeAccess;
 import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint;
@@ -32,6 +34,7 @@ import dev.langchain4j.service.V;
 import dev.langchain4j.test.mock.MockStreamingChatModel;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -305,7 +308,7 @@ class AgenticScopeResumeTest {
 
         @Agent(name = "shouter", outputKey = "shouted")
         public String shout(@V("input") String input) {
-            return input.toUpperCase();
+            return input.toUpperCase(Locale.ROOT);
         }
     }
 
@@ -326,6 +329,10 @@ class AgenticScopeResumeTest {
         assertThatThrownBy(() -> scope.resume(String.class))
                 .isInstanceOf(MissingArgumentException.class)
                 .hasMessageContaining("input");
+
+        // the failed resume is over: the scope can be rolled back and resumed again
+        scope.rollback(checkpointAfter(scope, "a"));
+        assertThat(scope.resume(String.class)).isEqualTo("IN");
     }
 
     @ParameterizedTest
@@ -469,6 +476,36 @@ class AgenticScopeResumeTest {
     }
 
     // ---- the type of the result
+
+    public interface Job extends AgenticScopeAccess {
+
+        @Agent
+        void run(@MemoryId String memoryId, @V("input") String input);
+    }
+
+    @Test
+    void agentic_method_returning_nothing_is_resumed_for_no_result() {
+        Job job = AgenticServices.sequenceBuilder(Job.class)
+                .subAgents(step("a", "input"), step("b", "a"))
+                .output(scope -> scope.readState("b"))
+                .agenticScopeStore(new InMemoryAgenticScopeStore())
+                .build();
+        job.run(MEMORY_ID, "in");
+        AgenticScope scope = job.getAgenticScope(MEMORY_ID);
+        long afterA = checkpointAfter(scope, "a");
+        runs.clear();
+
+        for (Class<?> type : List.of(Void.class, void.class, Object.class)) {
+            scope.rollback(afterA);
+            Object result = scope.resume(type);
+            assertThat(result).isNull();
+        }
+        assertThat(runs).containsExactly("b", "b", "b");
+
+        scope.rollback(afterA);
+        assertThatThrownBy(() -> scope.resume(String.class)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(runs).hasSize(3);
+    }
 
     @Test
     void result_is_asked_for_with_the_type_that_the_agentic_method_returns_or_a_supertype() {
@@ -670,6 +707,31 @@ class AgenticScopeResumeTest {
         assertThat(runs).containsExactly("b", "b");
     }
 
+    /** As for a call: under its default name it could load the scope of another agentic system. */
+    @Test
+    void untyped_agentic_system_without_a_name_does_not_resume_a_stored_scope() {
+        InMemoryAgenticScopeStore store = new InMemoryAgenticScopeStore();
+        UntypedAgent unnamed = AgenticServices.sequenceBuilder()
+                .subAgents(step("a", "input"), step("other", "a"))
+                .outputKey("other")
+                .agenticScopeStore(store)
+                .build();
+        UntypedAgent named = AgenticServices.sequenceBuilder()
+                .name(((AgentInstance) unnamed).name())
+                .subAgents(step("a", "input"), step("b", "a"))
+                .outputKey("b")
+                .agenticScopeStore(store)
+                .build();
+        named.invoke(Map.of(MEMORY_ID_KEY, MEMORY_ID, "input", "in"));
+        AgenticScope origin = ((AgenticScopeAccess) named).getAgenticScope(MEMORY_ID);
+        origin.rollback(checkpointAfter(origin, "a"));
+        AgenticScope scope = ((AgenticScopeAccess) unnamed).getAgenticScope(MEMORY_ID);
+        runs.clear();
+
+        assertThatThrownBy(() -> scope.resume(Object.class)).isInstanceOf(AgenticSystemConfigurationException.class);
+        assertThat(runs).isEmpty();
+    }
+
     // ---- scopes that cannot be resumed
 
     @Test
@@ -720,14 +782,17 @@ class AgenticScopeResumeTest {
         assertThat(refusal.get()).isInstanceOf(IllegalStateException.class).hasMessageContaining("no memory id");
     }
 
-    @Test
-    void evicted_scope_is_not_resumed() {
-        Workflow workflow = threeSteps(new InMemoryAgenticScopeStore());
-        workflow.run(MEMORY_ID, "in");
+    @ParameterizedTest
+    @MethodSource("stores")
+    void evicted_scope_is_not_resumed(AgenticScopeStore store) {
+        Workflow workflow = approval(store);
+        assertThatThrownBy(() -> workflow.run(MEMORY_ID, "in")).isInstanceOf(AgenticSystemSuspendedException.class);
         AgenticScope scope = workflow.getAgenticScope(MEMORY_ID);
+        scope.completePendingResponse("approval", "yes");
         workflow.evictAgenticScope(MEMORY_ID);
         runs.clear();
 
+        assertThat(scope.hasCallInProgress()).isFalse();
         assertThatThrownBy(() -> scope.resume(String.class))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("Cannot resume the AgenticScope '" + MEMORY_ID + "': it was evicted");

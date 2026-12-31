@@ -305,8 +305,8 @@ public interface AgenticScope extends LangChain4jManaged {
      * The next call of the root agent with the memory id of this scope goes on from there, as a call resuming on a
      * scope saved at that point does after a restart: the agents that had completed by then are not invoked again,
      * and the others are. A value written to the scope between the rollback and that call is the one they read,
-     * unless it is under the name of an argument of the root agent, which the call writes: {@link #resume(Class)}
-     * goes on from there too, and writes nothing.
+     * unless it is under the name of an argument of the root agent, which the call overwrites with its own argument:
+     * {@link #resume(Class)} goes on from there too, and leaves that value as it is.
      * After a rollback to a checkpoint that is not in the middle of a call, like the
      * {@link AgenticScopeCheckpoint.Event#CALL_ENDED} one of a previous call, there is nothing to resume, so the
      * next call is a new one: this is how the last answer of a conversation is asked again.
@@ -367,10 +367,10 @@ public interface AgenticScope extends LangChain4jManaged {
      * <p>
      * A call of the root agent with the new memory id goes on from the checkpoint, as described for
      * {@link #rollback(long)}, and so does the new scope when it is {@link #resume(Class) resumed}, independently
-     * from this scope: the two can then be given different inputs and their results compared. The new scope has its own history, which starts with a
-     * {@link AgenticScopeCheckpoint.Event#FORKED} checkpoint. A checkpoint that a rollback refuses, because the tools
-     * of the agents whose results it holds were compensated, is refused here too, also while the call that
-     * compensated them is still running.
+     * from this scope: the two can then be given different inputs and their results compared. The new scope has its
+     * own history, which starts with a {@link AgenticScopeCheckpoint.Event#FORKED} checkpoint. A checkpoint that a
+     * rollback refuses, because the tools of the agents whose results it holds were compensated, is refused here too,
+     * also while the call that compensated them is still running.
      * <p>
      * What the agents hold outside the scope and their chat memories is not copied: the new scope shares with this
      * one a task waited for on a remote agent, and the chat memory of a typed agent whose method has no
@@ -421,6 +421,8 @@ public interface AgenticScope extends LangChain4jManaged {
      * given, as its inputs, what the scope holds under the names of its arguments, and for an untyped agentic
      * system, whose arguments are not told from the rest, the state of the scope. An agent that needs a value that
      * the scope does not hold fails, or is skipped if it is optional, as when the caller gives no value for it.
+     * The system runs directly, and not through the object that the root agent is called on, so what intercepts the
+     * calls of that object, like a proxy that checks permissions, does not see it.
      * <p>
      * The {@code InvocationParameters} of a call stay with the scope that the call was made on, in memory, and are
      * not saved with it. So a scope resumed in the JVM where its agentic system was called gives its agents the ones
@@ -429,22 +431,28 @@ public interface AgenticScope extends LangChain4jManaged {
      * {@link #writeExecutionContext(Class, Object) writeExecutionContext(InvocationParameters.class, parameters)}.
      * <p>
      * It cannot be asked for while a call of the root agent is running on this scope, so not by an agent, a tool or
-     * a listener of that call either. A resume and a call of the root agent that start at the same time are not
-     * excluded from each other: the caller has to start one once the other has returned.
+     * a listener of that call either. As a call does, it first waits for the asynchronous agents of the last call that
+     * are still running, so one of them cannot ask for it: on the thread it runs on it is refused, while what it runs
+     * on another thread, like a tool executed concurrently by an executor, is not recognized as its own and waits for
+     * it forever. A resume and a call of the root agent, or two resumes, that start at the same time are not excluded
+     * from each other: the caller has to start one once the other has returned. It does not wait for a
+     * {@code TokenStream} that the last call returned and that is still open: consume it first.
      *
      * @param resultType the type of the result: the one that the agentic method of the root agent returns, or a
      *        supertype of it, like {@code Object.class}. For a method returning a {@link ResultWithAgenticScope} it
      *        is the type of the result held there, and for a primitive either that type or its wrapper. It is
-     *        checked before anything runs, except for an untyped agentic system, which declares no type for its
-     *        result
+     *        checked before anything runs, unless the agentic system declares no type for its result, as an untyped
+     *        one, or declares {@code Object}: the result is then cast once the system has run
      * @return the result of the agentic system: what its agentic method returns, without the scope when that method
-     *         returns its result together with it
+     *         returns its result together with it, and {@code null} when it returns nothing
      * @throws IllegalArgumentException if the type is {@code null}, or is not one that the agentic method returns
-     * @throws IllegalStateException if this scope has no call in progress, belongs to no agentic system, like one
-     *         read from its JSON by hand and the one of a call made without a memory id, was evicted, or has a call
-     *         of its root agent running
+     * @throws IllegalStateException if this scope has no call in progress, was evicted, is the one of a call made
+     *         without a memory id, belongs to no agentic system, like one read from its JSON by hand, or has a call of
+     *         its root agent running, or if one of its asynchronous agents still running asks for it on the thread it
+     *         runs on
      * @throws AgenticSystemSuspendedException if the agentic system suspends, whatever its agentic method returns
-     * @throws ClassCastException if the result of an untyped agentic system is not of the given type
+     * @throws ClassCastException if the type could not be checked before the agentic system ran, and its result is
+     *         not of that type
      * @throws UnsupportedOperationException if this implementation of {@code AgenticScope} cannot be resumed, which
      *         is what this default method throws
      */

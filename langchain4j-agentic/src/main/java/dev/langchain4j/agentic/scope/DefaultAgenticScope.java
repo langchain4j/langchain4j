@@ -1010,6 +1010,8 @@ public class DefaultAgenticScope implements AgenticScope {
      */
     void markEvicted() {
         if (kind != Kind.PERSISTENT) {
+            // never saved, but one that is still referenced must not be resumed
+            evicted = kind == Kind.REGISTERED;
             return;
         }
         lock.writeLock().lock();

@@ -3,6 +3,7 @@ package dev.langchain4j.agentic.internal;
 import static dev.langchain4j.agentic.internal.AgentUtil.agenticSystemDataTypes;
 import static dev.langchain4j.agentic.internal.AgentUtil.argToMap;
 import static dev.langchain4j.agentic.internal.AgentUtil.argumentsFromMethod;
+import static dev.langchain4j.agentic.internal.AgentUtil.boxed;
 import static dev.langchain4j.agentic.internal.AgentUtil.hasSuspendedResponses;
 import static dev.langchain4j.agentic.internal.AgentUtil.rawType;
 import static dev.langchain4j.agentic.internal.AgentUtil.untypedAgentInvocationArguments;
@@ -53,7 +54,6 @@ import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.service.MemoryId;
 import dev.langchain4j.service.TokenStream;
 import dev.langchain4j.service.memory.ChatMemoryAccess;
-import java.lang.invoke.MethodType;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
@@ -573,10 +573,11 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
      */
     @Override
     public <T> T resume(DefaultAgenticScope agenticScope, Class<T> resultType) {
-        Class<T> boxedResultType = boxed(resultType);
+        checkStoredScopesHaveANameOfTheirOwn();
         checkResultType(agenticScope, resultType);
         try {
-            return boxedResultType.cast(executeAgentMethod(null, null, agenticScope));
+            Object output = executeAgentMethod(null, null, agenticScope);
+            return outputType() == void.class ? null : boxed(resultType).cast(output);
         } finally {
             agenticScope.rootCallOver();
         }
@@ -585,7 +586,7 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
     /**
      * Refuses a type that the result of this agentic system cannot be returned as: its agentic method returns
      * another one, which is not a subtype of it. An untyped agentic system, and a method declared to return an
-     * {@code Object} or nothing, tell nothing about the result, which is then cast once the system ran.
+     * {@code Object}, tell nothing about the result, which is then cast once the system ran.
      */
     private void checkResultType(DefaultAgenticScope agenticScope, Class<?> resultType) {
         Class<?> declaredType;
@@ -596,21 +597,12 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
             return;
         }
         if (declaredType != Object.class
-                && declaredType != void.class
                 && declaredType != ResultWithAgenticScope.class
                 && !boxed(resultType).isAssignableFrom(boxed(declaredType))) {
             throw new IllegalArgumentException("Cannot resume the AgenticScope '" + agenticScope.memoryId()
                     + "' for a result of type " + resultType.getName() + ": the agentic system '" + name
                     + "' returns " + declaredType.getName() + ". Ask for that type, or for a supertype of it.");
         }
-    }
-
-    /**
-     * @return the wrapper of a primitive type, and any other type as it is
-     */
-    @SuppressWarnings("unchecked")
-    private static <T> Class<T> boxed(Class<T> type) {
-        return (Class<T>) MethodType.methodType(type).wrap().returnType();
     }
 
     /**
