@@ -555,6 +555,19 @@ test('reports broken reference data at the line of the class, and never throws',
     ]);
     assert.match(problemsOf(page, { ...FILES, '.generated/reference/index.json': '{}' })[0],
         /^docs\/page\.md:1: .*index\.json has no "classes" and "simpleNames" objects; run `npm run reference` again$/);
+    const malformed = { ...FIXTURE_MODEL, builders: [{ factory: 'builder()', type: 'FixtureChatModel.Builder', options: [{ name: 'x' }] }] };
+    assert.match(problemsOf(page, withClass(malformed))[0],
+        /^docs\/page\.md:2: reference FixtureChatModel: the reference data of langchain4j-fixture\.json cannot be read \(.*\); run `npm run reference` again$/);
+});
+
+test('finds only classes that the index lists, never names that every object has', () => {
+    for (const name of ['constructor', 'toString', 'Object.prototype']) {
+        assert.match(problemsOf(`\`\`\`reference\n${name}\n\`\`\`\n`)[0], /not in the reference data/);
+    }
+    const index = JSON.parse(REFERENCE['.generated/reference/index.json']);
+    index.classes['dev.langchain4j.model.fixture.FixtureChatModel'] = '../outside';
+    assert.match(problemsOf('```reference\nFixtureChatModel\n```\n', { ...FILES, '.generated/reference/index.json': JSON.stringify(index) })[0],
+        /index\.json gives no valid artifact for dev\.langchain4j\.model\.fixture\.FixtureChatModel/);
 });
 
 test('reports missing reference data and says how to make it', () => {

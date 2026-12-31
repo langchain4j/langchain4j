@@ -66,6 +66,7 @@ const DEFAULT_GROUP = 'dev.langchain4j';
 const SPRING_BOOT_STARTER = /-spring-boot\d*-starter$/;
 const COORDINATE = /^(?:([A-Za-z0-9_.-]+):)?([A-Za-z0-9_.-]+)$/;
 const CLASS_NAME = /^[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)*$/;
+const ARTIFACT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const DEFAULT_LEGEND = 'An empty *Default* means that the code has no fixed default for this option. The value may '
     + 'then come from other settings or from the provider: see the description.';
 const CAPABILITY_VALUES = { true: '✅ Yes', false: '❌ No', varies: 'Varies by model or configuration', 'not-tested': 'Not tested' };
@@ -330,9 +331,18 @@ function referenceTables(lines, openIndex, closeIndex, { release, reference, cac
     }
     const output = [];
     for (const { name, lineIndex } of names) {
-        const type = findClass(name, data, reference, cache, message => report(lineIndex, `reference ${name}: ${message}`));
+        const classReport = message => report(lineIndex, `reference ${name}: ${message}`);
+        const type = findClass(name, data, reference, cache, classReport);
         if (type) {
-            output.push(...(output.length > 0 ? [''] : []), ...classTables(type, release));
+            let tables;
+            try {
+                tables = classTables(type, release);
+            } catch (error) {
+                classReport(`the reference data of ${type.module.artifactId}.json cannot be read (${error.message}); `
+                    + 'run `npm run reference` again');
+                continue;
+            }
+            output.push(...(output.length > 0 ? [''] : []), ...tables);
         }
     }
     return output;
@@ -358,8 +368,8 @@ function readReference(reference, cache) {
 
 function findClass(name, { index }, reference, cache, report) {
     const qualifiedNames = name.includes('.')
-        ? (index.classes[name] ? [name] : [])
-        : (index.simpleNames[name] ?? []);
+        ? (Object.hasOwn(index.classes, name) ? [name] : [])
+        : (Object.hasOwn(index.simpleNames, name) && Array.isArray(index.simpleNames[name]) ? index.simpleNames[name] : []);
     if (qualifiedNames.length === 0) {
         report('not in the reference data, which has the public classes that implement an integration interface '
             + '(ChatModel, EmbeddingStore, ...) and have a static builder() or ...Builder() method');
@@ -370,6 +380,10 @@ function findClass(name, { index }, reference, cache, report) {
         return undefined;
     }
     const artifact = index.classes[qualifiedNames[0]];
+    if (typeof artifact !== 'string' || !ARTIFACT_ID.test(artifact)) {
+        report(`index.json gives no valid artifact for ${qualifiedNames[0]}; run \`npm run reference\` again`);
+        return undefined;
+    }
     const key = `reference:${artifact}`;
     if (!cache.has(key)) {
         cache.set(key, readArtifact(path.join(reference, `${artifact}.json`)));
