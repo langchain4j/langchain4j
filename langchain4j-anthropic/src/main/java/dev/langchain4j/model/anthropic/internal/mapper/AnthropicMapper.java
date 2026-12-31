@@ -5,7 +5,6 @@ import static dev.langchain4j.internal.JsonSchemaElementUtils.toMap;
 import static dev.langchain4j.internal.ToolSpecificationUtils.isEffectivelyStrict;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.Utils.isNotNullOrBlank;
-import static dev.langchain4j.internal.Utils.isNotNullOrEmpty;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static dev.langchain4j.internal.Utils.isNullOrEmpty;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
@@ -16,6 +15,7 @@ import static dev.langchain4j.model.anthropic.internal.client.Json.fromJson;
 import static dev.langchain4j.model.anthropic.internal.client.Json.toJson;
 import static dev.langchain4j.model.output.FinishReason.LENGTH;
 import static dev.langchain4j.model.output.FinishReason.OTHER;
+import static dev.langchain4j.model.output.FinishReason.SCHEMA_ENFORCEMENT_FAILED;
 import static dev.langchain4j.model.output.FinishReason.STOP;
 import static dev.langchain4j.model.output.FinishReason.TOOL_EXECUTION;
 import static java.util.Collections.emptyList;
@@ -117,10 +117,7 @@ public class AnthropicMapper {
     }
 
     public static List<AnthropicMessage> toAnthropicMessages(
-            List<ChatMessage> messages,
-            boolean sendThinking,
-            boolean midConversationSystemMessages,
-            String cacheTtl) {
+            List<ChatMessage> messages, boolean sendThinking, boolean midConversationSystemMessages, String cacheTtl) {
 
         List<AnthropicMessage> anthropicMessages = new ArrayList<>();
         List<AnthropicMessageContent> toolContents = new ArrayList<>();
@@ -214,14 +211,15 @@ public class AnthropicMapper {
 
             if (content instanceof TextContent textContent) {
                 if (applyCache) {
-                    anthropicContents.add(
-                            new AnthropicTextContent(textContent.text(), AnthropicCacheType.EPHEMERAL.cacheControl(cacheTtl)));
+                    anthropicContents.add(new AnthropicTextContent(
+                            textContent.text(), AnthropicCacheType.EPHEMERAL.cacheControl(cacheTtl)));
                 } else {
                     anthropicContents.add(new AnthropicTextContent(textContent.text()));
                 }
             } else if (content instanceof ImageContent imageContent) {
                 Image image = imageContent.image();
-                AnthropicCacheControl cacheControl = applyCache ? AnthropicCacheType.EPHEMERAL.cacheControl(cacheTtl) : null;
+                AnthropicCacheControl cacheControl =
+                        applyCache ? AnthropicCacheType.EPHEMERAL.cacheControl(cacheTtl) : null;
                 if (image.url() != null) {
                     anthropicContents.add(
                             AnthropicImageContent.fromUrl(image.url().toString(), cacheControl));
@@ -233,7 +231,8 @@ public class AnthropicMapper {
                 }
             } else if (content instanceof PdfFileContent pdfFileContent) {
                 PdfFile pdfFile = pdfFileContent.pdfFile();
-                AnthropicCacheControl cacheControl = applyCache ? AnthropicCacheType.EPHEMERAL.cacheControl(cacheTtl) : null;
+                AnthropicCacheControl cacheControl =
+                        applyCache ? AnthropicCacheType.EPHEMERAL.cacheControl(cacheTtl) : null;
                 if (pdfFile.url() != null) {
                     anthropicContents.add(
                             AnthropicPdfContent.fromUrl(pdfFile.url().toString(), cacheControl));
@@ -315,7 +314,8 @@ public class AnthropicMapper {
                     .id(map.get("id") instanceof String id ? id : null)
                     .name(map.get("name") instanceof String name ? name : null)
                     .build();
-            if ("thinking".equals(type) && !(map.get("signature") instanceof String signature && !signature.isBlank())) {
+            if ("thinking".equals(type)
+                    && !(map.get("signature") instanceof String signature && !signature.isBlank())) {
                 return false;
             }
             if ("tool_use".equals(type)) {
@@ -648,6 +648,7 @@ public class AnthropicMapper {
             case "end_turn", "stop_sequence" -> STOP;
             case "max_tokens" -> LENGTH;
             case "tool_use" -> TOOL_EXECUTION;
+            case "schema_enforcement_failed" -> SCHEMA_ENFORCEMENT_FAILED;
             default -> OTHER;
         };
     }

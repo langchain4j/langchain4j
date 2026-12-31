@@ -56,6 +56,9 @@ public enum CompensationReason {
      * this tool was one of them and had executed successfully, so it was rolled back (or its rollback was attempted,
      * when the compensating action failed). The tools of the earlier tool-calling rounds are kept. When a tool of the
      * cut-off response failed, the reason is the one of that failure instead.
+     * <p>
+     * The same applies to a response the provider could not keep to the requested JSON schema, which fails the
+     * invocation with a {@code SchemaEnforcementFailedException}.
      *
      * @since 1.26.0
      */
