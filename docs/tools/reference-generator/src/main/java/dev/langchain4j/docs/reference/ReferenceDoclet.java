@@ -74,7 +74,7 @@ import javax.tools.ToolProvider;
  * Reads the builders of the integration classes and writes one JSON file per artifact. Started by
  * {@link ReferenceGenerator}, which passes the modules, the output and overrides folders, and the report file.
  */
-public class ReferenceDoclet implements Doclet {
+public final class ReferenceDoclet implements Doclet {
 
     /** The interfaces whose implementations go into the reference. */
     static final Set<String> INTEGRATION_INTERFACES = Set.of(
@@ -236,6 +236,12 @@ public class ReferenceDoclet implements Doclet {
             count("artifacts", files.size() - 1);
         } catch (RuntimeException | IOException e) {
             problems.add("the reference doclet failed: " + e);
+        } finally {
+            try {
+                fileManager.close();
+            } catch (IOException e) {
+                problems.add("the reference doclet could not close its file manager: " + e);
+            }
         }
         writeReport();
         return problems.isEmpty();

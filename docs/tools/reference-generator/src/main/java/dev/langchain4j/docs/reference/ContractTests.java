@@ -192,7 +192,12 @@ final class ContractTests {
      * {@code referenceClasses} (qualified names) count as built types.
      */
     static Result read(List<Path> roots, Set<String> referenceClasses) throws IOException {
-        return new ContractTests(roots, referenceClasses).read();
+        ContractTests reader = new ContractTests(roots, referenceClasses);
+        try {
+            return reader.read();
+        } finally {
+            reader.fileManager.close();
+        }
     }
 
     private Result read() throws IOException {
