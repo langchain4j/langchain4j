@@ -38,7 +38,7 @@ class ToolExecutionHelper {
             if (result.getStructuredContent() != null) {
                 String resultText = McpJson.serialize(result.getStructuredContent());
                 if (applicationError && !ignoreApplicationLevelErrors) {
-                    throw applicationError(resultText);
+                    throw applicationError(resultText, attributes);
                 }
                 return ToolExecutionResult.builder()
                         .result(result.getStructuredContent())
@@ -52,7 +52,9 @@ class ToolExecutionHelper {
                 ToolExecutionResult toolExecutionResult =
                         toolResultConverter.convert(result.getContent(), applicationError);
                 if (applicationError && !ignoreApplicationLevelErrors) {
-                    throw applicationError(errorMessage(toolExecutionResult, result.getContent()));
+                    throw applicationError(
+                            errorMessage(toolExecutionResult, result.getContent()),
+                            mergeAttributes(toolExecutionResult, attributes));
                 }
                 return withAttributes(toolExecutionResult, attributes);
             }
@@ -77,8 +79,11 @@ class ToolExecutionHelper {
      * {@link McpApplicationErrorException}, which is visible to the LLM. When the server sent no text there
      * is nothing to show the model, so it stays an ordinary {@link ToolExecutionException}.
      */
-    private static ToolExecutionException applicationError(String text) {
-        return isNullOrBlank(text) ? new ToolExecutionException(text) : new McpApplicationErrorException(text);
+    private static ToolExecutionException applicationError(String text, Map<String, Object> attributes) {
+        // Preserve the cause synthesized by ToolExecutionException(String) for the no-text case.
+        return isNullOrBlank(text)
+                ? new ToolExecutionException(text, new RuntimeException(text), null, attributes)
+                : new McpApplicationErrorException(text, attributes);
     }
 
     /**
@@ -121,9 +126,18 @@ class ToolExecutionHelper {
         if (attributes.isEmpty()) {
             return result;
         }
+        return result.toBuilder()
+                .attributes(mergeAttributes(result, attributes))
+                .build();
+    }
+
+    private static Map<String, Object> mergeAttributes(ToolExecutionResult result, Map<String, Object> attributes) {
+        if (attributes.isEmpty()) {
+            return result.attributes();
+        }
         Map<String, Object> mergedAttributes = new HashMap<>(attributes);
         mergedAttributes.putAll(result.attributes());
-        return result.toBuilder().attributes(mergedAttributes).build();
+        return mergedAttributes;
     }
 
     private static String errorMessage(ToolExecutionResult toolExecutionResult, List<Map<String, Object>> content) {
@@ -156,5 +170,4 @@ class ToolExecutionHelper {
         }
         return "";
     }
-
 }

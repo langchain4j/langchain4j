@@ -2,6 +2,8 @@ package dev.langchain4j.exception;
 
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 
+import java.util.Map;
+
 /**
  * A {@link ToolExecutionException} whose message is written for the LLM, so it implements
  * {@link ToolErrorVisibleToLlm}: error handlers that honor that interface send the message to the LLM
@@ -32,6 +34,16 @@ public class LlmVisibleToolExecutionException extends ToolExecutionException imp
      */
     public LlmVisibleToolExecutionException(String message, Throwable cause) {
         super(ensureNotBlank(message, "message"), cause);
+    }
+
+    /**
+     * @param message the text to send to the LLM, written for the LLM. Must not be blank.
+     * @param cause the original error. It is not sent to the LLM.
+     * @param attributes application-specific attributes. They are not sent to the LLM.
+     * @since 1.26.0
+     */
+    public LlmVisibleToolExecutionException(String message, Throwable cause, Map<String, Object> attributes) {
+        super(ensureNotBlank(message, "message"), cause, null, attributes);
     }
 
     @Override

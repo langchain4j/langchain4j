@@ -748,10 +748,12 @@ so they are stored in the chat memory together with the message.
 Keep this in mind when the chat memory is persisted, and see
 [Tool Result Attributes](tools.md#tool-result-attributes) for more details.
 
-If the tool returns an application-level error (`"isError": true` in the tool result), the call ends with an
-`McpApplicationErrorException`, a subclass of `ToolExecutionException`, and the `_meta` of the failed response
-is not available. It is still delivered to `McpClientListener.afterExecuteTool()`, which receives the complete
-raw response.
+If the tool returns an application-level error (`"isError": true` in the tool result), the client throws an
+`McpApplicationErrorException`, a subclass of `ToolExecutionException` (or a plain `ToolExecutionException`
+if the error has no text). The failed result's `_meta` is available through `ToolExecutionException.attributes()`
+with the same mapping and reserved-key filtering as for successful results. The map is unmodifiable and
+empty when no attributes are present. These attributes are for the application, not the LLM.
+The complete response is also delivered to `McpClientListener.afterExecuteTool()`.
 
 An application-level error is how an MCP server tells the *model* that a tool did not succeed, so its text is
 written for the LLM. `McpApplicationErrorException` therefore implements `ToolErrorVisibleToLlm`: with a tool
