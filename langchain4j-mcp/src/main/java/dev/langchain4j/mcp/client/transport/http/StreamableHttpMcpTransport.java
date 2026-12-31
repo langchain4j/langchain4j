@@ -39,6 +39,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -75,6 +76,10 @@ public class StreamableHttpMcpTransport implements McpTransport {
     private final SSLContext sslContext;
     // Legacy protocol only (up to 2025-11-25) — stored for 404 reinitialize
     private volatile Initialization initialization;
+    // Legacy protocol only: the latest renewal, shared by all requests that find the same session expired
+    private SessionRenewal sessionRenewal;
+    // guards the two fields above; held only to decide who renews the session, not during the renewal
+    private final Object sessionLock = new Object();
     private final AtomicReference<String> mcpSessionId = new AtomicReference<>();
     private volatile boolean modernProtocol;
     private volatile String protocolVersionHeader;
@@ -239,22 +244,77 @@ public class StreamableHttpMcpTransport implements McpTransport {
         }
         try {
             Initialization captured = new Initialization(operation, captureRequestContext());
-            initialization = captured;
-            return initializeSession(captured);
+            SessionRenewal renewal;
+            synchronized (sessionLock) {
+                initialization = captured;
+                renewal = new SessionRenewal(mcpSessionId.get(), new CompletableFuture<>());
+                sessionRenewal = renewal;
+            }
+            return initializeSession(captured, renewal);
         } catch (RuntimeException e) {
             return CompletableFuture.failedFuture(e);
         }
     }
 
-    private CompletableFuture<String> initializeSession(Initialization captured) {
+    /**
+     * Makes sure that the given expired session gets replaced, with one initialization shared by all requests that
+     * find it expired. If each request sent its own, they would all use the same JSON-RPC id, and only the last one
+     * would receive a response.
+     */
+    private CompletableFuture<String> renewSession(@Nullable String expiredSessionId) {
+        Initialization captured;
+        SessionRenewal renewal;
+        synchronized (sessionLock) {
+            captured = initialization;
+            if (captured == null) {
+                return CompletableFuture.failedFuture(new IllegalStateException("No initialization request available"));
+            }
+            // another request is already renewing this session: wait for its result
+            // (checked first, because the session ID changes before the renewal is finished)
+            SessionRenewal latest = sessionRenewal;
+            if (latest != null
+                    && !latest.result().isDone()
+                    && Objects.equals(latest.expiredSessionId(), expiredSessionId)) {
+                return latest.result();
+            }
+            // this 404 came late and the session has already been replaced: the request can be retried right away
+            if (!Objects.equals(mcpSessionId.get(), expiredSessionId)) {
+                return CompletableFuture.completedFuture(null);
+            }
+            // nobody has renewed this session yet: this request does it
+            renewal = new SessionRenewal(expiredSessionId, new CompletableFuture<>());
+            sessionRenewal = renewal;
+        }
+        initializeSession(captured, renewal);
+        return renewal.result();
+    }
+
+    /**
+     * Ends the renewal in progress, so that the requests waiting for it fail instead of waiting forever.
+     */
+    private void cancelSessionRenewal() {
+        SessionRenewal renewal;
+        synchronized (sessionLock) {
+            initialization = null;
+            renewal = sessionRenewal;
+            sessionRenewal = null;
+        }
+        if (renewal != null) {
+            renewal.result().cancel(false);
+        }
+    }
+
+    private CompletableFuture<String> initializeSession(Initialization captured, SessionRenewal renewal) {
         CompletableFuture<String> completableFuture =
                 execute(new McpCallContext(null, captured.request()), false, true, captured.context());
         initializeInProgress.set(completableFuture);
         return completableFuture
                 .whenComplete((response, error) -> initializeInProgress.compareAndSet(completableFuture, null))
+                // The renewal waits for this notification. If a 404 made the notification wait for the renewal, both
+                // would wait forever, so it is sent as a retry, which fails right away on a 404.
                 .thenCompose(originalResponse -> execute(
                                 new McpCallContext(null, new McpInitializationNotification()),
-                                false,
+                                true,
                                 false,
                                 captured.context())
                         .thenApply(ignored -> originalResponse))
@@ -263,11 +323,21 @@ public class StreamableHttpMcpTransport implements McpTransport {
                         return startSubsidiaryChannel(true, captured.context()).thenApply(ignored -> originalResponse);
                     }
                     return CompletableFuture.completedFuture(originalResponse);
+                })
+                .whenComplete((response, error) -> {
+                    if (error != null) {
+                        renewal.result().completeExceptionally(error);
+                    } else {
+                        renewal.result().complete(response);
+                    }
                 });
     }
 
     private HttpRequest createRequest(
-            McpJsonRpcMessage message, McpCallContext callContext, Map<String, String> customHeaders) {
+            McpJsonRpcMessage message,
+            McpCallContext callContext,
+            Map<String, String> customHeaders,
+            @Nullable String sessionId) {
         String body = McpJson.serialize(message);
         if (logRequests) {
             trafficLog.info("Request: {}", body);
@@ -304,7 +374,6 @@ public class StreamableHttpMcpTransport implements McpTransport {
             }
         } else {
             // Legacy: send Mcp-Session-Id
-            String sessionId = mcpSessionId.get();
             if (sessionId != null && !(message instanceof McpInitializeRequest)) {
                 builder.addHeader("Mcp-Session-Id", sessionId);
             }
@@ -511,11 +580,12 @@ public class StreamableHttpMcpTransport implements McpTransport {
         if (future.isDone()) {
             return;
         }
-        HttpRequest request = createRequest(context.message(), context, headers);
+        String sessionId = mcpSessionId.get();
+        HttpRequest request = createRequest(context.message(), context, headers, sessionId);
         if (expectResponse && context.message().getId() != null) {
             operationHandler.expectResponse(context.message().getId(), future);
         }
-        HttpExchange exchange = new HttpExchange(context, isRetry, expectResponse, future, requestContext);
+        HttpExchange exchange = new HttpExchange(context, isRetry, expectResponse, future, requestContext, sessionId);
         send(request, exchange);
     }
 
@@ -625,7 +695,7 @@ public class StreamableHttpMcpTransport implements McpTransport {
         subsidiaryChannelEstablished = false;
         subsidiaryLastEventId.set(null);
         activeExchanges.forEach(HttpExchange::cancel);
-        initialization = null;
+        cancelSessionRenewal();
         initializeInProgress.set(null);
         mcpSessionId.set(null);
     }
@@ -634,7 +704,7 @@ public class StreamableHttpMcpTransport implements McpTransport {
     public void close() throws IOException {
         if (closed.compareAndSet(false, true)) {
             activeExchanges.forEach(HttpExchange::cancel);
-            initialization = null;
+            cancelSessionRenewal();
             if (ownedHttpClient != null) {
                 try {
                     ownedHttpClient.close();
@@ -656,6 +726,8 @@ public class StreamableHttpMcpTransport implements McpTransport {
 
     private record Initialization(McpInitializeRequest request, CapturedContext context) {}
 
+    private record SessionRenewal(@Nullable String expiredSessionId, CompletableFuture<String> result) {}
+
     /**
      * One HTTP exchange. The HTTP SPI owns byte delivery and cancellation; MCP retains response
      * dispatch, session recovery and the lifetime of the subsidiary channel.
@@ -669,6 +741,7 @@ public class StreamableHttpMcpTransport implements McpTransport {
         private final boolean firstAttempt;
         private final CompletableFuture<Void> opened;
         private final CapturedContext requestContext;
+        private final String sessionId;
         private final boolean modern = modernProtocol;
         private final AtomicBoolean finished = new AtomicBoolean();
         private final StringBuilder body = new StringBuilder();
@@ -687,7 +760,8 @@ public class StreamableHttpMcpTransport implements McpTransport {
                 boolean retry,
                 boolean expectResponse,
                 CompletableFuture<String> future,
-                CapturedContext requestContext) {
+                CapturedContext requestContext,
+                @Nullable String sessionId) {
             this.context = context;
             this.retry = retry;
             this.expectResponse = expectResponse;
@@ -695,6 +769,7 @@ public class StreamableHttpMcpTransport implements McpTransport {
             this.firstAttempt = false;
             this.opened = null;
             this.requestContext = requestContext;
+            this.sessionId = sessionId;
             future.whenComplete((result, error) -> {
                 if (error != null) {
                     cancel();
@@ -710,6 +785,7 @@ public class StreamableHttpMcpTransport implements McpTransport {
             this.firstAttempt = firstAttempt;
             this.opened = opened;
             this.requestContext = requestContext;
+            this.sessionId = null;
         }
 
         @Override
@@ -909,12 +985,7 @@ public class StreamableHttpMcpTransport implements McpTransport {
                     future.completeExceptionally(new HttpException(
                             404, "Session expired again after reinitialization: server returned status code 404"));
                 } else {
-                    Initialization captured = initialization;
-                    if (captured == null) {
-                        future.completeExceptionally(new IllegalStateException("No initialization request available"));
-                        return;
-                    }
-                    initializeSession(captured).whenComplete((ignored, initializationError) -> {
+                    renewSession(sessionId).whenComplete((ignored, initializationError) -> {
                         if (!future.isDone()) {
                             runInContext(() -> {
                                 if (future.isDone()) {
