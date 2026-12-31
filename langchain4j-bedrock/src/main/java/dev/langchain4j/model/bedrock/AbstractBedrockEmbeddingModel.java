@@ -1,7 +1,6 @@
 package dev.langchain4j.model.bedrock;
 
 import static dev.langchain4j.internal.RetryUtils.withRetryMappingExceptions;
-
 import static dev.langchain4j.internal.Utils.copy;
 
 import dev.langchain4j.Internal;
@@ -68,7 +67,8 @@ abstract class AbstractBedrockEmbeddingModel<T extends BedrockEmbeddingResponse>
         final List<Map<String, Object>> requestParameters = getRequestParameters(textSegments);
         final List<T> responses = requestParameters.stream()
                 .map(Json::toJson)
-                .map(body -> withRetryMappingExceptions(() -> invoke(body), maxRetries, BedrockExceptionMapper.INSTANCE))
+                .map(body ->
+                        withRetryMappingExceptions(() -> invoke(body), maxRetries, BedrockExceptionMapper.INSTANCE))
                 .map(invokeModelResponse -> invokeModelResponse.body().asUtf8String())
                 .map(response -> Json.fromJson(response, getResponseClassType()))
                 .collect(Collectors.toList());
@@ -196,6 +196,10 @@ abstract class AbstractBedrockEmbeddingModel<T extends BedrockEmbeddingResponse>
         private Integer maxRetries;
         private boolean isMaxRetriesSet;
         private List<EmbeddingModelListener> listeners;
+
+        boolean hasCustomClient() {
+            return client != null;
+        }
 
         public B client(BedrockRuntimeClient client) {
             this.client = client;
