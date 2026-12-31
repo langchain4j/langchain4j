@@ -59,6 +59,7 @@ final class BackpressuredHttpStreamingEventPublisher implements Publisher<HttpSt
         private Subscriber<? super HttpStreamingEvent> downstream;
         private final AtomicInteger draining = new AtomicInteger();
         private CompletableFuture<HttpResponse<Publisher<List<ByteBuffer>>>> future;
+        private Publisher<List<ByteBuffer>> body;
         private Subscription bodySubscription;
         private ServerSentEventParser.Incremental incremental;
         private HttpStreamingEvent responseEvent;
@@ -67,6 +68,7 @@ final class BackpressuredHttpStreamingEventPublisher implements Publisher<HttpSt
         private ByteArrayOutputStream errorBody;
         private int statusCode;
         private long demand;
+        private boolean bodySubscribed;
         private boolean bodyRequested;
         private boolean bodyComplete;
         private boolean flushed;
@@ -85,7 +87,7 @@ final class BackpressuredHttpStreamingEventPublisher implements Publisher<HttpSt
             }
             try {
                 CompletableFuture<HttpResponse<Publisher<List<ByteBuffer>>>> sendFuture =
-                        client.sendAsync(request, HttpResponse.BodyHandlers.ofPublisher());
+                        client.sendAsync(request, this::bodySubscriber);
                 boolean cancel;
                 synchronized (this) {
                     future = sendFuture;
@@ -106,6 +108,43 @@ final class BackpressuredHttpStreamingEventPublisher implements Publisher<HttpSt
             } catch (Throwable throwable) {
                 fail(throwable);
             }
+        }
+
+        /**
+         * Keeps the response body as soon as the JDK client creates it, which is before the response
+         * reaches the future. A cancellation can complete the future while the response is on its way
+         * to it: the response is then never delivered, and its body can only be released from here.
+         * The JDK client does not terminate, and so does not close, while a body is neither read nor
+         * cancelled.
+         */
+        private HttpResponse.BodySubscriber<Publisher<List<ByteBuffer>>> bodySubscriber(
+                HttpResponse.ResponseInfo responseInfo) {
+            HttpResponse.BodySubscriber<Publisher<List<ByteBuffer>>> bodySubscriber =
+                    HttpResponse.BodySubscribers.ofPublisher();
+            bodySubscriber.getBody().thenAccept(this::bodyCreated);
+            return bodySubscriber;
+        }
+
+        private void bodyCreated(Publisher<List<ByteBuffer>> created) {
+            boolean cancel;
+            synchronized (this) {
+                body = created;
+                cancel = terminated;
+            }
+            if (cancel) {
+                subscribeToBody(created);
+            }
+        }
+
+        /** Subscribes to the body once; {@link #onSubscribe} cancels it at once after termination. */
+        private void subscribeToBody(Publisher<List<ByteBuffer>> publisher) {
+            synchronized (this) {
+                if (bodySubscribed) {
+                    return;
+                }
+                bodySubscribed = true;
+            }
+            publisher.subscribe(this);
         }
 
         private void responseReceived(HttpResponse<Publisher<List<ByteBuffer>>> response) {
@@ -132,7 +171,7 @@ final class BackpressuredHttpStreamingEventPublisher implements Publisher<HttpSt
                 fail(throwable);
             }
             try {
-                response.body().subscribe(this);
+                subscribeToBody(response.body());
             } catch (Throwable throwable) {
                 fail(throwable);
             }
@@ -167,16 +206,21 @@ final class BackpressuredHttpStreamingEventPublisher implements Publisher<HttpSt
 
         private void cancelHttpRequest() {
             CompletableFuture<?> sendFuture;
-            Subscription body;
+            Publisher<List<ByteBuffer>> publisher;
+            Subscription subscription;
             synchronized (this) {
                 sendFuture = future;
-                body = bodySubscription;
+                publisher = body;
+                subscription = bodySubscription;
             }
             if (sendFuture != null) {
                 sendFuture.cancel(true);
             }
-            if (body != null) {
-                body.cancel();
+            if (subscription != null) {
+                subscription.cancel();
+            } else if (publisher != null) {
+                // the response may never reach the future cancelled above: release its body from here
+                subscribeToBody(publisher);
             }
         }
 

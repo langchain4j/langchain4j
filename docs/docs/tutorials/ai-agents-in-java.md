@@ -149,7 +149,7 @@ StoryCreator storyCreator = AgenticServices.sequenceBuilder(StoryCreator.class)
         .outputKey("story")
         .build();
 
-String story = storyCreator.createStory("a dragon who is afraid of fire", "children");
+String story = storyCreator.createStory("a girl who builds her first robot", "children");
 ```
 
 To let a model decide which agent to call instead, give the same agents to a supervisor:
@@ -160,7 +160,7 @@ SupervisorAgent supervisor = AgenticServices.supervisorBuilder()
         .subAgents(writer, editor)
         .build();
 
-String result = supervisor.invoke("Write a story about a dragon who is afraid of fire, for children");
+String result = supervisor.invoke("Write a story about a girl who builds her first robot, for children");
 ```
 
 ## Running agents in production
