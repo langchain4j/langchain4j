@@ -225,6 +225,8 @@ public final class ReferenceGenerator {
                     .collect(Collectors.joining(File.pathSeparator));
             List<String> options = List.of(
                     "--ignore-source-errors",
+                    "-Xmaxerrs",
+                    String.valueOf(Integer.MAX_VALUE),
                     "-quiet",
                     "-encoding",
                     "UTF-8",
@@ -267,12 +269,7 @@ public final class ReferenceGenerator {
             if (!Files.exists(reportFile)) {
                 List<String> problems = new ArrayList<>();
                 problems.add("the Javadoc tool stopped before the reference doclet ran");
-                toolErrors.forEach(error -> problems.add(error.getMessage(null)));
-                if (!sourceErrors.isEmpty()) {
-                    problems.add("the first errors in the sources (classes that are not on the class path are expected):");
-                }
-                sourceErrors.forEach(error -> problems.add(
-                        error.getSource().getName() + ":" + error.getLineNumber() + ": " + error.getMessage(null)));
+                problems.addAll(toolProblems(toolErrors, sourceErrors));
                 return new Result(false, problems, List.of(), List.of(), List.of(), Map.of());
             }
             @SuppressWarnings("unchecked")
@@ -287,11 +284,29 @@ public final class ReferenceGenerator {
             List<String> contractTests = (List<String>) report.get("contractTests");
             @SuppressWarnings("unchecked")
             Map<String, Object> statistics = (Map<String, Object>) report.get("statistics");
+            if (!finished && problems.isEmpty()) {
+                problems = new ArrayList<>();
+                problems.add("the Javadoc tool reported errors");
+                problems.addAll(toolProblems(toolErrors, sourceErrors));
+            }
             return new Result(
                     finished && problems.isEmpty(), problems, unreadable, withoutBuilder, contractTests, statistics);
         } finally {
             deleteRecursively(work);
         }
+    }
+
+    private static List<String> toolProblems(
+            List<Diagnostic<? extends JavaFileObject>> toolErrors,
+            List<Diagnostic<? extends JavaFileObject>> sourceErrors) {
+        List<String> problems = new ArrayList<>();
+        toolErrors.forEach(error -> problems.add(error.getMessage(null)));
+        if (!sourceErrors.isEmpty()) {
+            problems.add("the first errors in the sources (classes that are not on the class path are expected):");
+        }
+        sourceErrors.forEach(error -> problems.add(
+                error.getSource().getName() + ":" + error.getLineNumber() + ": " + error.getMessage(null)));
+        return problems;
     }
 
     /** The test sources next to {@code src/main/java}: {@code src/test/java}. */
