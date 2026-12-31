@@ -362,7 +362,7 @@ function findClass(name, { index }, reference, cache, report) {
         : (index.simpleNames[name] ?? []);
     if (qualifiedNames.length === 0) {
         report('not in the reference data, which has the public classes that implement an integration interface '
-            + '(ChatModel, EmbeddingStore, ...) and have a static builder() method');
+            + '(ChatModel, EmbeddingStore, ...) and have a static builder() or ...Builder() method');
         return undefined;
     }
     if (qualifiedNames.length > 1) {
@@ -414,14 +414,18 @@ function classTables(type, release) {
     if (type.since) {
         status.push(sinceText(type.since, type.module, release));
     }
-    const output = [
-        `**\`${type.name}\` builder options** (${status.join(', ')})`,
+    const builders = type.builders ?? [];
+    const output = builders.flatMap((builder, i) => [
+        ...(i > 0 ? [''] : []),
+        builders.length === 1
+            ? `**\`${type.name}\` builder options** (${status.join(', ')})`
+            : `**\`${type.name}.${builder.factory}\` options** (${status.join(', ')})`,
         '',
         '| Option | Type | Default | Description |',
         '| --- | --- | --- | --- |',
-        ...type.options.map(option => `| ${code(option.name)} | ${optionTypes(option)} | ${optionDefault(option)} | ${optionDescription(option, type.module, release)} |`),
-    ];
-    if (type.options.some(option => !hasDefault(option))) {
+        ...builder.options.map(option => `| ${code(option.name)} | ${optionTypes(option)} | ${optionDefault(option)} | ${optionDescription(option, type.module, release)} |`),
+    ]);
+    if (builders.some(builder => builder.options.some(option => !hasDefault(option)))) {
         output.push('', DEFAULT_LEGEND);
     }
     if (type.capabilities && Object.keys(type.capabilities.values).length > 0) {

@@ -189,10 +189,12 @@ fails there when a `reference` block or a file in `reference/` names it, and a r
 
 - **Classes:** public classes that implement an integration interface (`ChatModel`, `EmbeddingModel`,
   `EmbeddingStore`, `ContentRetriever`, `WebSearchEngine`, `DocumentParser`, `ModelCatalog`, `TokenCountEstimator`
-  and others, listed in `ReferenceDoclet.INTEGRATION_INTERFACES`) and have a `public static builder()` method without
-  parameters.
+  and others, listed in `ReferenceDoclet.INTEGRATION_INTERFACES`) and have a builder factory: a `public static`
+  method named `builder` or `...Builder` that returns a class.
 - **Options:** the public methods of the builder (and of its superclasses) that return the builder, except `self()`.
-  Overloads are one row; a status that only some overloads have names them.
+  Overloads are one row; a status that only some overloads have names them. A class with several builder factories
+  (for example `PgVectorEmbeddingStore.builder()` and `PgVectorEmbeddingStore.datasourceBuilder()`) gets one table
+  per factory, headed by the factory call; `builder()` comes first.
 - **Defaults:** read from the code when the value is a literal, a constant, an enum constant,
   `Duration.ofSeconds(<number>)` (and the other `Duration.ofX` methods) or a `static final` field set to one of these,
   and the class sets the option in one of these ways:
@@ -200,7 +202,9 @@ fails there when a `reference` block or a file in `reference/` names it, and a r
     getOrDefault(parameters.<getter>(), <value>))`, where the default request parameters come first;
   - `getOrDefault(<parameter>, <value>)` in the constructor that `build()` calls with the builder fields, as in
     `new X(this.a, this.b)`;
-  - a private `boolean` builder field without an initializer that only its setter sets: the default is `false`.
+  - a private `boolean` builder field without an initializer that only its setter sets: the default is `false`;
+  - a builder that passes the option to another builder of the class, as in `new DatasourceBuilder().table(builder.table)`:
+    the default of that builder's option.
 
   Any other default leaves the cell empty, and one line under the table explains what an empty cell means: the
   generator never guesses.
@@ -221,7 +225,8 @@ fails there when a `reference` block or a file in `reference/` names it, and a r
   }
   ```
 
-  `description` replaces the Javadoc sentence. The run fails when this file names a class or an option that does not
+  `description` replaces the Javadoc sentence. An option override applies to every builder of the class that has
+  the option. The run fails when this file names a class or an option that does not
   exist, or sets a default that the code already gives.
 - **Contract test results:** read from the `src/test/java` folders, from the contract tests of `langchain4j-core`
   (`AbstractChatModelIT`, `AbstractStreamingChatModelIT`, `AbstractEmbeddingModelIT`, `AbstractDecisionModelIT`,
@@ -264,7 +269,7 @@ To see what was read, run the generator with `--verbose`:
 npm run reference -- --verbose
 ```
 
-It also lists the classes without a `builder()` method, the builders it could not read, and the contract tests that
+It also lists the classes without a builder factory, the builders it could not read, and the contract tests that
 were skipped or that build no class of their own module.
 
 ### Blog

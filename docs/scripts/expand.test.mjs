@@ -71,17 +71,20 @@ const FIXTURE_MODEL = {
     since: null,
     experimental: true,
     deprecated: false,
-    builder: 'FixtureChatModel.Builder',
-    options: [
-        { name: 'baseUrl', default: 'https://fixture.example.com', defaultSource: 'code', signatures: [signature(['String'], { description: 'Sets the base URL.' })] },
-        { name: 'maxRetries', default: 3, defaultSource: 'override', signatures: [signature(['Integer'], { since: '1.26.0' })] },
-        { name: 'mode', default: 'FixtureMode.FAST', defaultSource: 'code', defaultExpression: true, signatures: [signature(['FixtureMode'])] },
-        { name: 'modelName', default: null, defaultSource: null, signatures: [signature(['String'], { description: 'Sets the model.' }), signature(['FixtureModelName'], { description: 'Sets the model.' })] },
-        { name: 'oldOption', default: null, defaultSource: null, signatures: [signature(['Boolean'], { deprecated: true, deprecatedText: 'Use newOption(Boolean) instead.', since: '1.27.0' })] },
-        { name: 'sendThinking', default: false, defaultSource: 'code', signatures: [signature(['Boolean']), signature(['Boolean', 'String'], { experimental: true })] },
-        { name: 'stop', default: null, defaultSource: null, signatures: [signature(['String...'], { deprecated: true, deprecatedText: 'use stop(List) instead' }), signature(['List<String>'], { since: '1.20.0' })] },
-        { name: 'template', default: 'a `b` | c', defaultSource: 'code', signatures: [signature(['Map<String, List<String>>'], { description: 'Uses {{it}} in <b>a</b> | *b* [c] & d_e, see 1.26.0-beta36.', since: 'next' })] },
-    ],
+    builders: [{
+        factory: 'builder()',
+        type: 'FixtureChatModel.Builder',
+        options: [
+            { name: 'baseUrl', default: 'https://fixture.example.com', defaultSource: 'code', signatures: [signature(['String'], { description: 'Sets the base URL.' })] },
+            { name: 'maxRetries', default: 3, defaultSource: 'override', signatures: [signature(['Integer'], { since: '1.26.0' })] },
+            { name: 'mode', default: 'FixtureMode.FAST', defaultSource: 'code', defaultExpression: true, signatures: [signature(['FixtureMode'])] },
+            { name: 'modelName', default: null, defaultSource: null, signatures: [signature(['String'], { description: 'Sets the model.' }), signature(['FixtureModelName'], { description: 'Sets the model.' })] },
+            { name: 'oldOption', default: null, defaultSource: null, signatures: [signature(['Boolean'], { deprecated: true, deprecatedText: 'Use newOption(Boolean) instead.', since: '1.27.0' })] },
+            { name: 'sendThinking', default: false, defaultSource: 'code', signatures: [signature(['Boolean']), signature(['Boolean', 'String'], { experimental: true })] },
+            { name: 'stop', default: null, defaultSource: null, signatures: [signature(['String...'], { deprecated: true, deprecatedText: 'use stop(List) instead' }), signature(['List<String>'], { since: '1.20.0' })] },
+            { name: 'template', default: 'a `b` | c', defaultSource: 'code', signatures: [signature(['Map<String, List<String>>'], { description: 'Uses {{it}} in <b>a</b> | *b* [c] & d_e, see 1.26.0-beta36.', since: 'next' })] },
+        ],
+    }],
     capabilities: {
         tests: ['FixtureChatModelIT', 'FixtureChatModelSmallIT'],
         values: {
@@ -96,7 +99,7 @@ const FIXTURE_MODEL = {
         notes: { supportsStopSequencesParameter: 'the tested model has none, other models | do' },
     },
 };
-const SAME_NAME = (qualifiedName, since = null) => ({ ...FIXTURE_MODEL, name: 'SameName', qualifiedName, since, experimental: false, options: [], capabilities: null });
+const SAME_NAME = (qualifiedName, since = null) => ({ ...FIXTURE_MODEL, name: 'SameName', qualifiedName, since, experimental: false, builders: [{ factory: 'builder()', type: 'SameName.Builder', options: [] }], capabilities: null });
 const REFERENCE = {
     '.generated/reference/index.json': JSON.stringify({
         classes: {
@@ -490,7 +493,7 @@ test('leaves a reference block inside a longer fence alone, and renders a real b
 
 test('reports wrong reference blocks at the line of the problem', () => {
     const notInData = 'not in the reference data, which has the public classes that implement an integration interface '
-        + '(ChatModel, EmbeddingStore, ...) and have a static builder() method';
+        + '(ChatModel, EmbeddingStore, ...) and have a static builder() or ...Builder() method';
     assert.deepEqual(problemsOf('Text\n```reference\nSameName\nNoSuchModel\nnot a name\nFixtureChatModel\nFixtureChatModel\ndev.langchain4j.model.c.SameName\n```\n'), [
         'docs/page.md:5: reference "not a name": expected a class name, for example OpenAiChatModel',
         'docs/page.md:7: reference FixtureChatModel is listed twice',
@@ -506,6 +509,35 @@ test('leaves out the contract test table when no capability has a value', () => 
     const output = expand('```reference\nFixtureChatModel\n```\n', files);
     assert.ok(output.includes('**`FixtureChatModel` builder options**'));
     assert.ok(!output.includes('contract test results'));
+});
+
+test('renders one options table per builder factory, headed by the factory call, with one legend', () => {
+    const option = (name, value) => ({ name, default: value, defaultSource: value === null ? null : 'code', signatures: [signature(['String'])] });
+    const files = withClass({
+        ...FIXTURE_MODEL,
+        capabilities: null,
+        builders: [
+            { factory: 'builder()', type: 'FixtureChatModel.Builder', options: [option('host', null)] },
+            { factory: 'datasourceBuilder()', type: 'FixtureChatModel.DatasourceBuilder', options: [option('table', 'items')] },
+        ],
+    });
+    assert.equal(expand('```reference\nFixtureChatModel\n```\n', files), [
+        '**`FixtureChatModel.builder()` options** (`langchain4j-fixture`, beta, experimental)',
+        '',
+        '| Option | Type | Default | Description |',
+        '| --- | --- | --- | --- |',
+        '| `host` | `String` |  |  |',
+        '',
+        '**`FixtureChatModel.datasourceBuilder()` options** (`langchain4j-fixture`, beta, experimental)',
+        '',
+        '| Option | Type | Default | Description |',
+        '| --- | --- | --- | --- |',
+        '| `table` | `String` | `"items"` |  |',
+        '',
+        'An empty *Default* means that the code has no fixed default for this option. The value may then come from other '
+            + 'settings or from the provider: see the description.',
+        '',
+    ].join('\n'));
 });
 
 test('reports broken reference data at the line of the class, and never throws', () => {

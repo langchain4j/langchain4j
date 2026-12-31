@@ -34,7 +34,7 @@ import javax.tools.ToolProvider;
  * </pre>
  *
  * With {@code --artifacts}, only those artifacts are read (and the output folder then holds only their files).
- * {@code --verbose} also lists the integration classes that have no {@code builder()} method, and the contract tests
+ * {@code --verbose} also lists the integration classes that have no builder factory (a static {@code builder()} or {@code ...Builder()} method), and the contract tests
  * that were skipped, that build no reference class, or whose capability values could not be read.
  *
  * The sources are read by the JDK's Javadoc tool with {@link ReferenceDoclet}. Third-party libraries are not on the
@@ -88,7 +88,7 @@ public final class ReferenceGenerator {
         System.out.println("modules: " + modules.size() + ", time: " + seconds + " s");
         result.unreadable().forEach(builder -> System.out.println("not read: " + builder));
         if (options.containsKey("--verbose")) {
-            result.withoutBuilder().forEach(type -> System.out.println("no builder(): " + type));
+            result.withoutBuilder().forEach(type -> System.out.println("no builder factory: " + type));
             result.contractTests().forEach(note -> System.out.println("contract test: " + note));
         }
         result.problems().forEach(System.err::println);

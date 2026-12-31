@@ -188,6 +188,7 @@ public class ReferenceDoclet implements Doclet {
         for (String counter : List.of(
                 "artifacts",
                 "classes",
+                "classes with several builders",
                 "options",
                 "options with a default from the code",
                 "options with a default from an override",
@@ -347,33 +348,24 @@ public class ReferenceDoclet implements Doclet {
     }
 
     private Optional<Map<String, Object>> readClass(TypeElement type) {
-        Optional<ExecutableElement> builderMethod = ElementFilter.methodsIn(type.getEnclosedElements()).stream()
-                .filter(method -> method.getSimpleName().contentEquals("builder"))
-                .filter(method -> method.getParameters().isEmpty())
-                .filter(method -> method.getModifiers().containsAll(Set.of(Modifier.PUBLIC, Modifier.STATIC)))
-                .findFirst();
-        if (builderMethod.isEmpty()) {
-            List<String> otherBuilders = ElementFilter.methodsIn(type.getEnclosedElements()).stream()
-                    .filter(method -> method.getModifiers().containsAll(Set.of(Modifier.PUBLIC, Modifier.STATIC)))
-                    .filter(method -> method.getSimpleName().toString().toLowerCase(Locale.ROOT).endsWith("builder"))
-                    .map(method -> method.getSimpleName() + "(" + String.join(", ", parameterTypes(method)) + ")")
-                    .sorted()
-                    .toList();
-            if (otherBuilders.isEmpty()) {
-                withoutBuilder.add(type.getQualifiedName().toString());
-            } else {
-                unreadable.add(type.getQualifiedName() + ": no builder() without parameters, only "
-                        + String.join(", ", otherBuilders));
-            }
+        List<Factory> factories = builderFactories(type);
+        if (factories.isEmpty()) {
+            withoutBuilder.add(type.getQualifiedName().toString());
             return Optional.empty();
         }
-        TypeMirror builderType = builderMethod.get().getReturnType();
-        if (builderType.getKind() != TypeKind.DECLARED) {
-            unreadable.add(type.getQualifiedName() + ": builder() returns " + builderType + ", which cannot be read");
-            return Optional.empty();
+        List<TypeElement> builderTypes = factories.stream().map(Factory::builder).toList();
+        List<Map<String, Object>> builders = new ArrayList<>();
+        for (Factory factory : factories) {
+            Map<String, DefaultValue> defaults = readDefaults(type, factory.builder(), builderTypes);
+            List<Map<String, Object>> options = new ArrayList<>();
+            readOptions(factory.builder())
+                    .forEach((name, signatures) -> options.add(option(name, signatures, defaults.get(name))));
+            Map<String, Object> builder = new LinkedHashMap<>();
+            builder.put("factory", factory.call());
+            builder.put("type", factory.type());
+            builder.put("options", options);
+            builders.add(builder);
         }
-        TypeElement builder = (TypeElement) ((DeclaredType) builderType).asElement();
-        Map<String, DefaultValue> defaults = readDefaults(type, builder);
 
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("name", type.getSimpleName().toString());
@@ -383,13 +375,40 @@ public class ReferenceDoclet implements Doclet {
         entry.put("since", since(type).orElse(null));
         entry.put("experimental", isExperimental(type));
         entry.put("deprecated", environment.getElementUtils().isDeprecated(type));
-        entry.put("builder", simpleTypeName(builderType.toString()));
-
-        List<Map<String, Object>> options = new ArrayList<>();
-        readOptions(builder).forEach((name, signatures) -> options.add(option(name, signatures, defaults.get(name))));
-        entry.put("options", options);
+        entry.put("builders", builders);
         count("classes", 1);
+        count("classes with several builders", builders.size() > 1 ? 1 : 0);
         return Optional.of(entry);
+    }
+
+    /** A static method that creates a builder of the class, as {@code builder()} or {@code datasourceBuilder()}. */
+    private record Factory(String call, String type, TypeElement builder) {}
+
+    /**
+     * The public static methods of {@code type} named {@code builder} or {@code ...Builder} that return a class, one
+     * per builder class: {@code builder()} first, then the others in source order. A factory whose return type is not
+     * a class (a type variable, for example) is reported as unreadable.
+     */
+    private List<Factory> builderFactories(TypeElement type) {
+        List<ExecutableElement> methods = ElementFilter.methodsIn(type.getEnclosedElements()).stream()
+                .filter(method -> method.getModifiers().containsAll(Set.of(Modifier.PUBLIC, Modifier.STATIC)))
+                .filter(method -> method.getSimpleName().contentEquals("builder")
+                        || method.getSimpleName().toString().endsWith("Builder"))
+                .sorted(Comparator.comparing(method -> !(method.getSimpleName().contentEquals("builder")
+                        && method.getParameters().isEmpty())))
+                .toList();
+        Map<String, Factory> factories = new LinkedHashMap<>();
+        for (ExecutableElement method : methods) {
+            String call = method.getSimpleName() + "(" + String.join(", ", parameterTypes(method)) + ")";
+            if (method.getReturnType().getKind() != TypeKind.DECLARED) {
+                unreadable.add(type.getQualifiedName() + ": " + call + " returns " + method.getReturnType()
+                        + ", which cannot be read");
+                continue;
+            }
+            TypeElement builder = (TypeElement) ((DeclaredType) method.getReturnType()).asElement();
+            factories.putIfAbsent(builder.getQualifiedName().toString(), new Factory(call, simpleTypeName(method.getReturnType().toString()), builder));
+        }
+        return new ArrayList<>(factories.values());
     }
 
     /**
@@ -742,8 +761,17 @@ public class ReferenceDoclet implements Doclet {
      *   <li>a private {@code boolean} builder field without an initializer that only its own setter sets: {@code
      *       false}.
      * </ul>
+     *
+     * When the class has several builders, a {@code getOrDefault(builder.<field>, ...)} where {@code builder} is
+     * another of them does not count. A builder that passes its field to another one, as in {@code new
+     * DatasourceBuilder().table(builder.table)}, takes the default of that other builder's option.
      */
-    private Map<String, DefaultValue> readDefaults(TypeElement type, TypeElement builder) {
+    private Map<String, DefaultValue> readDefaults(TypeElement type, TypeElement builder, List<TypeElement> builders) {
+        return readDefaults(type, builder, builders, true);
+    }
+
+    private Map<String, DefaultValue> readDefaults(
+            TypeElement type, TypeElement builder, List<TypeElement> builders, boolean followDelegations) {
         Map<String, Map<String, Object>> constants = new HashMap<>();
         Set<String> computed = new HashSet<>();
         BiConsumer<String, Optional<Object>> add = (field, value) -> {
@@ -753,6 +781,14 @@ public class ReferenceDoclet implements Doclet {
                 computed.add(field);
             }
         };
+        Set<String> own = hierarchyNames(builder);
+        Map<String, TypeElement> others = new HashMap<>();
+        for (TypeElement other : builders) {
+            hierarchyNames(other).stream()
+                    .filter(name -> !own.contains(name))
+                    .forEach(name -> others.putIfAbsent(name, other));
+        }
+        Map<String, Map.Entry<TypeElement, String>> delegations = new HashMap<>();
         Map<Path, TypeElement> files = new LinkedHashMap<>();
         for (TypeElement current = type; current != null; current = superclass(current).orElse(null)) {
             TypeElement owner = current;
@@ -761,19 +797,52 @@ public class ReferenceDoclet implements Doclet {
         for (Map.Entry<Path, TypeElement> file : files.entrySet()) {
             CompilationUnitTree unit = parse(file.getKey());
             ConstantResolver resolver = new ConstantResolver(unit, file.getValue());
-            new TreeScanner<Void, Void>() {
+            new TreeScanner<Void, String>() {
                 @Override
-                public Void visitMethodInvocation(MethodInvocationTree invocation, Void unused) {
-                    if (isGetOrDefault(invocation) && invocation.getArguments().size() == 2) {
+                public Void visitMethod(MethodTree method, String unused) {
+                    String builderType = method.getParameters().stream()
+                            .filter(parameter -> parameter.getName().contentEquals("builder"))
+                            .map(parameter -> simpleName(parameter.getType().toString()))
+                            .findFirst()
+                            .orElse(null);
+                    return super.visitMethod(method, builderType);
+                }
+
+                @Override
+                public Void visitMethodInvocation(MethodInvocationTree invocation, String builderType) {
+                    if (isGetOrDefault(invocation)
+                            && invocation.getArguments().size() == 2
+                            && (builderType == null || !others.containsKey(builderType))) {
                         builderField(invocation.getArguments().get(0))
                                 .ifPresent(field -> add.accept(field, resolver.value(fallback(invocation))));
                     }
-                    return super.visitMethodInvocation(invocation, unused);
+                    if (own.contains(builderType)
+                            && invocation.getArguments().size() == 1
+                            && invocation.getMethodSelect() instanceof MemberSelectTree setter) {
+                        builderField(invocation.getArguments().get(0)).ifPresent(field -> createdType(setter)
+                                .map(others::get)
+                                .ifPresent(other -> delegations.putIfAbsent(
+                                        field, Map.entry(other, setter.getIdentifier().toString()))));
+                    }
+                    return super.visitMethodInvocation(invocation, builderType);
                 }
             }.scan(unit, null);
         }
         readConstructorDefaults(type, builder, add);
         readPrimitiveBooleanDefaults(builder, add);
+        if (followDelegations) {
+            delegations.forEach((field, target) -> {
+                if (!constants.containsKey(field) && !computed.contains(field)) {
+                    DefaultValue value = readDefaults(type, target.getKey(), builders, false).get(target.getValue());
+                    if (value != null) {
+                        value.constants().values().forEach(constant -> add.accept(field, Optional.of(constant)));
+                        if (value.computed()) {
+                            add.accept(field, Optional.empty());
+                        }
+                    }
+                }
+            });
+        }
         Map<String, DefaultValue> defaults = new HashMap<>();
         Set<String> fields = new HashSet<>(constants.keySet());
         fields.addAll(computed);
@@ -781,6 +850,30 @@ public class ReferenceDoclet implements Doclet {
             defaults.put(field, new DefaultValue(constants.getOrDefault(field, Map.of()), computed.contains(field)));
         }
         return defaults;
+    }
+
+    private Set<String> hierarchyNames(TypeElement builder) {
+        Set<String> names = new HashSet<>();
+        for (TypeElement current = builder; current != null; current = superclass(current).orElse(null)) {
+            names.add(current.getSimpleName().toString());
+        }
+        return names;
+    }
+
+    private static String simpleName(String typeName) {
+        String raw = typeName.replaceAll("<.*", "");
+        return raw.substring(raw.lastIndexOf('.') + 1);
+    }
+
+    /** The builder that a chain of setters starts from, as {@code DatasourceBuilder} in {@code new DatasourceBuilder().table(...)}. */
+    private static Optional<String> createdType(MemberSelectTree setter) {
+        ExpressionTree receiver = setter.getExpression();
+        while (receiver instanceof MethodInvocationTree call && call.getMethodSelect() instanceof MemberSelectTree select) {
+            receiver = select.getExpression();
+        }
+        return receiver instanceof NewClassTree created
+                ? Optional.of(simpleName(created.getIdentifier().toString()))
+                : Optional.empty();
     }
 
     private static String defaultKey(Object value) {
@@ -1279,7 +1372,7 @@ public class ReferenceDoclet implements Doclet {
      * {@code {"classes": {"<class>": {"options": {"<option>": {"default": ..., "description": "..."}},
      * "capabilities": {"<capability>": {"value": "yes|no|varies", "note": "..."}}}}}}.
      * A class may be named by its simple or qualified name. Every name must exist, and an override may not replace a
-     * default that the code gives. A capability override replaces the value from the contract tests (for example
+     * default that the code gives. An option override applies to every builder of the class that has the option. A capability override replaces the value from the contract tests (for example
      * "varies" where the tests use one model only) and adds an optional note.
      */
     @SuppressWarnings("unchecked")
@@ -1323,13 +1416,14 @@ public class ReferenceDoclet implements Doclet {
                 applyCapabilityOverrides(where, className, matches.get(0), capabilityOverrides);
             }
             Map<?, ?> optionOverrides = classOverride.get("options") instanceof Map<?, ?> map ? map : Map.of();
-            List<Map<String, Object>> options = (List<Map<String, Object>>) matches.get(0).get("options");
+            List<Map<String, Object>> builders = (List<Map<String, Object>>) matches.get(0).get("builders");
             for (Map.Entry<?, ?> optionEntry : optionOverrides.entrySet()) {
                 String optionName = optionEntry.getKey().toString();
-                Optional<Map<String, Object>> option = options.stream()
+                List<Map<String, Object>> options = builders.stream()
+                        .flatMap(builder -> ((List<Map<String, Object>>) builder.get("options")).stream())
                         .filter(entry -> optionName.equals(entry.get("name")))
-                        .findFirst();
-                if (option.isEmpty()) {
+                        .toList();
+                if (options.isEmpty()) {
                     problems.add(where + ": class " + className + ": option " + optionName + " does not exist");
                     continue;
                 }
@@ -1344,20 +1438,25 @@ public class ReferenceDoclet implements Doclet {
                             + ": \"description\" must be a string");
                     continue;
                 }
-                if (values.containsKey("default")) {
-                    if ("code".equals(option.get().get("defaultSource"))) {
-                        problems.add(where + ": class " + className + ": option " + optionName
-                                + ": the code already gives the default " + Json.write(option.get().get("default")).trim());
-                        continue;
-                    }
-                    option.get().put("default", values.get("default"));
-                    option.get().put("defaultSource", "override");
-                    option.get().put("defaultExpression", false);
-                    count("options with a default from an override", 1);
+                Optional<Map<String, Object>> withCodeDefault = options.stream()
+                        .filter(option -> "code".equals(option.get("defaultSource")))
+                        .findFirst();
+                if (values.containsKey("default") && withCodeDefault.isPresent()) {
+                    problems.add(where + ": class " + className + ": option " + optionName
+                            + ": the code already gives the default " + Json.write(withCodeDefault.get().get("default")).trim());
+                    continue;
                 }
-                if (values.containsKey("description")) {
-                    ((List<Map<String, Object>>) option.get().get("signatures"))
-                            .forEach(signature -> signature.put("description", values.get("description")));
+                for (Map<String, Object> option : options) {
+                    if (values.containsKey("default")) {
+                        option.put("default", values.get("default"));
+                        option.put("defaultSource", "override");
+                        option.put("defaultExpression", false);
+                        count("options with a default from an override", 1);
+                    }
+                    if (values.containsKey("description")) {
+                        ((List<Map<String, Object>>) option.get("signatures"))
+                                .forEach(signature -> signature.put("description", values.get("description")));
+                    }
                 }
             }
         }
@@ -1434,7 +1533,7 @@ public class ReferenceDoclet implements Doclet {
         Map<String, Object> report = new LinkedHashMap<>();
         Map<String, Object> counts = new LinkedHashMap<>(statistics);
         counts.put("builders that could not be read", unreadable.size());
-        counts.put("integration classes without a builder() method", withoutBuilder.size());
+        counts.put("integration classes without a builder factory", withoutBuilder.size());
         report.put("statistics", counts);
         report.put("unreadable", unreadable);
         report.put("withoutBuilder", withoutBuilder);

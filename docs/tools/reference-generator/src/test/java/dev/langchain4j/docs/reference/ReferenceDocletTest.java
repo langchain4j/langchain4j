@@ -3,6 +3,7 @@ package dev.langchain4j.docs.reference;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.entry;
+import static org.assertj.core.api.Assertions.tuple;
 
 import dev.langchain4j.docs.reference.ReferenceGenerator.Module;
 import dev.langchain4j.docs.reference.ReferenceGenerator.Result;
@@ -11,6 +12,7 @@ import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.assertj.core.api.InstanceOfAssertFactories;
@@ -409,8 +411,12 @@ class ReferenceDocletTest {
                 .containsEntry("description", "A chat model used by the tests.")
                 .containsEntry("since", "1.0.0")
                 .containsEntry("experimental", true)
-                .containsEntry("deprecated", false)
-                .containsEntry("builder", "FixtureChatModel.Builder");
+                .containsEntry("deprecated", false);
+        assertThat(builders(model()))
+                .singleElement()
+                .satisfies(builder -> assertThat(builder)
+                        .containsEntry("factory", "builder()")
+                        .containsEntry("type", "FixtureChatModel.Builder"));
     }
 
     @Test
@@ -696,7 +702,7 @@ class ReferenceDocletTest {
                 .findFirst()
                 .orElseThrow();
         Map<String, Map<String, Object>> options = new HashMap<>();
-        ((List<Map<String, Object>>) type.get("options"))
+        ((List<Map<String, Object>>) builders(type).get(0).get("options"))
                 .forEach(option -> options.put(option.get("name").toString(), option));
         return options;
     }
@@ -963,6 +969,204 @@ class ReferenceDocletTest {
                 .containsExactly(entry("langchain4j-open-ai", "core"), entry("langchain4j-pgvector", "beta"));
     }
 
+    @Test
+    void reads_every_builder_factory_with_the_defaults_of_its_own_builder() throws IOException {
+        Map<String, Object> artifact = generateFactories(folder.resolve("overrides-factories"));
+        Map<String, Object> twoBuilders = factoriesClass(artifact, "TwoBuilderChatModel");
+
+        assertThat(builders(twoBuilders))
+                .extracting(builder -> builder.get("factory"), builder -> builder.get("type"))
+                .containsExactly(
+                        tuple("builder()", "TwoBuilderChatModel.Builder"),
+                        tuple("sourceBuilder()", "TwoBuilderChatModel.SourceBuilder"));
+        assertThat(defaults(builders(twoBuilders).get(0)))
+                .containsExactly(
+                        entry("host", "null"),
+                        entry("mode", "fast"),
+                        entry("name", "null"),
+                        entry("size", "null"),
+                        entry("table", "items"));
+        assertThat(defaults(builders(twoBuilders).get(1)))
+                .containsExactly(
+                        entry("mode", "fast"),
+                        entry("name", "null"),
+                        entry("size", "7"),
+                        entry("source", "null"),
+                        entry("table", "items"));
+
+        assertThat(builders(factoriesClass(artifact, "NamedChatModel")))
+                .singleElement()
+                .satisfies(builder -> {
+                    assertThat(builder).containsEntry("factory", "builder(String)");
+                    assertThat(defaults(builder)).containsExactly(entry("temperature", "0.5"));
+                });
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void applies_an_option_override_to_every_builder_that_has_the_option() throws IOException {
+        Path overrides = folder.resolve("overrides-factories-name");
+        write(overrides, "langchain4j-factories.json", """
+                {"classes": {"TwoBuilderChatModel": {"options": {"name": {"default": "store", "description": "The name."}}}}}
+                """);
+        Map<String, Object> twoBuilders = factoriesClass(generateFactories(overrides), "TwoBuilderChatModel");
+
+        for (Map<String, Object> builder : builders(twoBuilders)) {
+            Map<String, Object> name = ((List<Map<String, Object>>) builder.get("options")).stream()
+                    .filter(option -> "name".equals(option.get("name")))
+                    .findFirst()
+                    .orElseThrow();
+            assertThat(name).containsEntry("default", "store").containsEntry("defaultSource", "override");
+            assertThat((List<Map<String, Object>>) name.get("signatures"))
+                    .allSatisfy(signature -> assertThat(signature).containsEntry("description", "The name."));
+        }
+    }
+
+    @Test
+    void fails_when_an_override_sets_a_default_that_one_of_the_builders_gives() throws IOException {
+        Path overrides = folder.resolve("overrides-factories-size");
+        write(overrides, "langchain4j-factories.json", """
+                {"classes": {"TwoBuilderChatModel": {"options": {"size": {"default": 3}}}}}
+                """);
+        Result failed = ReferenceGenerator.generate(
+                List.of(new Module(factoriesSources(), "dev.langchain4j", "langchain4j-factories", "beta")),
+                List.of(core),
+                folder.resolve("output-factories-size"),
+                overrides);
+
+        assertThat(failed.problems())
+                .singleElement()
+                .asString()
+                .endsWith("class TwoBuilderChatModel: option size: the code already gives the default 7");
+    }
+
+    private static Map<String, Object> generateFactories(Path overrides) throws IOException {
+        Path output = folder.resolve("output-" + overrides.getFileName());
+        Result generated = ReferenceGenerator.generate(
+                List.of(new Module(factoriesSources(), "dev.langchain4j", "langchain4j-factories", "beta")),
+                List.of(core),
+                output,
+                overrides);
+        assertThat(generated.problems()).isEmpty();
+        return parse(output.resolve("langchain4j-factories.json"));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> factoriesClass(Map<String, Object> artifact, String name) {
+        return ((List<Map<String, Object>>) artifact.get("classes")).stream()
+                .filter(type -> name.equals(type.get("name")))
+                .findFirst()
+                .orElseThrow();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, String> defaults(Map<String, Object> builder) {
+        Map<String, String> defaults = new LinkedHashMap<>();
+        ((List<Map<String, Object>>) builder.get("options"))
+                .forEach(option -> defaults.put(option.get("name").toString(), String.valueOf(option.get("default"))));
+        return defaults;
+    }
+
+    private static Path factoriesSources() throws IOException {
+        Path sources = folder.resolve("factories/src/main/java");
+        if (Files.exists(sources)) {
+            return sources;
+        }
+        write(sources, "dev/langchain4j/model/factories/TwoBuilderChatModel.java", """
+                package dev.langchain4j.model.factories;
+
+                import static dev.langchain4j.internal.Utils.getOrDefault;
+
+                import dev.langchain4j.model.chat.ChatModel;
+
+                public class TwoBuilderChatModel implements ChatModel {
+
+                    protected TwoBuilderChatModel(Builder builder) {
+                        this(new SourceBuilder()
+                                .source(builder.host)
+                                .table(builder.table)
+                                .mode(builder.mode)
+                                .name(builder.name)
+                                .size(checked(builder.size)));
+                    }
+
+                    protected TwoBuilderChatModel(SourceBuilder builder) {
+                        String table = getOrDefault(builder.table, "items");
+                        String mode = getOrDefault(builder.mode, "fast");
+                        Integer size = getOrDefault(builder.size, 7);
+                    }
+
+                    private static Integer checked(Integer size) {
+                        return size;
+                    }
+
+                    public static SourceBuilder sourceBuilder() {
+                        return new SourceBuilder();
+                    }
+
+                    public static Builder builder() {
+                        return new Builder();
+                    }
+
+                    public static class SourceBuilder {
+                        String source;
+                        String table;
+                        String mode;
+                        String name;
+                        Integer size;
+
+                        public SourceBuilder source(String source) { this.source = source; return this; }
+                        public SourceBuilder table(String table) { this.table = table; return this; }
+                        public SourceBuilder mode(String mode) { this.mode = mode; return this; }
+                        public SourceBuilder name(String name) { this.name = name; return this; }
+                        public SourceBuilder size(Integer size) { this.size = size; return this; }
+                        public TwoBuilderChatModel build() { return new TwoBuilderChatModel(this); }
+                    }
+
+                    public static class Builder {
+                        String host;
+                        String table;
+                        String mode;
+                        String name;
+                        Integer size;
+
+                        public Builder host(String host) { this.host = host; return this; }
+                        public Builder table(String table) { this.table = table; return this; }
+                        public Builder mode(String mode) { this.mode = mode; return this; }
+                        public Builder name(String name) { this.name = name; return this; }
+                        public Builder size(Integer size) { this.size = size; return this; }
+                        public TwoBuilderChatModel build() { return new TwoBuilderChatModel(this); }
+                    }
+                }
+                """);
+        write(sources, "dev/langchain4j/model/factories/NamedChatModel.java", """
+                package dev.langchain4j.model.factories;
+
+                import static dev.langchain4j.internal.Utils.getOrDefault;
+
+                import dev.langchain4j.model.chat.ChatModel;
+
+                public class NamedChatModel implements ChatModel {
+
+                    NamedChatModel(Builder builder) {
+                        Double temperature = getOrDefault(builder.temperature, 0.5);
+                    }
+
+                    public static Builder builder(String name) {
+                        return new Builder();
+                    }
+
+                    public static class Builder {
+                        Double temperature;
+
+                        public Builder temperature(Double temperature) { this.temperature = temperature; return this; }
+                        public NamedChatModel build() { return new NamedChatModel(this); }
+                    }
+                }
+                """);
+        return sources;
+    }
+
     private static Result generate(Path output, Path overrides) throws IOException {
         return ReferenceGenerator.generate(
                 List.of(new Module(fixture, "dev.langchain4j", ARTIFACT, "beta")), List.of(core), output, overrides);
@@ -979,7 +1183,12 @@ class ReferenceDocletTest {
 
     @SuppressWarnings("unchecked")
     private static List<Map<String, Object>> options() {
-        return (List<Map<String, Object>>) model().get("options");
+        return (List<Map<String, Object>>) builders(model()).get(0).get("options");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> builders(Map<String, Object> type) {
+        return (List<Map<String, Object>>) type.get("builders");
     }
 
     private static Map<String, Object> option(String name) {
@@ -989,7 +1198,7 @@ class ReferenceDocletTest {
     @SuppressWarnings("unchecked")
     private static Map<String, Object> option(Map<String, Object> artifact, String name) {
         List<Map<String, Object>> classes = (List<Map<String, Object>>) artifact.get("classes");
-        return ((List<Map<String, Object>>) classes.get(0).get("options"))
+        return ((List<Map<String, Object>>) builders(classes.get(0)).get(0).get("options"))
                 .stream()
                 .filter(option -> name.equals(option.get("name")))
                 .findFirst()
