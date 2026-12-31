@@ -4,10 +4,11 @@ import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.model.googleai.GeminiResponseModality.IMAGE;
 import static dev.langchain4j.model.googleai.GeminiService.BatchOperationType.BATCH_GENERATE_CONTENT;
 
-import dev.langchain4j.internal.Types;
 import dev.langchain4j.Experimental;
 import dev.langchain4j.data.image.Image;
 import dev.langchain4j.http.client.HttpClientBuilder;
+import dev.langchain4j.internal.Types;
+import dev.langchain4j.model.batch.BatchError;
 import dev.langchain4j.model.batch.BatchItemResult;
 import dev.langchain4j.model.batch.BatchPage;
 import dev.langchain4j.model.batch.BatchPagination;
@@ -477,6 +478,9 @@ public final class GoogleAiGeminiBatchImageModel implements BatchImageModel {
                     .build();
         }
 
+        // google.rpc.Code.UNKNOWN: the response carries no status explaining why the image is missing
+        private static final int UNKNOWN_ERROR_CODE = 2;
+
         @Override
         public List<BatchItemResult<Response<@NonNull Image>>> extractResults(
                 @Nullable BatchCreateResponse<GeminiGenerateContentResponse> response) {
@@ -492,7 +496,13 @@ public final class GoogleAiGeminiBatchImageModel implements BatchImageModel {
                 if (typed.response() != null) {
                     GeminiGenerateContentResponse geminiResponse =
                             Json.convertValue(typed.response(), responseWrapperType);
-                    results.add(BatchItemResult.success(extractImage(geminiResponse)));
+                    try {
+                        results.add(BatchItemResult.success(extractImage(geminiResponse)));
+                    } catch (GeminiImageGenerationException e) {
+                        // A response without an image (e.g. a prompt blocked by safety filters) must only fail
+                        // its own item, otherwise the images of all the other requests could never be retrieved.
+                        results.add(BatchItemResult.failure(new BatchError(UNKNOWN_ERROR_CODE, e.getMessage(), null)));
+                    }
                 }
                 var error = typed.error();
                 if (error != null) {

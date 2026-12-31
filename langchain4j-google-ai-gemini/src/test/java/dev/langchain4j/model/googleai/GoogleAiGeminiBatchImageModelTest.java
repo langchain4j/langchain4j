@@ -512,6 +512,35 @@ class GoogleAiGeminiBatchImageModelTest {
         }
 
         @Test
+        void should_keep_other_results_when_a_response_contains_no_image() {
+            // given
+            var batchId = "batches/test-blocked-item";
+            var blockedResponse =
+                    new GeminiGenerateContentResponse("responses-id", MODEL_NAME, List.of(), null, null, null);
+            var imageResponses = List.of(
+                    createImageResponse(TEST_IMAGE_BASE64, TEST_MIME_TYPE),
+                    blockedResponse,
+                    createImageResponse("thirdImageData", TEST_MIME_TYPE));
+            var successOperation = createSuccessOperation("batches/test-blocked-item", imageResponses);
+            when(mockGeminiService.<GeminiGenerateContentResponse>batchRetrieveBatch(batchId))
+                    .thenReturn(successOperation);
+
+            // when
+            var result = subject.retrieve(batchId);
+
+            // then
+            assertThat(result.state()).isEqualTo(SUCCEEDED);
+            assertThat(result.results()).hasSize(3);
+            assertThat(result.results().get(0).isSuccess()).isTrue();
+            assertThat(result.results().get(1).isSuccess()).isFalse();
+            assertThat(result.results().get(2).isSuccess()).isTrue();
+            assertThat(result.responses()).hasSize(2);
+            assertThat(result.responses().get(0).content().base64Data()).isEqualTo(TEST_IMAGE_BASE64);
+            assertThat(result.responses().get(1).content().base64Data()).isEqualTo("thirdImageData");
+            assertThat(result.errors()).containsExactly(new BatchError(2, "No image generated in responses", null));
+        }
+
+        @Test
         void should_return_error_when_batch_processing_is_cancelled() {
             // given
             var batchId = "batches/test-cancelled";
