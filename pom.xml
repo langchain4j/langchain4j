@@ -142,6 +142,7 @@
         <module>langchain4j-skills</module>
 
         <!-- observability -->
+        <module>langchain4j-atif</module>
         <module>langchain4j-micrometer-metrics</module>
         <module>langchain4j-observation</module>
 
