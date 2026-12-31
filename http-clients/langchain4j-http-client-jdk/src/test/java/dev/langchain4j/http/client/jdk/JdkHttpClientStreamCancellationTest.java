@@ -20,6 +20,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -35,19 +36,36 @@ class JdkHttpClientStreamCancellationTest {
     @ValueSource(booleans = {true, false})
     void should_cancel_the_body_of_a_response_that_the_cancellation_kept_from_the_future(boolean backpressure) {
         AtomicBoolean bodyCancelled = new AtomicBoolean();
+        Flow.Subscription subscription = stream(backpressure, bodyHandler -> receiveHead(bodyHandler, bodyCancelled));
+
+        subscription.cancel();
+
+        assertThat(bodyCancelled).isTrue();
+    }
+
+    /**
+     * The other order of the same race: the subscription is cancelled first, and the JDK client, which was already
+     * handling the response head, creates the body afterwards.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void should_cancel_the_body_that_is_created_after_the_cancellation(boolean backpressure) {
+        AtomicBoolean bodyCancelled = new AtomicBoolean();
+        AtomicReference<BodyHandler<?>> pendingBodyHandler = new AtomicReference<>();
+        Flow.Subscription subscription = stream(backpressure, pendingBodyHandler::set);
+
+        subscription.cancel();
+        assertThat(bodyCancelled).isFalse();
+        receiveHead(pendingBodyHandler.get(), bodyCancelled);
+
+        assertThat(bodyCancelled).isTrue();
+    }
+
+    /** Subscribes to a stream whose response never reaches the future of {@code sendAsync}. */
+    private static Flow.Subscription stream(boolean backpressure, Consumer<BodyHandler<?>> onSend) {
         java.net.http.HttpClient delegate = mock(java.net.http.HttpClient.class);
         when(delegate.sendAsync(any(), any())).thenAnswer(invocation -> {
-            BodyHandler<?> bodyHandler = invocation.getArgument(1);
-            BodySubscriber<?> bodySubscriber = bodyHandler.apply(responseHead());
-            bodySubscriber.onSubscribe(new Flow.Subscription() {
-                @Override
-                public void request(long n) {}
-
-                @Override
-                public void cancel() {
-                    bodyCancelled.set(true);
-                }
-            });
+            onSend.accept(invocation.getArgument(1));
             return new CompletableFuture<>(); // the response is still on its way to the future
         });
         java.net.http.HttpClient.Builder delegateBuilder = mock(java.net.http.HttpClient.Builder.class);
@@ -76,9 +94,20 @@ class JdkHttpClientStreamCancellationTest {
             @Override
             public void onComplete() {}
         });
-        subscription.get().cancel();
+        return subscription.get();
+    }
 
-        assertThat(bodyCancelled).isTrue();
+    private static void receiveHead(BodyHandler<?> bodyHandler, AtomicBoolean bodyCancelled) {
+        BodySubscriber<?> bodySubscriber = bodyHandler.apply(responseHead());
+        bodySubscriber.onSubscribe(new Flow.Subscription() {
+            @Override
+            public void request(long n) {}
+
+            @Override
+            public void cancel() {
+                bodyCancelled.set(true);
+            }
+        });
     }
 
     private static ResponseInfo responseHead() {

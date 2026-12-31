@@ -296,7 +296,7 @@ public class JdkHttpClient implements HttpClient, AutoCloseable {
      * Cold {@link Publisher} that drives the JDK {@code HttpClient} on each subscribe and delivers
      * parsed {@link HttpStreamingEvent}s through a Mutiny Zero {@code Tube}. Fully non-blocking:
      * the response body arrives as a {@link Publisher}{@code <List<ByteBuffer>>} from the JDK
-     * (via {@code BodyHandlers.ofPublisher()}), bytes are pushed through the supplied
+     * (via {@code BodySubscribers.ofPublisher()}), bytes are pushed through the supplied
      * {@link ServerSentEventParser}'s incremental mode, and complete events are forwarded to the
      * downstream subscriber. No thread is pinned for the lifetime of the stream.
      */
