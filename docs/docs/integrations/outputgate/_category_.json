@@ -1,0 +1,8 @@
+{
+  "label": "Outputgate",
+  "position": 23,
+  "link": {
+    "type": "generated-index",
+    "description": "Deterministic checks for structured model output as an AI Services output guardrail"
+  }
+}
