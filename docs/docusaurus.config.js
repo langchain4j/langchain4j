@@ -62,10 +62,8 @@ const config = {
                             noIndex: true,
                         },
                     },
-                    editUrl: ({version, versionDocsDirPath, docPath}) =>
-                        version === 'current'
-                            ? `https://github.com/langchain4j/langchain4j/blob/main/docs/docs/${docPath}`
-                            : `https://github.com/langchain4j/langchain4j/blob/main/docs/${versionDocsDirPath}/${docPath}`,
+                    // the release pages are made from docs/docs by the snapshot script, so every version links to the source
+                    editUrl: ({docPath}) => `https://github.com/langchain4j/langchain4j/blob/main/docs/docs/${docPath}`,
                 },
                 blog: {
                     blogTitle: 'LangChain4j Blog',

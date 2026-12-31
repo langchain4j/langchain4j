@@ -120,7 +120,8 @@ components: they are imported for you.
 
 The site keeps a copy of the docs of the latest release, made from the release tag, and serves it at `/`. The pages
 in `docs` are served at `/next/`. A change merged to `docs` therefore shows at `/next/` after the next deployment, and
-at `/` only when the next snapshot is made.
+at `/` only when the next snapshot is made. The "Edit this page" link of both opens the page in `docs`, because the copy
+is made from there. Context7 (`context7.json` in the repository root) reads the copy, so it describes the release.
 
 `npm run snapshot` makes this copy after a release. This is the command that made the 1.26 copy (community
 integrations are released separately, so their version can be the one of the previous release):
