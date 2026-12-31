@@ -9,7 +9,7 @@ import { themes as prismThemes } from 'prism-react-renderer';
 const LLMS_GUIDANCE = [
     '- Start with Get Started, AI Services, Tools and Chat Memory. Each integration page covers one provider or store.',
     '- Java 17 or newer. Group ID `dev.langchain4j`; `langchain4j-bom` keeps module versions in line. The latest release is on the Get Started page.',
-    '- The documentation is built from the main branch and can describe features that are not released yet.',
+    '- https://docs.langchain4j.dev/ describes the latest release. https://docs.langchain4j.dev/next/ is built from the main branch and can describe features that are not released yet.',
     '- Since 1.0: `ChatModel` / `StreamingChatModel` (formerly `ChatLanguageModel` / `StreamingChatLanguageModel`), called with `chat(...)` (formerly `generate(...)`); AI Services take them with `.chatModel(...)` / `.streamingChatModel(...)`. Code written for 0.x does not compile with 1.x.',
     '- Javadoc: https://docs.langchain4j.dev/apidocs/index.html',
 ];
@@ -56,8 +56,13 @@ const config = {
                     path: '.generated/next',
                     routeBasePath: '', // change this to any URL route you'd want. For example: `home` - if you want /home/intro.
                     sidebarPath: './sidebars.js',
-                    // Please change this to your repo.
-                    // Remove this to remove the "edit this page" links.
+                    versions: {
+                        current: {
+                            label: 'Next (unreleased)',
+                            noIndex: true,
+                        },
+                    },
+                    // the release pages are made from docs/docs by the snapshot script, so every version links to the source
                     editUrl: ({docPath}) => `https://github.com/langchain4j/langchain4j/blob/main/docs/docs/${docPath}`,
                 },
                 blog: {
@@ -104,19 +109,23 @@ const config = {
                 },
                 items: [
                     {
+                        type: 'docsVersionDropdown',
+                        position: 'right',
+                    },
+                    {
                         type: 'docSidebar',
                         sidebarId: 'tutorialSidebar',
                         position: 'left',
                         label: 'Introduction',
                     },
-                    { to: '/get-started', label: 'Get Started', position: 'left' },
-                    { to: '/category/tutorials', label: 'Tutorials', position: 'left' },
-                    { to: '/category/integrations', label: 'Integrations', position: 'left' },
+                    { type: 'custom-versionedLink', to: '/get-started', label: 'Get Started', position: 'left' },
+                    { type: 'custom-versionedLink', to: '/category/tutorials', label: 'Tutorials', position: 'left' },
+                    { type: 'custom-versionedLink', to: '/category/integrations', label: 'Integrations', position: 'left' },
                     {
                         label: 'Resources',
                         position: 'left',
                         items: [
-                            { to: '/useful-materials', label: 'Useful Materials' },
+                            { type: 'custom-versionedLink', to: '/useful-materials', label: 'Useful Materials' },
                             {
                                 href: 'https://github.com/langchain4j/langchain4j-examples',
                                 label: 'Examples',
@@ -241,7 +250,13 @@ const config = {
     },
     themes: ['@docusaurus/theme-mermaid'],
     plugins: [
-        require.resolve("docusaurus-lunr-search"),
+        [
+            require.resolve("docusaurus-lunr-search"),
+            {
+                // The index is loaded on every page view; the unreleased docs at /next/ would make it about 75% larger.
+                excludeRoutes: ['/next/**'],
+            },
+        ],
         [
             'docusaurus-plugin-llms',
             {
@@ -260,6 +275,7 @@ const config = {
                     ...LLMS_GUIDANCE,
                 ].join('\n'),
                 docsDir: '.generated/next',
+                versions: 'auto',
                 generateMarkdownFiles: true,
                 excludeImports: true,
                 removeDuplicateHeadings: true,

@@ -142,14 +142,15 @@ class AgenticScopeCheckpointVersionTest {
 
         AgenticScope scope = workflow.getAgenticScope("id");
         assertThat(described(scope))
-                .containsExactly("CREATED", "AGENT_COMPLETED draft", "AGENT_COMPLETED edit", "CALL_ENDED");
+                .containsExactly(
+                        "CREATED", "CALL_STARTED", "AGENT_COMPLETED draft", "AGENT_COMPLETED edit", "CALL_ENDED");
         for (AgenticScopeCheckpoint checkpoint : scope.history()) {
             assertThat(store.loadCheckpoint(key("id"), checkpoint.id()).orElseThrow().version())
                     .as("version of the copy kept as checkpoint %s", checkpoint.id())
                     .isEqualTo(checkpoint.id());
         }
-        assertThat(version(scope)).isEqualTo(4);
-        assertThat(store.load(key("id")).orElseThrow().version()).isEqualTo(4);
+        assertThat(version(scope)).isEqualTo(5);
+        assertThat(store.load(key("id")).orElseThrow().version()).isEqualTo(5);
         assertThat(store.unchecked).isEmpty();
     }
 
@@ -213,21 +214,21 @@ class AgenticScopeCheckpointVersionTest {
         Workflow second = instance();
         first.run("id", "in");
         // the second instance holds the scope as the first call left it, and the first one runs another call
-        assertThat(version(second.getAgenticScope("id"))).isEqualTo(4);
+        assertThat(version(second.getAgenticScope("id"))).isEqualTo(5);
         first.run("id", "again");
         List<String> history = described(first.getAgenticScope("id"));
-        assertThat(history).hasSize(7);
+        assertThat(history).hasSize(9);
         runs.clear();
 
         assertThatThrownBy(() -> second.run("id", "late")).isInstanceOf(AgenticScopeConflictException.class);
 
-        // its first agent ran, as for any step that was not saved, and the call stopped there
-        assertThat(runs).containsExactly("draft@id");
+        // the call is saved when it starts, so it stopped there, before its first agent
+        assertThat(runs).isEmpty();
         assertThat(described(first.getAgenticScope("id"))).isEqualTo(history);
         assertThat(store.load(key("id")).orElseThrow().readState("edit")).isEqualTo("edit(draft(again))");
         // the next call of the second instance loads the copy of the first one, and goes on from it
         assertThat(second.run("id", "after")).isEqualTo("edit(draft(after))");
-        assertThat(version(second.getAgenticScope("id"))).isEqualTo(10);
+        assertThat(version(second.getAgenticScope("id"))).isEqualTo(13);
     }
 
     @Test
@@ -238,21 +239,22 @@ class AgenticScopeCheckpointVersionTest {
 
         scope.rollback(checkpointAfter(scope, "draft"));
 
-        assertThat(version(scope)).isEqualTo(5);
-        assertThat(store.load(key("id")).orElseThrow().version()).isEqualTo(5);
+        assertThat(version(scope)).isEqualTo(6);
+        assertThat(store.load(key("id")).orElseThrow().version()).isEqualTo(6);
         runs.clear();
         assertThat(workflow.run("id", "in")).isEqualTo("edit(draft(in))");
         assertThat(runs).containsExactly("edit@id");
         assertThat(described(scope))
                 .containsExactly(
                         "CREATED",
+                        "CALL_STARTED",
                         "AGENT_COMPLETED draft",
                         "AGENT_COMPLETED edit",
                         "CALL_ENDED",
                         "ROLLED_BACK",
                         "AGENT_COMPLETED edit",
                         "CALL_ENDED");
-        assertThat(version(scope)).isEqualTo(7);
+        assertThat(version(scope)).isEqualTo(8);
         assertThat(store.unchecked).isEmpty();
     }
 
@@ -271,7 +273,7 @@ class AgenticScopeCheckpointVersionTest {
         assertThat(runs).containsExactly("edit@fork");
         assertThat(described(fork)).containsExactly("FORKED", "AGENT_COMPLETED edit", "CALL_ENDED");
         assertThat(version(fork)).isEqualTo(3);
-        assertThat(version(scope)).isEqualTo(4);
+        assertThat(version(scope)).isEqualTo(5);
         assertThat(store.unchecked).isEmpty();
     }
 

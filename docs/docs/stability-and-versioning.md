@@ -96,7 +96,9 @@ Beta modules and experimental APIs can change without being deprecated first.
 - Patch releases come out when they are needed, for example for a security fix.
 - The [release notes](https://github.com/langchain4j/langchain4j/releases) list the changes of each release.
 
-The documentation on this site is built from the main branch. It can describe features that are not released yet.
+The documentation on this site describes the latest release by default. Select "Next (unreleased)" in the version
+menu at the top of the page to read the documentation built from the main branch, which can describe features that
+are not released yet.
 
 ## Older release lines
 
