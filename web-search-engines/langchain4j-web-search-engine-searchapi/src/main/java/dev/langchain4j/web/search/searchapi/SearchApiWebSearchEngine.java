@@ -13,6 +13,7 @@ import dev.langchain4j.web.search.WebSearchOrganicResult;
 import dev.langchain4j.web.search.WebSearchRequest;
 import dev.langchain4j.web.search.WebSearchResults;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -91,7 +92,7 @@ public class SearchApiWebSearchEngine implements WebSearchEngine {
     }
 
     private WebSearchResults toWebSearchResults(SearchApiWebSearchResponse response) {
-        List<OrganicResult> organicResults = response.getOrganicResults();
+        List<OrganicResult> organicResults = getOrDefault(response.getOrganicResults(), new ArrayList<>());
         Long totalResults = getTotalResults(response.getSearchInformation());
         WebSearchInformationResult searchInformation =
                 WebSearchInformationResult.from(totalResults, getCurrentPage(response.getPagination()), null);
@@ -199,7 +200,8 @@ public class SearchApiWebSearchEngine implements WebSearchEngine {
         }
 
         public String toString() {
-            return "SearchApiWebSearchEngine.SearchApiWebSearchEngineBuilder(apiKey=" + (this.apiKey == null ? null : "********") + ", baseUrl="
+            return "SearchApiWebSearchEngine.SearchApiWebSearchEngineBuilder(apiKey="
+                    + (this.apiKey == null ? null : "********") + ", baseUrl="
                     + this.baseUrl + ", timeout=" + this.timeout + ", engine=" + this.engine + ", optionalParameters="
                     + this.optionalParameters + ")";
         }
