@@ -2,6 +2,7 @@ package dev.langchain4j.model.chat.common;
 
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.atMostOnce;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -30,12 +31,14 @@ import org.mockito.InOrder;
  * responsible for driving that pipeline correctly from its own transport (SSE over the {@code HttpClient}, a vendor
  * SDK's event stream, …). These tests pin the promised behavior for every provider:
  * <ul>
- *   <li>success — {@code onRequest} then {@code onResponse}, never {@code onError};</li>
+ *   <li>success — {@code onRequest} then {@code onFirstPartialResponse} then {@code onResponse}, never
+ *       {@code onError};</li>
  *   <li>provider/stream failure — {@code onRequest} then {@code onError}, never {@code onResponse};</li>
- *   <li>downstream cancels mid-stream — {@code onRequest} only;</li>
- *   <li>subscriber throws from {@code onNext} (Reactive Streams Rule 2.13 violation) — {@code onRequest} only; the
- *       stream is cancelled and no {@code onResponse}/{@code onError} fires (unlike the handler path, which routes
- *       handler exceptions to {@code onError} and keeps streaming).</li>
+ *   <li>downstream cancels mid-stream — {@code onRequest} and {@code onFirstPartialResponse} only;</li>
+ *   <li>subscriber throws from {@code onNext} (Reactive Streams Rule 2.13 violation) — {@code onRequest} only,
+ *       and {@code onFirstPartialResponse} at most once (a framing event may precede the first partial chunk);
+ *       the stream is cancelled and no {@code onResponse}/{@code onError} fires (unlike the handler path, which
+ *       routes handler exceptions to {@code onError} and keeps streaming).</li>
  * </ul>
  * <p>
  * A provider supplies {@link #createModel(ChatModelListener, StreamScenario)}: a model, with the listener attached,
@@ -89,6 +92,7 @@ public abstract class AbstractStreamingChatModelPublisherListenerTest {
 
         InOrder inOrder = inOrder(listener);
         inOrder.verify(listener).onRequest(any());
+        inOrder.verify(listener).onFirstPartialResponse(any());
         inOrder.verify(listener).onResponse(any());
         verify(listener, never()).onError(any());
         verifyNoMoreInteractions(listener);
@@ -109,7 +113,8 @@ public abstract class AbstractStreamingChatModelPublisherListenerTest {
     }
 
     @Test
-    void listener_gets_only_onRequest_when_subscription_is_cancelled_mid_stream() throws Exception {
+    void listener_gets_only_onRequest_and_onFirstPartialResponse_when_subscription_is_cancelled_mid_stream()
+            throws Exception {
         ChatModelListener listener = mock(ChatModelListener.class);
         StreamingChatModel model = createModel(listener, StreamScenario.dribbled(50, 5_000));
 
@@ -148,13 +153,15 @@ public abstract class AbstractStreamingChatModelPublisherListenerTest {
         Thread.sleep(3_000); // ensure no late onResponse/onError reaches the listener
 
         verify(listener).onRequest(any());
+        verify(listener).onFirstPartialResponse(any());
         verify(listener, never()).onResponse(any());
         verify(listener, never()).onError(any());
         verifyNoMoreInteractions(listener);
     }
 
     @Test
-    void listener_gets_only_onRequest_when_subscriber_throws_from_onNext() throws Exception {
+    void listener_gets_only_onRequest_and_at_most_onFirstPartialResponse_when_subscriber_throws_from_onNext()
+            throws Exception {
         ChatModelListener listener = mock(ChatModelListener.class);
         StreamingChatModel model = createModel(listener, StreamScenario.dribbled(50, 5_000));
 
@@ -183,6 +190,10 @@ public abstract class AbstractStreamingChatModelPublisherListenerTest {
         Thread.sleep(3_000); // the stream must be cancelled and no listener callback must fire
 
         verify(listener).onRequest(any());
+        // onFirstPartialResponse fires at most once: the subscriber throws on the first event it receives,
+        // and whether a partial chunk arrived before that depends on the provider — e.g. Anthropic surfaces
+        // message_start as a RawStreamingEvent first, so the throw can land before any partial chunk.
+        verify(listener, atMostOnce()).onFirstPartialResponse(any());
         verify(listener, never()).onResponse(any());
         verify(listener, never()).onError(any());
         verifyNoMoreInteractions(listener);
