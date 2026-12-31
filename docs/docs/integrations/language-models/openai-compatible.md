@@ -45,12 +45,13 @@ StreamingChatModel model = OpenAiStreamingChatModel.builder()
         .accumulateToolCallId(false) // Set to false for DeepSeek, Qwen, etc.
         .build();
     ```
-Below we provide specific examples for popular OpenAI-compatible APIs, including OrcaRouter, Tuning Engines, Groq, Docker Model Runner, GPT4All, Ollama, and LM Studio.
+Below we provide specific examples for popular OpenAI-compatible APIs, including OrcaRouter, Tuning Engines, Protoface, Groq, Docker Model Runner, GPT4All, Ollama, and LM Studio.
 
 ### Contents:
 - [Prerequisites for Using OpenAI-Compatible Language Models](#prerequisites-for-using-openai-compatible-language-models)
 - [OrcaRouter](#orcarouter)
 - [Tuning Engines](#tuning-engines)
+- [Protoface](#protoface)
 - [Groq](#groq)
 - [Docker Model Runner](#docker-model-runner)
 - [GPT4All](#gpt4all)
@@ -118,6 +119,34 @@ ChatModel model = OpenAiChatModel.builder()
         .modelName("gpt-6-luna")
         .build();
 ```
+
+## Protoface
+
+**Deployment:** SaaS (key required)
+
+[Protoface](https://protoface.com) provides an OpenAI-compatible API for DeepSeek, Kimi, and GLM models.
+Set `PROTOFACE_API_KEY` to your Protoface API key, and use the full model ID:
+
+```java
+ChatModel model = OpenAiChatModel.builder()
+        .baseUrl("https://llm.protoface.com/v1")
+        .apiKey(System.getenv("PROTOFACE_API_KEY"))
+        .modelName("deepseek/deepseek-v4.1-flash-1214")
+        .build();
+```
+
+For streaming, use the same configuration with `OpenAiStreamingChatModel`:
+
+```java
+StreamingChatModel model = OpenAiStreamingChatModel.builder()
+        .baseUrl("https://llm.protoface.com/v1")
+        .apiKey(System.getenv("PROTOFACE_API_KEY"))
+        .modelName("deepseek/deepseek-v4.1-flash-1214")
+        .build();
+```
+
+Other model IDs include `moonshotai/kimi-k3.1-pro`, `z-ai/glm-5.3`, and `z-ai/glm-5.3-flash`.
+See the [Protoface LLM API guide](https://docs.protoface.com/guides/llm-inference) for setup and the current model catalog.
 
 ## Groq
 
