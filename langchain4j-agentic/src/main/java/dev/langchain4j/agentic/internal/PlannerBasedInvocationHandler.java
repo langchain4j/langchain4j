@@ -34,15 +34,15 @@ import dev.langchain4j.agentic.planner.PlanningContext;
 import dev.langchain4j.agentic.scope.AgentInvocation;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.AgenticScopeAccess;
+import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint.Event;
 import dev.langchain4j.agentic.scope.AgenticScopeRegistry;
+import dev.langchain4j.agentic.scope.AgenticScopeSerializer;
 import dev.langchain4j.agentic.scope.AgenticScopeStore;
 import dev.langchain4j.agentic.scope.AgenticSystemSuspendedException;
-import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint.Event;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import dev.langchain4j.agentic.scope.PendingAsyncInvocation;
-import dev.langchain4j.agentic.scope.RecordedChatMemory;
-import dev.langchain4j.agentic.scope.AgenticScopeSerializer;
 import dev.langchain4j.agentic.scope.PersistedDecisionAnswers;
+import dev.langchain4j.agentic.scope.RecordedChatMemory;
 import dev.langchain4j.agentic.scope.ResultWithAgenticScope;
 import dev.langchain4j.agentic.workflow.impl.ParallelMapperServiceImpl;
 import dev.langchain4j.internal.DefaultExecutorProvider;
@@ -252,8 +252,7 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
 
     private AgenticScopeRegistry agenticScopeRegistry() {
         if (isRootCall() && agenticScopeRegistry.get() == null) {
-            agenticScopeRegistry.compareAndSet(
-                    null, new AgenticScopeRegistry(registryId(), agenticScopeStore, this));
+            agenticScopeRegistry.compareAndSet(null, new AgenticScopeRegistry(registryId(), agenticScopeStore, this));
         }
         return agenticScopeRegistry.get();
     }
@@ -357,7 +356,8 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                 continue;
             }
             Object agent = executor.agent();
-            if (subagent.topology() == AgenticSystemTopology.AI_AGENT && agent instanceof AgenticScopeOwner scopeOwner) {
+            if (subagent.topology() == AgenticSystemTopology.AI_AGENT
+                    && agent instanceof AgenticScopeOwner scopeOwner) {
                 // an AI agent that is built for each scope keeps its chat memory in the instance of that scope
                 agent = scopeOwner.withAgenticScope(agenticScope);
             }
@@ -524,8 +524,8 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                 onAgenticSystemSuspended(agentListener, currentScope);
             }
             if (isRootCall() && method.getReturnType().equals(ResultWithAgenticScope.class)) {
-                return new ResultWithAgenticScope<>(currentScope, null, true, () ->
-                        (ResultWithAgenticScope) executeAgentMethod(method, args));
+                return new ResultWithAgenticScope<>(
+                        currentScope, null, true, () -> (ResultWithAgenticScope) executeAgentMethod(method, args));
             }
             throw new AgenticSystemSuspendedException(currentScope);
         }
@@ -562,7 +562,8 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
      * seen then, so this is checked again once the call has started, which waits for those agents, and before its
      * arguments are written to the scope.
      */
-    private void checkNoArgumentAnswersAPendingResponse(DefaultAgenticScope agenticScope, Method method, Object[] args) {
+    private void checkNoArgumentAnswersAPendingResponse(
+            DefaultAgenticScope agenticScope, Method method, Object[] args) {
         Set<String> argumentNames = new HashSet<>();
         if (method.getDeclaringClass() == UntypedAgent.class) {
             argumentNames.addAll(((Map<String, Object>) args[0]).keySet());
@@ -1229,9 +1230,8 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
         private void parallelExecution(List<AgentExecutor> agents) {
             Executor exec = executor != null ? executor : DefaultExecutorProvider.getDefaultExecutor();
             var tasks = agents.stream()
-                    .map(agentExecutor ->
-                            CompletableFuture.supplyAsync(
-                                    () -> agentExecutor.execute(agenticScope, this, compensated), exec))
+                    .map(agentExecutor -> CompletableFuture.supplyAsync(
+                            () -> agentExecutor.execute(agenticScope, this, compensated), exec))
                     .toArray(CompletableFuture[]::new);
             try {
                 CompletableFuture.allOf(tasks).get();
@@ -1277,8 +1277,7 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                 return true;
             }
             DefaultAgenticScope scratchScope = DefaultAgenticScope.ephemeralAgenticScope();
-            scratchScope.writeState(
-                    executionStateId, Map.of(RESULT_KEY, PersistedDecisionAnswers.toPersisted(result)));
+            scratchScope.writeState(executionStateId, Map.of(RESULT_KEY, PersistedDecisionAnswers.toPersisted(result)));
             try {
                 AgenticScopeSerializer.fromJson(AgenticScopeSerializer.toJson(scratchScope));
                 return true;
@@ -1347,7 +1346,8 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                 String subagentOutputKey = subagent.outputKey();
                 if (subagentOutputKey != null
                         && !subagentOutputKey.isBlank()
-                        && !DefaultAgenticScope.isSerializable(agenticScope.state().get(subagentOutputKey))) {
+                        && !DefaultAgenticScope.isSerializable(
+                                agenticScope.state().get(subagentOutputKey))) {
                     return false;
                 }
             }
@@ -1613,6 +1613,7 @@ public class PlannerBasedInvocationHandler implements InvocationHandler, Interna
                 ((ChatMemoryAccessProvider) defaultPlannerInstance).chatMemoryAccess(agenticScope);
         return switch (methodName) {
             case "getChatMemory" -> chatMemoryAccess.getChatMemory(memoryId);
+            case "getOrCreateChatMemory" -> chatMemoryAccess.getOrCreateChatMemory(memoryId);
             case "evictChatMemory" -> chatMemoryAccess.evictChatMemory(memoryId);
             default ->
                 throw new UnsupportedOperationException("Unknown method on ChatMemoryAccess class : " + methodName);

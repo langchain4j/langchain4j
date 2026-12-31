@@ -875,6 +875,14 @@ List<ChatMessage> messagesWithKlaus = assistant.getChatMemory(1).messages();
 boolean chatMemoryWithFrancineEvicted = assistant.evictChatMemory(2);
 ```
 
+With a `ChatMemoryProvider`, `getChatMemory(id)` returns `null` until a memory exists for that id.
+To seed a conversation before the first call to the model, use `getOrCreateChatMemory(id)`:
+
+```java
+assistant.getOrCreateChatMemory(3).add(dev.langchain4j.data.message.UserMessage.from("My name is Alice"));
+String answer = assistant.chat(3, "What is my name?");
+```
+
 Only the chat memories created by a `ChatMemoryProvider` can be evicted. When an AI Service is configured with a single `ChatMemory`, shared by all its invocations, `evictChatMemory` throws an `UnsupportedOperationException`.
 
 :::note

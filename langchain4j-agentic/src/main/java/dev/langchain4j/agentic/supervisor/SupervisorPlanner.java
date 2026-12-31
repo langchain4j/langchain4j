@@ -5,13 +5,13 @@ import static dev.langchain4j.agentic.internal.AgentUtil.intState;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static java.util.stream.Collectors.toMap;
 
+import dev.langchain4j.agentic.agent.AgentUnavailableException;
 import dev.langchain4j.agentic.internal.ChatMemoryRestorer;
 import dev.langchain4j.agentic.internal.Context;
 import dev.langchain4j.agentic.internal.CurrentPlanningContext;
 import dev.langchain4j.agentic.internal.DelayedResponse;
 import dev.langchain4j.agentic.planner.Action;
 import dev.langchain4j.agentic.planner.AgentArgument;
-import dev.langchain4j.agentic.agent.AgentUnavailableException;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.ChatMemoryAccessProvider;
 import dev.langchain4j.agentic.planner.InitPlanningContext;
@@ -600,7 +600,9 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
                 // as for the other agents: the planner agent was asked, and its answer is what the supervisor goes on
                 // with
                 LOG.error(
-                        "Failed to record the chat memory of the supervisor '{}' in its AgenticScope", supervisorName, e);
+                        "Failed to record the chat memory of the supervisor '{}' in its AgenticScope",
+                        supervisorName,
+                        e);
             }
         }
     }
@@ -764,6 +766,11 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
         @Override
         public ChatMemory getChatMemory(Object memoryId) {
             return agent.getChatMemory(memoryId);
+        }
+
+        @Override
+        public ChatMemory getOrCreateChatMemory(Object memoryId) {
+            return agent.getOrCreateChatMemory(memoryId);
         }
 
         @Override

@@ -20,6 +20,7 @@ import dev.langchain4j.agentic.supervisor.SupervisorResponseStrategy;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.ChatMemoryProvider;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.chat.request.ChatRequest;
@@ -130,8 +131,7 @@ class SupervisorResumeTest {
                 .isEqualTo("second-done");
 
         JsonInMemoryAgenticScopeStore storeAfterCrash = new JsonInMemoryAgenticScopeStore();
-        storeAfterCrash.save(
-                store.getAllKeys().iterator().next(), AgenticScopeSerializer.fromJson(savedScopes.get(1)));
+        storeAfterCrash.save(store.getAllKeys().iterator().next(), AgenticScopeSerializer.fromJson(savedScopes.get(1)));
         AgenticScopePersister.setStore(storeAfterCrash);
     }
 
@@ -192,6 +192,18 @@ class SupervisorResumeTest {
         } finally {
             AgenticScopePersister.setStore(null);
         }
+    }
+
+    @Test
+    void should_create_the_supervisors_chat_memory_before_invoking_it() {
+        MockChatModel model = plannerModel();
+        SupervisorWithChatMemory supervisor = supervisorWithChatMemory(model);
+
+        ChatMemory memory = supervisor.getOrCreateChatMemory(MEMORY_ID);
+
+        assertThat(memory).isNotNull();
+        assertThat(supervisor.getChatMemory(MEMORY_ID)).isSameAs(memory);
+        assertThat(model.requests()).isEmpty();
     }
 
     @Test
