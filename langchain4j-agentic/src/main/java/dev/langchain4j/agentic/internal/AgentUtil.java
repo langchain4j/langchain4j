@@ -817,15 +817,21 @@ public class AgentUtil {
         return dataTypes;
     }
 
+    /**
+     * @return the wrapper of a primitive type, and any other type as it is
+     */
+    @SuppressWarnings("unchecked")
+    static <T> Class<T> boxed(Class<T> type) {
+        return (Class<T>) MethodType.methodType(type).wrap().returnType();
+    }
+
     private static void recordType(Map<String, Class<?>> dataTypes, String name, Type type) {
         Class<?> keyClass = rawType(type);
         if (TokenStream.class.isAssignableFrom(keyClass)) {
             keyClass = String.class;
         }
-        if (keyClass.isPrimitive()) {
-            // the values of the scope are boxed, so a boolean output is compatible with a Boolean or Object key
-            keyClass = MethodType.methodType(keyClass).wrap().returnType();
-        }
+        // the values of the scope are boxed, so a boolean output is compatible with a Boolean or Object key
+        keyClass = boxed(keyClass);
         if (!dataTypes.containsKey(name)) {
             dataTypes.put(name, keyClass);
         } else {
