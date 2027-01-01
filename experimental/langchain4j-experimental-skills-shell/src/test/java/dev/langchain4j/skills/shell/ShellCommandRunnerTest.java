@@ -50,6 +50,41 @@ class ShellCommandRunnerTest {
 
     @Test
     @DisabledOnOs(OS.WINDOWS)
+    void should_keep_blank_lines_in_stdout_on_unix() throws IOException, InterruptedException {
+        ShellCommandRunner.Result result =
+                ShellCommandRunner.run("printf '\\nline1\\n\\nline2\\n\\n\\nline3\\n'", null, 10);
+
+        assertThat(result.stdOut()).isEqualTo("\nline1\n\nline2\n\n\nline3");
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    void should_keep_blank_lines_in_stderr_on_unix() throws IOException, InterruptedException {
+        ShellCommandRunner.Result result =
+                ShellCommandRunner.run("printf 'line1\\n\\nline2\\n' >&2", null, 10);
+
+        assertThat(result.stdErr()).isEqualTo("line1\n\nline2");
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    void should_keep_blank_lines_when_truncating_stdout_on_unix() throws IOException, InterruptedException {
+        ShellCommandRunner.Result result =
+                ShellCommandRunner.run("printf 'dropped\\n\\nline1\\n\\nline2\\n'", null, 10, 14);
+
+        assertThat(result.stdOut()).isEqualTo("[truncated: showing last 4 of 5 lines]\n\nline1\n\nline2");
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    void should_not_add_blank_lines_to_stdout_on_unix() throws IOException, InterruptedException {
+        ShellCommandRunner.Result result = ShellCommandRunner.run("printf 'line1\\nline2\\n'", null, 10);
+
+        assertThat(result.stdOut()).isEqualTo("line1\nline2");
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
     void should_return_empty_output_when_command_produces_nothing_on_unix() throws IOException, InterruptedException {
         ShellCommandRunner.Result result = ShellCommandRunner.run("true", null, 10);
 
