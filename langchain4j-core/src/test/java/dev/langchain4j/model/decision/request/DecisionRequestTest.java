@@ -19,7 +19,6 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class DecisionRequestTest {
@@ -77,6 +76,33 @@ class DecisionRequestTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("as values of a field, Contents or lists of Contents");
         assertThat(FieldsInput.from(Map.of("photos", List.of())).fields()).isEqualTo(Map.of("photos", List.of()));
+    }
+
+    @Test
+    void should_reject_nested_maps_with_duplicate_string_keys() {
+
+        Map<Object, Object> nested = new LinkedHashMap<>();
+        nested.put(1, "first");
+        nested.put("1", "second");
+
+        assertThatThrownBy(() -> FieldsInput.from(Map.of("nested", nested)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Duplicate key '1' in nested map after converting keys to strings");
+    }
+
+    @Test
+    void should_accept_non_colliding_nested_map_keys() {
+
+        Map<Object, Object> nested = new LinkedHashMap<>();
+        nested.put(1, "one");
+        nested.put(2, "two");
+
+        Map<String, Object> fields = FieldsInput.from(Map.of("nested", nested)).fields();
+
+        assertThat(fields).isEqualTo(Map.of("nested", Map.of("1", "one", "2", "two")));
+        assertThat(((Map<?, ?>) fields.get("nested"))
+                        .keySet().stream().map(key -> (String) key).toList())
+                .containsExactly("1", "2");
     }
 
     @Test
@@ -222,7 +248,8 @@ class DecisionRequestTest {
     @Test
     void should_reject_missing_input() {
 
-        assertThatThrownBy(() -> DecisionRequest.builder().question("spam", QUESTION).build())
+        assertThatThrownBy(() ->
+                        DecisionRequest.builder().question("spam", QUESTION).build())
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("input must be set with input(String), inputFields(Map), inputContents(List), "
                         + "inputMessages(List) or input(DecisionInput)");
@@ -250,7 +277,8 @@ class DecisionRequestTest {
     @Test
     void should_reject_duplicate_question_name() {
 
-        assertThatThrownBy(() -> DecisionRequest.builder().question("spam", QUESTION).question("spam", QUESTION))
+        assertThatThrownBy(() ->
+                        DecisionRequest.builder().question("spam", QUESTION).question("spam", QUESTION))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Question 'spam' is already defined");
     }
@@ -284,8 +312,10 @@ class DecisionRequestTest {
         Map<String, Object> input = new HashMap<>(Map.of("subject", "Buy now!"));
         Map<String, Question> questions = new LinkedHashMap<>(Map.of("spam", QUESTION));
 
-        DecisionRequest request =
-                DecisionRequest.builder().inputFields(input).questions(questions).build();
+        DecisionRequest request = DecisionRequest.builder()
+                .inputFields(input)
+                .questions(questions)
+                .build();
         input.put("body", "Limited offer");
         questions.put("phishing", QUESTION);
 
@@ -298,8 +328,10 @@ class DecisionRequestTest {
     @Test
     void should_have_no_instructions_by_default() {
 
-        DecisionRequest request =
-                DecisionRequest.builder().input("Buy now!").question("spam", QUESTION).build();
+        DecisionRequest request = DecisionRequest.builder()
+                .input("Buy now!")
+                .question("spam", QUESTION)
+                .build();
 
         assertThat(request.instructions()).isNull();
     }
@@ -338,8 +370,10 @@ class DecisionRequestTest {
     @Test
     void should_default_to_empty_parameters() {
 
-        DecisionRequest request =
-                DecisionRequest.builder().input("Buy now!").question("spam", QUESTION).build();
+        DecisionRequest request = DecisionRequest.builder()
+                .input("Buy now!")
+                .question("spam", QUESTION)
+                .build();
 
         assertThat(request.parameters()).isEqualTo(DecisionRequestParameters.EMPTY);
         assertThat(request.modelName()).isNull();
@@ -351,7 +385,8 @@ class DecisionRequestTest {
         DecisionRequest request = DecisionRequest.builder()
                 .input("Buy now!")
                 .question("spam", QUESTION)
-                .parameters(DecisionRequestParameters.builder().modelName("model").build())
+                .parameters(
+                        DecisionRequestParameters.builder().modelName("model").build())
                 .build();
 
         assertThat(request.modelName()).isEqualTo("model");

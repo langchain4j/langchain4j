@@ -40,7 +40,8 @@ public final class FieldsInput implements DecisionInput {
      * Creates the input from a copy of the given fields.
      *
      * @throws IllegalArgumentException if {@code fields} is {@code null} or empty, or contains a value that is not
-     *                                  supported (see the class description)
+     *                                  supported (see the class description), or a nested map has keys that collide
+     *                                  after conversion to {@code String}
      */
     public static FieldsInput from(Map<String, ?> fields) {
         return new FieldsInput(fields);
@@ -77,7 +78,14 @@ public final class FieldsInput implements DecisionInput {
         }
         if (value instanceof Map<?, ?> map) {
             Map<String, Object> result = new LinkedHashMap<>();
-            map.forEach((key, item) -> result.put(String.valueOf(key), copy(item)));
+            map.forEach((key, item) -> {
+                String stringKey = String.valueOf(key);
+                if (result.containsKey(stringKey)) {
+                    throw new IllegalArgumentException(
+                            "Duplicate key '" + stringKey + "' in nested map after converting keys to strings");
+                }
+                result.put(stringKey, copy(item));
+            });
             return Collections.unmodifiableMap(result);
         }
         if (value instanceof Collection<?> collection) {
@@ -86,7 +94,8 @@ public final class FieldsInput implements DecisionInput {
             return Collections.unmodifiableList(result);
         }
         throw new IllegalArgumentException("fields can only contain strings, numbers, booleans, nulls, maps and lists, "
-                + "and, as values of a field, Contents or lists of Contents, but contains " + value.getClass().getName());
+                + "and, as values of a field, Contents or lists of Contents, but contains "
+                + value.getClass().getName());
     }
 
     @Override
