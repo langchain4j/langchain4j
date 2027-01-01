@@ -428,10 +428,10 @@ final class PartsAndContentsMapper {
 
                             if (!toolResultMessage.hasSingleText()) {
                                 List<GeminiContent.GeminiPart> toolParts = new ArrayList<>();
-                                Map<String, String> responseMap = new HashMap<>();
+                                List<String> texts = new ArrayList<>();
                                 for (dev.langchain4j.data.message.Content content : toolResultMessage.contents()) {
                                     if (content instanceof TextContent textContent) {
-                                        responseMap.put("response", textContent.text());
+                                        texts.add(textContent.text());
                                     } else if (content instanceof ImageContent imageContent) {
                                         toolParts.add(fromContentToGPart(imageContent, mediaResolutionPerPartEnabled));
                                     } else {
@@ -440,9 +440,7 @@ final class PartsAndContentsMapper {
                                                         + "' in tool results.");
                                     }
                                 }
-                                if (responseMap.isEmpty()) {
-                                    responseMap.put("response", "");
-                                }
+                                Map<String, String> responseMap = Map.of("response", String.join("\n", texts));
                                 toolParts.add(
                                         0,
                                         GeminiContent.GeminiPart.builder()
@@ -483,7 +481,8 @@ final class PartsAndContentsMapper {
         // a snapshot, so that the checked parts are the sent parts
         List<?> snapshot = (List<?>) toUnmodifiable(list);
         // the attribute is written only when a part carries a thought signature, so other values are not ours
-        if (snapshot.stream().noneMatch(element -> element instanceof Map<?, ?> map && map.get("thoughtSignature") != null)) {
+        if (snapshot.stream()
+                .noneMatch(element -> element instanceof Map<?, ?> map && map.get("thoughtSignature") != null)) {
             return null;
         }
         List<Map<String, Object>> contentParts = new ArrayList<>();
@@ -514,10 +513,11 @@ final class PartsAndContentsMapper {
                     switch (key) {
                         case "text", "thoughtSignature" -> value instanceof String;
                         case "thought" -> value instanceof Boolean;
-                        case "functionCall" -> value instanceof Map<?, ?> functionCall
-                                && functionCall.get("name") instanceof String
-                                && (functionCall.get("id") == null || functionCall.get("id") instanceof String)
-                                && (functionCall.get("args") == null || functionCall.get("args") instanceof Map);
+                        case "functionCall" ->
+                            value instanceof Map<?, ?> functionCall
+                                    && functionCall.get("name") instanceof String
+                                    && (functionCall.get("id") == null || functionCall.get("id") instanceof String)
+                                    && (functionCall.get("args") == null || functionCall.get("args") instanceof Map);
                         default -> true;
                     };
             if (!expected) {
