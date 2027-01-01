@@ -5,6 +5,7 @@ import static dev.langchain4j.model.embedding.onnx.internal.VectorUtils.magnitud
 import static java.util.Arrays.asList;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.data.Percentage.withPercentage;
 
 import dev.langchain4j.data.embedding.Embedding;
@@ -112,6 +113,56 @@ class AllMiniLmL6V2QuantizedEmbeddingModelIT {
 
         assertThat(magnitudeOf(model.embed(oneToken).content())).isCloseTo(1, withPercentage(0.01));
         assertThat(magnitudeOf(model.embed(repeat(oneToken, 999)).content())).isCloseTo(1, withPercentage(0.01));
+    }
+
+    @Test
+    void should_embed_text_consisting_only_of_characters_dropped_by_tokenizer() {
+
+        // given
+        EmbeddingModel model = new AllMiniLmL6V2QuantizedEmbeddingModel();
+        List<String> texts = asList(
+                "\uFFFD\uFFFD\uFFFD", // replacement characters, e.g. from a badly decoded PDF
+                "\u200B", // zero-width space
+                "\u00AD", // soft hyphen
+                "\uFEFF" // byte order mark
+                );
+
+        for (String text : texts) {
+
+            // when
+            Embedding embedding = model.embed(text).content();
+
+            // then
+            assertThat(embedding.vector()).hasSize(384);
+            assertThat(magnitudeOf(embedding)).isCloseTo(1, withPercentage(0.01));
+        }
+    }
+
+    @Test
+    void should_not_fail_whole_batch_because_of_segment_consisting_only_of_characters_dropped_by_tokenizer() {
+
+        // given
+        EmbeddingModel model = new AllMiniLmL6V2QuantizedEmbeddingModel();
+        TextSegment regular = TextSegment.from("hello");
+        TextSegment droppedByTokenizer = TextSegment.from("\uFFFD\uFFFD\uFFFD");
+
+        // when
+        List<Embedding> embeddings =
+                model.embedAll(asList(regular, droppedByTokenizer)).content();
+
+        // then
+        assertThat(embeddings).hasSize(2);
+        assertThat(embeddings.get(0)).isEqualTo(model.embed(regular).content());
+        assertThat(embeddings.get(1)).isEqualTo(model.embed(droppedByTokenizer).content());
+        assertThat(embeddings.get(1)).isNotEqualTo(embeddings.get(0));
+    }
+
+    @Test
+    void should_still_reject_blank_text() {
+
+        EmbeddingModel model = new AllMiniLmL6V2QuantizedEmbeddingModel();
+
+        assertThatThrownBy(() -> model.embed(" \n\t ")).isExactlyInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
