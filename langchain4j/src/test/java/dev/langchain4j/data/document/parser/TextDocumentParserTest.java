@@ -1,19 +1,20 @@
 package dev.langchain4j.data.document.parser;
 
-import dev.langchain4j.data.document.BlankDocumentException;
-import dev.langchain4j.data.document.Document;
-import dev.langchain4j.data.document.DocumentParser;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
-
-import java.io.IOException;
-import java.io.InputStream;
-
 import static java.nio.charset.StandardCharsets.ISO_8859_1;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import dev.langchain4j.data.document.BlankDocumentException;
+import dev.langchain4j.data.document.Document;
+import dev.langchain4j.data.document.DocumentParser;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class TextDocumentParserTest {
 
@@ -40,17 +41,45 @@ class TextDocumentParserTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {
-            "empty-file.txt",
-            "blank-file.txt"
-    })
+    @ValueSource(strings = {"empty-file.txt", "blank-file.txt"})
     void should_throw_BlankDocumentException(String fileName) {
 
         DocumentParser parser = new TextDocumentParser();
         InputStream inputStream = getClass().getClassLoader().getResourceAsStream(fileName);
 
-        assertThatThrownBy(() -> parser.parse(inputStream))
-                .isExactlyInstanceOf(BlankDocumentException.class);
+        assertThatThrownBy(() -> parser.parse(inputStream)).isExactlyInstanceOf(BlankDocumentException.class);
+    }
+
+    @Test
+    void should_strip_utf8_byte_order_mark() {
+
+        DocumentParser parser = new TextDocumentParser();
+        InputStream inputStream = new ByteArrayInputStream("\uFEFFtest content".getBytes(UTF_8));
+
+        Document document = parser.parse(inputStream);
+
+        assertThat(document.text()).isEqualTo("test content");
+    }
+
+    @Test
+    void should_keep_byte_order_mark_that_is_not_at_the_start() {
+
+        DocumentParser parser = new TextDocumentParser();
+        InputStream inputStream = new ByteArrayInputStream("test\uFEFFcontent".getBytes(UTF_8));
+
+        Document document = parser.parse(inputStream);
+
+        assertThat(document.text()).isEqualTo("test\uFEFFcontent");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\uFEFF", "\uFEFF \n\t "})
+    void should_throw_BlankDocumentException_when_only_byte_order_mark_and_whitespace(String content) {
+
+        DocumentParser parser = new TextDocumentParser();
+        InputStream inputStream = new ByteArrayInputStream(content.getBytes(UTF_8));
+
+        assertThatThrownBy(() -> parser.parse(inputStream)).isExactlyInstanceOf(BlankDocumentException.class);
     }
 
     @Test
