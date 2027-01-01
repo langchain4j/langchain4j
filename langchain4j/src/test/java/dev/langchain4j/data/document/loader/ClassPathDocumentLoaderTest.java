@@ -11,11 +11,14 @@ import dev.langchain4j.data.document.DocumentParser;
 import dev.langchain4j.data.document.parser.TextDocumentParser;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URI;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.nio.file.FileSystem;
 import java.nio.file.FileSystems;
 import java.nio.file.PathMatcher;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 import org.assertj.core.api.WithAssertions;
 import org.junit.jupiter.api.Test;
@@ -312,6 +315,28 @@ class ClassPathDocumentLoaderTest implements WithAssertions {
                 .isEqualTo(documents);
 
         assertThat(loadDocumentsRecursively(path, pathMatcher)).isEqualTo(documents);
+    }
+
+    @Test
+    void should_load_from_archive_that_is_already_open_as_file_system() throws Exception {
+        // given: another thread (or library) is reading the same archive
+        URI archiveUri = Thread.currentThread()
+                .getContextClassLoader()
+                .getResource(CLASSPATH_IN_ARCHIVE_CHECK_DIRECTORY)
+                .toURI();
+
+        try (FileSystem alreadyOpen = FileSystems.newFileSystem(archiveUri, Map.of())) {
+            // when
+            Document document = loadDocument(CLASSPATH_IN_ARCHIVE_CHECK_DIRECTORY + "/folderInsideJar/file4.txt");
+            List<Document> documents = loadDocuments(CLASSPATH_IN_ARCHIVE_CHECK_DIRECTORY);
+            List<Document> recursiveDocuments = loadDocumentsRecursively(CLASSPATH_IN_ARCHIVE_CHECK_DIRECTORY);
+
+            // then
+            assertThat(document.metadata().getString(Document.FILE_NAME)).isEqualTo("file4.txt");
+            assertThat(documents).hasSize(2);
+            assertThat(recursiveDocuments).hasSize(4);
+            assertThat(alreadyOpen.isOpen()).isTrue();
+        }
     }
 
     @Test

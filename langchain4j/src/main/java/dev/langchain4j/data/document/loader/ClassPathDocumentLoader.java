@@ -13,7 +13,9 @@ import dev.langchain4j.data.document.parser.TextDocumentParser;
 import dev.langchain4j.data.document.source.ClassPathSource;
 import java.io.File;
 import java.io.IOException;
+import java.net.URI;
 import java.net.URISyntaxException;
+import java.nio.file.FileSystem;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -111,7 +113,7 @@ public class ClassPathDocumentLoader {
             var uri = classPathSource.url().toURI();
 
             if (classPathSource.isInsideArchive()) {
-                try (var fs = FileSystems.newFileSystem(uri, Map.of("create", "true"))) {
+                try (var fs = newArchiveFileSystem(uri)) {
                     return loadDocument(classPathSource, fs.getPath(pathOnClasspath), documentParser);
                 }
             } else {
@@ -302,6 +304,20 @@ public class ClassPathDocumentLoader {
                 ClassPathDocumentLoader::getFilesInDirectory);
     }
 
+    /**
+     * Opens a private {@link FileSystem} for the archive that contains the given {@code jar:} URI.
+     * <p>
+     * {@link FileSystems#newFileSystem(URI, Map)} can open an archive only once per JVM and fails with
+     * {@link java.nio.file.FileSystemAlreadyExistsException} when the same archive is already being read, for example
+     * by another thread. File systems created from a {@link Path} are independent of each other.
+     */
+    private static FileSystem newArchiveFileSystem(URI uri) throws IOException, URISyntaxException {
+        var archiveAndEntry = uri.getRawSchemeSpecificPart();
+        var separator = archiveAndEntry.indexOf("!/");
+        var archive = separator < 0 ? archiveAndEntry : archiveAndEntry.substring(0, separator);
+        return FileSystems.newFileSystem(Path.of(new URI(archive)), Map.of());
+    }
+
     private static ClassLoader getDefaultClassloader() {
         return Thread.currentThread().getContextClassLoader();
     }
@@ -318,7 +334,7 @@ public class ClassPathDocumentLoader {
             var uri = classPathSource.url().toURI();
 
             if (classPathSource.isInsideArchive()) {
-                try (var fs = FileSystems.newFileSystem(uri, Map.of("create", "true"))) {
+                try (var fs = newArchiveFileSystem(uri)) {
                     return loadDocuments(
                             classPathSource,
                             directoryOnClasspath,
