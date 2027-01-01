@@ -13,28 +13,30 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.AnnotationIntrospector;
 import com.fasterxml.jackson.databind.DeserializationContext;
 import com.fasterxml.jackson.databind.JsonDeserializer;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.Module;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializerProvider;
 import com.fasterxml.jackson.databind.cfg.MapperConfig;
 import com.fasterxml.jackson.databind.introspect.AnnotatedClass;
 import com.fasterxml.jackson.databind.introspect.AnnotationIntrospectorPair;
 import com.fasterxml.jackson.databind.introspect.NopAnnotationIntrospector;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.jsontype.NamedType;
 import com.fasterxml.jackson.databind.jsontype.TypeResolverBuilder;
 import com.fasterxml.jackson.databind.jsontype.impl.StdTypeResolverBuilder;
-import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.fasterxml.jackson.databind.ser.std.StdSerializer;
+import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 import dev.langchain4j.Internal;
 import java.io.IOException;
 import java.lang.reflect.Type;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.YearMonth;
 import java.util.List;
 import java.util.Optional;
 
@@ -49,7 +51,7 @@ class JacksonJsonCodec implements Json.JsonCodec {
 
     private final ObjectMapper objectMapper;
 
-    private static ObjectMapper createObjectMapper() {
+    static ObjectMapper createObjectMapper(List<Module> discoveredModules) {
 
         SimpleModule module = new SimpleModule("langchain4j-module");
 
@@ -135,20 +137,26 @@ class JacksonJsonCodec implements Json.JsonCodec {
             }
         });
 
+        // Let discovered modules, such as JavaTimeModule, keep their own YearMonth format.
+        SimpleModule fallback = new SimpleModule("langchain4j-fallback");
+        fallback.addSerializer(YearMonth.class, ToStringSerializer.instance);
+
         ObjectMapper mapper = JsonMapper.builder()
                 .visibility(FIELD, ANY)
                 .disable(INDENT_OUTPUT) // disabled on purpose to save tokens when sending tool results to LLM
                 .enable(FAIL_ON_UNKNOWN_PROPERTIES) // enabled on purpose to prevent issues caused by LLM hallucinations
                 .enable(ACCEPT_CASE_INSENSITIVE_ENUMS)
                 .build()
-                .findAndRegisterModules()
+                .registerModule(fallback)
+                .registerModules(discoveredModules)
                 .registerModule(module);
 
         // Make sealed interfaces/classes deserializable as polymorphic types without the user
         // having to add @JsonTypeInfo+@JsonSubTypes. We synthesize equivalent metadata via a
         // custom AnnotationIntrospector consulted ahead of Jackson's default one.
         mapper.setAnnotationIntrospector(AnnotationIntrospectorPair.pair(
-                new SealedTypePolymorphicIntrospector(), mapper.getDeserializationConfig().getAnnotationIntrospector()));
+                new SealedTypePolymorphicIntrospector(),
+                mapper.getDeserializationConfig().getAnnotationIntrospector()));
         return mapper;
     }
 
@@ -169,7 +177,7 @@ class JacksonJsonCodec implements Json.JsonCodec {
      * and throws exceptions for unknown properties to improve handling of unexpected input.
      */
     public JacksonJsonCodec() {
-        this(createObjectMapper());
+        this(createObjectMapper(ObjectMapper.findModules()));
     }
 
     @Override
