@@ -78,7 +78,8 @@ class SessionsREPLToolTest {
     @BeforeEach
     void setUp() {
         credential = mock(DefaultAzureCredential.class);
-        AccessToken accessToken = new AccessToken(TEST_TOKEN, OffsetDateTime.now().plusHours(1));
+        AccessToken accessToken =
+                new AccessToken(TEST_TOKEN, OffsetDateTime.now().plusHours(1));
         when(credential.getToken(any(TokenRequestContext.class))).thenReturn(Mono.just(accessToken));
     }
 
@@ -226,8 +227,7 @@ class SessionsREPLToolTest {
         MockHttpClient httpClient = new MockHttpClient(UPLOAD_RESPONSE);
         SessionsREPLTool sessionsREPLTool = tool(httpClient);
 
-        SessionsREPLTool.RemoteFileMetadata metadata =
-                sessionsREPLTool.new DefaultFileUploader().uploadFileToAca(file);
+        SessionsREPLTool.RemoteFileMetadata metadata = sessionsREPLTool.new DefaultFileUploader().uploadFileToAca(file);
 
         assertThat(metadata.getFilename()).isEqualTo("data.bin");
         assertThat(metadata.getSizeInBytes()).isEqualTo(5);
@@ -289,7 +289,8 @@ class SessionsREPLToolTest {
         tool.executeCode(CODE_IN_MARKDOWN);
 
         HttpRequest request = httpClient.request();
-        assertThat(request.url()).matches(".*identifier=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}&.*");
+        assertThat(request.url())
+                .matches(".*identifier=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}&.*");
         assertThat(request.body()).contains("print('Hello World')").doesNotContain("```");
         assertThat(request.headers().get("Authorization")).containsExactly("Bearer " + TEST_TOKEN);
     }
