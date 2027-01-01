@@ -1,17 +1,24 @@
 package dev.langchain4j.data.document.loader.github;
 
 import static dev.langchain4j.internal.RetryUtils.withRetry;
+import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
+import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 import dev.langchain4j.data.document.Document;
 import dev.langchain4j.data.document.DocumentLoader;
 import dev.langchain4j.data.document.DocumentParser;
+import dev.langchain4j.data.document.Metadata;
 import dev.langchain4j.data.document.source.github.GitHubSource;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.kohsuke.github.GHContent;
+import org.kohsuke.github.GHException;
+import org.kohsuke.github.GHIssue;
+import org.kohsuke.github.GHIssueState;
 import org.kohsuke.github.GitHub;
 import org.kohsuke.github.GitHubBuilder;
 import org.slf4j.Logger;
@@ -185,6 +192,60 @@ public class GitHubDocumentLoader {
 
     public List<Document> loadDocuments(String owner, String repo, String branch, DocumentParser parser) {
         return loadDocuments(owner, repo, branch, "", parser);
+    }
+
+    /**
+     * Loads the open issues of a repository, excluding pull requests.
+     *
+     * @see #loadIssues(String, String, GHIssueState)
+     * @since 1.26.0
+     */
+    public List<Document> loadIssues(String owner, String repo) {
+        return loadIssues(owner, repo, GHIssueState.OPEN);
+    }
+
+    /**
+     * Loads one document per issue, following all result pages and excluding pull requests.
+     * The document text contains the issue title followed by its Markdown body, if present.
+     * Comments are not fetched.
+     *
+     * @param owner the repository owner
+     * @param repo the repository name
+     * @param state which issues to load: open, closed, or all
+     * @return the documents in the order returned by GitHub
+     * @throws IllegalArgumentException if the owner or repository name is blank, or the state is null
+     * @throws RuntimeException if the repository or any page of issues cannot be loaded
+     * @since 1.26.0
+     */
+    public List<Document> loadIssues(String owner, String repo, GHIssueState state) {
+        ensureNotBlank(owner, "owner");
+        ensureNotBlank(repo, "repo");
+        ensureNotNull(state, "state");
+        List<Document> documents = new ArrayList<>();
+        try {
+            for (GHIssue issue :
+                    gitHub.getRepository(owner + "/" + repo).listIssues(state).withPageSize(100)) {
+                if (!issue.isPullRequest()) {
+                    documents.add(fromIssue(issue));
+                }
+            }
+        } catch (IOException | GHException e) {
+            throw new RuntimeException("Failed to load issues from GitHub repository " + owner + "/" + repo, e);
+        }
+        return documents;
+    }
+
+    private static Document fromIssue(GHIssue issue) {
+        String title = issue.getTitle();
+        String body = issue.getBody();
+        String text = isNullOrBlank(body) ? title : title + "\n\n" + body;
+        Metadata metadata = new Metadata()
+                .put("github_issue_number", issue.getNumber())
+                .put("github_issue_title", title)
+                .put("github_issue_state", issue.getState().name().toLowerCase(Locale.ROOT))
+                .put("github_html_url", issue.getHtmlUrl().toExternalForm())
+                .put("github_url", issue.getUrl().toExternalForm());
+        return Document.from(text, metadata);
     }
 
     private static void scanDirectory(
