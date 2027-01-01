@@ -116,7 +116,11 @@ class ToolServiceTest {
                 null,
                 null);
 
-        assertThat(future).failsWithin(Duration.ofSeconds(1)).withThrowableThat().havingCause().isSameAs(error);
+        assertThat(future)
+                .failsWithin(Duration.ofSeconds(1))
+                .withThrowableThat()
+                .havingCause()
+                .isSameAs(error);
     }
 
     @Test
@@ -126,10 +130,19 @@ class ToolServiceTest {
         AssertionError error = new AssertionError("broken list of compensable tools");
 
         CompletableFuture<Void> future = toolService.compensateOnCancellationAsync(
-                null, null, failingOnEveryCall(error), null, null, DUMMY_CONTEXT,
+                null,
+                null,
+                failingOnEveryCall(error),
+                null,
+                null,
+                DUMMY_CONTEXT,
                 AiServiceListenerRegistrar.newInstance());
 
-        assertThat(future).failsWithin(Duration.ofSeconds(1)).withThrowableThat().havingCause().isSameAs(error);
+        assertThat(future)
+                .failsWithin(Duration.ofSeconds(1))
+                .withThrowableThat()
+                .havingCause()
+                .isSameAs(error);
     }
 
     @SuppressWarnings("unchecked")
@@ -181,9 +194,14 @@ class ToolServiceTest {
     void findTools_should_execute_tool_through_overriding_method() {
         InterceptedDateTool objectWithTools = new InterceptedDateTool();
 
-        ToolExecutor toolExecutor = ToolService.findTools(objectWithTools).get(0).toolExecutor();
+        ToolExecutor toolExecutor =
+                ToolService.findTools(objectWithTools).get(0).toolExecutor();
         String result = toolExecutor.execute(
-                ToolExecutionRequest.builder().name("getCurrentDate").arguments("{}").build(), null);
+                ToolExecutionRequest.builder()
+                        .name("getCurrentDate")
+                        .arguments("{}")
+                        .build(),
+                null);
 
         assertThat(result).isEqualTo("2024-04-29");
         assertThat(objectWithTools.intercepted).isTrue();
@@ -369,7 +387,9 @@ class ToolServiceTest {
                 toolServiceContext,
                 request -> {
                     sent.add(request);
-                    return ChatResponse.builder().aiMessage(AiMessage.from("Found")).build();
+                    return ChatResponse.builder()
+                            .aiMessage(AiMessage.from("Found"))
+                            .build();
                 });
 
         assertThat(result.finalResponse().aiMessage().text()).isEqualTo("Found");
@@ -458,10 +478,16 @@ class ToolServiceTest {
             compensableExecutions.add(toolExecution);
             compensatingActions.add(compensatingAction);
         });
-        ToolExecutionRequest creditCall =
-                ToolExecutionRequest.builder().id("1").name("credit").arguments("{}").build();
-        ToolExecutionRequest balanceCall =
-                ToolExecutionRequest.builder().id("2").name("balance").arguments("{}").build();
+        ToolExecutionRequest creditCall = ToolExecutionRequest.builder()
+                .id("1")
+                .name("credit")
+                .arguments("{}")
+                .build();
+        ToolExecutionRequest balanceCall = ToolExecutionRequest.builder()
+                .id("2")
+                .name("balance")
+                .arguments("{}")
+                .build();
         UserMessage userMessage = UserMessage.from("transfer");
         ToolServiceContext toolServiceContext =
                 toolService.createContext(DUMMY_CONTEXT, userMessage, List.of(userMessage));
@@ -471,8 +497,7 @@ class ToolServiceTest {
         round.executeTool(0, creditCall, null, null);
         round.executeTool(1, balanceCall, null, null);
 
-        toolService.processToolResults(
-                context, round.complete(), new ArrayList<>(), DUMMY_CONTEXT, toolServiceContext);
+        toolService.processToolResults(context, round.complete(), new ArrayList<>(), DUMMY_CONTEXT, toolServiceContext);
 
         // the tool without a compensating action is not reported
         assertThat(compensableExecutions).singleElement().satisfies(toolExecution -> {
@@ -529,10 +554,12 @@ class ToolServiceTest {
                 DUMMY_CONTEXT,
                 toolServiceContext);
 
-        assertThat(toolExecutions).singleElement().satisfies(toolExecution -> assertThat(toolExecution.request())
-                .isEqualTo(finalCall));
-        assertThat(compensableExecutions).singleElement().satisfies(toolExecution -> assertThat(toolExecution.request())
-                .isEqualTo(announcedCall));
+        assertThat(toolExecutions)
+                .singleElement()
+                .satisfies(toolExecution -> assertThat(toolExecution.request()).isEqualTo(finalCall));
+        assertThat(compensableExecutions)
+                .singleElement()
+                .satisfies(toolExecution -> assertThat(toolExecution.request()).isEqualTo(announcedCall));
         compensatingActions.get(0).accept(compensableExecutions.get(0));
         assertThat(compensatedArguments).containsExactly("{\"amount\":10}");
     }
@@ -561,13 +588,23 @@ class ToolServiceTest {
                     return CompletableFuture.completedFuture(null);
                 })
                 .build();
-        ToolServiceContext roundContext = context.toBuilder().tools(Map.of("credit", credit)).build();
+        ToolServiceContext roundContext =
+                context.toBuilder().tools(Map.of("credit", credit)).build();
         List<Runnable> compensations = new ArrayList<>();
-        toolService.onCompensableToolExecution((execution, action) -> compensations.add(() -> action.accept(execution)));
+        toolService.onCompensableToolExecution(
+                (execution, action) -> compensations.add(() -> action.accept(execution)));
         AiServiceContext serviceContext = AiServiceContext.create(ToolServiceTest.class);
         ToolExecutionRound round =
                 toolService.startRound(roundContext, DUMMY_CONTEXT, serviceContext.eventListenerRegistrar);
-        round.executeTool(0, ToolExecutionRequest.builder().id("1").name("credit").arguments("{}").build(), null, null);
+        round.executeTool(
+                0,
+                ToolExecutionRequest.builder()
+                        .id("1")
+                        .name("credit")
+                        .arguments("{}")
+                        .build(),
+                null,
+                null);
         toolService.processToolResults(
                 serviceContext, round.complete(), new ArrayList<>(), DUMMY_CONTEXT, roundContext);
 
@@ -601,17 +638,33 @@ class ToolServiceTest {
         ToolService toolService = new ToolService();
         toolService.tools(List.<AiServiceTool>of(succeeding, failing));
         List<Runnable> compensations = new ArrayList<>();
-        toolService.onCompensableToolExecution((execution, action) -> compensations.add(() -> action.accept(execution)));
+        toolService.onCompensableToolExecution(
+                (execution, action) -> compensations.add(() -> action.accept(execution)));
         UserMessage userMessage = UserMessage.from("transfer");
         ToolServiceContext toolServiceContext =
                 toolService.createContext(DUMMY_CONTEXT, userMessage, List.of(userMessage));
         AiServiceContext context = AiServiceContext.create(ToolServiceTest.class);
         ToolExecutionRound round =
                 toolService.startRound(toolServiceContext, DUMMY_CONTEXT, context.eventListenerRegistrar);
-        round.executeTool(0, ToolExecutionRequest.builder().id("1").name("first").arguments("{}").build(), null, null);
-        round.executeTool(1, ToolExecutionRequest.builder().id("2").name("second").arguments("{}").build(), null, null);
-        toolService.processToolResults(
-                context, round.complete(), new ArrayList<>(), DUMMY_CONTEXT, toolServiceContext);
+        round.executeTool(
+                0,
+                ToolExecutionRequest.builder()
+                        .id("1")
+                        .name("first")
+                        .arguments("{}")
+                        .build(),
+                null,
+                null);
+        round.executeTool(
+                1,
+                ToolExecutionRequest.builder()
+                        .id("2")
+                        .name("second")
+                        .arguments("{}")
+                        .build(),
+                null,
+                null);
+        toolService.processToolResults(context, round.complete(), new ArrayList<>(), DUMMY_CONTEXT, toolServiceContext);
 
         List<Exception> failures = new ArrayList<>();
         for (int i = compensations.size() - 1; i >= 0; i--) {
@@ -628,7 +681,9 @@ class ToolServiceTest {
             if (throwsError) {
                 assertThat(error.getCause()).isSameAs(failure);
             } else {
-                assertThat(error.getCause()).isInstanceOf(IllegalStateException.class).hasMessageContaining("returned null");
+                assertThat(error.getCause())
+                        .isInstanceOf(IllegalStateException.class)
+                        .hasMessageContaining("returned null");
             }
         });
     }
@@ -640,10 +695,16 @@ class ToolServiceTest {
         registrar.register((ToolExecutedEventListener) event -> {
             throw listenerError;
         });
-        ToolExecutionRequest succeeded =
-                ToolExecutionRequest.builder().id("1").name("succeed").arguments("{}").build();
-        ToolExecutionRequest failed =
-                ToolExecutionRequest.builder().id("2").name("fail").arguments("{}").build();
+        ToolExecutionRequest succeeded = ToolExecutionRequest.builder()
+                .id("1")
+                .name("succeed")
+                .arguments("{}")
+                .build();
+        ToolExecutionRequest failed = ToolExecutionRequest.builder()
+                .id("2")
+                .name("fail")
+                .arguments("{}")
+                .build();
         RuntimeException toolError = new RuntimeException("tool failed");
 
         ToolService.fireToolExecutedEventsOfFailedRound(
@@ -666,6 +727,7 @@ class ToolServiceTest {
 
     private static List<String> toolResultTexts(ChatMemory memory) {
         return memory.messages().stream()
+                .filter(ToolExecutionResultMessage.class::isInstance)
                 .map(message -> ((ToolExecutionResultMessage) message).text())
                 .toList();
     }
@@ -700,6 +762,8 @@ class ToolServiceTest {
                 DUMMY_CONTEXT,
                 AiServiceListenerRegistrar.newInstance(false));
         ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
+        // the AiMessage with the tool calls is stored before their results, as during an AI Service call
+        memory.add(AiMessage.from(first, second));
 
         toolService.failRoundBeforeRethrow(
                 round,
@@ -725,6 +789,8 @@ class ToolServiceTest {
                 .isError(true)
                 .build();
         ChatMemory memory = MessageWindowChatMemory.withMaxMessages(10);
+        // the AiMessage with the tool calls is stored before their results, as during an AI Service call
+        memory.add(AiMessage.from(first, second));
 
         assertThat(new ToolService()
                         .saveResultsOfFailedRoundAsync(
