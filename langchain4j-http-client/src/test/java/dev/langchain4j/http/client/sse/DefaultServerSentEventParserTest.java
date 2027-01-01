@@ -1,10 +1,9 @@
 package dev.langchain4j.http.client.sse;
 
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import dev.langchain4j.exception.AsyncNotSupportedException;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -15,6 +14,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
+import dev.langchain4j.exception.AsyncNotSupportedException;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -305,14 +305,15 @@ class DefaultServerSentEventParserTest {
 
             @Override
             public int read(byte[] b, int off, int len) {
-                byte[] chunk = switch (reads++) {
-                    case 0 -> "data: first\n\ndata: second\n".getBytes(UTF_8);
-                    case 1 -> {
-                        parsingHandle.get().cancel();
-                        yield "\n".getBytes(UTF_8); // the blank line that completes the second event
-                    }
-                    default -> null;
-                };
+                byte[] chunk =
+                        switch (reads++) {
+                            case 0 -> "data: first\n\ndata: second\n".getBytes(UTF_8);
+                            case 1 -> {
+                                parsingHandle.get().cancel();
+                                yield "\n".getBytes(UTF_8); // the blank line that completes the second event
+                            }
+                            default -> null;
+                        };
                 if (chunk == null) {
                     return -1;
                 }
@@ -358,6 +359,15 @@ class DefaultServerSentEventParserTest {
         verify(listener).onEvent(eq(new ServerSentEvent("spaced-event", "  spaced value   ")), any());
     }
 
+    @Test
+    void parse_does_not_carry_event_name_of_event_without_data_over_to_next_event() {
+        // a blank line ends the event even when it has no data, and the event name is reset
+        String input = "event: ping\n\ndata: a\n\n";
+        parser.parse(new ByteArrayInputStream(input.getBytes(UTF_8)), listener);
+
+        verify(listener).onEvent(eq(new ServerSentEvent(null, "a")), any());
+    }
+
     // ---------- incremental() ----------
 
     private static ByteBuffer buf(String s) {
@@ -374,6 +384,22 @@ class DefaultServerSentEventParserTest {
     }
 
     @Test
+    void incremental_does_not_carry_event_name_of_event_without_data_over_to_next_event() {
+        ServerSentEventParser.Incremental incremental = parser.incremental();
+
+        assertThat(incremental.feed(buf("event: ping\n\n"))).isEmpty();
+        assertThat(incremental.feed(buf("data: a\n\n"))).containsExactly(new ServerSentEvent(null, "a"));
+    }
+
+    @Test
+    void incremental_flush_does_not_carry_event_name_of_event_without_data_over_to_trailing_event() {
+        ServerSentEventParser.Incremental incremental = parser.incremental();
+
+        assertThat(incremental.feed(buf("event: ping\n\ndata: a"))).isEmpty();
+        assertThat(incremental.flush()).containsExactly(new ServerSentEvent(null, "a"));
+    }
+
+    @Test
     void a_parser_that_does_not_support_incremental_parsing_reports_it_as_not_async() {
         ServerSentEventParser blockingOnly = (body, listener) -> {};
 
@@ -385,8 +411,7 @@ class DefaultServerSentEventParserTest {
     @Test
     void incremental_parses_single_event_in_one_chunk() {
         ServerSentEventParser.Incremental incremental = parser.incremental();
-        assertThat(incremental.feed(buf("data: hello\n\n")))
-                .containsExactly(new ServerSentEvent(null, "hello"));
+        assertThat(incremental.feed(buf("data: hello\n\n"))).containsExactly(new ServerSentEvent(null, "hello"));
         assertThat(incremental.flush()).isEmpty();
     }
 
@@ -401,8 +426,7 @@ class DefaultServerSentEventParserTest {
     @Test
     void incremental_handles_crlf_line_endings() {
         ServerSentEventParser.Incremental incremental = parser.incremental();
-        assertThat(incremental.feed(buf("event: e\r\ndata: a\r\n\r\n")))
-                .containsExactly(new ServerSentEvent("e", "a"));
+        assertThat(incremental.feed(buf("event: e\r\ndata: a\r\n\r\n"))).containsExactly(new ServerSentEvent("e", "a"));
     }
 
     @Test
