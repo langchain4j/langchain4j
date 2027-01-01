@@ -31,8 +31,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.Future;
 import java.util.concurrent.Flow;
+import java.util.concurrent.Future;
 import java.util.function.BiConsumer;
 import mutiny.zero.BackpressureStrategy;
 import mutiny.zero.TubeConfiguration;
@@ -186,29 +186,27 @@ public class ApacheHttpClient implements HttpClient {
     private CompletableFuture<SuccessfulHttpResponse> doExecuteAsync(HttpRequest request) {
         SimpleHttpRequest apacheRequest = toSimpleApacheRequest(request);
         CompletableFuture<SuccessfulHttpResponse> future = new CompletableFuture<>();
-        Future<SimpleHttpResponse> apacheFuture = asyncClient()
-                .execute(apacheRequest, new FutureCallback<>() {
-                    @Override
-                    public void completed(SimpleHttpResponse apacheResponse) {
-                        if (!isSuccessful(apacheResponse)) {
-                            future.completeExceptionally(
-                                    new HttpException(apacheResponse.getCode(), apacheResponse.getBodyText()));
-                        } else {
-                            future.complete(fromApacheResponse(apacheResponse));
-                        }
-                    }
+        Future<SimpleHttpResponse> apacheFuture = asyncClient().execute(apacheRequest, new FutureCallback<>() {
+            @Override
+            public void completed(SimpleHttpResponse apacheResponse) {
+                if (!isSuccessful(apacheResponse)) {
+                    future.completeExceptionally(
+                            new HttpException(apacheResponse.getCode(), apacheResponse.getBodyText()));
+                } else {
+                    future.complete(fromApacheResponse(apacheResponse));
+                }
+            }
 
-                    @Override
-                    public void failed(Exception ex) {
-                        future.completeExceptionally(
-                                ex instanceof SocketTimeoutException ? new TimeoutException(ex) : ex);
-                    }
+            @Override
+            public void failed(Exception ex) {
+                future.completeExceptionally(ex instanceof SocketTimeoutException ? new TimeoutException(ex) : ex);
+            }
 
-                    @Override
-                    public void cancelled() {
-                        future.cancel(true);
-                    }
-                });
+            @Override
+            public void cancelled() {
+                future.cancel(true);
+            }
+        });
 
         future.whenComplete((response, error) -> {
             if (future.isCancelled()) {
@@ -430,41 +428,15 @@ public class ApacheHttpClient implements HttpClient {
      * a caller (the reactive {@link #stream}) can abort the underlying HTTP request. The listener callbacks are
      * unchanged.
      */
-    private Future<SimpleHttpResponse> executeServerSentEvents(
+    private Future<Void> executeServerSentEvents(
             HttpRequest request, ServerSentEventParser parser, ServerSentEventListener listener) {
-        SimpleHttpRequest apacheRequest = toSimpleApacheRequest(request);
-        return asyncClient().execute(apacheRequest, new FutureCallback<>() {
-            @Override
-            public void completed(SimpleHttpResponse apacheResponse) {
-                if (!isSuccessful(apacheResponse)) {
-                    HttpException exception = new HttpException(apacheResponse.getCode(), apacheResponse.getBodyText());
-                    ignoringExceptions(() -> listener.onError(exception));
-                    return;
-                }
-
-                SuccessfulHttpResponse response = fromApacheResponse(apacheResponse);
-                ignoringExceptions(() -> listener.onOpen(response));
-
-                try (InputStream inputStream = getInputStream(apacheResponse)) {
-                    parser.parse(inputStream, listener);
-                    ignoringExceptions(listener::onClose);
-                } catch (Exception e) {
-                    ignoringExceptions(() -> listener.onError(e));
-                }
-            }
-
-            @Override
-            public void failed(Exception ex) {
-                if (ex instanceof SocketTimeoutException) {
-                    ignoringExceptions(() -> listener.onError(new TimeoutException(ex)));
-                } else {
-                    ignoringExceptions(() -> listener.onError(ex));
-                }
-            }
-
-            @Override
-            public void cancelled() {}
-        });
+        // Read the response with the incremental consumer that stream() uses, so each event reaches the listener
+        // when it arrives. The buffered SimpleHttpResponse only completes once the whole body has been received.
+        return asyncClient()
+                .execute(
+                        SimpleRequestProducer.create(toSimpleApacheRequest(request)),
+                        new SseResponseConsumer(parser, listener, (statusCode, headers) -> {}),
+                        null);
     }
 
     private InputStream getInputStream(SimpleHttpResponse apacheResponse) {
