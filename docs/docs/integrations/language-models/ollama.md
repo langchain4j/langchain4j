@@ -334,6 +334,26 @@ langchain4j.ollama.chat-model.temperature=0.8
 langchain4j.ollama.chat-model.timeout=PT60S
 ```
 
+### Chat response metadata
+
+`OllamaChatModel` and `OllamaStreamingChatModel` expose the server's timing and cache statistics
+through `OllamaChatResponseMetadata`. For streaming, read the completed response in `onCompleteResponse`.
+
+```java
+ChatResponse response = ollamaChatModel.chat(UserMessage.from("Why is the sky blue?"));
+if (response.metadata() instanceof OllamaChatResponseMetadata metadata) {
+    Duration total = metadata.totalDuration();
+    Duration load = metadata.loadDuration();
+    Integer cached = metadata.promptEvalCachedCount();
+}
+```
+
+`promptEvalDuration()` measures the time spent evaluating uncached prompt tokens and `evalDuration()`
+measures token generation time. The durations preserve Ollama's nanosecond precision.
+`createdAt()` returns the timestamp as sent by Ollama. Missing fields are `null`, so you can
+distinguish an unreported value from a reported zero. Prompt and generated token counts remain
+available through `response.tokenUsage()`.
+
 ### JSON mode
 
 ```java

@@ -81,7 +81,7 @@ class OllamaStreamingResponseBuilder {
                             .thinking(isNullOrEmpty(thinking) ? null : thinking)
                             .toolExecutionRequests(toolCallBuilder.allRequests())
                             .build())
-                    .metadata(chatResponseMetadataFrom(modelName, TOOL_EXECUTION, tokenUsage))
+                    .metadata(chatResponseMetadataFrom(ollamaChatResponse, modelName, TOOL_EXECUTION, tokenUsage))
                     .build();
         }
 
@@ -90,7 +90,8 @@ class OllamaStreamingResponseBuilder {
                         .text(isNullOrEmpty(text) ? null : text)
                         .thinking(isNullOrEmpty(thinking) ? null : thinking)
                         .build())
-                .metadata(chatResponseMetadataFrom(modelName, toFinishReason(ollamaChatResponse), tokenUsage))
+                .metadata(chatResponseMetadataFrom(
+                        ollamaChatResponse, modelName, toFinishReason(ollamaChatResponse), tokenUsage))
                 .build();
     }
 }
