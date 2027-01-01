@@ -3,16 +3,20 @@ package dev.langchain4j.model.anthropic.common;
 import static dev.langchain4j.model.anthropic.AnthropicChatModelName.CLAUDE_HAIKU_4_5_20251001;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import dev.langchain4j.data.message.TextContent;
+import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.anthropic.AnthropicChatModel;
 import dev.langchain4j.model.anthropic.AnthropicChatRequestParameters;
 import dev.langchain4j.model.anthropic.AnthropicChatResponseMetadata;
 import dev.langchain4j.model.anthropic.AnthropicTokenUsage;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.common.AbstractChatModelIT;
+import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.model.chat.response.ChatResponseMetadata;
 import dev.langchain4j.model.output.TokenUsage;
 import java.util.List;
+import java.util.Locale;
 import org.junit.jupiter.api.condition.EnabledIf;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -48,6 +52,20 @@ class AnthropicChatModelIT extends AbstractChatModelIT {
     @Override
     protected List<ChatModel> models() {
         return List.of(ANTHROPIC_CHAT_MODEL);
+    }
+
+    @ParameterizedTest
+    @MethodSource("modelsSupportingImageInputs")
+    void should_accept_base64_and_url_images_in_one_message(ChatModel model) {
+        UserMessage message = UserMessage.from(
+                catImageContentBase64(), TextContent.from("Describe both images in English."), diceImageContentUrl());
+        ChatRequest request = ChatRequest.builder().messages(message).build();
+
+        String answer = chat(model, request).chatResponse().aiMessage().text();
+
+        assertThat(answer.toLowerCase(Locale.ROOT))
+                .containsAnyOf("cat", "kitten", "lynx", "feline")
+                .contains("dice");
     }
 
     @Override

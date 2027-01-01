@@ -38,6 +38,7 @@ import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.data.message.VideoContent;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicCacheControl;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicCacheMissReason;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicCacheType;
@@ -93,6 +94,16 @@ class AnthropicMapperTest {
 
         // then
         assertThat(anthropicMessages).containsExactlyElementsOf(expectedAnthropicMessages);
+    }
+
+    @Test
+    void should_reject_unsupported_video_instead_of_dropping_it_from_the_message() {
+        UserMessage message = UserMessage.from(
+                TextContent.from("Describe this video"), VideoContent.from("https://example.com/video.mp4"));
+
+        assertThatThrownBy(() -> toAnthropicMessages(List.of(message)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Unknown content type");
     }
 
     static Stream<Arguments> test_toAnthropicMessages() {
@@ -252,6 +263,17 @@ class AnthropicMapperTest {
                                 USER,
                                 asList(
                                         new AnthropicTextContent("Describe this image"),
+                                        AnthropicImageContent.fromUrl(DICE_IMAGE_URL))))),
+                Arguments.of(
+                        singletonList(UserMessage.from(
+                                ImageContent.from(BASE64_IMAGE_DATA, "image/png"),
+                                TextContent.from("Compare these images"),
+                                ImageContent.from(DICE_IMAGE_URL))),
+                        singletonList(new AnthropicMessage(
+                                USER,
+                                asList(
+                                        AnthropicImageContent.fromBase64("image/png", BASE64_IMAGE_DATA),
+                                        new AnthropicTextContent("Compare these images"),
                                         AnthropicImageContent.fromUrl(DICE_IMAGE_URL))))),
                 Arguments.of(
                         singletonList(
@@ -1400,15 +1422,18 @@ class AnthropicMapperTest {
         // given
         List<AnthropicContent> contents = List.of(
                 thinkingBlock("", "sig-1"),
-                AnthropicContent.builder().type("redacted_thinking").data("redacted-1").build(),
+                AnthropicContent.builder()
+                        .type("redacted_thinking")
+                        .data("redacted-1")
+                        .build(),
                 toolUseBlock("tool-1", "getWeather"),
                 thinkingBlock("", "sig-2"),
                 toolUseBlock("tool-2", "getTime"));
         AiMessage aiMessage = toAiMessage(contents, true);
 
         // when
-        AiMessage restored = (AiMessage)
-                ChatMessageDeserializer.messageFromJson(ChatMessageSerializer.messageToJson(aiMessage));
+        AiMessage restored =
+                (AiMessage) ChatMessageDeserializer.messageFromJson(ChatMessageSerializer.messageToJson(aiMessage));
         List<AnthropicMessage> anthropicMessages = toAnthropicMessages(singletonList(restored), true);
 
         // then
@@ -1609,8 +1634,8 @@ class AnthropicMapperTest {
         assertThat(aiMessage.text()).isEqualTo("Ljubljana has about 298,000 inhabitants.");
 
         // when stored in chat memory and sent back
-        AiMessage restored = (AiMessage)
-                ChatMessageDeserializer.messageFromJson(ChatMessageSerializer.messageToJson(aiMessage));
+        AiMessage restored =
+                (AiMessage) ChatMessageDeserializer.messageFromJson(ChatMessageSerializer.messageToJson(aiMessage));
         List<AnthropicMessage> anthropicMessages = toAnthropicMessages(singletonList(restored), true);
 
         // then the turn is sent back exactly as the API returned it
@@ -1658,11 +1683,8 @@ class AnthropicMapperTest {
         AiMessage aiMessage = AiMessage.builder()
                 .text("Hello")
                 .thinking("Thinking")
-                .attributes(Map.<String, Object>of(
-                        CONTENT_BLOCKS_KEY,
-                        "something else",
-                        THINKING_SIGNATURE_KEY,
-                        "sig-1"))
+                .attributes(
+                        Map.<String, Object>of(CONTENT_BLOCKS_KEY, "something else", THINKING_SIGNATURE_KEY, "sig-1"))
                 .build();
 
         // when
@@ -1805,7 +1827,8 @@ class AnthropicMapperTest {
         input.put("city", "Ljubljana");
 
         List<Map<String, Object>> contentBlocks = aiMessage.attribute(CONTENT_BLOCKS_KEY, List.class);
-        Map<String, Object> storedInput = (Map<String, Object>) contentBlocks.get(1).get("input");
+        Map<String, Object> storedInput =
+                (Map<String, Object>) contentBlocks.get(1).get("input");
         assertThat(storedInput).isEqualTo(Map.of("units", List.of("celsius")));
         assertThatThrownBy(() -> storedInput.put("city", "Zagreb")).isInstanceOf(UnsupportedOperationException.class);
         assertThatThrownBy(() -> ((List<String>) storedInput.get("units")).add("kelvin"))
