@@ -40,13 +40,14 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
@@ -68,14 +69,18 @@ public class StreamableHttpMcpTransport implements McpTransport {
     private final boolean logResponses;
     private final boolean logRequests;
     private final Logger trafficLog;
-    private final AtomicReference<CompletableFuture<String>> initializeInProgress = new AtomicReference<>(null);
+    private final Object sessionLock = new Object();
+    private CompletableFuture<String> initializeInProgress;
     private volatile McpOperationHandler operationHandler;
     private final HttpClient httpClient;
     private final AutoCloseable ownedHttpClient;
     private final SSLContext sslContext;
     // Legacy protocol only (up to 2025-11-25) — stored for 404 reinitialize
-    private volatile Initialization initialization;
-    private final AtomicReference<String> mcpSessionId = new AtomicReference<>();
+    private Initialization initialization;
+    private String mcpSessionId;
+    private String provisionalSessionId;
+    // Incremented on stop()/close() so stale attempts and reconnects cannot mutate new session state
+    private int stopGeneration;
     private volatile boolean modernProtocol;
     private volatile String protocolVersionHeader;
 
@@ -89,8 +94,6 @@ public class StreamableHttpMcpTransport implements McpTransport {
     private final Executor executor;
     private final Executor responseExecutor;
     private final AtomicBoolean closed = new AtomicBoolean(false);
-    // lets a reconnect that was scheduled before stop() notice that it must not run anymore
-    private final AtomicInteger stopCount = new AtomicInteger();
     private final Set<HttpExchange> activeExchanges = ConcurrentHashMap.newKeySet();
 
     /**
@@ -239,7 +242,6 @@ public class StreamableHttpMcpTransport implements McpTransport {
         }
         try {
             Initialization captured = new Initialization(operation, captureRequestContext());
-            initialization = captured;
             return initializeSession(captured);
         } catch (RuntimeException e) {
             return CompletableFuture.failedFuture(e);
@@ -247,27 +249,164 @@ public class StreamableHttpMcpTransport implements McpTransport {
     }
 
     private CompletableFuture<String> initializeSession(Initialization captured) {
-        CompletableFuture<String> completableFuture =
-                execute(new McpCallContext(null, captured.request()), false, true, captured.context());
-        initializeInProgress.set(completableFuture);
-        return completableFuture
-                .whenComplete((response, error) -> initializeInProgress.compareAndSet(completableFuture, null))
-                .thenCompose(originalResponse -> execute(
-                                new McpCallContext(null, new McpInitializationNotification()),
-                                false,
-                                false,
-                                captured.context())
-                        .thenApply(ignored -> originalResponse))
-                .thenCompose(originalResponse -> {
-                    if (subsidiaryChannelEnabled) {
-                        return startSubsidiaryChannel(true, captured.context()).thenApply(ignored -> originalResponse);
-                    }
-                    return CompletableFuture.completedFuture(originalResponse);
-                });
+        CompletableFuture<String> existing;
+        InitAttempt startAttempt = null;
+        synchronized (sessionLock) {
+            if (closed.get()) {
+                return CompletableFuture.failedFuture(new IllegalStateException("MCP transport is closed"));
+            }
+            existing = initializeInProgress;
+            if (existing == null) {
+                initialization = captured;
+                provisionalSessionId = null;
+                CompletableFuture<String> attempt = new CompletableFuture<>();
+                initializeInProgress = attempt;
+                startAttempt = new InitAttempt(attempt, stopGeneration, captured);
+            }
+        }
+        if (existing != null) {
+            return existing.copy();
+        }
+        startInitializationAttempt(startAttempt);
+        return startAttempt.future().copy();
+    }
+
+    private ReinitAction prepareReinitializationOrRetry(@Nullable String sentSessionId, int exchangeGeneration) {
+        synchronized (sessionLock) {
+            if (closed.get()) {
+                return new ReinitAction(null, false, null, new CancellationException("MCP transport is closed"));
+            }
+            if (exchangeGeneration != stopGeneration) {
+                return new ReinitAction(null, false, null, new CancellationException("MCP transport was stopped"));
+            }
+            if (initializeInProgress != null) {
+                return new ReinitAction(initializeInProgress.copy(), false, null, null);
+            }
+            if (sentSessionId != null && mcpSessionId != null && !sentSessionId.equals(mcpSessionId)) {
+                return new ReinitAction(null, true, null, null);
+            }
+            Initialization captured = initialization;
+            if (captured == null) {
+                return new ReinitAction(
+                        null, false, null, new IllegalStateException("No initialization request available"));
+            }
+            provisionalSessionId = null;
+            CompletableFuture<String> attempt = new CompletableFuture<>();
+            initializeInProgress = attempt;
+            return new ReinitAction(null, false, new InitAttempt(attempt, stopGeneration, captured), null);
+        }
+    }
+
+    private void startInitializationAttempt(InitAttempt initAttempt) {
+        CompletableFuture<String> attempt = initAttempt.future();
+        int gen = initAttempt.generation();
+        Initialization captured = initAttempt.captured();
+        boolean started = false;
+        try {
+            if (!isAttemptActive(attempt, gen)) {
+                finishFailedAttempt(attempt, gen, attemptStoppedError());
+                return;
+            }
+            execute(new McpCallContext(null, captured.request()), false, true, captured.context(), gen)
+                    .thenCompose(originalResponse -> {
+                        if (!isAttemptActive(attempt, gen)) {
+                            return CompletableFuture.failedFuture(attemptStoppedError());
+                        }
+                        return execute(
+                                        new McpCallContext(null, new McpInitializationNotification()),
+                                        false,
+                                        false,
+                                        captured.context(),
+                                        gen)
+                                .thenApply(ignored -> originalResponse);
+                    })
+                    .thenCompose(originalResponse -> {
+                        if (!isAttemptActive(attempt, gen)) {
+                            return CompletableFuture.failedFuture(attemptStoppedError());
+                        }
+                        if (subsidiaryChannelEnabled) {
+                            return startSubsidiaryChannel(true, captured.context(), gen)
+                                    .thenApply(ignored -> originalResponse);
+                        }
+                        return CompletableFuture.completedFuture(originalResponse);
+                    })
+                    .whenComplete((response, error) -> {
+                        if (error != null) {
+                            finishFailedAttempt(attempt, gen, unwrapCompletionException(error));
+                        } else {
+                            finishSucceededAttempt(attempt, gen, response);
+                        }
+                    });
+            started = true;
+        } catch (RuntimeException e) {
+            finishFailedAttempt(attempt, gen, e);
+        } finally {
+            if (!started) {
+                clearAttemptIfCurrent(attempt, gen);
+            }
+        }
+    }
+
+    private boolean isAttemptActive(CompletableFuture<String> attempt, int gen) {
+        synchronized (sessionLock) {
+            return !closed.get() && stopGeneration == gen && initializeInProgress == attempt && !attempt.isDone();
+        }
+    }
+
+    private Throwable attemptStoppedError() {
+        return closed.get()
+                ? new IllegalStateException("MCP transport is closed")
+                : new CancellationException("MCP initialization was stopped");
+    }
+
+    private void finishSucceededAttempt(CompletableFuture<String> attempt, int gen, String response) {
+        boolean committed;
+        synchronized (sessionLock) {
+            if (initializeInProgress == attempt && stopGeneration == gen && !closed.get()) {
+                if (provisionalSessionId != null) {
+                    mcpSessionId = provisionalSessionId;
+                }
+                provisionalSessionId = null;
+                initializeInProgress = null;
+                committed = true;
+            } else {
+                committed = false;
+            }
+        }
+        if (committed) {
+            attempt.complete(response);
+        } else {
+            attempt.completeExceptionally(attemptStoppedError());
+        }
+    }
+
+    private void finishFailedAttempt(CompletableFuture<String> attempt, int gen, Throwable error) {
+        clearAttemptIfCurrent(attempt, gen);
+        attempt.completeExceptionally(error);
+    }
+
+    private void clearAttemptIfCurrent(CompletableFuture<String> attempt, int gen) {
+        synchronized (sessionLock) {
+            if (initializeInProgress == attempt && stopGeneration == gen) {
+                provisionalSessionId = null;
+                initializeInProgress = null;
+            }
+        }
+    }
+
+    private static boolean isInitializationMessage(McpJsonRpcMessage message) {
+        return message instanceof McpInitializeRequest || message instanceof McpInitializationNotification;
+    }
+
+    private static Throwable unwrapCompletionException(Throwable error) {
+        return error instanceof CompletionException && error.getCause() != null ? error.getCause() : error;
     }
 
     private HttpRequest createRequest(
-            McpJsonRpcMessage message, McpCallContext callContext, Map<String, String> customHeaders) {
+            McpJsonRpcMessage message,
+            McpCallContext callContext,
+            Map<String, String> customHeaders,
+            @Nullable String sessionId) {
         String body = McpJson.serialize(message);
         if (logRequests) {
             trafficLog.info("Request: {}", body);
@@ -304,7 +443,6 @@ public class StreamableHttpMcpTransport implements McpTransport {
             }
         } else {
             // Legacy: send Mcp-Session-Id
-            String sessionId = mcpSessionId.get();
             if (sessionId != null && !(message instanceof McpInitializeRequest)) {
                 builder.addHeader("Mcp-Session-Id", sessionId);
             }
@@ -380,7 +518,9 @@ public class StreamableHttpMcpTransport implements McpTransport {
      * This only applies to the legacy protocol (before 2026-07-28).
      */
     public String getMcpSessionId() {
-        return mcpSessionId.get();
+        synchronized (sessionLock) {
+            return mcpSessionId;
+        }
     }
 
     /**
@@ -395,7 +535,9 @@ public class StreamableHttpMcpTransport implements McpTransport {
             LOG.warn(
                     "Setting MCP session ID has no effect in modern (2026-07-28+) protocol mode, which does not use sessions.");
         }
-        this.mcpSessionId.set(mcpSessionId);
+        synchronized (sessionLock) {
+            this.mcpSessionId = mcpSessionId;
+        }
     }
 
     /**
@@ -452,6 +594,15 @@ public class StreamableHttpMcpTransport implements McpTransport {
 
     private CompletableFuture<String> execute(
             McpCallContext context, boolean isRetry, boolean expectResponse, CapturedContext requestContext) {
+        return execute(context, isRetry, expectResponse, requestContext, null);
+    }
+
+    private CompletableFuture<String> execute(
+            McpCallContext context,
+            boolean isRetry,
+            boolean expectResponse,
+            CapturedContext requestContext,
+            @Nullable Integer expectedGeneration) {
         if (closed.get()) {
             return CompletableFuture.failedFuture(new IllegalStateException("MCP transport is closed"));
         }
@@ -461,15 +612,54 @@ public class StreamableHttpMcpTransport implements McpTransport {
             // Session and protocol headers are still selected when the request is sent.
             Map<String, String> supplied = customHeadersSupplier.apply(context);
             Map<String, String> headers = supplied == null ? Map.of() : Map.copyOf(supplied);
-            CompletableFuture<String> pendingInitialization =
-                    context.message() instanceof McpInitializeRequest ? null : initializeInProgress.get();
-            if (pendingInitialization == null) {
-                executeRequest(context, isRetry, expectResponse, headers, requestContext, result);
-            } else {
-                deferRequest(pendingInitialization, context, isRetry, expectResponse, headers, requestContext, result);
-            }
+            dispatchOrDefer(context, isRetry, expectResponse, headers, requestContext, result, expectedGeneration);
         });
         return result;
+    }
+
+    private void dispatchOrDefer(
+            McpCallContext context,
+            boolean isRetry,
+            boolean expectResponse,
+            Map<String, String> headers,
+            CapturedContext requestContext,
+            CompletableFuture<String> future,
+            @Nullable Integer expectedGeneration) {
+        CompletableFuture<String> pendingInit = null;
+        Throwable failWith = null;
+        boolean modern = false;
+        String sessionId = null;
+        int gen = 0;
+        synchronized (sessionLock) {
+            if (closed.get()) {
+                failWith = new IllegalStateException("MCP transport is closed");
+            } else if (future.isDone()) {
+                return;
+            } else {
+                modern = modernProtocol;
+                gen = stopGeneration;
+                if (isInitializationMessage(context.message())) {
+                    if (expectedGeneration != null && gen != expectedGeneration) {
+                        failWith = new CancellationException("MCP initialization was stopped");
+                    } else if (context.message() instanceof McpInitializationNotification && !modern) {
+                        sessionId = provisionalSessionId;
+                    }
+                } else if (initializeInProgress != null) {
+                    pendingInit = initializeInProgress.copy();
+                } else {
+                    sessionId = modern ? null : mcpSessionId;
+                }
+            }
+        }
+        if (failWith != null) {
+            future.completeExceptionally(failWith);
+            return;
+        }
+        if (pendingInit != null) {
+            deferRequest(pendingInit, context, isRetry, expectResponse, headers, requestContext, future);
+            return;
+        }
+        executeRequest(context, isRetry, expectResponse, headers, requestContext, future, modern, sessionId, gen);
     }
 
     private void deferRequest(
@@ -489,9 +679,9 @@ public class StreamableHttpMcpTransport implements McpTransport {
             }
             runInContext(captured, result, () -> {
                 if (error != null) {
-                    result.completeExceptionally(error);
+                    result.completeExceptionally(unwrapCompletionException(error));
                 } else {
-                    executeRequest(context, isRetry, expectResponse, headers, captured, result);
+                    dispatchOrDefer(context, isRetry, expectResponse, headers, captured, result, null);
                 }
             });
         });
@@ -503,7 +693,10 @@ public class StreamableHttpMcpTransport implements McpTransport {
             boolean expectResponse,
             Map<String, String> headers,
             CapturedContext requestContext,
-            CompletableFuture<String> future) {
+            CompletableFuture<String> future,
+            boolean modern,
+            @Nullable String sessionId,
+            int generation) {
         if (closed.get()) {
             future.completeExceptionally(new IllegalStateException("MCP transport is closed"));
             return;
@@ -511,11 +704,12 @@ public class StreamableHttpMcpTransport implements McpTransport {
         if (future.isDone()) {
             return;
         }
-        HttpRequest request = createRequest(context.message(), context, headers);
+        HttpRequest request = createRequest(context.message(), context, headers, sessionId);
         if (expectResponse && context.message().getId() != null) {
             operationHandler.expectResponse(context.message().getId(), future);
         }
-        HttpExchange exchange = new HttpExchange(context, isRetry, expectResponse, future, requestContext);
+        HttpExchange exchange = new HttpExchange(
+                context, isRetry, expectResponse, future, requestContext, modern, sessionId, generation);
         send(request, exchange);
     }
 
@@ -536,7 +730,11 @@ public class StreamableHttpMcpTransport implements McpTransport {
 
     private void send(HttpRequest request, HttpExchange exchange) {
         activeExchanges.add(exchange);
-        if (closed.get() || exchange.finished.get()) {
+        boolean stopped;
+        synchronized (sessionLock) {
+            stopped = closed.get() || stopGeneration != exchange.generation;
+        }
+        if (stopped || exchange.finished.get()) {
             exchange.cancel();
             activeExchanges.remove(exchange);
             return;
@@ -560,19 +758,23 @@ public class StreamableHttpMcpTransport implements McpTransport {
      * @param firstAttempt if true, failures will not trigger reconnection
      * @return a future that completes when the channel setup attempt finishes
      */
-    private CompletableFuture<Void> startSubsidiaryChannel(boolean firstAttempt, CapturedContext requestContext) {
-        if (closed.get()) {
-            return CompletableFuture.completedFuture(null);
+    private CompletableFuture<Void> startSubsidiaryChannel(
+            boolean firstAttempt, CapturedContext requestContext, int expectedGeneration) {
+        String sessionId;
+        synchronized (sessionLock) {
+            if (closed.get() || stopGeneration != expectedGeneration) {
+                return CompletableFuture.completedFuture(null);
+            }
+            sessionId = firstAttempt ? provisionalSessionId : mcpSessionId;
         }
         CompletableFuture<Void> result = new CompletableFuture<>();
-        HttpExchange exchange = new HttpExchange(firstAttempt, result, requestContext);
+        HttpExchange exchange = new HttpExchange(firstAttempt, result, requestContext, expectedGeneration);
         exchange.runInContext(() -> {
             try {
                 HttpRequest.Builder requestBuilder = HttpRequest.builder()
                         .url(url)
                         .addHeader("Accept", "text/event-stream")
                         .method(HttpMethod.GET);
-                String sessionId = mcpSessionId.get();
                 if (sessionId != null) {
                     requestBuilder.addHeader("Mcp-Session-Id", sessionId);
                 }
@@ -593,20 +795,18 @@ public class StreamableHttpMcpTransport implements McpTransport {
     }
 
     private void scheduleSubsidiaryReconnect(CapturedContext requestContext) {
-        if (closed.get() || !subsidiaryChannelEstablished) {
-            return;
+        int generationWhenScheduled;
+        synchronized (sessionLock) {
+            if (closed.get() || !subsidiaryChannelEstablished) {
+                return;
+            }
+            generationWhenScheduled = stopGeneration;
         }
-        int stopsWhenScheduled = stopCount.get();
         long delayMs = subsidiaryRetryMs.get();
         LOG.debug("Scheduling subsidiary SSE channel reconnect in {} ms", delayMs);
         Executor delayedExecutor = CompletableFuture.delayedExecutor(delayMs, TimeUnit.MILLISECONDS, executor);
         CompletableFuture.runAsync(
-                () -> {
-                    if (!closed.get() && stopCount.get() == stopsWhenScheduled) {
-                        startSubsidiaryChannel(false, requestContext);
-                    }
-                },
-                delayedExecutor);
+                () -> startSubsidiaryChannel(false, requestContext, generationWhenScheduled), delayedExecutor);
     }
 
     @Override
@@ -620,21 +820,41 @@ public class StreamableHttpMcpTransport implements McpTransport {
      */
     @Override
     public void stop() {
-        stopCount.incrementAndGet();
-        // cleared first, so that the cancelled subsidiary channel does not schedule its reconnection
-        subsidiaryChannelEstablished = false;
-        subsidiaryLastEventId.set(null);
+        CompletableFuture<String> pendingInit;
+        synchronized (sessionLock) {
+            stopGeneration++;
+            // cleared first, so that the cancelled subsidiary channel does not schedule its reconnection
+            subsidiaryChannelEstablished = false;
+            subsidiaryLastEventId.set(null);
+            initialization = null;
+            mcpSessionId = null;
+            provisionalSessionId = null;
+            pendingInit = initializeInProgress;
+            initializeInProgress = null;
+        }
         activeExchanges.forEach(HttpExchange::cancel);
-        initialization = null;
-        initializeInProgress.set(null);
-        mcpSessionId.set(null);
+        if (pendingInit != null) {
+            pendingInit.cancel(false);
+        }
     }
 
     @Override
     public void close() throws IOException {
         if (closed.compareAndSet(false, true)) {
+            CompletableFuture<String> pendingInit;
+            synchronized (sessionLock) {
+                stopGeneration++;
+                subsidiaryChannelEstablished = false;
+                initialization = null;
+                mcpSessionId = null;
+                provisionalSessionId = null;
+                pendingInit = initializeInProgress;
+                initializeInProgress = null;
+            }
             activeExchanges.forEach(HttpExchange::cancel);
-            initialization = null;
+            if (pendingInit != null) {
+                pendingInit.cancel(false);
+            }
             if (ownedHttpClient != null) {
                 try {
                     ownedHttpClient.close();
@@ -656,6 +876,14 @@ public class StreamableHttpMcpTransport implements McpTransport {
 
     private record Initialization(McpInitializeRequest request, CapturedContext context) {}
 
+    private record InitAttempt(CompletableFuture<String> future, int generation, Initialization captured) {}
+
+    private record ReinitAction(
+            @Nullable CompletableFuture<String> waitFor,
+            boolean retryDirectly,
+            @Nullable InitAttempt startAttempt,
+            @Nullable Throwable immediateError) {}
+
     /**
      * One HTTP exchange. The HTTP SPI owns byte delivery and cancellation; MCP retains response
      * dispatch, session recovery and the lifetime of the subsidiary channel.
@@ -669,7 +897,9 @@ public class StreamableHttpMcpTransport implements McpTransport {
         private final boolean firstAttempt;
         private final CompletableFuture<Void> opened;
         private final CapturedContext requestContext;
-        private final boolean modern = modernProtocol;
+        private final boolean modern;
+        private final @Nullable String sentSessionId;
+        private final int generation;
         private final AtomicBoolean finished = new AtomicBoolean();
         private final StringBuilder body = new StringBuilder();
         private long bodyBytes;
@@ -687,7 +917,10 @@ public class StreamableHttpMcpTransport implements McpTransport {
                 boolean retry,
                 boolean expectResponse,
                 CompletableFuture<String> future,
-                CapturedContext requestContext) {
+                CapturedContext requestContext,
+                boolean modern,
+                @Nullable String sentSessionId,
+                int generation) {
             this.context = context;
             this.retry = retry;
             this.expectResponse = expectResponse;
@@ -695,6 +928,9 @@ public class StreamableHttpMcpTransport implements McpTransport {
             this.firstAttempt = false;
             this.opened = null;
             this.requestContext = requestContext;
+            this.modern = modern;
+            this.sentSessionId = sentSessionId;
+            this.generation = generation;
             future.whenComplete((result, error) -> {
                 if (error != null) {
                     cancel();
@@ -702,7 +938,8 @@ public class StreamableHttpMcpTransport implements McpTransport {
             });
         }
 
-        private HttpExchange(boolean firstAttempt, CompletableFuture<Void> opened, CapturedContext requestContext) {
+        private HttpExchange(
+                boolean firstAttempt, CompletableFuture<Void> opened, CapturedContext requestContext, int generation) {
             this.context = null;
             this.retry = false;
             this.expectResponse = false;
@@ -710,6 +947,9 @@ public class StreamableHttpMcpTransport implements McpTransport {
             this.firstAttempt = firstAttempt;
             this.opened = opened;
             this.requestContext = requestContext;
+            this.modern = modernProtocol;
+            this.sentSessionId = null;
+            this.generation = generation;
         }
 
         @Override
@@ -754,7 +994,7 @@ public class StreamableHttpMcpTransport implements McpTransport {
         }
 
         private boolean expiresSession(int statusCode) {
-            return statusCode == 404 && !modern && !(context.message() instanceof McpInitializeRequest);
+            return statusCode == 404 && !modern && !isInitializationMessage(context.message());
         }
 
         private void onResponse(SuccessfulHttpResponse response) {
@@ -765,18 +1005,41 @@ public class StreamableHttpMcpTransport implements McpTransport {
                     onError(new IllegalStateException("Subsidiary channel did not return text/event-stream"));
                     return;
                 }
-                subsidiaryChannelEstablished = true;
+                boolean accepted;
+                synchronized (sessionLock) {
+                    accepted = !closed.get() && stopGeneration == generation;
+                    if (accepted) {
+                        subsidiaryChannelEstablished = true;
+                    }
+                }
+                if (!accepted) {
+                    cancel();
+                    return;
+                }
                 sseResponse = true;
             } else {
-                if (!modernProtocol) {
+                if (!modern) {
                     response.headers().getOrDefault("Mcp-Session-Id", List.of()).stream()
                             .findFirst()
-                            .ifPresent(mcpSessionId::set);
+                            .ifPresent(this::recordSessionId);
                 }
                 sseResponse = expectResponse && context.message().getId() != null && eventStream;
             }
             if (opened != null) {
                 opened.complete(null);
+            }
+        }
+
+        private void recordSessionId(String sessionId) {
+            synchronized (sessionLock) {
+                if (closed.get() || stopGeneration != generation) {
+                    return;
+                }
+                if (context.message() instanceof McpInitializeRequest) {
+                    provisionalSessionId = sessionId;
+                } else if (initializeInProgress == null) {
+                    mcpSessionId = sessionId;
+                }
             }
         }
 
@@ -909,19 +1172,34 @@ public class StreamableHttpMcpTransport implements McpTransport {
                     future.completeExceptionally(new HttpException(
                             404, "Session expired again after reinitialization: server returned status code 404"));
                 } else {
-                    Initialization captured = initialization;
-                    if (captured == null) {
-                        future.completeExceptionally(new IllegalStateException("No initialization request available"));
+                    ReinitAction action = prepareReinitializationOrRetry(sentSessionId, generation);
+                    if (action.immediateError() != null) {
+                        if (action.immediateError() instanceof CancellationException) {
+                            future.cancel(false);
+                        } else {
+                            future.completeExceptionally(action.immediateError());
+                        }
                         return;
                     }
-                    initializeSession(captured).whenComplete((ignored, initializationError) -> {
+                    if (action.retryDirectly()) {
+                        forwardResult(execute(context, true, expectResponse, requestContext), future);
+                        return;
+                    }
+                    CompletableFuture<String> waitFor;
+                    if (action.startAttempt() != null) {
+                        startInitializationAttempt(action.startAttempt());
+                        waitFor = action.startAttempt().future().copy();
+                    } else {
+                        waitFor = action.waitFor();
+                    }
+                    waitFor.whenComplete((ignored, initializationError) -> {
                         if (!future.isDone()) {
                             runInContext(() -> {
                                 if (future.isDone()) {
                                     return;
                                 }
                                 if (initializationError != null) {
-                                    future.completeExceptionally(initializationError);
+                                    future.completeExceptionally(unwrapCompletionException(initializationError));
                                 } else {
                                     forwardResult(execute(context, true, expectResponse, requestContext), future);
                                 }
