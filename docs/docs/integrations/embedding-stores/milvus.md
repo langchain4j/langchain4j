@@ -233,6 +233,8 @@ MilvusEmbeddingStore store = MilvusEmbeddingStore.builder()
 
 ### Compatibility
 
+- When searching an existing collection, `MilvusEmbeddingStore` can also read metadata stored as a JSON object
+  in a `VARCHAR` field, for example `{"year":2025,"source":"manual"}`. Use a `JSON` field for writes and metadata filters.
 - The store reads the Milvus server version once, when it is created; restart the application after upgrading the Milvus server to a new major version.
 
 ---
