@@ -44,7 +44,8 @@ public class DefaultAiServiceListenerRegistrar implements AiServiceListenerRegis
     private final Map<Class<? extends AiServiceEvent>, EventListeners<? extends AiServiceEvent>> listeners =
             new ConcurrentHashMap<>();
 
-    // The events fired so far by each in-flight invocation that is being tracked for an AiServiceInvocationSummaryEvent,
+    // The events fired so far by each in-flight invocation that is being tracked for an
+    // AiServiceInvocationSummaryEvent,
     // keyed by invocation id. A list is only ever mutated inside an atomic ConcurrentHashMap operation on its own key,
     // so no additional locking is needed.
     private final Map<UUID, List<AiServiceEvent>> trackedInvocations = new ConcurrentHashMap<>();
@@ -108,7 +109,6 @@ public class DefaultAiServiceListenerRegistrar implements AiServiceListenerRegis
         invocationSummaryEvent.ifPresent(this::notifyListeners);
     }
 
-
     @Override
     public void shouldThrowExceptionOnEventError(boolean shouldThrowExceptionOnEventError) {
         this.shouldThrowExceptionOnEventError.compareAndSet(
@@ -129,7 +129,8 @@ public class DefaultAiServiceListenerRegistrar implements AiServiceListenerRegis
                         : recordInvocationSummaryEvent(invocationId, event));
     }
 
-    private Optional<AiServiceInvocationSummaryEvent> recordInvocationSummaryEvent(UUID invocationId, AiServiceEvent event) {
+    private Optional<AiServiceInvocationSummaryEvent> recordInvocationSummaryEvent(
+            UUID invocationId, AiServiceEvent event) {
         if (event instanceof AiServiceStartedEvent) {
             startTrackingInvocation(invocationId, event);
         } else {
@@ -243,30 +244,34 @@ public class DefaultAiServiceListenerRegistrar implements AiServiceListenerRegis
 
         private void fireEvent(T event) {
             ensureNotNull(event, "event");
+            // Callbacks may register or unregister listeners, which requires the write lock.
+            List<AiServiceListener<T>> snapshot;
             var readLock = this.lock.readLock();
             readLock.lock();
 
             try {
-                this.listeners.forEach(listener -> {
-                    try {
-                        listener.onEvent(event);
-                    } catch (Exception e) {
-                        LOG.warn(
-                                "An error occurred while firing event (%s) to listener (%s): %s"
-                                        .formatted(
-                                                event.getClass().getName(),
-                                                listener.getClass().getName(),
-                                                e.getMessage()),
-                                e);
-
-                        if (shouldThrowExceptionOnEventError.get()) {
-                            throw e;
-                        }
-                    }
-                });
+                snapshot = List.copyOf(this.listeners);
             } finally {
                 readLock.unlock();
             }
+
+            snapshot.forEach(listener -> {
+                try {
+                    listener.onEvent(event);
+                } catch (Exception e) {
+                    LOG.warn(
+                            "An error occurred while firing event (%s) to listener (%s): %s"
+                                    .formatted(
+                                            event.getClass().getName(),
+                                            listener.getClass().getName(),
+                                            e.getMessage()),
+                            e);
+
+                    if (shouldThrowExceptionOnEventError.get()) {
+                        throw e;
+                    }
+                }
+            });
         }
     }
 }
