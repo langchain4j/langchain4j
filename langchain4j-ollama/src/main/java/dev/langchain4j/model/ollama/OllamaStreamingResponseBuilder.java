@@ -46,7 +46,7 @@ class OllamaStreamingResponseBuilder {
             modelName = partialResponse.getModel();
         }
 
-        if (partialResponse.getEvalCount() != null && partialResponse.getPromptEvalCount() != null) {
+        if (partialResponse.getEvalCount() != null || partialResponse.getPromptEvalCount() != null) {
             this.tokenUsage = new TokenUsage(partialResponse.getPromptEvalCount(), partialResponse.getEvalCount());
         }
 
