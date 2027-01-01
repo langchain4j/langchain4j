@@ -293,6 +293,127 @@ class PartsAndContentsMapperTest {
     }
 
     @Test
+    void fromMessageToGContent_recoversEmptyFunctionResponseNameByToolCallId() {
+        ToolExecutionRequest toolRequest = ToolExecutionRequest.builder()
+                .id("call-1")
+                .name("get_current_time")
+                .arguments("{\"timezone\":\"Asia/Shanghai\"}")
+                .build();
+        ToolExecutionRequest other = ToolExecutionRequest.builder()
+                .id("call-2")
+                .name("convert_time")
+                .arguments("{}")
+                .build();
+        AiMessage aiMessage = AiMessage.from(other, toolRequest);
+        ToolExecutionResultMessage toolResult = ToolExecutionResultMessage.builder()
+                .id("call-1")
+                .toolName("")
+                .contents(TextContent.from("now"), TextContent.from("later"))
+                .build();
+
+        List<GeminiContent> result =
+                PartsAndContentsMapper.fromMessageToGContent(List.of(aiMessage, toolResult), null, false);
+
+        assertThat(result).hasSize(2);
+        assertThat(result.get(0).parts().get(1).functionCall().name()).isEqualTo("get_current_time");
+        assertThat(result.get(1).parts().get(0).functionResponse().name()).isEqualTo("get_current_time");
+        assertThat(result.get(1).parts().get(0).functionResponse().id()).isEqualTo("call-1");
+    }
+
+    @Test
+    void fromMessageToGContent_recoversEmptyFunctionResponseNameByOrderWhenIdsMissing() {
+        // Gemini often omits function call ids; recover name by position among tool results.
+        ToolExecutionRequest first = ToolExecutionRequest.builder()
+                .name("get_current_time")
+                .arguments("{\"timezone\":\"Asia/Shanghai\"}")
+                .build();
+        ToolExecutionRequest second = ToolExecutionRequest.builder()
+                .name("convert_time")
+                .arguments("{\"time\":\"12:00\"}")
+                .build();
+        AiMessage aiMessage = AiMessage.from(first, second);
+        ToolExecutionResultMessage firstResult = ToolExecutionResultMessage.from(null, "", "now");
+        ToolExecutionResultMessage secondResult = ToolExecutionResultMessage.from(null, "", "later");
+
+        List<GeminiContent> result = PartsAndContentsMapper.fromMessageToGContent(
+                List.of(aiMessage, firstResult, secondResult), null, false);
+
+        assertThat(result).hasSize(3);
+        assertThat(result.get(1).parts().get(0).functionResponse().name()).isEqualTo("get_current_time");
+        assertThat(result.get(2).parts().get(0).functionResponse().name()).isEqualTo("convert_time");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "provided"})
+    void fromMessageToGContent_reservesCallsWithMatchingIdsBeforeUsingPosition(String name) {
+        ToolExecutionRequest first = ToolExecutionRequest.builder()
+                .id("a")
+                .name("first")
+                .arguments("{}")
+                .build();
+        ToolExecutionRequest second = ToolExecutionRequest.builder()
+                .id("b")
+                .name("second")
+                .arguments("{}")
+                .build();
+        AiMessage ai = AiMessage.from(first, second);
+        ToolExecutionResultMessage missingId = ToolExecutionResultMessage.from(null, "", "ok");
+
+        List<GeminiContent> earlier = PartsAndContentsMapper.fromMessageToGContent(
+                List.of(ai, ToolExecutionResultMessage.from("b", name, "ok"), missingId), null, false);
+        List<GeminiContent> later = PartsAndContentsMapper.fromMessageToGContent(
+                List.of(ai, missingId, ToolExecutionResultMessage.from("a", name, "ok")), null, false);
+
+        assertThat(earlier.get(2).parts().get(0).functionResponse().name()).isEmpty();
+        assertThat(later.get(1).parts().get(0).functionResponse().name()).isEmpty();
+    }
+
+    @Test
+    void fromMessageToGContent_keepsExplicitFunctionResponseNameWhenPresent() {
+        ToolExecutionRequest toolRequest = ToolExecutionRequest.builder()
+                .id("call-1")
+                .name("get_current_time")
+                .arguments("{}")
+                .build();
+        AiMessage aiMessage = AiMessage.from(toolRequest);
+        ToolExecutionResultMessage toolResult = ToolExecutionResultMessage.from("call-1", "explicit_name", "ok");
+
+        List<GeminiContent> result =
+                PartsAndContentsMapper.fromMessageToGContent(List.of(aiMessage, toolResult), null, false);
+
+        assertThat(result.get(1).parts().get(0).functionResponse().name()).isEqualTo("explicit_name");
+    }
+
+    @Test
+    void fromMessageToGContent_doesNotUseToolNameFromAnEarlierTurn() {
+        ToolExecutionRequest request = ToolExecutionRequest.builder()
+                .name("get_current_time")
+                .arguments("{}")
+                .build();
+        ToolExecutionResultMessage result = ToolExecutionResultMessage.from(null, "", "now");
+
+        List<GeminiContent> contents = PartsAndContentsMapper.fromMessageToGContent(
+                List.of(AiMessage.from(request), UserMessage.from("next turn"), result), null, false);
+
+        assertThat(contents.get(2).parts().get(0).functionResponse().name()).isEmpty();
+    }
+
+    @Test
+    void fromMessageToGContent_doesNotUseToolNameFromADifferentCallId() {
+        ToolExecutionRequest request = ToolExecutionRequest.builder()
+                .id("call-1")
+                .name("get_current_time")
+                .arguments("{}")
+                .build();
+        ToolExecutionResultMessage result = ToolExecutionResultMessage.from("call-2", "", "now");
+
+        List<GeminiContent> contents =
+                PartsAndContentsMapper.fromMessageToGContent(List.of(AiMessage.from(request), result), null, false);
+
+        assertThat(contents.get(1).parts().get(0).functionResponse().name()).isEmpty();
+    }
+
+    @Test
     void fromMessageToGContent_systemMessageWithText() {
         SystemMessage msg = new SystemMessage("system text");
         List<GeminiContent> result = PartsAndContentsMapper.fromMessageToGContent(List.of(msg), null, false);
@@ -432,12 +553,12 @@ class PartsAndContentsMapperTest {
         // When
         List<GeminiContent.GeminiPart> parts = List.of(
                 PartsAndContentsMapper.fromContentToGPart(ImageContent.from(withoutExtension.toUri())),
-                PartsAndContentsMapper.fromContentToGPart(
-                        AudioContent.from(Audio.builder().url(withoutExtension.toUri()).build())),
-                PartsAndContentsMapper.fromContentToGPart(
-                        VideoContent.from(Video.builder().url(withoutExtension.toUri()).build())),
-                PartsAndContentsMapper.fromContentToGPart(
-                        PdfFileContent.from(PdfFile.builder().url(withoutExtension.toUri()).build())),
+                PartsAndContentsMapper.fromContentToGPart(AudioContent.from(
+                        Audio.builder().url(withoutExtension.toUri()).build())),
+                PartsAndContentsMapper.fromContentToGPart(VideoContent.from(
+                        Video.builder().url(withoutExtension.toUri()).build())),
+                PartsAndContentsMapper.fromContentToGPart(PdfFileContent.from(
+                        PdfFile.builder().url(withoutExtension.toUri()).build())),
                 PartsAndContentsMapper.fromContentToGPart(ImageContent.from(withExtension.toUri())));
 
         // Then
@@ -458,8 +579,8 @@ class PartsAndContentsMapperTest {
     @ValueSource(strings = {"https://example.com/photos/cat.png", "http://example.com/photos/cat.png"})
     void fromContentToGPart_passesImageUrlsOnToGemini(String url) {
         // When
-        GeminiContent.GeminiPart part = PartsAndContentsMapper.fromContentToGPart(
-                ImageContent.from(url, ImageContent.DetailLevel.HIGH), true);
+        GeminiContent.GeminiPart part =
+                PartsAndContentsMapper.fromContentToGPart(ImageContent.from(url, ImageContent.DetailLevel.HIGH), true);
 
         // Then
         assertThat(part.inlineData()).isNull();

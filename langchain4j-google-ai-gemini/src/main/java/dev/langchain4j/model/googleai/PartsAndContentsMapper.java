@@ -49,6 +49,7 @@ import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.jspecify.annotations.Nullable;
 
 final class PartsAndContentsMapper {
@@ -356,8 +357,9 @@ final class PartsAndContentsMapper {
             GeminiContent systemInstruction,
             boolean sendThinking,
             boolean mediaResolutionPerPartEnabled) {
-        return messages.stream()
-                .map(msg -> {
+        return IntStream.range(0, messages.size())
+                .mapToObj(index -> {
+                    ChatMessage msg = messages.get(index);
                     switch (msg.type()) {
                         case SYSTEM:
                             SystemMessage systemMessage = (SystemMessage) msg;
@@ -425,6 +427,7 @@ final class PartsAndContentsMapper {
                                     GeminiRole.USER.toString());
                         case TOOL_EXECUTION_RESULT:
                             ToolExecutionResultMessage toolResultMessage = (ToolExecutionResultMessage) msg;
+                            String functionName = resolveFunctionResponseName(messages, index, toolResultMessage);
 
                             if (!toolResultMessage.hasSingleText()) {
                                 List<GeminiContent.GeminiPart> toolParts = new ArrayList<>();
@@ -447,9 +450,7 @@ final class PartsAndContentsMapper {
                                         0,
                                         GeminiContent.GeminiPart.builder()
                                                 .functionResponse(new GeminiFunctionResponse(
-                                                        toolResultMessage.id(),
-                                                        toolResultMessage.toolName(),
-                                                        responseMap))
+                                                        toolResultMessage.id(), functionName, responseMap))
                                                 .build());
                                 return new GeminiContent(toolParts, GeminiRole.USER.toString());
                             }
@@ -458,7 +459,7 @@ final class PartsAndContentsMapper {
                                     List.of(GeminiContent.GeminiPart.builder()
                                             .functionResponse(new GeminiFunctionResponse(
                                                     toolResultMessage.id(),
-                                                    toolResultMessage.toolName(),
+                                                    functionName,
                                                     Map.of("response", toolResultMessage.text())))
                                             .build()),
                                     GeminiRole.USER.toString());
@@ -468,6 +469,52 @@ final class PartsAndContentsMapper {
                 })
                 .filter(Objects::nonNull)
                 .collect(Collectors.toList());
+    }
+
+    private static @Nullable String resolveFunctionResponseName(
+            List<ChatMessage> messages, int index, ToolExecutionResultMessage result) {
+        if (!isNullOrBlank(result.toolName())) {
+            return result.toolName();
+        }
+
+        // Only consecutive tool results belong to the same model turn.
+        int modelIndex = index - 1;
+        while (modelIndex >= 0 && messages.get(modelIndex) instanceof ToolExecutionResultMessage) {
+            modelIndex--;
+        }
+        if (modelIndex < 0 || !(messages.get(modelIndex) instanceof AiMessage aiMessage)) {
+            return result.toolName();
+        }
+
+        List<ToolExecutionRequest> requests = aiMessage.toolExecutionRequests();
+        if (!isNullOrBlank(result.id())) {
+            for (ToolExecutionRequest request : requests) {
+                if (result.id().equals(request.id()) && !isNullOrBlank(request.name())) {
+                    return request.name();
+                }
+            }
+        }
+
+        int position = index - modelIndex - 1;
+        if (position >= requests.size()) {
+            return result.toolName();
+        }
+        ToolExecutionRequest request = requests.get(position);
+        if (!isNullOrBlank(request.id())) {
+            if (!isNullOrBlank(result.id())) {
+                return result.toolName();
+            }
+            // An ID match elsewhere in this run takes precedence over position.
+            for (int i = modelIndex + 1; i < messages.size(); i++) {
+                if (!(messages.get(i) instanceof ToolExecutionResultMessage other)) {
+                    break;
+                }
+                if (request.id().equals(other.id())) {
+                    return result.toolName();
+                }
+            }
+        }
+        return isNullOrBlank(request.name()) ? result.toolName() : request.name();
     }
 
     /**
@@ -483,7 +530,8 @@ final class PartsAndContentsMapper {
         // a snapshot, so that the checked parts are the sent parts
         List<?> snapshot = (List<?>) toUnmodifiable(list);
         // the attribute is written only when a part carries a thought signature, so other values are not ours
-        if (snapshot.stream().noneMatch(element -> element instanceof Map<?, ?> map && map.get("thoughtSignature") != null)) {
+        if (snapshot.stream()
+                .noneMatch(element -> element instanceof Map<?, ?> map && map.get("thoughtSignature") != null)) {
             return null;
         }
         List<Map<String, Object>> contentParts = new ArrayList<>();
@@ -514,10 +562,11 @@ final class PartsAndContentsMapper {
                     switch (key) {
                         case "text", "thoughtSignature" -> value instanceof String;
                         case "thought" -> value instanceof Boolean;
-                        case "functionCall" -> value instanceof Map<?, ?> functionCall
-                                && functionCall.get("name") instanceof String
-                                && (functionCall.get("id") == null || functionCall.get("id") instanceof String)
-                                && (functionCall.get("args") == null || functionCall.get("args") instanceof Map);
+                        case "functionCall" ->
+                            value instanceof Map<?, ?> functionCall
+                                    && functionCall.get("name") instanceof String
+                                    && (functionCall.get("id") == null || functionCall.get("id") instanceof String)
+                                    && (functionCall.get("args") == null || functionCall.get("args") instanceof Map);
                         default -> true;
                     };
             if (!expected) {
