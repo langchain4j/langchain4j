@@ -176,6 +176,41 @@ class PgVectorFilterMapperTest {
     }
 
     @Test
+    void notGreaterThan_shouldMatchRowWithoutKey_jsonMapper() {
+        Filter filter = Filter.not(metadataKey("age").isGreaterThan(30));
+
+        WhereClause whereClause = jsonMapper.map(filter);
+
+        assertThat(whereClause.sql()).isEqualTo("not(coalesce((metadata->>'age')::int > ?, false))");
+        assertThat(whereClause.parameters()).containsExactly("30");
+    }
+
+    @Test
+    void notIn_shouldMatchRowWithoutKey_columnMapper() {
+        Filter filter = Filter.not(metadataKey("age").isIn(30, 40));
+
+        WhereClause whereClause = columnMapper.map(filter);
+
+        assertThat(whereClause.sql()).isEqualTo("not(coalesce(age in (?,?), false))");
+        assertThat(whereClause.parameters()).containsExactlyInAnyOrder("30", "40");
+    }
+
+    @Test
+    void notCombined_shouldCoalesceWholeSubtree_jsonMapper() {
+        Filter filter = Filter.not(metadataKey("age")
+                .isGreaterThan(30)
+                .and(metadataKey("score").isLessThan(5))
+                .or(metadataKey("id").isIn("A", "B")));
+
+        WhereClause whereClause = jsonMapper.map(filter);
+
+        assertThat(whereClause.sql())
+                .isEqualTo("not(coalesce(((metadata->>'age')::int > ? and (metadata->>'score')::int < ?"
+                        + " or metadata->>'id' in (?,?)), false))");
+        assertThat(whereClause.parameters()).hasSize(4).startsWith("30", "5").contains("A", "B");
+    }
+
+    @Test
     void typedValue_shouldBeBoundAsTextAndCastByKey_jsonMapper() {
         Filter filter = metadataKey("age").isGreaterThan(18);
 
