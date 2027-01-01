@@ -9,6 +9,7 @@ import static dev.langchain4j.internal.ValidationUtils.ensureConsistentSizes;
 import static dev.langchain4j.internal.ValidationUtils.ensureGreaterThanZero;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
+import static dev.langchain4j.internal.ValidationUtils.ensureTrue;
 import static java.lang.String.join;
 import static java.util.Collections.nCopies;
 import static java.util.Collections.singletonList;
@@ -23,6 +24,9 @@ import dev.langchain4j.store.embedding.EmbeddingSearchRequest;
 import dev.langchain4j.store.embedding.EmbeddingSearchResult;
 import dev.langchain4j.store.embedding.EmbeddingStore;
 import dev.langchain4j.store.embedding.filter.Filter;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.sql.Array;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -63,9 +67,13 @@ public class PgVectorEmbeddingStore implements EmbeddingStore<TextSegment> {
     private static final int DEFAULT_RRF_K = 60;
 
     /**
-     * Datasource used to create the store
+     * Datasource used to create the store, {@code null} if the store uses an externally managed connection
      */
     protected final DataSource datasource;
+    /**
+     * Externally managed connection, {@code null} if the store uses a datasource
+     */
+    private final Connection externalConnection;
     /**
      * Embeddings table name
      */
@@ -248,7 +256,13 @@ public class PgVectorEmbeddingStore implements EmbeddingStore<TextSegment> {
      */
     protected PgVectorEmbeddingStore(DatasourceBuilder builder) {
         super();
-        this.datasource = ensureNotNull(builder.datasource, "datasource");
+        if (builder.connection == null) {
+            this.datasource = ensureNotNull(builder.datasource, "datasource");
+        } else {
+            ensureTrue(builder.datasource == null, "Only one of datasource or connection can be set");
+            this.datasource = null;
+        }
+        this.externalConnection = builder.connection;
         this.table = ensureNotBlank(builder.table, "table");
         MetadataStorageConfig config =
                 getOrDefault(builder.metadataStorageConfig, DefaultMetadataStorageConfig.defaultConfig());
@@ -268,6 +282,7 @@ public class PgVectorEmbeddingStore implements EmbeddingStore<TextSegment> {
 
     public PgVectorEmbeddingStore() {
         this.datasource = null;
+        this.externalConnection = null;
         this.table = null;
         this.metadataHandler = null;
         this.skipCreateVectorExtension = false;
@@ -680,15 +695,18 @@ public class PgVectorEmbeddingStore implements EmbeddingStore<TextSegment> {
     }
 
     /**
-     * Datasource connection
+     * Datasource connection, or the externally managed connection.
      * Creates the vector extension and add the vector type if it does not exist.
      * Could be overridden in case extension creation and adding type is done at datasource initialization step.
+     * <p>
+     * Closing the returned connection does not close an externally managed connection.
      *
-     * @return Datasource connection
+     * @return Datasource connection, or the externally managed connection
      * @throws SQLException exception
      */
     protected Connection getConnection() throws SQLException {
-        Connection connection = datasource.getConnection();
+        Connection connection =
+                externalConnection == null ? datasource.getConnection() : ignoringClose(externalConnection);
         try {
             // Find a way to do the following code in connection initialization.
             // Here we assume the datasource could handle a connection pool
@@ -710,8 +728,28 @@ public class PgVectorEmbeddingStore implements EmbeddingStore<TextSegment> {
         }
     }
 
+    /**
+     * Wraps a connection owned by the caller, so that the store can handle it in the same way as
+     * a connection obtained from a datasource, without ever closing it.
+     */
+    private static Connection ignoringClose(Connection connection) {
+        InvocationHandler handler = (proxy, method, args) -> {
+            if ("close".equals(method.getName())) {
+                return null;
+            }
+            try {
+                return method.invoke(connection, args);
+            } catch (InvocationTargetException e) {
+                throw e.getCause();
+            }
+        };
+        return (Connection) Proxy.newProxyInstance(
+                PgVectorEmbeddingStore.class.getClassLoader(), new Class<?>[] {Connection.class}, handler);
+    }
+
     public static class DatasourceBuilder {
         private DataSource datasource;
+        private Connection connection;
         private String table;
         private Integer dimension;
         private Boolean useIndex;
@@ -728,6 +766,23 @@ public class PgVectorEmbeddingStore implements EmbeddingStore<TextSegment> {
 
         public DatasourceBuilder datasource(DataSource datasource) {
             this.datasource = datasource;
+            return this;
+        }
+
+        /**
+         * Sets an externally managed connection to be used for all operations of the store,
+         * for example the connection bound to the current Spring transaction.
+         * Cannot be combined with {@link #datasource(DataSource)}.
+         * <p>
+         * The caller owns the connection: the store never closes, commits or rolls it back.
+         * The connection must stay open for as long as the store is used.
+         * A store built this way should not be shared between threads.
+         *
+         * @param connection The connection to use
+         * @return this builder
+         */
+        public DatasourceBuilder connection(Connection connection) {
+            this.connection = connection;
             return this;
         }
 
@@ -791,8 +846,9 @@ public class PgVectorEmbeddingStore implements EmbeddingStore<TextSegment> {
         }
 
         public String toString() {
-            return "PgVectorEmbeddingStore.DatasourceBuilder(datasource=" + this.datasource + ", table=" + this.table
-                    + ", dimension=" + this.dimension + ", useIndex=" + this.useIndex + ", indexListSize="
+            return "PgVectorEmbeddingStore.DatasourceBuilder(datasource=" + this.datasource + ", connection="
+                    + this.connection + ", table=" + this.table + ", dimension=" + this.dimension + ", useIndex="
+                    + this.useIndex + ", indexListSize="
                     + this.indexListSize + ", createTable=" + this.createTable + ", dropTableFirst="
                     + this.dropTableFirst + ", skipCreateVectorExtension=" + this.skipCreateVectorExtension
                     + ", metadataStorageConfig=" + this.metadataStorageConfig + ", searchMode=" + this.searchMode
