@@ -13,6 +13,28 @@ import org.junit.jupiter.api.Test;
 class ChatMemoryServiceTest {
 
     @Test
+    void should_return_the_single_chat_memory_for_a_default_id_that_is_equal_but_not_the_same_instance() {
+
+        ChatMemory chatMemory = MessageWindowChatMemory.withMaxMessages(10);
+        ChatMemoryService service = new ChatMemoryService(chatMemory);
+
+        // for example read from configuration or parsed from JSON
+        String defaultId = new String(ChatMemoryService.DEFAULT);
+
+        assertThat(defaultId).isNotSameAs(ChatMemoryService.DEFAULT);
+        assertThat(service.getChatMemory(defaultId)).isSameAs(chatMemory);
+    }
+
+    @Test
+    void should_return_no_chat_memory_for_another_id_when_there_is_a_single_chat_memory() {
+
+        ChatMemoryService service = new ChatMemoryService(MessageWindowChatMemory.withMaxMessages(10));
+
+        assertThat(service.getChatMemory("user-42")).isNull();
+        assertThat(service.getChatMemory(null)).isNull();
+    }
+
+    @Test
     void invocation_chat_memory_should_forward_every_method_of_chat_memory() throws Exception {
         // a method that is not overridden would run the interface's default instead of the user's chat memory
         Class<?> invocationChatMemory = Class.forName(ChatMemoryService.class.getName() + "$InvocationChatMemory");
