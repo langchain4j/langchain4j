@@ -1,5 +1,6 @@
 package dev.langchain4j.mcp.client;
 
+import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -12,6 +13,7 @@ import dev.langchain4j.mcp.protocol.McpListToolsRequest;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.IntFunction;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -99,15 +101,17 @@ class DefaultMcpClientToolListTtlTest {
     void should_fetch_the_tool_list_again_after_the_ttl_has_expired() throws Exception {
         // given
         AtomicInteger requests = new AtomicInteger();
+        AtomicLong now = new AtomicLong();
         McpTransport transport = transport(requests, request -> page("tool-" + request, null, 1_000L));
 
-        try (McpClient client = clientBuilder(transport).build()) {
+        try (McpClient client = clientBuilder(transport).nanoTime(now::get).build()) {
             client.listTools();
+            now.addAndGet(MILLISECONDS.toNanos(999));
             client.listTools();
             assertThat(requests).hasValue(1);
 
             // when
-            Thread.sleep(1_500);
+            now.addAndGet(MILLISECONDS.toNanos(1));
             List<ToolSpecification> afterExpiry = client.listTools();
 
             // then
