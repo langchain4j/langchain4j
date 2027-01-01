@@ -41,6 +41,29 @@ DocumentParser parser = ApachePdfBoxDocumentParser.builder()
 ```
 
 
+## Keep page numbers when splitting a PDF
+
+Use `parsePages` to get one `Document` per page with text. Each document carries its original page number
+in the `page_number` metadata entry, starting at 1. If the second page is blank, the returned documents
+for the first and third pages still have page numbers 1 and 3.
+
+To keep each text segment on a single page, pass the pages to a splitter from the `langchain4j` module:
+
+```java
+ApachePdfBoxDocumentParser parser = new ApachePdfBoxDocumentParser();
+List<Document> pages = parser.parsePages(inputStream);
+List<TextSegment> segments = DocumentSplitters.recursive(500, 0).splitAll(pages);
+
+for (TextSegment segment : segments) {
+    int pageNumber = segment.metadata().getInteger(ApachePdfBoxDocumentParser.PAGE_NUMBER);
+    System.out.println("Page " + pageNumber + ": " + segment.text());
+}
+```
+
+The page number is always present. Enable `includeMetadata(true)` to also copy PDF properties such as the author
+to each page. If the PDF contains no extractable text, `parsePages` throws a `BlankDocumentException`.
+
+
 ## Maximum Number of Extracted Characters
 
 By default, the parser extracts at most 10,000,000 characters of text from a document,
@@ -52,7 +75,8 @@ and reads at most 100,000 characters from a single page:
 - The limit per page counts the characters of the page's text as PDFBox reads it, before it adds spaces and line breaks.
   Every character drawn on the page counts, also when it is drawn more than once at the same position.
 
-If a document or a page contains more characters, `parse` throws a `RuntimeException` instead of returning a `Document`.
+Both `parse` and `parsePages` throw a `RuntimeException` if either limit is exceeded.
+The document limit applies to the entire PDF, even when parsing by page.
 The exception message names the limit that was passed.
 
 The limit per page exists because PDFBox keeps every character of a page in memory, with its position and font,
