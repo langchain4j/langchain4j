@@ -18,17 +18,17 @@ import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.internal.MappingTrackingStreamingChatResponseHandler;
 import dev.langchain4j.internal.ToolCallBuilder;
-import dev.langchain4j.reactive.streaming.ReactiveStreamingDefaults;
-import dev.langchain4j.reactive.streaming.TubeBackedStreamingChatResponseHandler;
 import dev.langchain4j.model.ModelProvider;
 import dev.langchain4j.model.chat.Capability;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.listener.ChatModelListener;
 import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.model.chat.response.ChatModelStreamingEvent;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
-import dev.langchain4j.model.chat.response.ChatModelStreamingEvent;
 import dev.langchain4j.model.chat.response.StreamingHandle;
+import dev.langchain4j.reactive.streaming.ReactiveStreamingDefaults;
+import dev.langchain4j.reactive.streaming.TubeBackedStreamingChatResponseHandler;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -67,7 +67,6 @@ import software.amazon.awssdk.services.bedrockruntime.model.ReasoningContentBloc
 public class BedrockStreamingChatModel extends AbstractBedrockChatModel implements StreamingChatModel {
 
     private static final Logger log = LoggerFactory.getLogger(BedrockStreamingChatModel.class);
-
 
     private final BedrockRuntimeAsyncClient client;
     private final boolean logResponses;
@@ -144,75 +143,76 @@ public class BedrockStreamingChatModel extends AbstractBedrockChatModel implemen
                         }
                         handler.resetMappingTracking();
                         try {
-                        if (output instanceof MessageStartEvent event) {
-                            if (logResponses) {
-                                log.debug("onMessageStart: {}", event);
-                            }
-                            responseBuilder.append(event);
-                        } else if (output instanceof ContentBlockStartEvent event) {
-                            if (logResponses) {
-                                log.debug("onContentBlockStart: {}", event);
-                            }
-                            if (event.start().type() == ContentBlockStart.Type.TOOL_USE) {
-                                insideToolUseBlock.set(true);
-                                toolCallBuilder.updateIndex(toolCallBuilder.index() + 1);
-                                toolCallBuilder.updateId(event.start().toolUse().toolUseId());
-                                toolCallBuilder.updateName(
-                                        event.start().toolUse().name());
-                            }
-                            responseBuilder.append(event);
-                        } else if (output instanceof ContentBlockDeltaEvent event) {
-                            if (logResponses) {
-                                log.debug("onContentBlockDelta: {}", event);
-                            }
-                            ContentBlockDelta delta = event.delta();
-                            if (delta.type() == ContentBlockDelta.Type.TEXT) {
-                                onPartialResponse(handler, delta.text(), streamingHandle.get());
-                            } else if (delta.type() == ContentBlockDelta.Type.REASONING_CONTENT) {
-                                ReasoningContentBlockDelta reasoningContent = delta.reasoningContent();
-                                String thinking = reasoningContent.text();
-                                if (returnThinking && isNotNullOrEmpty(thinking)) {
-                                    onPartialThinking(handler, thinking, streamingHandle.get());
+                            if (output instanceof MessageStartEvent event) {
+                                if (logResponses) {
+                                    log.debug("onMessageStart: {}", event);
                                 }
-                            } else if (delta.type() == ContentBlockDelta.Type.TOOL_USE) {
-                                String input = delta.toolUse().input();
-                                if (isNotNullOrEmpty(input)) {
-                                    toolCallBuilder.appendArguments(input);
+                                responseBuilder.append(event);
+                            } else if (output instanceof ContentBlockStartEvent event) {
+                                if (logResponses) {
+                                    log.debug("onContentBlockStart: {}", event);
                                 }
+                                if (event.start().type() == ContentBlockStart.Type.TOOL_USE) {
+                                    insideToolUseBlock.set(true);
+                                    toolCallBuilder.updateIndex(toolCallBuilder.index() + 1);
+                                    toolCallBuilder.updateId(
+                                            event.start().toolUse().toolUseId());
+                                    toolCallBuilder.updateName(
+                                            event.start().toolUse().name());
+                                }
+                                responseBuilder.append(event);
+                            } else if (output instanceof ContentBlockDeltaEvent event) {
+                                if (logResponses) {
+                                    log.debug("onContentBlockDelta: {}", event);
+                                }
+                                ContentBlockDelta delta = event.delta();
+                                if (delta.type() == ContentBlockDelta.Type.TEXT) {
+                                    onPartialResponse(handler, delta.text(), streamingHandle.get());
+                                } else if (delta.type() == ContentBlockDelta.Type.REASONING_CONTENT) {
+                                    ReasoningContentBlockDelta reasoningContent = delta.reasoningContent();
+                                    String thinking = reasoningContent.text();
+                                    if (returnThinking && isNotNullOrEmpty(thinking)) {
+                                        onPartialThinking(handler, thinking, streamingHandle.get());
+                                    }
+                                } else if (delta.type() == ContentBlockDelta.Type.TOOL_USE) {
+                                    String input = delta.toolUse().input();
+                                    if (isNotNullOrEmpty(input)) {
+                                        toolCallBuilder.appendArguments(input);
+                                    }
+                                }
+                                responseBuilder.append(delta);
+                            } else if (output instanceof ContentBlockStopEvent event) {
+                                if (logResponses) {
+                                    log.debug("onContentBlockStop: {}", event);
+                                }
+                                if (insideToolUseBlock.getAndSet(false)) {
+                                    onCompleteToolCall(handler, toolCallBuilder.buildAndReset());
+                                }
+                                responseBuilder.append(event);
+                            } else if (output instanceof MessageStopEvent event) {
+                                if (logResponses) {
+                                    log.debug("onMessageStop: {}", event);
+                                }
+                                responseBuilder.append(event);
+                            } else if (output instanceof ConverseStreamMetadataEvent event) {
+                                if (logResponses) {
+                                    log.debug("onMetadata: {}", event);
+                                }
+                                responseBuilder.append(event);
+                                ChatResponse response = responseFrom(
+                                        responseBuilder.build(),
+                                        converseStreamRequest.modelId(),
+                                        toolCallBuilder.allRequests());
+                                onCompleteResponse(handler, response);
                             }
-                            responseBuilder.append(delta);
-                        } else if (output instanceof ContentBlockStopEvent event) {
-                            if (logResponses) {
-                                log.debug("onContentBlockStop: {}", event);
-                            }
-                            if (insideToolUseBlock.getAndSet(false)) {
-                                onCompleteToolCall(handler, toolCallBuilder.buildAndReset());
-                            }
-                            responseBuilder.append(event);
-                        } else if (output instanceof MessageStopEvent event) {
-                            if (logResponses) {
-                                log.debug("onMessageStop: {}", event);
-                            }
-                            responseBuilder.append(event);
-                        } else if (output instanceof ConverseStreamMetadataEvent event) {
-                            if (logResponses) {
-                                log.debug("onMetadata: {}", event);
-                            }
-                            responseBuilder.append(event);
-                            ChatResponse response = responseFrom(
-                                    responseBuilder.build(),
-                                    converseStreamRequest.modelId(),
-                                    toolCallBuilder.allRequests());
-                            onCompleteResponse(handler, response);
-                        }
 
-                        if (isCancelled(streamingHandle)) {
-                            return;
-                        }
+                            if (isCancelled(streamingHandle)) {
+                                return;
+                            }
 
-                        if (!handler.wasMapped()) {
-                            onUnmappedRawEvent(handler, output);
-                        }
+                            if (!handler.wasMapped()) {
+                                onUnmappedRawEvent(handler, output);
+                            }
                         } catch (Exception e) {
                             if (isCancelled(streamingHandle)) {
                                 return;
@@ -306,7 +306,8 @@ public class BedrockStreamingChatModel extends AbstractBedrockChatModel implemen
                 .build();
     }
 
-    private AiMessage aiMessageFrom(ConverseResponse converseResponse, List<ToolExecutionRequest> streamedToolRequests) {
+    private AiMessage aiMessageFrom(
+            ConverseResponse converseResponse, List<ToolExecutionRequest> streamedToolRequests) {
         AiMessage aiMessage = aiMessageFrom(converseResponse);
         if (streamedToolRequests.isEmpty()) {
             return aiMessage;
@@ -338,6 +339,7 @@ public class BedrockStreamingChatModel extends AbstractBedrockChatModel implemen
 
     private BedrockRuntimeAsyncClient createClient(boolean logRequests, boolean logResponses, Logger logger) {
         return BedrockRuntimeAsyncClient.builder()
+                .httpClientBuilder(this::createAsyncHttpClient)
                 .region(this.region)
                 .credentialsProvider(DefaultCredentialsProvider.create())
                 .overrideConfiguration(config -> {

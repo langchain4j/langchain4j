@@ -79,7 +79,8 @@ public class BedrockChatModel extends AbstractBedrockChatModel implements ChatMo
             CompletableFuture<ConverseResponse> future = withRetryMappingExceptionsAsync(
                     () -> asyncClient().converse(converseRequest), maxRetries, BedrockExceptionMapper.INSTANCE);
 
-            CompletableFuture<ChatResponse> result = future.thenApply(response -> toChatResponse(converseRequest, response));
+            CompletableFuture<ChatResponse> result =
+                    future.thenApply(response -> toChatResponse(converseRequest, response));
 
             propagateCancellation(result, future);
             return result;
@@ -155,6 +156,7 @@ public class BedrockChatModel extends AbstractBedrockChatModel implements ChatMo
 
     private BedrockRuntimeClient createClient(boolean logRequests, boolean logResponses, Logger logger) {
         return BedrockRuntimeClient.builder()
+                .httpClientBuilder(this::createHttpClient)
                 .region(this.region)
                 .credentialsProvider(DefaultCredentialsProvider.create())
                 .overrideConfiguration(config -> {
@@ -172,13 +174,15 @@ public class BedrockChatModel extends AbstractBedrockChatModel implements ChatMo
         if (existing != null) {
             return existing;
         }
-        BedrockRuntimeAsyncClient created =
-                injectedAsyncClient != null ? injectedAsyncClient : createAsyncClient(logRequests, logResponses, logger);
+        BedrockRuntimeAsyncClient created = injectedAsyncClient != null
+                ? injectedAsyncClient
+                : createAsyncClient(logRequests, logResponses, logger);
         return asyncClientRef.compareAndSet(null, created) ? created : asyncClientRef.get();
     }
 
     private BedrockRuntimeAsyncClient createAsyncClient(boolean logRequests, boolean logResponses, Logger logger) {
         return BedrockRuntimeAsyncClient.builder()
+                .httpClientBuilder(this::createAsyncHttpClient)
                 .region(this.region)
                 .credentialsProvider(DefaultCredentialsProvider.create())
                 .overrideConfiguration(config -> {
