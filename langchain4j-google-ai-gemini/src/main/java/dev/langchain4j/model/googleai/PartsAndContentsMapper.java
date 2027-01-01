@@ -276,7 +276,7 @@ final class PartsAndContentsMapper {
                     fullText.append("Code execution failed: **")
                             .append(outcome.name())
                             .append("**\n")
-                            .append(part.text() != null ? part.text() : "");
+                            .append(Objects.requireNonNullElse(codeExecutionResult.output(), ""));
                 } else {
                     fullText.append("Output:\n")
                             .append("```\n")
@@ -483,7 +483,8 @@ final class PartsAndContentsMapper {
         // a snapshot, so that the checked parts are the sent parts
         List<?> snapshot = (List<?>) toUnmodifiable(list);
         // the attribute is written only when a part carries a thought signature, so other values are not ours
-        if (snapshot.stream().noneMatch(element -> element instanceof Map<?, ?> map && map.get("thoughtSignature") != null)) {
+        if (snapshot.stream()
+                .noneMatch(element -> element instanceof Map<?, ?> map && map.get("thoughtSignature") != null)) {
             return null;
         }
         List<Map<String, Object>> contentParts = new ArrayList<>();
@@ -514,10 +515,11 @@ final class PartsAndContentsMapper {
                     switch (key) {
                         case "text", "thoughtSignature" -> value instanceof String;
                         case "thought" -> value instanceof Boolean;
-                        case "functionCall" -> value instanceof Map<?, ?> functionCall
-                                && functionCall.get("name") instanceof String
-                                && (functionCall.get("id") == null || functionCall.get("id") instanceof String)
-                                && (functionCall.get("args") == null || functionCall.get("args") instanceof Map);
+                        case "functionCall" ->
+                            value instanceof Map<?, ?> functionCall
+                                    && functionCall.get("name") instanceof String
+                                    && (functionCall.get("id") == null || functionCall.get("id") instanceof String)
+                                    && (functionCall.get("args") == null || functionCall.get("args") instanceof Map);
                         default -> true;
                     };
             if (!expected) {
