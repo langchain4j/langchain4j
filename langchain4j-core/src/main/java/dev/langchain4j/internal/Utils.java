@@ -349,37 +349,39 @@ public class Utils {
             if (url.startsWith("http://") || url.startsWith("https://")) {
                 // Handle URLs
                 HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
-                connection.setConnectTimeout(READ_BYTES_CONNECT_TIMEOUT_MILLIS);
-                connection.setReadTimeout(READ_BYTES_READ_TIMEOUT_MILLIS);
-                connection.setRequestMethod("GET");
-                // Add headers to appear as a legitimate browser request
-                connection.setRequestProperty(
-                        "User-Agent",
-                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36");
-                connection.setRequestProperty(
-                        "Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8");
-                connection.setRequestProperty("Accept-Language", "en-US,en;q=0.5");
-                connection.setRequestProperty("Accept-Encoding", "gzip, deflate");
-                connection.setRequestProperty("Connection", "keep-alive");
+                try {
+                    connection.setConnectTimeout(READ_BYTES_CONNECT_TIMEOUT_MILLIS);
+                    connection.setReadTimeout(READ_BYTES_READ_TIMEOUT_MILLIS);
+                    connection.setRequestMethod("GET");
+                    // Add headers to appear as a legitimate browser request
+                    connection.setRequestProperty(
+                            "User-Agent",
+                            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36");
+                    connection.setRequestProperty(
+                            "Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8");
+                    connection.setRequestProperty("Accept-Language", "en-US,en;q=0.5");
+                    connection.setRequestProperty("Accept-Encoding", "gzip, deflate");
+                    connection.setRequestProperty("Connection", "keep-alive");
 
-                int responseCode = connection.getResponseCode();
+                    int responseCode = connection.getResponseCode();
 
-                if (responseCode == HTTP_OK) {
-                    try (InputStream inputStream =
-                                    decompress(connection.getInputStream(), connection.getContentEncoding());
-                            ByteArrayOutputStream outputStream = new ByteArrayOutputStream()) {
-                        byte[] buffer = new byte[1024];
-                        int bytesRead;
-                        while ((bytesRead = inputStream.read(buffer)) != -1) {
-                            outputStream.write(buffer, 0, bytesRead);
+                    if (responseCode == HTTP_OK) {
+                        try (InputStream inputStream =
+                                        decompress(connection.getInputStream(), connection.getContentEncoding());
+                                ByteArrayOutputStream outputStream = new ByteArrayOutputStream()) {
+                            byte[] buffer = new byte[1024];
+                            int bytesRead;
+                            while ((bytesRead = inputStream.read(buffer)) != -1) {
+                                outputStream.write(buffer, 0, bytesRead);
+                            }
+                            return outputStream.toByteArray();
                         }
-
-                        return outputStream.toByteArray();
-                    } finally {
-                        connection.disconnect();
+                    } else {
+                        drainQuietly(connection.getErrorStream());
+                        throw new RuntimeException("Error while reading: " + responseCode);
                     }
-                } else {
-                    throw new RuntimeException("Error while reading: " + responseCode);
+                } finally {
+                    connection.disconnect();
                 }
             } else {
                 // Handle files
@@ -410,6 +412,16 @@ public class Utils {
             case "deflate" -> new InflaterInputStream(inputStream);
             default -> inputStream;
         };
+    }
+
+    private static void drainQuietly(InputStream stream) {
+        if (stream == null) {
+            return;
+        }
+        try (stream) {
+            stream.readAllBytes();
+        } catch (IOException ignored) {
+        }
     }
 
     /**
