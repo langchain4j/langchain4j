@@ -10,6 +10,8 @@ import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.store.embedding.EmbeddingMatch;
 import dev.langchain4j.store.embedding.EmbeddingSearchRequest;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class InMemoryEmbeddingStoreFilterRegressionTest {
@@ -117,5 +119,38 @@ class InMemoryEmbeddingStoreFilterRegressionTest {
 
         // then: all entries should remain
         assertThat(store.entries).hasSize(3);
+    }
+
+    @Test
+    void should_skip_non_uuid_string_metadata_when_filtering_by_uuid_in_and_not_in() {
+
+        // given
+        UUID targetUuid = UUID.randomUUID();
+        InMemoryEmbeddingStore<TextSegment> store = new InMemoryEmbeddingStore<>();
+        store.add("1", dummyEmbedding(), TextSegment.from("uuid", new Metadata(Map.of("id", targetUuid))));
+        store.add("2", dummyEmbedding(), TextSegment.from("uuid-str", Metadata.from("id", targetUuid.toString())));
+        store.add("3", dummyEmbedding(), TextSegment.from("plain-str", Metadata.from("id", "not-a-uuid")));
+
+        // when: isIn
+        List<EmbeddingMatch<TextSegment>> inMatches = store.search(EmbeddingSearchRequest.builder()
+                        .queryEmbedding(dummyEmbedding())
+                        .filter(metadataKey("id").isIn(targetUuid))
+                        .maxResults(10)
+                        .build())
+                .matches();
+
+        // then
+        assertThat(inMatches).extracting(EmbeddingMatch::embeddingId).containsExactlyInAnyOrder("1", "2");
+
+        // when: isNotIn
+        List<EmbeddingMatch<TextSegment>> notInMatches = store.search(EmbeddingSearchRequest.builder()
+                        .queryEmbedding(dummyEmbedding())
+                        .filter(metadataKey("id").isNotIn(targetUuid))
+                        .maxResults(10)
+                        .build())
+                .matches();
+
+        // then
+        assertThat(notInMatches).extracting(EmbeddingMatch::embeddingId).containsExactly("3");
     }
 }

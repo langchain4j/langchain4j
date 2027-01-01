@@ -6,6 +6,7 @@ import static org.assertj.core.api.AssertionsForClassTypes.assertThatThrownBy;
 import dev.langchain4j.data.document.Metadata;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class IsNotInTest {
@@ -35,6 +36,33 @@ class IsNotInTest {
         IsNotIn isNotIn = new IsNotIn("key", List.of("value1", "value2"));
         Metadata metadata = new Metadata(Map.of("key", "value3"));
         assertThat(isNotIn.test(metadata)).isTrue();
+    }
+
+    @Test
+    void shouldReturnFalseWhenActualValueIsUUIDAsString() {
+        UUID uuid = UUID.randomUUID();
+        IsNotIn isNotIn = new IsNotIn("key", List.of(uuid));
+        Metadata metadata = new Metadata(Map.of("key", uuid.toString()));
+        assertThat(isNotIn.test(metadata)).isFalse();
+    }
+
+    @Test
+    void shouldReturnTrueWhenActualValueIsNonUUIDStringAndComparisonValueIsUUID() {
+        UUID uuid = UUID.randomUUID();
+        IsNotIn isNotIn = new IsNotIn("key", List.of(uuid));
+
+        assertThat(isNotIn.test(new Metadata(Map.of("key", "not-a-uuid")))).isTrue();
+        assertThat(isNotIn.test(new Metadata(Map.of("key", "")))).isTrue();
+        assertThat(isNotIn.test(new Metadata(Map.of("key", uuid.toString() + "extra"))))
+                .isTrue();
+    }
+
+    @Test
+    void shouldReturnFalseWhenActualValueIsUppercaseUUIDString() {
+        UUID uuid = UUID.randomUUID();
+        IsNotIn isNotIn = new IsNotIn("key", List.of(uuid));
+        Metadata metadata = new Metadata(Map.of("key", uuid.toString().toUpperCase()));
+        assertThat(isNotIn.test(metadata)).isFalse();
     }
 
     @Test
