@@ -61,6 +61,7 @@ public class AiServiceTokenStream implements TokenStream {
     private final Executor completeResponseProcessingExecutor;
 
     private final List<Content> retrievedContents;
+    private final boolean skipGeneration;
     private final AiServiceContext context;
     private final @Nullable StreamingChatModel streamingChatModel;
     private final InvocationContext invocationContext;
@@ -112,6 +113,11 @@ public class AiServiceTokenStream implements TokenStream {
      * @param parameters the parameters for creating the token stream
      */
     public AiServiceTokenStream(AiServiceTokenStreamParameters parameters) {
+        this(parameters, false);
+    }
+
+    AiServiceTokenStream(AiServiceTokenStreamParameters parameters, boolean skipGeneration) {
+        this.skipGeneration = skipGeneration;
         ensureNotNull(parameters, "parameters");
         this.messages = copy(ensureNotEmpty(parameters.messages(), "messages"));
         this.toolServiceContext = parameters.toolServiceContext();
@@ -409,6 +415,11 @@ public class AiServiceTokenStream implements TokenStream {
         if (toolApprovalResponse != null) {
             // a resumed invocation starts with the suspended tool calls, not with a model call
             CurrentInvocation.runWith(runContext, () -> handler.resume(toolApprovalResponse));
+            return;
+        }
+
+        if (skipGeneration) {
+            CurrentInvocation.runWith(runContext, handler::completeWithoutGeneration);
             return;
         }
 

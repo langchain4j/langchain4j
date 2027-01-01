@@ -831,6 +831,17 @@ class DefaultAiServices<T> extends AiServices<T> {
                         }
 
                         UserMessage userMessage = addContentsToUserMessage(method, args, userMessageForAugmentation);
+                        EmptyRetrievalPolicy policy = returnType == TokenStream.class
+                                        && augmentationResult != null
+                                        && augmentationResult.contents().isEmpty()
+                                ? context.emptyRetrievalPolicy
+                                : EmptyRetrievalPolicy.CONTINUE;
+                        if (policy == EmptyRetrievalPolicy.INFORM_AND_CONTINUE) {
+                            userMessage = appendInstructions(
+                                    userMessage,
+                                    "\n\nNo relevant information was found in the knowledge base. "
+                                            + "Tell the user this, then answer using your general knowledge.");
+                        }
 
                         var commonGuardrailParam = GuardrailRequestParams.builder()
                                 .chatMemory(ChatMemoryService.unwrap(chatMemory))
@@ -884,7 +895,8 @@ class DefaultAiServices<T> extends AiServices<T> {
                                     .methodKey(method)
                                     .build();
 
-                            TokenStream tokenStream = new AiServiceTokenStream(tokenStreamParameters);
+                            TokenStream tokenStream = new AiServiceTokenStream(
+                                    tokenStreamParameters, policy == EmptyRetrievalPolicy.SKIP_GENERATION);
                             if (returnType == TokenStream.class) {
                                 return tokenStream;
                             } else {
@@ -2155,7 +2167,11 @@ class DefaultAiServices<T> extends AiServices<T> {
 
                     private UserMessage appendOutputFormatInstructions(Type returnType, UserMessage userMessage) {
                         String outputFormatInstructions = serviceOutputParser.outputFormatInstructions(returnType);
-                        if (isNullOrEmpty(outputFormatInstructions)) {
+                        return appendInstructions(userMessage, outputFormatInstructions);
+                    }
+
+                    private UserMessage appendInstructions(UserMessage userMessage, String instructions) {
+                        if (isNullOrEmpty(instructions)) {
                             return userMessage;
                         }
 
@@ -2164,7 +2180,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                         boolean appended = false;
                         for (int i = contents.size() - 1; i >= 0; i--) {
                             if (contents.get(i) instanceof TextContent lastTextContent) {
-                                String newText = lastTextContent.text() + outputFormatInstructions;
+                                String newText = lastTextContent.text() + instructions;
                                 contents.set(i, TextContent.from(newText));
                                 appended = true;
                                 break;
@@ -2172,7 +2188,7 @@ class DefaultAiServices<T> extends AiServices<T> {
                         }
 
                         if (!appended) {
-                            contents.add(TextContent.from(outputFormatInstructions));
+                            contents.add(TextContent.from(instructions));
                         }
 
                         return userMessage.toBuilder().contents(contents).build();

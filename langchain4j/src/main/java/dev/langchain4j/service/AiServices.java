@@ -1,6 +1,7 @@
 package dev.langchain4j.service;
 
 import static dev.langchain4j.internal.ValidationUtils.ensureNoNullElements;
+import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.service.IllegalConfigurationException.illegalConfiguration;
 import static dev.langchain4j.spi.ServiceHelper.loadFactory;
@@ -1053,6 +1054,30 @@ public abstract class AiServices<T> {
         }
         retrievalAugmentorSet = true;
         context.retrievalAugmentor = ensureNotNull(retrievalAugmentor, "retrievalAugmentor");
+        return this;
+    }
+
+    /**
+     * Sets what happens when retrieval returns no content for a method returning {@link TokenStream}.
+     * Defaults to {@link EmptyRetrievalPolicy#CONTINUE}. Has no effect without a retrieval augmentor
+     * or content retriever. A skipped generation produces a complete response without partial tokens.
+     *
+     * @param policy the empty retrieval policy
+     * @return builder
+     */
+    public AiServices<T> emptyRetrievalPolicy(EmptyRetrievalPolicy policy) {
+        context.emptyRetrievalPolicy = ensureNotNull(policy, "policy");
+        return this;
+    }
+
+    /**
+     * Sets the fixed reply used only by {@link EmptyRetrievalPolicy#SKIP_GENERATION}.
+     *
+     * @param response the non-blank reply
+     * @return builder
+     */
+    public AiServices<T> emptyRetrievalResponse(String response) {
+        context.emptyRetrievalResponse = ensureNotBlank(response, "response");
         return this;
     }
 

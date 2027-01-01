@@ -40,6 +40,7 @@ import dev.langchain4j.model.chat.response.PartialToolCall;
 import dev.langchain4j.model.chat.response.PartialToolCallContext;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import dev.langchain4j.model.chat.response.StreamingHandle;
+import dev.langchain4j.model.output.FinishReason;
 import dev.langchain4j.model.output.TokenUsage;
 import dev.langchain4j.observability.api.event.AiServiceRequestIssuedEvent;
 import dev.langchain4j.observability.api.event.AiServiceResponseReceivedEvent;
@@ -520,9 +521,13 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
     @Override
     public void onCompleteResponse(ChatResponse chatResponse) {
         run.modelCallEnded();
+        dispatchCompleteResponse(chatResponse, true);
+    }
+
+    private void dispatchCompleteResponse(ChatResponse chatResponse, boolean fromModel) {
         if (completeResponseProcessingExecutor == null) {
             try {
-                processCompleteResponse(chatResponse);
+                processCompleteResponse(chatResponse, fromModel);
             } catch (Error e) {
                 onError(e); // a model implementation might not catch an Error, so the stream would never end
             }
@@ -531,7 +536,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
         try {
             completeResponseProcessingExecutor.execute(() -> {
                 try {
-                    processCompleteResponse(chatResponse);
+                    processCompleteResponse(chatResponse, fromModel);
                 } catch (Throwable t) {
                     onError(t);
                 }
@@ -575,7 +580,20 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
         }
     }
 
-    private void processCompleteResponse(ChatResponse chatResponse) {
+    void completeWithoutGeneration() {
+        ChatResponse response = ChatResponse.builder()
+                .aiMessage(AiMessage.from(context.emptyRetrievalResponse))
+                .tokenUsage(new TokenUsage(0, 0))
+                .finishReason(FinishReason.OTHER)
+                .build();
+        try {
+            dispatchCompleteResponse(response, false);
+        } catch (RuntimeException error) {
+            onError(error);
+        }
+    }
+
+    private void processCompleteResponse(ChatResponse chatResponse, boolean fromModel) {
         boolean claimed;
         synchronized (cancellationLock) {
             claimed = !cancelled;
@@ -592,7 +610,7 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
             return;
         }
 
-        if (!resumed) {
+        if (!resumed && fromModel) {
             fireResponseReceivedEvent(chatResponse);
         }
         AiMessage aiMessage = chatResponse.aiMessage();
