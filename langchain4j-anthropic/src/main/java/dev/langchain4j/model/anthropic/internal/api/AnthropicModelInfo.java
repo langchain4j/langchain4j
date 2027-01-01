@@ -5,6 +5,7 @@ import static com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -47,9 +48,15 @@ public class AnthropicModelInfo {
     @JsonProperty("max_tokens")
     public Integer maxOutputTokens;
 
+    /**
+     * The capabilities of the model as reported by the API, keyed by capability name.
+     * Each capability is an object with a {@code supported} flag and possibly nested options of the same shape.
+     */
+    public Map<String, Object> capabilities;
+
     @Override
     public int hashCode() {
-        return Objects.hash(id, createdAt, displayName, type, maxInputTokens, maxOutputTokens);
+        return Objects.hash(id, createdAt, displayName, type, maxInputTokens, maxOutputTokens, capabilities);
     }
 
     @Override
@@ -62,7 +69,8 @@ public class AnthropicModelInfo {
                 && Objects.equals(displayName, that.displayName)
                 && Objects.equals(type, that.type)
                 && Objects.equals(maxInputTokens, that.maxInputTokens)
-                && Objects.equals(maxOutputTokens, that.maxOutputTokens);
+                && Objects.equals(maxOutputTokens, that.maxOutputTokens)
+                && Objects.equals(capabilities, that.capabilities);
     }
 
     @Override
@@ -73,6 +81,7 @@ public class AnthropicModelInfo {
                 + displayName + '\'' + ", type='"
                 + type + '\'' + ", maxInputTokens="
                 + maxInputTokens + ", maxOutputTokens="
-                + maxOutputTokens + '}';
+                + maxOutputTokens + ", capabilities="
+                + capabilities + '}';
     }
 }

@@ -3,9 +3,9 @@ package dev.langchain4j.model.anthropic.internal.client;
 import dev.langchain4j.Internal;
 import dev.langchain4j.exception.AsyncNotSupportedException;
 import dev.langchain4j.exception.UnsupportedFeatureException;
-import dev.langchain4j.internal.AsyncNotSupported;
 import dev.langchain4j.http.client.HttpClientBuilder;
 import dev.langchain4j.http.client.HttpClientBuilderLoader;
+import dev.langchain4j.internal.AsyncNotSupported;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicBatch;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicBatchResult;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicCountTokensRequest;
@@ -13,10 +13,11 @@ import dev.langchain4j.model.anthropic.internal.api.AnthropicCreateBatchRequest;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicCreateMessageRequest;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicCreateMessageResponse;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicListBatchesResponse;
+import dev.langchain4j.model.anthropic.internal.api.AnthropicModelInfo;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicModelsListResponse;
 import dev.langchain4j.model.anthropic.internal.api.MessageTokenCountResponse;
-import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import dev.langchain4j.model.chat.response.ChatModelStreamingEvent;
+import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import dev.langchain4j.spi.ServiceHelper;
 import java.time.Duration;
 import java.util.List;
@@ -80,6 +81,10 @@ public abstract class AnthropicClient {
 
     public AnthropicModelsListResponse listModels() {
         throw new UnsupportedOperationException("Model listing is not supported by this client implementation");
+    }
+
+    public AnthropicModelInfo getModel(String modelId) {
+        throw new UnsupportedOperationException("Model retrieval is not supported by this client implementation");
     }
 
     public AnthropicBatch createBatch(AnthropicCreateBatchRequest request) {
