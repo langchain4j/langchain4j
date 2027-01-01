@@ -18,7 +18,8 @@ import software.amazon.awssdk.core.document.internal.MapDocument;
 @Internal
 class AwsDocumentConverter {
 
-    private static final Json.JsonCodec CODEC = ProviderJson.codec(ProviderJsonSpec.builder().build());
+    private static final Json.JsonCodec CODEC =
+            ProviderJson.codec(ProviderJsonSpec.builder().build());
 
     private AwsDocumentConverter() {}
 
@@ -90,19 +91,9 @@ class AwsDocumentConverter {
     }
 
     public static Document convertJsonObjectSchemaToDocument(ToolSpecification toolSpecification) {
-        Map<String, Object> schemaMap = new HashMap<>();
-        schemaMap.put("type", "object");
-
-        if (toolSpecification.parameters() != null) {
-            Map<String, Map<String, Object>> propertiesMap =
-                    JsonSchemaElementUtils.toMap(toolSpecification.parameters().properties());
-            schemaMap.put("properties", propertiesMap);
-
-            List<String> required =
-                    new ArrayList<>(toolSpecification.parameters().required());
-            schemaMap.put("required", required);
-        }
-
+        Map<String, Object> schemaMap = toolSpecification.parameters() == null
+                ? Map.of("type", "object")
+                : JsonSchemaElementUtils.toMap(toolSpecification.parameters());
         return documentFromJson(CODEC.toJson(schemaMap));
     }
 

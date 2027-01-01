@@ -5,6 +5,7 @@ import static org.assertj.core.api.AssertionsForClassTypes.assertThatExceptionOf
 
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
+import dev.langchain4j.model.chat.request.json.JsonReferenceSchema;
 import java.math.BigInteger;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -192,6 +193,42 @@ class AwsDocumentConverterTest {
     }
 
     @Test
+    void convert_recursive_tool_schema_preserves_definitions() {
+        // Given
+        JsonReferenceSchema cityRef =
+                JsonReferenceSchema.builder().reference("City").build();
+        JsonObjectSchema city = JsonObjectSchema.builder()
+                .addStringProperty("name")
+                .addProperty("neighbor", cityRef)
+                .build();
+        ToolSpecification toolSpec = ToolSpecification.builder()
+                .name("city-tool")
+                .parameters(JsonObjectSchema.builder()
+                        .addProperty("city", cityRef)
+                        .required("city")
+                        .definitions(Map.of("City", city))
+                        .build())
+                .build();
+
+        // When
+        Document document = AwsDocumentConverter.convertJsonObjectSchemaToDocument(toolSpec);
+
+        // Then
+        Map<String, Document> schema = document.asMap();
+        Document expectedRef = Document.fromString("#/$defs/City");
+        assertThat(schema.get("properties").asMap().get("city").asMap()).containsEntry("$ref", expectedRef);
+        assertThat(schema.get("required").asList()).containsExactly(Document.fromString("city"));
+        assertThat(schema).containsKey("$defs");
+        Map<String, Document> definition =
+                schema.get("$defs").asMap().get("City").asMap();
+        assertThat(definition.get("type").asString()).isEqualTo("object");
+        assertThat(definition.get("required").asList()).isEmpty();
+        Map<String, Document> properties = definition.get("properties").asMap();
+        assertThat(properties.get("name").asMap().get("type").asString()).isEqualTo("string");
+        assertThat(properties.get("neighbor").asMap()).containsEntry("$ref", expectedRef);
+    }
+
+    @Test
     void convert_json_objec_schema_to_document_withNoExplicitRequiredFields() {
         // Given - properties defined but none marked as required
         ToolSpecification toolSpec = ToolSpecification.builder()
@@ -278,12 +315,8 @@ class AwsDocumentConverterTest {
         // When
         Document document = AwsDocumentConverter.convertJsonObjectSchemaToDocument(toolSpec);
 
-        // Then - should not have properties or required fields
-        Map<String, Document> docMap = document.asMap();
-        assertThat(docMap.get("type").asString()).isEqualTo("object");
-        assertThat(docMap.containsKey("description")).isFalse();
-        assertThat(docMap.containsKey("properties")).isFalse();
-        assertThat(docMap.containsKey("required")).isFalse();
+        // Then
+        assertThat(document.asMap()).isEqualTo(Map.of("type", Document.fromString("object")));
     }
 
     @Test
