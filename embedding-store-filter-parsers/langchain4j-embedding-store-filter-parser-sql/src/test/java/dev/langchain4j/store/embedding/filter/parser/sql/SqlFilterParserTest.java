@@ -1551,9 +1551,12 @@ class SqlFilterParserTest {
     void should_calculate_arithmetic_expression_with_operator_precedence_and_left_associativity() {
 
         assertThat(parser.parse("id = 1 + 2 * 3")).isEqualTo(metadataKey("id").isEqualTo(7L));
-        assertThat(parser.parse("id = 2 * 3 + 4 * 5")).isEqualTo(metadataKey("id").isEqualTo(26L));
-        assertThat(parser.parse("id = 100 / 10 / 2")).isEqualTo(metadataKey("id").isEqualTo(5L));
-        assertThat(parser.parse("weight = 1.5 + 0.5 - 1.0")).isEqualTo(metadataKey("weight").isEqualTo(1.0d));
+        assertThat(parser.parse("id = 2 * 3 + 4 * 5"))
+                .isEqualTo(metadataKey("id").isEqualTo(26L));
+        assertThat(parser.parse("id = 100 / 10 / 2"))
+                .isEqualTo(metadataKey("id").isEqualTo(5L));
+        assertThat(parser.parse("weight = 1.5 + 0.5 - 1.0"))
+                .isEqualTo(metadataKey("weight").isEqualTo(1.0d));
     }
 
     @Test
@@ -1612,7 +1615,35 @@ class SqlFilterParserTest {
 
         assertThat(parser.parse(key + " = 1")).isEqualTo(metadataKey(key).isEqualTo(1L));
         assertThat(parser.parse(key + " NOT BETWEEN 1 AND 2"))
-                .isEqualTo(not(metadataKey(key).isGreaterThanOrEqualTo(1L).and(metadataKey(key).isLessThanOrEqualTo(2L))));
+                .isEqualTo(not(metadataKey(key)
+                        .isGreaterThanOrEqualTo(1L)
+                        .and(metadataKey(key).isLessThanOrEqualTo(2L))));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\"year\"", "`year`"})
+    void should_parse_quoted_identifier_as_key_without_quotes(String quotedKey) {
+
+        assertThat(parser.parse(quotedKey + " > 2000"))
+                .isEqualTo(metadataKey("year").isGreaterThan(2000L));
+        assertThat(parser.parse("SELECT * FROM movies WHERE " + quotedKey + " = 2000"))
+                .isEqualTo(metadataKey("year").isEqualTo(2000L));
+        assertThat(parser.parse(quotedKey + " IN (2000, 2001)"))
+                .isEqualTo(metadataKey("year").isIn(2000L, 2001L));
+        assertThat(parser.parse(quotedKey + " BETWEEN 2000 AND 2010"))
+                .isEqualTo(metadataKey("year")
+                        .isGreaterThanOrEqualTo(2000L)
+                        .and(metadataKey("year").isLessThanOrEqualTo(2010L)));
+        assertThat(parser.parse("movies." + quotedKey + " > 2000"))
+                .isEqualTo(metadataKey("year").isGreaterThan(2000L));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\"release date\"", "`release date`"})
+    void should_parse_quoted_identifier_with_space_as_key_without_quotes(String quotedKey) {
+
+        assertThat(parser.parse("YEAR(" + quotedKey + ") = 2000"))
+                .isEqualTo(metadataKey("release date").isEqualTo(2000L));
     }
 
     @Test
