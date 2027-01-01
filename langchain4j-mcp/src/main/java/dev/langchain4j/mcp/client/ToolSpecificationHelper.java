@@ -108,6 +108,9 @@ class ToolSpecificationHelper {
                 continue;
             }
             builder.parameters((JsonObjectSchema) parameters);
+            if (tool.containsKey("inputSchema")) {
+                builder.addMetadata(INPUT_SCHEMA, inputSchema);
+            }
             McpParamHeaders paramHeaders = extractAndValidateMcpParamHeaders(inputSchema, toolName);
             if (paramHeaders == null) {
                 continue;
