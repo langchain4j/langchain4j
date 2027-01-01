@@ -1,12 +1,16 @@
 package dev.langchain4j.model.openai;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.http.client.MockHttpClient;
 import dev.langchain4j.http.client.MockHttpClientBuilder;
 import dev.langchain4j.http.client.sse.ServerSentEvent;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.chat.response.CompleteToolCall;
+import dev.langchain4j.model.chat.response.PartialToolCall;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import java.util.ArrayList;
 import java.util.List;
@@ -115,6 +119,83 @@ class OpenAiStreamingChatModelRawEventTest {
         assertThat(response.aiMessage().toolExecutionRequests()).hasSize(1);
         assertThat(response.aiMessage().toolExecutionRequests().get(0).id()).isEqualTo("call_x");
         assertThat(response.aiMessage().toolExecutionRequests().get(0).name()).isEqualTo("getWeather");
+    }
+
+    @Test
+    void should_ignore_trailing_sentinel_after_multiple_tool_calls() throws Exception {
+        // DeepSeek sends an empty delta for index 0 after the last real tool call.
+        List<ServerSentEvent> events = List.of(
+                toolCallChunk("""
+                        {"index":0,"id":"a","function":{"name":"fa","arguments":"{}"}}
+                        """),
+                toolCallChunk("""
+                        {"index":1,"id":"b","function":{"name":"fb","arguments":"{"}}
+                        """),
+                toolCallChunk("""
+                        {"index":1,"function":{"arguments":"}"}}
+                        """),
+                toolCallChunk("""
+                        {"index":0,"id":"","function":{"arguments":null}}
+                        """),
+                new ServerSentEvent(null, "[DONE]"));
+        StreamingChatModel model = OpenAiStreamingChatModel.builder()
+                .httpClientBuilder(new MockHttpClientBuilder(MockHttpClient.thatAlwaysResponds(events)))
+                .apiKey("test-key")
+                .modelName("gpt-4o-mini")
+                .build();
+
+        List<PartialToolCall> partialCalls = new ArrayList<>();
+        List<CompleteToolCall> completeCalls = new ArrayList<>();
+        CompletableFuture<ChatResponse> futureResponse = new CompletableFuture<>();
+
+        model.chat("Call both tools", new StreamingChatResponseHandler() {
+            @Override
+            public void onPartialToolCall(PartialToolCall partialToolCall) {
+                partialCalls.add(partialToolCall);
+            }
+
+            @Override
+            public void onCompleteToolCall(CompleteToolCall completeToolCall) {
+                completeCalls.add(completeToolCall);
+            }
+
+            @Override
+            public void onCompleteResponse(ChatResponse completeResponse) {
+                futureResponse.complete(completeResponse);
+            }
+
+            @Override
+            public void onError(Throwable error) {
+                futureResponse.completeExceptionally(error);
+            }
+        });
+
+        ChatResponse response = futureResponse.get(5, TimeUnit.SECONDS);
+        ToolExecutionRequest first = ToolExecutionRequest.builder()
+                .id("a")
+                .name("fa")
+                .arguments("{}")
+                .build();
+        ToolExecutionRequest second = ToolExecutionRequest.builder()
+                .id("b")
+                .name("fb")
+                .arguments("{}")
+                .build();
+        assertThat(response.aiMessage().toolExecutionRequests()).containsExactly(first, second);
+        assertThat(partialCalls)
+                .extracting(
+                        PartialToolCall::index,
+                        PartialToolCall::id,
+                        PartialToolCall::name,
+                        PartialToolCall::partialArguments)
+                .containsExactly(tuple(0, "a", "fa", "{}"), tuple(1, "b", "fb", "{"), tuple(1, "b", "fb", "}"));
+        assertThat(completeCalls).containsExactly(new CompleteToolCall(0, first), new CompleteToolCall(1, second));
+    }
+
+    private static ServerSentEvent toolCallChunk(String toolCall) {
+        return new ServerSentEvent(null, """
+                {"choices":[{"index":0,"delta":{"tool_calls":[%s]}}]}
+                """.formatted(toolCall));
     }
 
     @Test

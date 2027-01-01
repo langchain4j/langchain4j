@@ -457,7 +457,9 @@ public class OpenAiUtils {
 
     public static String noChoicesErrorMessage(SuccessfulHttpResponse rawHttpResponse) {
         String providerErrorMessage = rawHttpResponse == null ? null : providerErrorMessageFrom(rawHttpResponse.body());
-        return providerErrorMessage != null ? "Chat completion failed: " + providerErrorMessage : NO_CHOICES_ERROR_MESSAGE;
+        return providerErrorMessage != null
+                ? "Chat completion failed: " + providerErrorMessage
+                : NO_CHOICES_ERROR_MESSAGE;
     }
 
     /**
@@ -544,6 +546,20 @@ public class OpenAiUtils {
                 .name(functionCall.name())
                 .arguments(functionCall.arguments())
                 .build();
+    }
+
+    /**
+     * Some OpenAI-compatible providers, such as DeepSeek, emit an empty tool call delta at the end of a stream.
+     */
+    public static boolean isSentinel(ToolCall toolCall) {
+        boolean hasId = !isNullOrBlank(toolCall.id());
+        FunctionCall functionCall = toolCall.function();
+        if (functionCall == null) {
+            return !hasId;
+        }
+        boolean hasName = !isNullOrBlank(functionCall.name());
+        boolean hasArguments = functionCall.arguments() != null;
+        return !hasId && !hasName && !hasArguments;
     }
 
     public static OpenAiTokenUsage tokenUsageFrom(Usage openAiUsage) {
