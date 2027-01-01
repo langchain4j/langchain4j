@@ -44,6 +44,10 @@ public class AnthropicToolChoice {
         return new AnthropicToolChoice("any", null);
     }
 
+    public static AnthropicToolChoice none() {
+        return new AnthropicToolChoice("none", null);
+    }
+
     public static AnthropicToolChoice tool(String name) {
         return new AnthropicToolChoice("tool", name);
     }
