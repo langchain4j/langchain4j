@@ -432,12 +432,12 @@ class PartsAndContentsMapperTest {
         // When
         List<GeminiContent.GeminiPart> parts = List.of(
                 PartsAndContentsMapper.fromContentToGPart(ImageContent.from(withoutExtension.toUri())),
-                PartsAndContentsMapper.fromContentToGPart(
-                        AudioContent.from(Audio.builder().url(withoutExtension.toUri()).build())),
-                PartsAndContentsMapper.fromContentToGPart(
-                        VideoContent.from(Video.builder().url(withoutExtension.toUri()).build())),
-                PartsAndContentsMapper.fromContentToGPart(
-                        PdfFileContent.from(PdfFile.builder().url(withoutExtension.toUri()).build())),
+                PartsAndContentsMapper.fromContentToGPart(AudioContent.from(
+                        Audio.builder().url(withoutExtension.toUri()).build())),
+                PartsAndContentsMapper.fromContentToGPart(VideoContent.from(
+                        Video.builder().url(withoutExtension.toUri()).build())),
+                PartsAndContentsMapper.fromContentToGPart(PdfFileContent.from(
+                        PdfFile.builder().url(withoutExtension.toUri()).build())),
                 PartsAndContentsMapper.fromContentToGPart(ImageContent.from(withExtension.toUri())));
 
         // Then
@@ -451,15 +451,15 @@ class PartsAndContentsMapperTest {
                         withExtension.toUri().toString());
         assertThat(parts)
                 .extracting(part -> part.fileData().mimeType())
-                .containsExactly(null, null, null, null, "image/png");
+                .containsExactly(null, null, null, PdfFile.DEFAULT_MIME_TYPE, "image/png");
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"https://example.com/photos/cat.png", "http://example.com/photos/cat.png"})
     void fromContentToGPart_passesImageUrlsOnToGemini(String url) {
         // When
-        GeminiContent.GeminiPart part = PartsAndContentsMapper.fromContentToGPart(
-                ImageContent.from(url, ImageContent.DetailLevel.HIGH), true);
+        GeminiContent.GeminiPart part =
+                PartsAndContentsMapper.fromContentToGPart(ImageContent.from(url, ImageContent.DetailLevel.HIGH), true);
 
         // Then
         assertThat(part.inlineData()).isNull();
@@ -483,6 +483,31 @@ class PartsAndContentsMapperTest {
         assertThat(part.inlineData()).isNull();
         assertThat(part.fileData().fileUri()).isEqualTo("https://example.com/photos?id=42");
         assertThat(part.fileData().mimeType()).isEqualTo("image/webp");
+    }
+
+    @Test
+    void fromContentToGPart_passesMediaUrlsWithExplicitMimeTypeAndExtensionFallback() {
+        String extensionless = "https://generativelanguage.googleapis.com/v1beta/files/abc123";
+
+        GeminiContent.GeminiPart audio = PartsAndContentsMapper.fromContentToGPart(AudioContent.from(
+                Audio.builder().url(extensionless).mimeType("audio/wav").build()));
+        GeminiContent.GeminiPart video = PartsAndContentsMapper.fromContentToGPart(VideoContent.from(
+                Video.builder().url(extensionless).mimeType("video/mp4").build()));
+        GeminiContent.GeminiPart pdf = PartsAndContentsMapper.fromContentToGPart(PdfFileContent.from(
+                PdfFile.builder().url(extensionless).mimeType("application/pdf").build()));
+        GeminiContent.GeminiPart audioByExtension = PartsAndContentsMapper.fromContentToGPart(AudioContent.from(
+                Audio.builder().url("https://example.com/sound.wav").build()));
+        GeminiContent.GeminiPart videoByExtension = PartsAndContentsMapper.fromContentToGPart(VideoContent.from(
+                Video.builder().url("https://example.com/clip.mp4").build()));
+        GeminiContent.GeminiPart pdfByExtension = PartsAndContentsMapper.fromContentToGPart(PdfFileContent.from(
+                PdfFile.builder().url("https://example.com/doc.pdf").build()));
+
+        assertThat(audio.fileData().mimeType()).isEqualTo("audio/wav");
+        assertThat(video.fileData().mimeType()).isEqualTo("video/mp4");
+        assertThat(pdf.fileData().mimeType()).isEqualTo("application/pdf");
+        assertThat(audioByExtension.fileData().mimeType()).isEqualTo("audio/wav");
+        assertThat(videoByExtension.fileData().mimeType()).isEqualTo("video/mp4");
+        assertThat(pdfByExtension.fileData().mimeType()).isEqualTo("application/pdf");
     }
 
     @Test
