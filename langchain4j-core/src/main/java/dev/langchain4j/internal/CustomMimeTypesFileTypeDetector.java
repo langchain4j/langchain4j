@@ -170,7 +170,8 @@ public class CustomMimeTypesFileTypeDetector extends FileTypeDetector {
         }
 
         // First let's try to guess via the Path
-        Path path = Path.of(uriPath);
+        // Preserve file URI semantics: on Windows, getPath() yields /C:/..., which is not a valid native path.
+        Path path = uri.getScheme() == null ? Path.of(uriPath) : Path.of(uri);
 
         // Paths that denote a root (e.g. "file:///") have no file name either
         Path fileName = path.getFileName();

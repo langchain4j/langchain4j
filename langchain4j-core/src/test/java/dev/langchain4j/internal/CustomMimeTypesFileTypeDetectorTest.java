@@ -404,6 +404,16 @@ class CustomMimeTypesFileTypeDetectorTest {
     }
 
     @Test
+    void should_guess_mime_type_from_local_file_uri_with_encoded_characters(@TempDir Path directory) throws Exception {
+        CustomMimeTypesFileTypeDetector detector = new CustomMimeTypesFileTypeDetector();
+        Path file = directory.resolve("picture with spaces #1");
+        byte[] pngHeader = {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 0, 0, 0, 0x0D, 'I', 'H', 'D', 'R'};
+        Files.write(file, pngHeader);
+
+        assertThat(detector.probeContentType(file.toUri())).isEqualTo("image/png");
+    }
+
+    @Test
     void should_guess_mime_type_of_remote_uri_from_file_name_only(@TempDir Path directory) throws Exception {
         // given
         CustomMimeTypesFileTypeDetector detector = new CustomMimeTypesFileTypeDetector();
