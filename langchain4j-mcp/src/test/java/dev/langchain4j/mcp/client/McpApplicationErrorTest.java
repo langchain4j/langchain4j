@@ -7,9 +7,9 @@ import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.exception.ToolErrorVisibleToLlm;
 import dev.langchain4j.exception.ToolExecutionException;
 import dev.langchain4j.invocation.InvocationContext;
+import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
 import dev.langchain4j.service.tool.ToolErrorContext;
 import dev.langchain4j.service.tool.ToolErrorHandlerResult;
-import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutionResult;
 import dev.langchain4j.service.tool.ToolExecutor;
@@ -28,8 +28,7 @@ class McpApplicationErrorTest {
     @Test
     void application_level_error_in_content_should_be_visible_to_the_llm() {
 
-        String response =
-                """
+        String response = """
                 {
                   "jsonrpc": "2.0",
                   "id": 1,
@@ -49,8 +48,7 @@ class McpApplicationErrorTest {
     @Test
     void application_level_error_in_structured_content_should_be_visible_to_the_llm() {
 
-        String response =
-                """
+        String response = """
                 {
                   "jsonrpc": "2.0",
                   "id": 1,
@@ -69,8 +67,7 @@ class McpApplicationErrorTest {
     @Test
     void protocol_error_should_not_be_visible_to_the_llm() {
 
-        String response =
-                """
+        String response = """
                 {
                   "jsonrpc": "2.0",
                   "id": 1,
@@ -84,10 +81,27 @@ class McpApplicationErrorTest {
     }
 
     @Test
+    void protocol_error_with_64_bit_code_should_carry_the_code_to_the_tool_execution_exception() {
+
+        String response = """
+                {
+                  "jsonrpc": "2.0",
+                  "id": 1,
+                  "error": {"code": 10990201005, "message": "tool execution failed"}
+                }
+                """;
+
+        assertThatThrownBy(() -> ToolExecutionHelper.extractResult(response, false, CONVERTER))
+                .isInstanceOfSatisfying(ToolExecutionException.class, exception -> {
+                    assertThat(exception.errorCodeAsLong()).isEqualTo(10990201005L);
+                    assertThat(exception.errorCode()).isEqualTo((int) 10990201005L);
+                });
+    }
+
+    @Test
     void the_error_handler_that_honors_the_marker_should_send_the_text_of_the_server_to_the_llm() {
 
-        String response =
-                """
+        String response = """
                 {
                   "jsonrpc": "2.0",
                   "id": 1,
@@ -99,8 +113,7 @@ class McpApplicationErrorTest {
                 """;
 
         Throwable applicationError = catchError(response);
-        Throwable protocolError = catchError(
-                """
+        Throwable protocolError = catchError("""
                 {
                   "jsonrpc": "2.0",
                   "id": 1,
@@ -139,8 +152,7 @@ class McpApplicationErrorTest {
     @Test
     void application_level_error_should_reach_the_llm_through_the_tool_service() {
 
-        Throwable applicationError = catchError(
-                """
+        Throwable applicationError = catchError("""
                 {
                   "jsonrpc": "2.0",
                   "id": 1,
@@ -156,7 +168,10 @@ class McpApplicationErrorTest {
         };
 
         ToolExecutionResult result = ToolService.executeWithErrorHandling(
-                ToolExecutionRequest.builder().name("orderStatus").arguments("{}").build(),
+                ToolExecutionRequest.builder()
+                        .name("orderStatus")
+                        .arguments("{}")
+                        .build(),
                 executor,
                 InvocationContext.builder().build(),
                 ToolArgumentsErrorHandler.failInvocation(),
@@ -171,8 +186,7 @@ class McpApplicationErrorTest {
     @Test
     void protocol_error_should_fail_the_invocation_through_the_tool_service() {
 
-        Throwable protocolError = catchError(
-                """
+        Throwable protocolError = catchError("""
                 {
                   "jsonrpc": "2.0",
                   "id": 1,
