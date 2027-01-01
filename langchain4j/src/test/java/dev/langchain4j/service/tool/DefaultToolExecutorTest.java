@@ -21,6 +21,7 @@ import java.lang.reflect.Method;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -344,6 +345,30 @@ class DefaultToolExecutorTest implements WithAssertions {
         public int addOne(int num) {
             return num + 1;
         }
+    }
+
+    private record TimeToolResult(String name, Instant createdAt) {}
+
+    private static class TimeTool {
+
+        @Tool
+        public TimeToolResult now() {
+            return new TimeToolResult("test", Instant.parse("2026-08-20T09:30:15.123Z"));
+        }
+    }
+
+    @Test
+    void should_serialize_java_time_types_in_tool_result() throws NoSuchMethodException {
+        ToolExecutionRequest request = ToolExecutionRequest.builder()
+                .id("1")
+                .name("now")
+                .arguments("{}")
+                .build();
+
+        DefaultToolExecutor executor = new DefaultToolExecutor(new TimeTool(), TimeTool.class.getDeclaredMethod("now"));
+
+        assertThat(executor.execute(request, "DEFAULT"))
+                .isEqualTo("{\"name\":\"test\",\"createdAt\":\"2026-08-20T09:30:15.123Z\"}");
     }
 
     private static class ThrowingTool {

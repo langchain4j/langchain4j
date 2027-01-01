@@ -5,15 +5,17 @@ import static com.fasterxml.jackson.annotation.PropertyAccessor.FIELD;
 import static com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES;
 import static com.fasterxml.jackson.databind.MapperFeature.ACCEPT_CASE_INSENSITIVE_ENUMS;
 import static com.fasterxml.jackson.databind.SerializationFeature.INDENT_OUTPUT;
+import static java.time.format.DateTimeFormatter.ISO_INSTANT;
 import static java.time.format.DateTimeFormatter.ISO_LOCAL_DATE;
 import static java.time.format.DateTimeFormatter.ISO_LOCAL_DATE_TIME;
 import static java.time.format.DateTimeFormatter.ISO_LOCAL_TIME;
+import static java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME;
+import static java.time.format.DateTimeFormatter.ISO_ZONED_DATE_TIME;
 
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.AnnotationIntrospector;
 import com.fasterxml.jackson.databind.DeserializationContext;
 import com.fasterxml.jackson.databind.JsonDeserializer;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -23,18 +25,25 @@ import com.fasterxml.jackson.databind.cfg.MapperConfig;
 import com.fasterxml.jackson.databind.introspect.AnnotatedClass;
 import com.fasterxml.jackson.databind.introspect.AnnotationIntrospectorPair;
 import com.fasterxml.jackson.databind.introspect.NopAnnotationIntrospector;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.jsontype.NamedType;
 import com.fasterxml.jackson.databind.jsontype.TypeResolverBuilder;
 import com.fasterxml.jackson.databind.jsontype.impl.StdTypeResolverBuilder;
-import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.fasterxml.jackson.databind.ser.std.StdSerializer;
 import dev.langchain4j.Internal;
 import java.io.IOException;
 import java.lang.reflect.Type;
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.OffsetDateTime;
+import java.time.Period;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -42,7 +51,8 @@ import java.util.Optional;
  * A JSON codec implementation using Jackson for serialization and deserialization.
  * Provides methods to convert objects to their JSON representation and parse JSON strings into objects.
  * Customizes the behavior of the Jackson {@link ObjectMapper} to support serialization and deserialization
- * of Java 8 date/time types such as {@link LocalDate}, {@link LocalTime}, and {@link LocalDateTime}.
+ * of {@code java.time} types such as {@link LocalDate}, {@link LocalTime}, {@link LocalDateTime},
+ * {@link Instant}, {@link OffsetDateTime}, {@link ZonedDateTime}, {@link Duration}, and {@link Period}.
  */
 @Internal
 class JacksonJsonCodec implements Json.JsonCodec {
@@ -135,6 +145,96 @@ class JacksonJsonCodec implements Json.JsonCodec {
             }
         });
 
+        module.addSerializer(Instant.class, new StdSerializer<>(Instant.class) {
+            @Override
+            public void serialize(Instant value, JsonGenerator gen, SerializerProvider provider) throws IOException {
+                gen.writeString(ISO_INSTANT.format(value));
+            }
+        });
+
+        module.addDeserializer(Instant.class, new JsonDeserializer<>() {
+            @Override
+            public Instant deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
+                JsonNode node = p.getCodec().readTree(p);
+                if (node.isNumber()) {
+                    return instantFromNumber(node);
+                }
+                return Instant.parse(node.asText());
+            }
+        });
+
+        module.addSerializer(OffsetDateTime.class, new StdSerializer<>(OffsetDateTime.class) {
+            @Override
+            public void serialize(OffsetDateTime value, JsonGenerator gen, SerializerProvider provider)
+                    throws IOException {
+                gen.writeString(value.format(ISO_OFFSET_DATE_TIME));
+            }
+        });
+
+        module.addDeserializer(OffsetDateTime.class, new JsonDeserializer<>() {
+            @Override
+            public OffsetDateTime deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
+                JsonNode node = p.getCodec().readTree(p);
+                if (node.isNumber()) {
+                    return OffsetDateTime.ofInstant(instantFromNumber(node), ZoneOffset.UTC);
+                }
+                return OffsetDateTime.parse(node.asText(), ISO_OFFSET_DATE_TIME);
+            }
+        });
+
+        module.addSerializer(ZonedDateTime.class, new StdSerializer<>(ZonedDateTime.class) {
+            @Override
+            public void serialize(ZonedDateTime value, JsonGenerator gen, SerializerProvider provider)
+                    throws IOException {
+                gen.writeString(value.format(ISO_OFFSET_DATE_TIME));
+            }
+        });
+
+        module.addDeserializer(ZonedDateTime.class, new JsonDeserializer<>() {
+            @Override
+            public ZonedDateTime deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
+                JsonNode node = p.getCodec().readTree(p);
+                if (node.isNumber()) {
+                    return ZonedDateTime.ofInstant(instantFromNumber(node), ZoneOffset.UTC);
+                }
+                return ZonedDateTime.parse(node.asText(), ISO_ZONED_DATE_TIME);
+            }
+        });
+
+        module.addSerializer(Duration.class, new StdSerializer<>(Duration.class) {
+            @Override
+            public void serialize(Duration value, JsonGenerator gen, SerializerProvider provider) throws IOException {
+                gen.writeString(value.toString());
+            }
+        });
+
+        module.addDeserializer(Duration.class, new JsonDeserializer<>() {
+            @Override
+            public Duration deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
+                JsonNode node = p.getCodec().readTree(p);
+                if (node.isNumber()) {
+                    Instant instant = instantFromNumber(node);
+                    return Duration.ofSeconds(instant.getEpochSecond(), instant.getNano());
+                }
+                return Duration.parse(node.asText());
+            }
+        });
+
+        module.addSerializer(Period.class, new StdSerializer<>(Period.class) {
+            @Override
+            public void serialize(Period value, JsonGenerator gen, SerializerProvider provider) throws IOException {
+                gen.writeString(value.toString());
+            }
+        });
+
+        module.addDeserializer(Period.class, new JsonDeserializer<>() {
+            @Override
+            public Period deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
+                JsonNode node = p.getCodec().readTree(p);
+                return Period.parse(node.asText());
+            }
+        });
+
         ObjectMapper mapper = JsonMapper.builder()
                 .visibility(FIELD, ANY)
                 .disable(INDENT_OUTPUT) // disabled on purpose to save tokens when sending tool results to LLM
@@ -148,8 +248,18 @@ class JacksonJsonCodec implements Json.JsonCodec {
         // having to add @JsonTypeInfo+@JsonSubTypes. We synthesize equivalent metadata via a
         // custom AnnotationIntrospector consulted ahead of Jackson's default one.
         mapper.setAnnotationIntrospector(AnnotationIntrospectorPair.pair(
-                new SealedTypePolymorphicIntrospector(), mapper.getDeserializationConfig().getAnnotationIntrospector()));
+                new SealedTypePolymorphicIntrospector(),
+                mapper.getDeserializationConfig().getAnnotationIntrospector()));
         return mapper;
+    }
+
+    private static Instant instantFromNumber(JsonNode node) {
+        BigDecimal seconds = node.decimalValue();
+        long wholeSeconds = seconds.longValue();
+        int nanos = seconds.subtract(BigDecimal.valueOf(wholeSeconds))
+                .movePointRight(9)
+                .intValue();
+        return Instant.ofEpochSecond(wholeSeconds, nanos);
     }
 
     /**
@@ -164,7 +274,8 @@ class JacksonJsonCodec implements Json.JsonCodec {
     /**
      * Constructs a JacksonJsonCodec instance with a default ObjectMapper.
      * The default ObjectMapper is configured with custom serializers and deserializers
-     * for Java 8 date/time types such as LocalDate, LocalTime, and LocalDateTime.
+     * for {@code java.time} types such as LocalDate, LocalTime, LocalDateTime, Instant,
+     * OffsetDateTime, ZonedDateTime, Duration, and Period.
      * It also registers other modules found on the classpath
      * and throws exceptions for unknown properties to improve handling of unexpected input.
      */
