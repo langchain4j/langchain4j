@@ -3,6 +3,7 @@ package dev.langchain4j.store.embedding;
 import static dev.langchain4j.internal.Exceptions.illegalArgument;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
+import dev.langchain4j.Internal;
 import dev.langchain4j.data.embedding.Embedding;
 
 /**
@@ -43,12 +44,7 @@ public class CosineSimilarity {
 
         float[] vectorA = embeddingA.vector();
         float[] vectorB = embeddingB.vector();
-
-        if (vectorA.length != vectorB.length) {
-            throw illegalArgument(
-                    "Length of vector a (%s) must be equal to the length of vector b (%s)",
-                    vectorA.length, vectorB.length);
-        }
+        ensureSameLength(vectorA, vectorB);
 
         double dotProduct = 0.0;
         double normA = 0.0;
@@ -60,8 +56,61 @@ public class CosineSimilarity {
             normB += (double) vectorB[i] * vectorB[i];
         }
 
+        return similarity(dotProduct, Math.sqrt(normA), Math.sqrt(normB));
+    }
+
+    /**
+     * Same as {@link #between(Embedding, Embedding)}, for comparing many embeddings with the same {@code embeddingB}
+     * without calculating its norm every time.
+     *
+     * @param embeddingA first embedding vector
+     * @param embeddingB second embedding vector
+     * @param normB      {@link #norm(Embedding)} of {@code embeddingB}
+     * @return cosine similarity in the range [-1..1]
+     */
+    @Internal
+    public static double between(Embedding embeddingA, Embedding embeddingB, double normB) {
+        ensureNotNull(embeddingA, "embeddingA");
+        ensureNotNull(embeddingB, "embeddingB");
+
+        float[] vectorA = embeddingA.vector();
+        float[] vectorB = embeddingB.vector();
+        ensureSameLength(vectorA, vectorB);
+
+        double dotProduct = 0.0;
+        double normA = 0.0;
+
+        for (int i = 0; i < vectorA.length; i++) {
+            dotProduct += (double) vectorA[i] * vectorB[i];
+            normA += (double) vectorA[i] * vectorA[i];
+        }
+
+        return similarity(dotProduct, Math.sqrt(normA), normB);
+    }
+
+    /**
+     * Calculates the Euclidean norm of an embedding.
+     */
+    @Internal
+    public static double norm(Embedding embedding) {
+        double sum = 0.0;
+        for (float value : embedding.vector()) {
+            sum += (double) value * value;
+        }
+        return Math.sqrt(sum);
+    }
+
+    private static double similarity(double dotProduct, double normA, double normB) {
         // Avoid division by zero.
-        return dotProduct / Math.max(Math.sqrt(normA) * Math.sqrt(normB), EPSILON);
+        return dotProduct / Math.max(normA * normB, EPSILON);
+    }
+
+    private static void ensureSameLength(float[] vectorA, float[] vectorB) {
+        if (vectorA.length != vectorB.length) {
+            throw illegalArgument(
+                    "Length of vector a (%s) must be equal to the length of vector b (%s)",
+                    vectorA.length, vectorB.length);
+        }
     }
 
     /**

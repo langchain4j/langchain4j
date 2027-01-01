@@ -23,7 +23,6 @@ import dev.langchain4j.store.embedding.EmbeddingMatch;
 import dev.langchain4j.store.embedding.EmbeddingSearchRequest;
 import dev.langchain4j.store.embedding.EmbeddingSearchResult;
 import dev.langchain4j.store.embedding.EmbeddingStore;
-import java.util.concurrent.CompletableFuture;
 import dev.langchain4j.store.embedding.RelevanceScore;
 import dev.langchain4j.store.embedding.filter.Filter;
 import java.io.BufferedInputStream;
@@ -43,6 +42,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.PriorityQueue;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
@@ -170,6 +170,8 @@ public class InMemoryEmbeddingStore<Embedded> implements EmbeddingStore<Embedded
         PriorityQueue<EmbeddingMatch<Embedded>> matches = new PriorityQueue<>(comparator);
 
         Filter filter = embeddingSearchRequest.filter();
+        Embedding queryEmbedding = embeddingSearchRequest.queryEmbedding();
+        double queryNorm = CosineSimilarity.norm(queryEmbedding);
 
         for (Entry<Embedded> entry : entries) {
 
@@ -177,8 +179,7 @@ public class InMemoryEmbeddingStore<Embedded> implements EmbeddingStore<Embedded
                 continue;
             }
 
-            double cosineSimilarity =
-                    CosineSimilarity.between(entry.embedding, embeddingSearchRequest.queryEmbedding());
+            double cosineSimilarity = CosineSimilarity.between(entry.embedding, queryEmbedding, queryNorm);
             double score = RelevanceScore.fromCosineSimilarity(cosineSimilarity);
             if (score >= embeddingSearchRequest.minScore()) {
                 matches.add(new EmbeddingMatch<>(score, entry.id, entry.embedding, entry.embedded));
