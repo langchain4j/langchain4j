@@ -45,13 +45,14 @@ StreamingChatModel model = OpenAiStreamingChatModel.builder()
         .accumulateToolCallId(false) // Set to false for DeepSeek, Qwen, etc.
         .build();
     ```
-Below we provide specific examples for popular OpenAI-compatible APIs, including OrcaRouter, Tuning Engines, Groq, Docker Model Runner, GPT4All, Ollama, and LM Studio.
+Below we provide specific examples for popular OpenAI-compatible APIs, including OrcaRouter, Tuning Engines, Groq, Inference.net, Docker Model Runner, GPT4All, Ollama, and LM Studio.
 
 ### Contents:
 - [Prerequisites for Using OpenAI-Compatible Language Models](#prerequisites-for-using-openai-compatible-language-models)
 - [OrcaRouter](#orcarouter)
 - [Tuning Engines](#tuning-engines)
 - [Groq](#groq)
+- [Inference.net](#inferencenet)
 - [Docker Model Runner](#docker-model-runner)
 - [GPT4All](#gpt4all)
 - [Ollama](#ollama)
@@ -138,6 +139,23 @@ ChatModel model = OpenAiChatModel.builder()
         .build();
 ```
 You can find available model names on the [Groq models page](https://console.groq.com/docs/models).
+
+## Inference.net
+
+**Deployment:** SaaS (Key Required)
+
+**Description:** [Inference.net](https://inference.net/) provides an OpenAI-compatible API for open-weight models with prompt caching and zero data retention by default.
+
+**Setup:**
+Create an API key at [Inference.net](https://inference.net/dashboard/api-keys), then configure `OpenAiChatModel` or `OpenAiStreamingChatModel`:
+```java
+ChatModel model = OpenAiChatModel.builder()
+        .baseUrl("https://api.inference.net/v1")
+        .apiKey(System.getenv("INFERENCE_API_KEY"))
+        .modelName("deepseek-v4.1-flash-1017") // Or moonshotai/kimi-k3.1-pro, glm-5.3, etc.
+        .build();
+```
+You can browse live model IDs in the [Inference.net model catalog](https://inference.net/models) or query `https://api.inference.net/v1/models`.
 
 ## Docker Model Runner
 
