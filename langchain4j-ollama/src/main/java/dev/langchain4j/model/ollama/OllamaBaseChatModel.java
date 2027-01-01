@@ -76,6 +76,7 @@ abstract class OllamaBaseChatModel {
                 .minP(getOrDefault(builder.minP, ollamaParameters.minP()))
                 .keepAlive(ollamaParameters.keepAlive())
                 .think(getOrDefault(builder.think, ollamaParameters.think()))
+                .thinkingLevel(getOrDefault(builder.thinkingLevel, ollamaParameters.thinkingLevel()))
                 .truncate(getOrDefault(builder.truncate, ollamaParameters.truncate()))
                 .numThread(ollamaParameters.numThread())
                 .numKeep(ollamaParameters.numKeep())
@@ -117,6 +118,7 @@ abstract class OllamaBaseChatModel {
         protected Double minP;
         protected ResponseFormat responseFormat;
         protected Boolean think;
+        protected String thinkingLevel;
         protected Boolean truncate;
         protected Boolean returnThinking;
         protected Duration timeout;
@@ -235,10 +237,26 @@ abstract class OllamaBaseChatModel {
          * <code>null</code> (not set): reasoning LLMs (e.g., DeepSeek R1) will prepend thoughts, delimited by </code>&lt;think&gt;</code> and </code>&lt;/think&gt;</code>, to the actual response
          * </pre>
          *
+         * @see #thinkingLevel(String)
          * @see #returnThinking(Boolean)
          */
         public B think(Boolean think) {
             this.think = think;
+            return self();
+        }
+
+        /**
+         * Sets how much the LLM <a href="https://docs.ollama.com/api/chat">thinks</a>,
+         * for models that support thinking levels, e.g. {@code "low"}, {@code "medium"} or {@code "high"}.
+         * The supported levels depend on the model.
+         * <p>The level is sent in Ollama's {@code think} field instead of {@code true}.
+         * If {@link #think(Boolean)} is set to {@code false}, thinking stays disabled and the level is not sent.</p>
+         *
+         * @see #think(Boolean)
+         * @see #returnThinking(Boolean)
+         */
+        public B thinkingLevel(String thinkingLevel) {
+            this.thinkingLevel = thinkingLevel;
             return self();
         }
 

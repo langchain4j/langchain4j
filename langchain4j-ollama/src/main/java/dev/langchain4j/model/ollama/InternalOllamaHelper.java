@@ -8,8 +8,6 @@ import static dev.langchain4j.internal.Utils.isNullOrEmpty;
 import static dev.langchain4j.model.ollama.OllamaJsonUtils.fromJson;
 import static dev.langchain4j.model.ollama.OllamaJsonUtils.toJsonWithoutIdent;
 
-import java.lang.reflect.Type;
-import dev.langchain4j.internal.Types;
 import dev.langchain4j.Internal;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
@@ -25,6 +23,7 @@ import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.exception.UnsupportedFeatureException;
+import dev.langchain4j.internal.Types;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.model.chat.request.ResponseFormat;
@@ -33,6 +32,7 @@ import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import dev.langchain4j.model.chat.response.ChatResponseMetadata;
 import dev.langchain4j.model.output.FinishReason;
 import dev.langchain4j.model.output.TokenUsage;
+import java.lang.reflect.Type;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -153,6 +153,17 @@ class InternalOllamaHelper {
                 .build();
     }
 
+    /**
+     * Ollama's {@code think} field takes either a boolean or a thinking level string.
+     * {@code false} always wins, so thinking can be disabled per request even when a default level is set.
+     */
+    static Object toOllamaThink(Boolean think, String thinkingLevel) {
+        if (Boolean.FALSE.equals(think) || thinkingLevel == null) {
+            return think;
+        }
+        return thinkingLevel;
+    }
+
     static ChatResponseMetadata chatResponseMetadataFrom(OllamaChatResponse ollamaChatResponse) {
         return chatResponseMetadataFrom(
                 ollamaChatResponse.getModel(),
@@ -192,7 +203,7 @@ class InternalOllamaHelper {
                 .stream(stream)
                 .tools(toOllamaTools(chatRequest.toolSpecifications()))
                 .keepAlive(requestParameters.keepAlive())
-                .think(requestParameters.think())
+                .think(toOllamaThink(requestParameters.think(), requestParameters.thinkingLevel()))
                 .truncate(requestParameters.truncate())
                 .build();
     }

@@ -20,7 +20,10 @@ class OllamaChatRequest {
     private List<Tool> tools;
     private Integer keepAlive;
 
-    private Boolean think;
+    /**
+     * Either a {@link Boolean} or a thinking level {@link String} such as {@code "high"}.
+     */
+    private Object think;
 
     private Boolean truncate;
 
@@ -98,11 +101,11 @@ class OllamaChatRequest {
         this.keepAlive = keepAlive;
     }
 
-    public Boolean getThink() {
+    public Object getThink() {
         return think;
     }
 
-    public void setThink(Boolean think) {
+    public void setThink(Object think) {
         this.think = think;
     }
 
@@ -123,7 +126,7 @@ class OllamaChatRequest {
         private Boolean stream;
         private List<Tool> tools;
         private Integer keepAlive;
-        private Boolean think;
+        private Object think;
         private Boolean truncate;
 
         Builder model(String model) {
@@ -161,7 +164,7 @@ class OllamaChatRequest {
             return this;
         }
 
-        Builder think(Boolean think) {
+        Builder think(Object think) {
             this.think = think;
             return this;
         }
