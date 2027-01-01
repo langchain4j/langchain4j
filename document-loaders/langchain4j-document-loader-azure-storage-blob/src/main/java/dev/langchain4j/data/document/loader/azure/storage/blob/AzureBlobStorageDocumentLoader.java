@@ -4,6 +4,8 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 import com.azure.storage.blob.BlobClient;
 import com.azure.storage.blob.BlobServiceClient;
+import com.azure.storage.blob.models.BlobItem;
+import com.azure.storage.blob.models.BlobItemProperties;
 import com.azure.storage.blob.models.BlobProperties;
 import com.azure.storage.blob.models.ListBlobsOptions;
 import com.azure.storage.blob.specialized.BlobInputStream;
@@ -39,7 +41,7 @@ public class AzureBlobStorageDocumentLoader {
 
     /**
      * Loads all documents from an Azure Blob Storage container.
-     * Skips any documents that fail to load.
+     * Skips folder entries and empty blobs, and any documents that fail to load.
      *
      * @param containerName The name of the container to load from.
      * @param parser The parser to be used for parsing text from the blob.
@@ -51,7 +53,7 @@ public class AzureBlobStorageDocumentLoader {
 
     /**
      * Loads all documents from an Azure Blob Storage container.
-     * Skips any documents that fail to load.
+     * Skips folder entries and empty blobs, and any documents that fail to load.
      *
      * @param containerName The name of the container to load from.
      * @param prefix Only blobs whose names start with this prefix are loaded; {@code null} loads all blobs.
@@ -68,6 +70,9 @@ public class AzureBlobStorageDocumentLoader {
                 .getBlobContainerClient(containerName)
                 .listBlobs(options, null)
                 .forEach(blob -> {
+                    if (isFolderOrEmpty(blob)) {
+                        return;
+                    }
                     try {
                         documents.add(loadDocument(containerName, blob.getName(), parser));
                     } catch (Exception e) {
@@ -90,5 +95,18 @@ public class AzureBlobStorageDocumentLoader {
         }
 
         return documents;
+    }
+
+    /**
+     * A folder is either the empty placeholder blob that tools create for a folder, whose name ends with "/",
+     * or a directory of an account with a hierarchical namespace, which a flat listing returns as an empty blob.
+     * Like other empty blobs, it has no content to load.
+     */
+    private static boolean isFolderOrEmpty(BlobItem blob) {
+        if (blob.getName().endsWith("/")) {
+            return true;
+        }
+        BlobItemProperties properties = blob.getProperties();
+        return properties != null && properties.getContentLength() != null && properties.getContentLength() == 0;
     }
 }
