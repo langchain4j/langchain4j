@@ -16,6 +16,7 @@ import static java.util.Collections.emptyList;
 import dev.langchain4j.Internal;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.exception.RetriableException;
 import dev.langchain4j.http.client.SuccessfulHttpResponse;
 import dev.langchain4j.http.client.sse.CancellationUnsupportedHandle;
 import dev.langchain4j.http.client.sse.ServerSentEvent;
@@ -41,6 +42,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 @Internal
@@ -60,6 +62,7 @@ class MistralAiServerSentEventListener implements ServerSentEventListener {
     private String modelName;
     private String id;
     private volatile StreamingHandle streamingHandle;
+    private final AtomicBoolean terminated = new AtomicBoolean();
 
     final AtomicReference<SuccessfulHttpResponse> rawHttpResponse = new AtomicReference<>();
     final Queue<ServerSentEvent> rawServerSentEvents = new ConcurrentLinkedQueue<>();
@@ -92,6 +95,7 @@ class MistralAiServerSentEventListener implements ServerSentEventListener {
 
         String data = event.data();
         if ("[DONE]".equals(data)) {
+            terminated.set(true);
             ChatResponse response = ChatResponse.builder()
                     .aiMessage(createAiMessage())
                     .metadata(createMetadata())
@@ -204,7 +208,32 @@ class MistralAiServerSentEventListener implements ServerSentEventListener {
 
     @Override
     public void onError(Throwable error) {
+        terminated.set(true);
         RuntimeException mappedError = ExceptionMapper.DEFAULT.mapException(error);
         withLoggingExceptions(() -> handler.onError(mappedError));
+    }
+
+    /**
+     * Without this, a stream that ends before the {@code [DONE]} event (for example a connection closed by a proxy)
+     * would never call the handler, so the caller would wait forever.
+     * Nothing is reported when the caller cancelled the stream.
+     */
+    @Override
+    public void onClose() {
+        if (streamingHandle != null && streamingHandle.isCancelled()) {
+            return;
+        }
+        if (terminated.compareAndSet(false, true)) {
+            RetriableException error = new RetriableException(streamEndedBeforeDoneMessage(finishReason));
+            withLoggingExceptions(() -> handler.onError(error));
+        }
+    }
+
+    static String streamEndedBeforeDoneMessage(FinishReason finishReason) {
+        String message = "Mistral AI stream ended before the [DONE] event";
+        if (finishReason != null) {
+            message += " (finish reason " + finishReason + " was received)";
+        }
+        return message;
     }
 }

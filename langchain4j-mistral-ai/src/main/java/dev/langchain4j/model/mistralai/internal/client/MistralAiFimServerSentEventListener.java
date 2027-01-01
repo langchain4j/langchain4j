@@ -10,6 +10,7 @@ import static dev.langchain4j.model.mistralai.internal.mapper.MistralAiMapper.to
 
 import dev.langchain4j.Internal;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.exception.RetriableException;
 import dev.langchain4j.http.client.sse.ServerSentEvent;
 import dev.langchain4j.http.client.sse.ServerSentEventListener;
 import dev.langchain4j.internal.ExceptionMapper;
@@ -24,6 +25,7 @@ import dev.langchain4j.model.output.FinishReason;
 import dev.langchain4j.model.output.Response;
 import dev.langchain4j.model.output.TokenUsage;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiFunction;
 
 @Internal
@@ -36,6 +38,7 @@ class MistralAiFimServerSentEventListener implements ServerSentEventListener {
     private List<ToolExecutionRequest> toolExecutionRequests;
     private TokenUsage tokenUsage;
     private FinishReason finishReason;
+    private final AtomicBoolean terminated = new AtomicBoolean();
 
     public MistralAiFimServerSentEventListener(
             StreamingResponseHandler<String> handler,
@@ -49,6 +52,7 @@ class MistralAiFimServerSentEventListener implements ServerSentEventListener {
     public void onEvent(ServerSentEvent event) {
         String data = event.data();
         if ("[DONE]".equals(data)) {
+            terminated.set(true);
             String responseContent = toResponse.apply(contentBuilder.toString(), toolExecutionRequests);
             Response<String> response = Response.from(responseContent, tokenUsage, finishReason);
             try {
@@ -98,7 +102,21 @@ class MistralAiFimServerSentEventListener implements ServerSentEventListener {
 
     @Override
     public void onError(Throwable error) {
+        terminated.set(true);
         RuntimeException mappedError = ExceptionMapper.DEFAULT.mapException(error);
         withLoggingExceptions(() -> handler.onError(mappedError));
+    }
+
+    /**
+     * Without this, a stream that ends before the {@code [DONE]} event would never call the handler,
+     * so the caller would wait forever.
+     */
+    @Override
+    public void onClose() {
+        if (terminated.compareAndSet(false, true)) {
+            RetriableException error =
+                    new RetriableException(MistralAiServerSentEventListener.streamEndedBeforeDoneMessage(finishReason));
+            withLoggingExceptions(() -> handler.onError(error));
+        }
     }
 }
