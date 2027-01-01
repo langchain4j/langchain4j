@@ -69,6 +69,7 @@ public @interface SystemMessage {
      * The resource will be read by calling {@link Class#getResourceAsStream(String)}
      * on the interface this annotation is declared on: the AI Service interface for an
      * interface-level annotation, or the interface declaring the method for a method-level one.
+     * The resource must be encoded in UTF-8.
      */
     String fromResource() default "";
 }
