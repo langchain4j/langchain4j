@@ -14,6 +14,7 @@ import dev.langchain4j.agent.tool.ToolSource;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.guardrail.ToolInputGuardrail;
 import dev.langchain4j.guardrail.ToolOutputGuardrail;
+import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.tool.policy.ToolCallApprover;
 import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import java.lang.reflect.Method;
@@ -25,7 +26,6 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import dev.langchain4j.service.AiServices;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -56,7 +56,8 @@ public class AiServiceTool {
         this.toolSpecification = ensureNotNull(builder.toolSpecification, "toolSpecification");
         this.toolExecutor = ensureNotNull(builder.toolExecutor, "toolExecutor");
         this.returnBehavior = getOrDefault(builder.returnBehavior, ReturnBehavior.TO_LLM);
-        this.toolSource = Optional.ofNullable(builder.toolSource).orElseGet(() -> defaultToolSource(builder.toolExecutor));
+        this.toolSource =
+                Optional.ofNullable(builder.toolSource).orElseGet(() -> defaultToolSource(builder.toolExecutor));
         this.explicitToolSource = builder.toolSource;
         this.toolInputGuardrails = copy(builder.toolInputGuardrails);
         this.toolOutputGuardrails = copy(builder.toolOutputGuardrails);
@@ -96,7 +97,7 @@ public class AiServiceTool {
 
     /**
      * The only place where hints imply other hints: a tool that does not modify its environment does not delete or
-     * overwrite anything either.
+     * overwrite anything either, and has no effect that a second call could repeat.
      */
     private static Set<ToolHint> withImpliedHints(Collection<ToolHint> hints) {
         if (hints.isEmpty()) {
@@ -105,6 +106,7 @@ public class AiServiceTool {
         EnumSet<ToolHint> result = EnumSet.copyOf(hints);
         if (result.contains(ToolHint.READ_ONLY)) {
             result.add(ToolHint.NON_DESTRUCTIVE);
+            result.add(ToolHint.IDEMPOTENT);
         }
         return Collections.unmodifiableSet(result);
     }
@@ -208,8 +210,9 @@ public class AiServiceTool {
      * methods with its own executors passes their hints with {@link Builder#hints(ToolHint...)}. A tool of an
      * {@code McpToolProvider} has the hints that a trusted MCP server gives in its tool annotations.
      * <p>
-     * A tool with {@link ToolHint#READ_ONLY} also has {@link ToolHint#NON_DESTRUCTIVE}, even when it was not given:
-     * a tool that does not modify its environment does not delete or overwrite anything either.
+     * A tool with {@link ToolHint#READ_ONLY} also has {@link ToolHint#NON_DESTRUCTIVE} and {@link ToolHint#IDEMPOTENT},
+     * even when they were not given: a tool that does not modify its environment does not delete or overwrite anything
+     * either, and has no effect that a second call could repeat.
      * <p>
      * Each hint is a claim of whoever describes the tool; LangChain4j does not check it. An empty set means that
      * nothing is claimed, so the tool is treated as the worst case: it may change or delete data and may reach the
@@ -305,7 +308,9 @@ public class AiServiceTool {
                         classNames(toolOutputGuardrails),
                         requiresApproval,
                         hints,
-                        compensatingAction == null ? null : compensatingAction.getClass().getName());
+                        compensatingAction == null
+                                ? null
+                                : compensatingAction.getClass().getName());
     }
 
     private static List<String> classNames(List<?> guardrails) {
