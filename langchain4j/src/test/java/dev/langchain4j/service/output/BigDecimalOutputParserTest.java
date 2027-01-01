@@ -46,6 +46,35 @@ class BigDecimalOutputParserTest {
     }
 
     @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "0.123456789012345678",
+                "123456789.123456789",
+                "12345678901234567890.5",
+                "10.50",
+                "1E-30",
+                "-0.000000000000000001"
+            })
+    void should_keep_every_digit_of_json_number(String number) {
+
+        // when
+        BigDecimal actual = parser.parse("{\"value\": " + number + "}");
+
+        // then
+        assertThat(actual).isEqualTo(new BigDecimal(number));
+    }
+
+    @Test
+    void should_keep_every_digit_of_json_number_when_other_properties_are_present() {
+
+        // when
+        BigDecimal actual = parser.parse("{\"value\": 0.123456789012345678, \"currency\": \"ETH\"}");
+
+        // then
+        assertThat(actual).isEqualTo(new BigDecimal("0.123456789012345678"));
+    }
+
+    @ParameterizedTest
     @NullSource
     @ValueSource(strings = {"", " ", "{}", "{\"value\": null}", "{\"value\": \"\"}"})
     void should_fail_to_parse_empty_input(String input) {
