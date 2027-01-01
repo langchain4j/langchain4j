@@ -153,6 +153,7 @@ abstract class AbstractBedrockChatModel {
     }
 
     protected final Region region;
+    protected final URI baseUrl;
     protected final Duration timeout;
     protected final boolean returnThinking;
     protected final boolean sendThinking;
@@ -163,6 +164,7 @@ abstract class AbstractBedrockChatModel {
 
     protected AbstractBedrockChatModel(AbstractBuilder<?> builder) {
         this.region = getOrDefault(builder.region, Region.US_EAST_1);
+        this.baseUrl = builder.baseUrl == null ? null : URI.create(builder.baseUrl);
         this.timeout = getOrDefault(builder.timeout, Duration.ofMinutes(1));
         this.returnThinking = getOrDefault(builder.returnThinking, false);
         this.sendThinking = getOrDefault(builder.sendThinking, true);
@@ -1323,6 +1325,7 @@ abstract class AbstractBedrockChatModel {
     public abstract static class AbstractBuilder<T extends AbstractBuilder<T>> {
 
         protected Region region;
+        protected String baseUrl;
         protected String modelId;
         protected Duration timeout;
         protected Boolean returnThinking;
@@ -1347,6 +1350,19 @@ abstract class AbstractBedrockChatModel {
 
         public T region(Region region) {
             this.region = region;
+            return self();
+        }
+
+        /**
+         * Overrides the Bedrock endpoint URL, for example a VPC interface endpoint used with AWS PrivateLink
+         * (such as {@code https://vpce-xxxx.bedrock-runtime.us-east-1.vpce.amazonaws.com}).
+         * If not set, the default regional endpoint is used.
+         * <p>
+         * The URL is passed to the AWS SDK as its endpoint override.
+         * Requests are still signed for {@link #region(Region)}, so keep the region consistent with the endpoint.
+         */
+        public T baseUrl(String baseUrl) {
+            this.baseUrl = baseUrl;
             return self();
         }
 

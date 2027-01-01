@@ -156,6 +156,7 @@ public class BedrockChatModel extends AbstractBedrockChatModel implements ChatMo
     private BedrockRuntimeClient createClient(boolean logRequests, boolean logResponses, Logger logger) {
         return BedrockRuntimeClient.builder()
                 .region(this.region)
+                .endpointOverride(this.baseUrl)
                 .credentialsProvider(DefaultCredentialsProvider.create())
                 .overrideConfiguration(config -> {
                     config.apiCallTimeout(this.timeout);
@@ -180,6 +181,7 @@ public class BedrockChatModel extends AbstractBedrockChatModel implements ChatMo
     private BedrockRuntimeAsyncClient createAsyncClient(boolean logRequests, boolean logResponses, Logger logger) {
         return BedrockRuntimeAsyncClient.builder()
                 .region(this.region)
+                .endpointOverride(this.baseUrl)
                 .credentialsProvider(DefaultCredentialsProvider.create())
                 .overrideConfiguration(config -> {
                     config.apiCallTimeout(this.timeout);

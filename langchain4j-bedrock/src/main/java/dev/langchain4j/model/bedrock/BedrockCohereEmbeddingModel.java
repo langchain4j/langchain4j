@@ -16,6 +16,7 @@ import dev.langchain4j.model.ModelProvider;
 import dev.langchain4j.model.embedding.DimensionAwareEmbeddingModel;
 import dev.langchain4j.model.output.Response;
 import dev.langchain4j.model.output.TokenUsage;
+import java.net.URI;
 import java.nio.charset.Charset;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -62,6 +63,7 @@ public class BedrockCohereEmbeddingModel extends DimensionAwareEmbeddingModel {
     private BedrockRuntimeClient initClient(Builder builder) {
         return BedrockRuntimeClient.builder()
                 .region(getOrDefault(builder.region, US_EAST_1))
+                .endpointOverride(builder.baseUrl == null ? null : URI.create(builder.baseUrl))
                 .credentialsProvider(getOrDefault(
                         builder.credentialsProvider,
                         () -> DefaultCredentialsProvider.builder().build()))
@@ -154,6 +156,7 @@ public class BedrockCohereEmbeddingModel extends DimensionAwareEmbeddingModel {
         private String truncate;
         private BedrockRuntimeClient client;
         private Region region;
+        private String baseUrl;
         private AwsCredentialsProvider credentialsProvider;
         private Integer maxRetries;
         private Integer maxSegmentsPerBatch;
@@ -187,6 +190,15 @@ public class BedrockCohereEmbeddingModel extends DimensionAwareEmbeddingModel {
 
         public Builder client(BedrockRuntimeClient client) {
             this.client = client;
+            return this;
+        }
+
+        /**
+         * Overrides the Bedrock endpoint URL, for example a VPC interface endpoint used with AWS PrivateLink.
+         * If not set, the default regional endpoint is used.
+         */
+        public Builder baseUrl(String baseUrl) {
+            this.baseUrl = baseUrl;
             return this;
         }
 
