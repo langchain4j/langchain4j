@@ -207,7 +207,7 @@ Embedding store properties:
 | `langchain4j.infinispan.embedding-store.enabled` | Set it to `false` to turn off the auto-configuration | `true` |
 | `langchain4j.infinispan.embedding-store.cache-name` | Name of the cache that holds the embeddings | `langchain4j-cache` |
 | `langchain4j.infinispan.embedding-store.dimension` | Dimension of the embeddings | taken from the `EmbeddingModel` bean |
-| `langchain4j.infinispan.embedding-store.distance` | Number of nearest neighbours (k) that the vector query searches for | `3` |
+| `langchain4j.infinispan.embedding-store.distance` | Number of nearest neighbours (k) that the vector query searches for. A search always asks for at least its `maxResults` | `3` |
 | `langchain4j.infinispan.embedding-store.similarity` | Vector similarity of the index: `L2`, `INNER_PRODUCT`, `MAX_INNER_PRODUCT` or `COSINE` | `COSINE` |
 | `langchain4j.infinispan.embedding-store.cache-config` | Full cache configuration, used when the cache is created | a distributed cache that indexes the embeddings |
 | `langchain4j.infinispan.embedding-store.create-cache` | Whether to create the cache when it does not exist. Set it to `false` when your user is not allowed to create caches | `true` |

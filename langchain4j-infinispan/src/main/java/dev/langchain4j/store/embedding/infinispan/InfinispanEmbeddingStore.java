@@ -222,12 +222,15 @@ public class InfinispanEmbeddingStore implements EmbeddingStore<TextSegment>, Au
             filteringPart = " filtering(" + filteringQuery.query + ")";
         }
 
+        // the number after "~" is the k of the kNN query, so it must be at least maxResults
+        int k = Math.max(storeConfiguration.distance(), request.maxResults());
+
         String vectorQuery = "select i, score(i) from " + storeConfiguration.langchainItemFullType()
                 + " i "
                 + joinPart
                 + " where i.embedding <-> "
                 + Arrays.toString(request.queryEmbedding().vector()) + "~"
-                + storeConfiguration.distance()
+                + k
                 + filteringPart;
 
         return remoteCache.<Object[]>query(vectorQuery).maxResults(request.maxResults());
@@ -364,7 +367,8 @@ public class InfinispanEmbeddingStore implements EmbeddingStore<TextSegment>, Au
         }
 
         /**
-         * Infinispan distance for knn query
+         * Infinispan distance (the k) for knn query, defaults to 3.
+         * A search asks for at least {@link EmbeddingSearchRequest#maxResults()} neighbours.
          */
         public Builder distance(Integer distance) {
             this.distance = distance;
