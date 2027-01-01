@@ -18,12 +18,14 @@ public class MistralAiToolCall {
     private String id;
     private MistralAiToolType type;
     private MistralAiFunctionCall function;
+    private Integer index;
 
     @JsonCreator
     private MistralAiToolCall(MistralAiToolCallBuilder builder) {
         this.id = builder.id;
         this.type = builder.type;
         this.function = builder.function;
+        this.index = builder.index;
     }
 
     public String getId() {
@@ -38,12 +40,17 @@ public class MistralAiToolCall {
         return this.function;
     }
 
+    public Integer getIndex() {
+        return this.index;
+    }
+
     @Override
     public int hashCode() {
         int hash = 7;
         hash = 29 * hash + Objects.hashCode(this.id);
         hash = 29 * hash + Objects.hashCode(this.type);
         hash = 29 * hash + Objects.hashCode(this.function);
+        hash = 29 * hash + Objects.hashCode(this.index);
         return hash;
     }
 
@@ -54,7 +61,8 @@ public class MistralAiToolCall {
         final MistralAiToolCall other = (MistralAiToolCall) obj;
         return Objects.equals(this.id, other.id)
                 && this.type == other.type
-                && Objects.equals(this.function, other.function);
+                && Objects.equals(this.function, other.function)
+                && Objects.equals(this.index, other.index);
     }
 
     @Override
@@ -63,6 +71,7 @@ public class MistralAiToolCall {
                 .add("id=" + this.getId())
                 .add("type=" + this.getType())
                 .add("function=" + this.getFunction())
+                .add("index=" + this.getIndex())
                 .toString();
     }
 
@@ -81,6 +90,8 @@ public class MistralAiToolCall {
         private MistralAiToolType type = MistralAiToolType.FUNCTION;
 
         private MistralAiFunctionCall function;
+
+        private Integer index;
 
         private MistralAiToolCallBuilder() {}
 
@@ -105,6 +116,14 @@ public class MistralAiToolCall {
          */
         public MistralAiToolCallBuilder function(MistralAiFunctionCall function) {
             this.function = function;
+            return this;
+        }
+
+        /**
+         * @return {@code this}.
+         */
+        public MistralAiToolCallBuilder index(Integer index) {
+            this.index = index;
             return this;
         }
 

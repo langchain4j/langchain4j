@@ -7,14 +7,15 @@ import static dev.langchain4j.internal.InternalStreamingChatResponseHandlerUtils
 import static dev.langchain4j.internal.InternalStreamingChatResponseHandlerUtils.onPartialThinking;
 import static dev.langchain4j.internal.InternalStreamingChatResponseHandlerUtils.onUnmappedRawEvent;
 import static dev.langchain4j.internal.InternalStreamingChatResponseHandlerUtils.withLoggingExceptions;
+import static dev.langchain4j.internal.Utils.isNotNullOrBlank;
 import static dev.langchain4j.internal.Utils.isNotNullOrEmpty;
+import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static dev.langchain4j.internal.Utils.isNullOrEmpty;
 import static dev.langchain4j.model.mistralai.internal.client.MistralAiJsonUtils.fromJson;
 import static dev.langchain4j.model.mistralai.internal.mapper.MistralAiMapper.*;
 import static java.util.Collections.emptyList;
 
 import dev.langchain4j.Internal;
-import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.http.client.SuccessfulHttpResponse;
 import dev.langchain4j.http.client.sse.CancellationUnsupportedHandle;
@@ -23,13 +24,14 @@ import dev.langchain4j.http.client.sse.ServerSentEventContext;
 import dev.langchain4j.http.client.sse.ServerSentEventListener;
 import dev.langchain4j.internal.ExceptionMapper;
 import dev.langchain4j.internal.MappingTrackingStreamingChatResponseHandler;
+import dev.langchain4j.internal.ToolCallBuilder;
 import dev.langchain4j.model.chat.response.ChatResponse;
-import dev.langchain4j.model.chat.response.CompleteToolCall;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import dev.langchain4j.model.chat.response.StreamingHandle;
 import dev.langchain4j.model.mistralai.MistralAiChatResponseMetadata;
 import dev.langchain4j.model.mistralai.internal.api.MistralAiChatCompletionChoice;
 import dev.langchain4j.model.mistralai.internal.api.MistralAiChatCompletionResponse;
+import dev.langchain4j.model.mistralai.internal.api.MistralAiFunctionCall;
 import dev.langchain4j.model.mistralai.internal.api.MistralAiMessageContent;
 import dev.langchain4j.model.mistralai.internal.api.MistralAiTextContent;
 import dev.langchain4j.model.mistralai.internal.api.MistralAiThinkingContent;
@@ -53,7 +55,9 @@ class MistralAiServerSentEventListener implements ServerSentEventListener {
 
     private final MappingTrackingStreamingChatResponseHandler handler;
 
-    private List<ToolExecutionRequest> toolExecutionRequests;
+    private final ToolCallBuilder toolCallBuilder = new ToolCallBuilder();
+    private Integer toolCallIndex;
+
     private TokenUsage tokenUsage;
     private FinishReason finishReason;
 
@@ -89,9 +93,11 @@ class MistralAiServerSentEventListener implements ServerSentEventListener {
 
         rawServerSentEvents.add(event);
         handler.resetMappingTracking();
+        boolean hasToolCalls = false;
 
         String data = event.data();
         if ("[DONE]".equals(data)) {
+            completeToolCall();
             ChatResponse response = ChatResponse.builder()
                     .aiMessage(createAiMessage())
                     .metadata(createMetadata())
@@ -128,11 +134,13 @@ class MistralAiServerSentEventListener implements ServerSentEventListener {
 
             List<MistralAiToolCall> toolCalls = choice.getDelta().getToolCalls();
             if (isNotNullOrEmpty(toolCalls)) {
-                toolExecutionRequests = toToolExecutionRequests(toolCalls);
-
-                for (int i = 0; i < toolExecutionRequests.size(); i++) {
-                    CompleteToolCall completeToolCall = new CompleteToolCall(i, toolExecutionRequests.get(i));
-                    onCompleteToolCall(handler, completeToolCall);
+                hasToolCalls = true;
+                for (int i = 0; i < toolCalls.size(); i++) {
+                    // the entries of one chunk are separate calls, even when they share an index
+                    if (i > 0 || !continuesToolCall(toolCalls.get(i))) {
+                        completeToolCall();
+                    }
+                    appendToolCall(toolCalls.get(i));
                 }
             }
 
@@ -144,12 +152,52 @@ class MistralAiServerSentEventListener implements ServerSentEventListener {
             String finishReasonString = choice.getFinishReason();
             if (finishReasonString != null) {
                 this.finishReason = finishReasonFrom(finishReasonString);
+                completeToolCall();
             }
         }
 
-        if (!handler.wasMapped()) {
+        // tool calls are delivered through onCompleteToolCall, possibly only with a later event
+        if (!handler.wasMapped() && !hasToolCalls) {
             onUnmappedRawEvent(handler, event);
         }
+    }
+
+    /**
+     * Mistral streams whole tool calls, several of them possibly under the same index, but a call may also arrive
+     * in pieces the way OpenAI streams it: id and name first, then the arguments, matched by index. A differing id,
+     * or a name for a call that already has one, starts a new call.
+     */
+    private boolean continuesToolCall(MistralAiToolCall toolCall) {
+        if (toolCall.getIndex() != null
+                && toolCallIndex != null
+                && !toolCall.getIndex().equals(toolCallIndex)) {
+            return false;
+        }
+        if (isNotNullOrBlank(toolCall.getId()) && toolCallBuilder.id() != null) {
+            return toolCall.getId().equals(toolCallBuilder.id());
+        }
+        MistralAiFunctionCall function = toolCall.getFunction();
+        return function == null || isNullOrBlank(function.getName()) || toolCallBuilder.name() == null;
+    }
+
+    private void appendToolCall(MistralAiToolCall toolCall) {
+        if (toolCall.getIndex() != null) {
+            toolCallIndex = toolCall.getIndex();
+        }
+        toolCallBuilder.updateId(toolCall.getId());
+        MistralAiFunctionCall function = toolCall.getFunction();
+        if (function != null) {
+            toolCallBuilder.updateName(function.getName());
+            toolCallBuilder.appendArguments(function.getArguments());
+        }
+    }
+
+    private void completeToolCall() {
+        if (toolCallBuilder.name() != null) {
+            onCompleteToolCall(handler, toolCallBuilder.buildAndReset());
+            toolCallBuilder.updateIndex(toolCallBuilder.index() + 1);
+        }
+        toolCallIndex = null;
     }
 
     private static List<String> getThinkingChunks(MistralAiThinkingContent thinkingContent) {
@@ -177,8 +225,8 @@ class MistralAiServerSentEventListener implements ServerSentEventListener {
         if (returnThinking && !thinkingBuilder.isEmpty()) {
             aiMessageBuilder.thinking(thinkingBuilder.toString());
         }
-        if (isNotNullOrEmpty(toolExecutionRequests)) {
-            aiMessageBuilder.toolExecutionRequests(toolExecutionRequests);
+        if (toolCallBuilder.hasRequests()) {
+            aiMessageBuilder.toolExecutionRequests(toolCallBuilder.allRequests());
         }
         return aiMessageBuilder.build();
     }
