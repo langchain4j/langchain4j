@@ -59,6 +59,8 @@ public class StreamableHttpMcpTransport implements McpTransport {
     private static final Logger LOG = LoggerFactory.getLogger(StreamableHttpMcpTransport.class);
     private static final long DEFAULT_SUBSIDIARY_RETRY_MS = 5000;
     private static final long MIN_SUBSIDIARY_RETRY_MS = 100;
+    private static final long MAX_SUBSIDIARY_RETRY_MS = 30_000;
+    private static final int MAX_SUBSIDIARY_BACKOFF_EXPONENT = 10;
     private static final int DEFAULT_MAX_MESSAGE_SIZE = 20 * 1024 * 1024;
     private static final int SSE_DATA_FIELD_NAME_LENGTH = "data:".length();
     private static final String HTTP_CLIENT_FACTORY_PROPERTY = "langchain4j.http.clientBuilderFactory";
@@ -86,6 +88,7 @@ public class StreamableHttpMcpTransport implements McpTransport {
     private volatile boolean subsidiaryChannelEstablished;
     private final AtomicReference<String> subsidiaryLastEventId = new AtomicReference<>();
     private final AtomicLong subsidiaryRetryMs = new AtomicLong(DEFAULT_SUBSIDIARY_RETRY_MS);
+    private final AtomicInteger subsidiaryReconnectAttempt = new AtomicInteger(0);
     private final Executor executor;
     private final Executor responseExecutor;
     private final AtomicBoolean closed = new AtomicBoolean(false);
@@ -597,8 +600,9 @@ public class StreamableHttpMcpTransport implements McpTransport {
             return;
         }
         int stopsWhenScheduled = stopCount.get();
-        long delayMs = subsidiaryRetryMs.get();
-        LOG.debug("Scheduling subsidiary SSE channel reconnect in {} ms", delayMs);
+        int attempt = subsidiaryReconnectAttempt.getAndIncrement();
+        long delayMs = computeSubsidiaryReconnectDelayMs(subsidiaryRetryMs.get(), attempt);
+        LOG.debug("Scheduling subsidiary SSE channel reconnect in {} ms (attempt {})", delayMs, attempt + 1);
         Executor delayedExecutor = CompletableFuture.delayedExecutor(delayMs, TimeUnit.MILLISECONDS, executor);
         CompletableFuture.runAsync(
                 () -> {
@@ -607,6 +611,17 @@ public class StreamableHttpMcpTransport implements McpTransport {
                     }
                 },
                 delayedExecutor);
+    }
+
+    static long computeSubsidiaryReconnectDelayMs(long baseMs, int attempt) {
+        long effectiveBase = Math.max(baseMs, MIN_SUBSIDIARY_RETRY_MS);
+        long maxDelay = Math.max(effectiveBase, MAX_SUBSIDIARY_RETRY_MS);
+        int exponent = Math.min(Math.max(attempt, 0), MAX_SUBSIDIARY_BACKOFF_EXPONENT);
+        long multiplier = 1L << exponent;
+        if (effectiveBase > maxDelay / multiplier) {
+            return maxDelay;
+        }
+        return effectiveBase * multiplier;
     }
 
     @Override
@@ -624,6 +639,7 @@ public class StreamableHttpMcpTransport implements McpTransport {
         // cleared first, so that the cancelled subsidiary channel does not schedule its reconnection
         subsidiaryChannelEstablished = false;
         subsidiaryLastEventId.set(null);
+        subsidiaryReconnectAttempt.set(0);
         activeExchanges.forEach(HttpExchange::cancel);
         initialization = null;
         initializeInProgress.set(null);
@@ -861,6 +877,9 @@ public class StreamableHttpMcpTransport implements McpTransport {
         private void dispatchSseEvent() {
             if (!sseDataPresent) {
                 return;
+            }
+            if (opened != null) {
+                subsidiaryReconnectAttempt.set(0);
             }
             String data = sseData.toString();
             sseData.setLength(0);
