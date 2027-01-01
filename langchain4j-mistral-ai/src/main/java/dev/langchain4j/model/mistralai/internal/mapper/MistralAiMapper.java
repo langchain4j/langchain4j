@@ -274,7 +274,7 @@ public class MistralAiMapper {
                         Image image = imageContent.image();
                         return image.url() != null
                                 ? new MistralAiImageUrlContent(image.url().toString())
-                                : new MistralAiImageBase64Content(image.base64Data());
+                                : new MistralAiImageBase64Content(image.base64Data(), image.mimeType());
                     } else if (content instanceof AudioContent audioContent) {
                         Audio audio = audioContent.audio();
                         return audio.url() != null
