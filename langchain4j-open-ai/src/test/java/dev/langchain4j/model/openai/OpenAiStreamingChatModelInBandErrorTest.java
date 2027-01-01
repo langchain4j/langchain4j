@@ -165,6 +165,40 @@ class OpenAiStreamingChatModelInBandErrorTest {
         assertThat(chatResponse.tokenUsage().totalTokenCount()).isEqualTo(2);
     }
 
+    private static final String TOOL_CHUNK = """
+            data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"weather","arguments":"{}"}}]},"finish_reason":null}]}
+
+            """;
+
+    @ParameterizedTest
+    @EnumSource(Api.class)
+    void should_fail_when_body_ends_during_tool_call(Api api) {
+        respondWith(TOOL_CHUNK);
+        assertFailsWith(chat(api), "Chat completion failed: tool call stream ended without a finish reason");
+    }
+
+    @ParameterizedTest
+    @EnumSource(Api.class)
+    void done_marker_does_not_finish_a_pending_tool_call(Api api) {
+        respondWith(TOOL_CHUNK + DONE);
+        assertFailsWith(chat(api), "Chat completion failed: tool call stream ended without a finish reason");
+    }
+
+    @ParameterizedTest
+    @EnumSource(Api.class)
+    void should_accept_finished_tool_call_without_done_marker(Api api) throws Exception {
+        respondWith(TOOL_CHUNK + """
+                data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
+
+                """);
+
+        ChatResponse response = chat(api).get(10, SECONDS);
+        assertThat(response.finishReason()).isEqualTo(FinishReason.TOOL_EXECUTION);
+        assertThat(response.aiMessage().toolExecutionRequests())
+                .singleElement()
+                .satisfies(call -> assertThat(call.name()).isEqualTo("weather"));
+    }
+
     private void respondWith(String body) {
         wireMockServer.stubFor(post(urlEqualTo("/v1/chat/completions"))
                 .willReturn(aResponse()

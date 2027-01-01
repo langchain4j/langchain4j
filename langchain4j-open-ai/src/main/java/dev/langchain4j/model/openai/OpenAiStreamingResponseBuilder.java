@@ -255,12 +255,19 @@ public class OpenAiStreamingResponseBuilder {
     }
 
     /**
-     * Returns an error message if the provider sent an error inside the stream
-     * (e.g. {@code data: {"error": {...}}}), otherwise {@code null}.
+     * At the end of the stream, reports a provider error or an unfinished tool call, if any.
      */
     public String errorMessage() {
         String providerError = providerErrorMessage.get();
-        return providerError == null ? null : "Chat completion failed: " + providerError;
+        if (providerError != null) {
+            return "Chat completion failed: " + providerError;
+        }
+        // The HTTP body can end cleanly between argument deltas, even after valid JSON.
+        if (finishReason.get() == null
+                && (!indexToToolExecutionRequestBuilder.isEmpty() || !toolNameBuilder.isEmpty())) {
+            return "Chat completion failed: tool call stream ended without a finish reason";
+        }
+        return null;
     }
 
     public ChatResponse build() {

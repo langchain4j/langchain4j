@@ -82,8 +82,10 @@ class OpenAiStreamingChatModelRawEventTest {
                 null,
                 "{\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":"
                         + "[{\"index\":0,\"function\":{\"name\":\"getWeather\",\"arguments\":\"{}\"}}]}}]}");
+        ServerSentEvent finishChunk = new ServerSentEvent(
+                null, "{\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}");
         ServerSentEvent doneEvent = new ServerSentEvent(null, "[DONE]");
-        List<ServerSentEvent> events = List.of(headerChunk, functionChunk, doneEvent);
+        List<ServerSentEvent> events = List.of(headerChunk, functionChunk, finishChunk, doneEvent);
         MockHttpClient mockHttpClient = MockHttpClient.thatAlwaysResponds(events);
 
         StreamingChatModel model = OpenAiStreamingChatModel.builder()
@@ -125,8 +127,11 @@ class OpenAiStreamingChatModelRawEventTest {
                 "{\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":"
                         + "[{\"index\":-1,\"id\":\"call_abc\",\"type\":\"function\","
                         + "\"function\":{\"name\":\"getWeather\",\"arguments\":\"{\\\"city\\\":\\\"Berlin\\\"}\"}}]}}]}");
+        ServerSentEvent finishChunk = new ServerSentEvent(
+                null, "{\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}");
         ServerSentEvent doneEvent = new ServerSentEvent(null, "[DONE]");
-        MockHttpClient mockHttpClient = MockHttpClient.thatAlwaysResponds(List.of(toolCallChunk, doneEvent));
+        MockHttpClient mockHttpClient =
+                MockHttpClient.thatAlwaysResponds(List.of(toolCallChunk, finishChunk, doneEvent));
 
         StreamingChatModel model = OpenAiStreamingChatModel.builder()
                 .httpClientBuilder(new MockHttpClientBuilder(mockHttpClient))

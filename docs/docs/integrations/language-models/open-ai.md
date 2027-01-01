@@ -195,6 +195,10 @@ By default, the `reasoning_content` field name is used.
 
 ## Creating `OpenAiStreamingChatModel`
 
+When streaming tool calls, the provider must send a `finish_reason` for the choice.
+If the stream ends without one, the model reports an error before completing the pending tool call.
+A trailing `[DONE]` alone does not supply a finish reason.
+
 ### Plain Java
 ```java
 StreamingChatModel model = OpenAiStreamingChatModel.builder()
