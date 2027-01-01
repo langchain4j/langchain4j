@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import dev.langchain4j.store.embedding.filter.Filter;
 import dev.langchain4j.store.embedding.filter.comparison.*;
 import io.qdrant.client.grpc.Common;
+import java.math.BigDecimal;
 import java.util.Arrays;
 import java.util.Collections;
 import org.junit.jupiter.api.Test;
@@ -275,15 +276,48 @@ class QdrantFilterConverterTest {
         float value = 0.1f;
 
         // What Qdrant actually persists for metadata.put("k", 0.1f):
-        double stored =
-                ValueMapFactory.valueMap(Collections.singletonMap("k", value)).get("k").getDoubleValue();
+        double stored = ValueMapFactory.valueMap(Collections.singletonMap("k", value))
+                .get("k")
+                .getDoubleValue();
 
         // What the IsEqualTo filter searches for:
         Common.Filter convertedFilter = QdrantFilterConverter.convertExpression(new IsEqualTo("k", value));
         double searchedGte = convertedFilter.getMust(0).getField().getRange().getGte();
 
         assertThat(searchedGte)
-                .as("equality range bound must equal the stored representation, otherwise IsEqualTo(0.1f) never matches a row stored with put(\"k\", 0.1f)")
+                .as(
+                        "equality range bound must equal the stored representation, otherwise IsEqualTo(0.1f) never matches a row stored with put(\"k\", 0.1f)")
                 .isEqualTo(stored);
+    }
+
+    @Test
+    void comparisonFilters_floatValue_rangeBoundMustEqualStoredValue() {
+        float value = 1.1f;
+
+        // What Qdrant actually persists for metadata.put("k", 1.1f):
+        double stored = ValueMapFactory.valueMap(Collections.singletonMap("k", value))
+                .get("k")
+                .getDoubleValue();
+
+        assertThat(rangeOf(new IsGreaterThan("k", value)).getGt()).isEqualTo(stored);
+        assertThat(rangeOf(new IsGreaterThanOrEqualTo("k", value)).getGte()).isEqualTo(stored);
+        assertThat(rangeOf(new IsLessThan("k", value)).getLt()).isEqualTo(stored);
+        assertThat(rangeOf(new IsLessThanOrEqualTo("k", value)).getLte()).isEqualTo(stored);
+    }
+
+    @Test
+    void comparisonFilters_otherNumberTypes_keepTheValue() {
+        assertThat(rangeOf(new IsGreaterThan("k", 1.1d)).getGt()).isEqualTo(1.1d);
+        assertThat(rangeOf(new IsGreaterThanOrEqualTo("k", 7)).getGte()).isEqualTo(7d);
+        assertThat(rangeOf(new IsLessThan("k", 7L)).getLt()).isEqualTo(7d);
+        assertThat(rangeOf(new IsLessThanOrEqualTo("k", new BigDecimal("1.1"))).getLte())
+                .isEqualTo(1.1d);
+    }
+
+    private static Common.Range rangeOf(Filter filter) {
+        return QdrantFilterConverter.convertExpression(filter)
+                .getMust(0)
+                .getField()
+                .getRange();
     }
 }

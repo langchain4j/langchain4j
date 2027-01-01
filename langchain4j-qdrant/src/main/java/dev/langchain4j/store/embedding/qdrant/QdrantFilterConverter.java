@@ -132,7 +132,7 @@ class QdrantFilterConverter {
         String key = greaterThan.key();
         Object value = greaterThan.comparisonValue();
         if (value instanceof Number) {
-            Double dvalue = Double.parseDouble(value.toString());
+            double dvalue = ((Number) value).doubleValue();
             return ConditionFactory.range(
                     key, Common.Range.newBuilder().setGt(dvalue).build());
         }
@@ -143,7 +143,7 @@ class QdrantFilterConverter {
         String key = lessThan.key();
         Object value = lessThan.comparisonValue();
         if (value instanceof Number) {
-            Double dvalue = Double.parseDouble(value.toString());
+            double dvalue = ((Number) value).doubleValue();
             return ConditionFactory.range(
                     key, Common.Range.newBuilder().setLt(dvalue).build());
         }
@@ -154,7 +154,7 @@ class QdrantFilterConverter {
         String key = greaterThanOrEqualTo.key();
         Object value = greaterThanOrEqualTo.comparisonValue();
         if (value instanceof Number) {
-            Double dvalue = Double.parseDouble(value.toString());
+            double dvalue = ((Number) value).doubleValue();
             return ConditionFactory.range(
                     key, Common.Range.newBuilder().setGte(dvalue).build());
         }
@@ -165,7 +165,7 @@ class QdrantFilterConverter {
         String key = lessThanOrEqualTo.key();
         Object value = lessThanOrEqualTo.comparisonValue();
         if (value instanceof Number) {
-            Double dvalue = Double.parseDouble(value.toString());
+            double dvalue = ((Number) value).doubleValue();
             return ConditionFactory.range(
                     key, Common.Range.newBuilder().setLte(dvalue).build());
         }
