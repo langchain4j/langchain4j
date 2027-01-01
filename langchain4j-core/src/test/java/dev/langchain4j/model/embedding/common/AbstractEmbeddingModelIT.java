@@ -21,6 +21,7 @@ import dev.langchain4j.model.embedding.listener.EmbeddingModelResponseContext;
 import dev.langchain4j.model.embedding.request.EmbeddingRequest;
 import dev.langchain4j.model.embedding.response.EmbeddingResponse;
 import dev.langchain4j.model.output.Response;
+import dev.langchain4j.store.embedding.CosineSimilarity;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -164,13 +165,18 @@ public abstract class AbstractEmbeddingModelIT {
     @MethodSource("models")
     protected void should_embed_batch_of_inputs_in_order(EmbeddingModel model) {
 
+        String first = "the sky is blue";
         EmbeddingResponse response = model.embed(
-                EmbeddingRequest.builder().inputs("the sky is blue", "grass is green").build());
+                EmbeddingRequest.builder().inputs(first, "grass is green").build());
 
         assertThat(response.embeddings()).hasSize(2);
-        // distinct texts produce distinct vectors, and the order matches the inputs
-        assertThat(response.embeddings().get(0).vector())
-                .isNotEqualTo(response.embeddings().get(1).vector());
+        // Compare against a single-input request without requiring bit-identical vectors across requests.
+        Embedding reference =
+                single(model.embed(EmbeddingRequest.builder().input(first).build()));
+        assertThat(CosineSimilarity.between(reference, response.embeddings().get(0)))
+                .as("the first embedding should correspond to the first input")
+                .isGreaterThan(CosineSimilarity.between(
+                        reference, response.embeddings().get(1)));
     }
 
     @ParameterizedTest
@@ -197,8 +203,10 @@ public abstract class AbstractEmbeddingModelIT {
 
         int dimensions = dimensionsParameter();
 
-        Embedding embedding = single(model.embed(
-                EmbeddingRequest.builder().input("hello world").dimensions(dimensions).build()));
+        Embedding embedding = single(model.embed(EmbeddingRequest.builder()
+                .input("hello world")
+                .dimensions(dimensions)
+                .build()));
 
         assertThat(embedding.vector()).hasSize(dimensions);
     }
@@ -208,8 +216,8 @@ public abstract class AbstractEmbeddingModelIT {
     @EnabledIf("supportsImageInput")
     protected void should_embed_image(EmbeddingModel model) {
 
-        Embedding embedding = single(model.embed(
-                EmbeddingRequest.builder().input(catImage()).build()));
+        Embedding embedding =
+                single(model.embed(EmbeddingRequest.builder().input(catImage()).build()));
 
         assertThat(embedding.vector()).isNotEmpty();
         assertThat(embedding.dimension()).isEqualTo(model.dimension());
@@ -273,8 +281,10 @@ public abstract class AbstractEmbeddingModelIT {
     @MethodSource("models")
     @DisabledIf("supportsInputTypeParameter")
     protected void should_fail_when_input_type_is_not_supported(EmbeddingModel model) {
-        assertThatThrownBy(() -> model.embed(
-                        EmbeddingRequest.builder().input("hello").inputType(QUERY).build()))
+        assertThatThrownBy(() -> model.embed(EmbeddingRequest.builder()
+                        .input("hello")
+                        .inputType(QUERY)
+                        .build()))
                 .isExactlyInstanceOf(UnsupportedFeatureException.class);
     }
 
@@ -282,8 +292,10 @@ public abstract class AbstractEmbeddingModelIT {
     @MethodSource("models")
     @DisabledIf("supportsDimensionsParameter")
     protected void should_fail_when_dimensions_is_not_supported(EmbeddingModel model) {
-        assertThatThrownBy(() -> model.embed(
-                        EmbeddingRequest.builder().input("hello").dimensions(256).build()))
+        assertThatThrownBy(() -> model.embed(EmbeddingRequest.builder()
+                        .input("hello")
+                        .dimensions(256)
+                        .build()))
                 .isExactlyInstanceOf(UnsupportedFeatureException.class);
     }
 
@@ -291,8 +303,9 @@ public abstract class AbstractEmbeddingModelIT {
     @MethodSource("models")
     @DisabledIf("supportsImageInput")
     protected void should_fail_when_image_input_is_not_supported(EmbeddingModel model) {
-        assertThatThrownBy(() -> model.embed(
-                        EmbeddingRequest.builder().input(ImageContent.from(CAT_IMAGE_URL)).build()))
+        assertThatThrownBy(() -> model.embed(EmbeddingRequest.builder()
+                        .input(ImageContent.from(CAT_IMAGE_URL))
+                        .build()))
                 .isExactlyInstanceOf(UnsupportedFeatureException.class)
                 .hasMessageContaining("IMAGE");
     }
@@ -324,8 +337,7 @@ public abstract class AbstractEmbeddingModelIT {
 
             @Override
             public void onError(EmbeddingModelErrorContext ctx) {
-                fail("onError() must not be called. Exception: "
-                        + ctx.error().getMessage());
+                fail("onError() must not be called. Exception: " + ctx.error().getMessage());
             }
         };
 
@@ -345,7 +357,8 @@ public abstract class AbstractEmbeddingModelIT {
         assertThat(responseContext.get().response().content()).hasSize(1);
         assertThat(responseContext.get().embeddingResponse().embeddings()).hasSize(1);
         // request and response share the same attributes instance
-        assertThat(responseContext.get().attributes()).isSameAs(requestContext.get().attributes());
+        assertThat(responseContext.get().attributes())
+                .isSameAs(requestContext.get().attributes());
     }
 
     @Test
@@ -376,7 +389,8 @@ public abstract class AbstractEmbeddingModelIT {
         EmbeddingModel model = failingModelWith(listener);
         assumeTrue(model != null, "failingModelWith(...) not provided; skipping onError listener test");
 
-        assertThatThrownBy(() -> model.embed(EmbeddingRequest.builder().input("hello").build()))
+        assertThatThrownBy(() ->
+                        model.embed(EmbeddingRequest.builder().input("hello").build()))
                 .isInstanceOf(Exception.class);
 
         assertThat(onError).hasValue(1);
