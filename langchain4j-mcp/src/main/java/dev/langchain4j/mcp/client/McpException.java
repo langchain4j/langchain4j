@@ -10,12 +10,12 @@ import org.jspecify.annotations.Nullable;
  */
 public class McpException extends LangChain4jException {
 
-    private final int errorCode;
+    private final long errorCode;
     private final String errorMessage;
     private final @Nullable String errorDataAsJson;
 
     public McpException(int errorCode, String errorMessage) {
-        this(errorCode, errorMessage, (String) null);
+        this((long) errorCode, errorMessage, (String) null);
     }
 
     /**
@@ -23,17 +23,38 @@ public class McpException extends LangChain4jException {
      * when {@code errorDataAsJson} is null.
      */
     public static McpException withErrorData(int errorCode, String errorMessage, @Nullable String errorDataAsJson) {
+        return new McpException((long) errorCode, errorMessage, errorDataAsJson);
+    }
+
+    /**
+     * Creates an exception carrying the JSON-RPC {@code error.data} member as JSON text, or no data
+     * when {@code errorDataAsJson} is null.
+     */
+    public static McpException withErrorData(long errorCode, String errorMessage, @Nullable String errorDataAsJson) {
         return new McpException(errorCode, errorMessage, errorDataAsJson);
     }
 
-    private McpException(int errorCode, String errorMessage, @Nullable String errorDataAsJson) {
+    private McpException(long errorCode, String errorMessage, @Nullable String errorDataAsJson) {
         super("Code: %d, message: %s".formatted(errorCode, errorMessage));
         this.errorCode = errorCode;
         this.errorMessage = errorMessage;
         this.errorDataAsJson = errorDataAsJson;
     }
 
+    /**
+     * Returns the JSON-RPC error code as an {@code int}.
+     * <p>
+     * If the error code is outside the 32-bit signed {@code int} range, this value is truncated;
+     * use {@link #errorCodeAsLong()} to obtain the full 64-bit code.
+     */
     public int errorCode() {
+        return (int) errorCode;
+    }
+
+    /**
+     * Returns the JSON-RPC error code as a {@code long}.
+     */
+    public long errorCodeAsLong() {
         return errorCode;
     }
 
