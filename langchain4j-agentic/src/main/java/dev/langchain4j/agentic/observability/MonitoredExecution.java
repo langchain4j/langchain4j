@@ -3,10 +3,13 @@ package dev.langchain4j.agentic.observability;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.AgenticSystemTopology;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 
 /**
  * Represents a monitored execution of an agentic system, tracking the top-level agent invocation
@@ -24,8 +27,11 @@ public class MonitoredExecution {
     // whether this is the execution of an asynchronous agent alone, see ofAsyncAgent(AgentRequest)
     private boolean ofAsyncAgent;
 
-    private final Map<Object, AgentInvocation> ongoingInvocations = new ConcurrentHashMap<>();
-    private final Set<Object> submittedAgentIds = ConcurrentHashMap.newKeySet();
+    /** The invocations in progress, by agent id, in the order they started. */
+    private final Map<String, List<AgentInvocation>> ongoingInvocations = new LinkedHashMap<>();
+    /** The asynchronous invocations recorded at their submission, whose executor did not start them yet. */
+    private final List<AgentInvocation> submittedInvocations = new ArrayList<>();
+
     private final Map<Object, Integer> runningAsyncAgents = new ConcurrentHashMap<>();
 
     private AgentInvocationError agentInvocationError;
@@ -33,7 +39,7 @@ public class MonitoredExecution {
 
     MonitoredExecution(AgentRequest firstAgentRequest) {
         this.topLevelInvocations = new AgentInvocation(firstAgentRequest);
-        ongoingInvocations.put(firstAgentRequest.agentId(), this.topLevelInvocations);
+        addOngoing(this.topLevelInvocations);
     }
 
     /**
@@ -45,7 +51,7 @@ public class MonitoredExecution {
     static MonitoredExecution ofAsyncAgent(AgentRequest agentRequest) {
         MonitoredExecution execution = new MonitoredExecution(agentRequest);
         execution.ofAsyncAgent = true;
-        execution.submittedAgentIds.add(agentRequest.agentId());
+        execution.submittedInvocations.add(execution.topLevelInvocations);
         execution.runningAsyncAgents.put(agentRequest.agentId(), 1);
         return execution;
     }
@@ -54,7 +60,7 @@ public class MonitoredExecution {
      * Whether this is the execution of an asynchronous agent alone, which completed and left its invocation in
      * progress: it suspended the agentic system, and no call resumes the invocation of an agent of a previous call.
      */
-    boolean suspendedByItsAsyncAgent() {
+    synchronized boolean suspendedByItsAsyncAgent() {
         return ofAsyncAgent && runningAsyncAgents.isEmpty() && !ongoingInvocations.isEmpty();
     }
 
@@ -63,9 +69,11 @@ public class MonitoredExecution {
      * its parent, still ongoing at that point, and keeps this execution ongoing until the agent completes, also when
      * the {@link #beforeAgentInvocation} of the agent comes after its parent, or the root call, completed.
      */
-    void asyncAgentSubmitted(AgentRequest agentRequest) {
-        beforeAgentInvocation(agentRequest);
-        submittedAgentIds.add(agentRequest.agentId());
+    synchronized void asyncAgentSubmitted(AgentRequest agentRequest) {
+        AgentInvocation newInvocation = new AgentInvocation(agentRequest);
+        addNestedInvocation(agentRequest.agent(), newInvocation);
+        addOngoing(newInvocation);
+        submittedInvocations.add(newInvocation);
         runningAsyncAgents.merge(agentRequest.agentId(), 1, Integer::sum);
     }
 
@@ -91,10 +99,10 @@ public class MonitoredExecution {
      * are not waiting, so their invocations are left alone. Notified once per level of the agents containing the
      * suspended step, and marking an invocation already suspended is a no-op.
      */
-    void agenticSystemSuspended() {
-        ongoingInvocations.forEach((agentId, invocation) -> {
+    synchronized void agenticSystemSuspended() {
+        ongoingInvocations.forEach((agentId, invocations) -> {
             if (!runningAsyncAgents.containsKey(agentId)) {
-                invocation.markSuspended();
+                invocations.forEach(AgentInvocation::markSuspended);
             }
         });
     }
@@ -104,26 +112,30 @@ public class MonitoredExecution {
      * run did not invoke their agents again, like a branch of a router whose condition changed, or because they
      * suspended after the root call returned, like an asynchronous agent whose result nobody read.
      */
-    void endSuspendedInvocationsIfRootEnded() {
+    synchronized void endSuspendedInvocationsIfRootEnded() {
         if (ongoingInvocations.containsKey(topLevelInvocations.agent().agentId())) {
             return;
         }
-        ongoingInvocations.values().removeIf(invocation -> {
-            if (!invocation.suspended()) {
-                return false;
-            }
-            invocation.markResumed();
-            return true;
+        ongoingInvocations.values().removeIf(invocations -> {
+            invocations.removeIf(invocation -> {
+                if (!invocation.suspended()) {
+                    return false;
+                }
+                invocation.markResumed();
+                return true;
+            });
+            return invocations.isEmpty();
         });
     }
 
-    void beforeAgentInvocation(AgentRequest agentRequest) {
-        if (submittedAgentIds.remove(agentRequest.agentId())) {
+    synchronized void beforeAgentInvocation(AgentRequest agentRequest) {
+        AgentInvocation submittedInvocation = takeSubmitted(agentRequest);
+        if (submittedInvocation != null) {
             // the invocation was recorded at the submission of this asynchronous agent
             return;
         }
-        AgentInvocation suspendedInvocation = ongoingInvocations.get(agentRequest.agentId());
-        if (suspendedInvocation != null && suspendedInvocation.suspended()) {
+        AgentInvocation suspendedInvocation = latestOngoing(agentRequest.agentId(), AgentInvocation::suspended);
+        if (suspendedInvocation != null) {
             // the agent is invoked again to resume the suspended agentic system: its invocation continues
             suspendedInvocation.markResumed();
             return;
@@ -131,15 +143,91 @@ public class MonitoredExecution {
         if (ofAsyncAgent && agentRequest.agentId().equals(topLevelInvocations.agent().agentId())) {
             // the retry of the agent that this execution is about takes the place of the attempt that failed
             topLevelInvocations = new AgentInvocation(agentRequest);
-            ongoingInvocations.put(agentRequest.agentId(), topLevelInvocations);
+            ongoingInvocations.put(agentRequest.agentId(), new ArrayList<>(List.of(topLevelInvocations)));
             return;
         }
         AgentInvocation newInvocation = new AgentInvocation(agentRequest);
         addNestedInvocation(agentRequest.agent(), newInvocation);
-        ongoingInvocations.put(agentRequest.agentId(), newInvocation);
+        addOngoing(newInvocation);
     }
 
-    void onAgentSkipped(AgentSkipped agentSkipped) {
+    /**
+     * Takes the submitted asynchronous invocation that the executor of the agent is starting: the one submitted with
+     * the same inputs instance, or else the first one submitted for that agent.
+     */
+    private AgentInvocation takeSubmitted(AgentRequest agentRequest) {
+        AgentInvocation taken = null;
+        for (AgentInvocation submitted : submittedInvocations) {
+            if (!submitted.agent().agentId().equals(agentRequest.agentId())) {
+                continue;
+            }
+            if (submitted.inputs() == agentRequest.inputs()) {
+                taken = submitted;
+                break;
+            }
+            if (taken == null) {
+                taken = submitted;
+            }
+        }
+        if (taken != null) {
+            submittedInvocations.remove(taken);
+        }
+        return taken;
+    }
+
+    private void addOngoing(AgentInvocation invocation) {
+        ongoingInvocations
+                .computeIfAbsent(invocation.agent().agentId(), id -> new ArrayList<>())
+                .add(invocation);
+    }
+
+    /**
+     * Returns the most recent invocation in progress of the given agent that matches the given condition, or
+     * {@code null} if there is none.
+     */
+    private AgentInvocation latestOngoing(String agentId, Predicate<AgentInvocation> condition) {
+        List<AgentInvocation> invocations = ongoingInvocations.get(agentId);
+        if (invocations == null) {
+            return null;
+        }
+        for (int i = invocations.size() - 1; i >= 0; i--) {
+            if (condition.test(invocations.get(i))) {
+                return invocations.get(i);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Returns the most recent invocation in progress of the given agent, or {@code null} if there is none.
+     */
+    private AgentInvocation latestOngoing(String agentId) {
+        return latestOngoing(agentId, invocation -> true);
+    }
+
+    /**
+     * Removes and returns the invocation in progress of the given agent that the given inputs belong to: the one
+     * started with the same inputs instance, or else its most recent invocation in progress, or {@code null} if there
+     * is none.
+     */
+    private AgentInvocation removeOngoing(String agentId, Map<String, Object> inputs) {
+        AgentInvocation invocation = latestOngoing(agentId, ongoing -> ongoing.inputs() == inputs);
+        if (invocation == null) {
+            invocation = latestOngoing(agentId);
+        }
+        if (invocation == null) {
+            return null;
+        }
+        List<AgentInvocation> invocations = ongoingInvocations.get(agentId);
+        invocations.remove(invocation);
+        if (invocations.isEmpty()) {
+            ongoingInvocations.remove(agentId);
+        }
+        submittedInvocations.remove(invocation);
+        return invocation;
+    }
+
+    synchronized void onAgentSkipped(AgentSkipped agentSkipped) {
         // a skipped agent is already finished, so it is never an ongoing invocation
         addNestedInvocation(agentSkipped.agent(), AgentInvocation.skipped(agentSkipped));
     }
@@ -153,7 +241,7 @@ public class MonitoredExecution {
         for (AgentInstance ancestor = agent.parent();
                 ancestor != null && parentInvocation == null;
                 ancestor = ancestor.parent()) {
-            parentInvocation = ongoingInvocations.get(ancestor.agentId());
+            parentInvocation = latestOngoing(ancestor.agentId());
             if (parentInvocation == null) {
                 parentInvocation = latestInvocationOf(topLevelInvocations, ancestor.agentId());
             }
@@ -177,8 +265,8 @@ public class MonitoredExecution {
         parentInvocation.addNestedInvocation(newInvocation);
     }
 
-    void afterAgentInvocation(AgentResponse agentResponse) {
-        AgentInvocation finishedInvocation = ongoingInvocations.remove(agentResponse.agentId());
+    synchronized void afterAgentInvocation(AgentResponse agentResponse) {
+        AgentInvocation finishedInvocation = removeOngoing(agentResponse.agentId(), agentResponse.inputs());
         if (finishedInvocation == null) {
             throw new IllegalStateException("No ongoing invocation found for agent ID: " + agentResponse.agentId());
         }
@@ -200,36 +288,38 @@ public class MonitoredExecution {
         return unrecoveredAsyncFailure;
     }
 
-    void onAgentInvocationError(AgentInvocationError agentInvocationError) {
+    synchronized void onAgentInvocationError(AgentInvocationError agentInvocationError) {
         // Preserve the first (root-cause) error: when an error propagates up a sequential
         // chain, onAgentInvocationError is called once per agent in the chain, but only the
         // first call carries the original failing agent.
         if (this.agentInvocationError == null) {
             this.agentInvocationError = agentInvocationError;
         }
-        AgentInvocation failedInvocation = ongoingInvocations.remove(agentInvocationError.agentId());
+        AgentInvocation failedInvocation = removeOngoing(agentInvocationError.agentId(), agentInvocationError.inputs());
         if (failedInvocation != null) {
             failedInvocation.cancelSuspension();
         }
     }
 
-    void afterToolExecution(AfterAgentToolExecution afterToolExecution) {
+    synchronized void afterToolExecution(AfterAgentToolExecution afterToolExecution) {
         String agentId = afterToolExecution.agentInstance().agentId();
-        AgentInvocation invocation = ongoingInvocations.get(agentId);
+        AgentInvocation invocation = latestOngoing(agentId);
         if (invocation != null) {
             invocation.addToolExecution(afterToolExecution.toolExecution());
         }
     }
 
-    void onPlannerModelResponse(PlannerModelResponse plannerModelResponse) {
-        AgentInvocation invocation = ongoingInvocations.get(plannerModelResponse.agentId());
+    synchronized void onPlannerModelResponse(PlannerModelResponse plannerModelResponse) {
+        AgentInvocation invocation = latestOngoing(plannerModelResponse.agentId());
         if (invocation != null) {
             invocation.addPlannerModelResponse(plannerModelResponse);
         }
     }
 
-    public Collection<AgentInvocation> ongoingInvocations() {
-        return ongoingInvocations.values();
+    public synchronized Collection<AgentInvocation> ongoingInvocations() {
+        List<AgentInvocation> all = new ArrayList<>();
+        ongoingInvocations.values().forEach(all::addAll);
+        return all;
     }
 
     public boolean done() {
