@@ -18,6 +18,7 @@ import dev.langchain4j.http.client.MockHttpClientBuilder;
 import dev.langchain4j.http.client.SuccessfulHttpResponse;
 import dev.langchain4j.http.client.sse.ServerSentEvent;
 import dev.langchain4j.model.anthropic.AnthropicChatResponseMetadata;
+import dev.langchain4j.model.anthropic.AnthropicModelLifecycle;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicCacheMissReason;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicContent;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicCountTokensRequest;
@@ -369,7 +370,7 @@ class DefaultAnthropicClientTest {
             var subject = createClient(mockHttpClient);
 
             // When
-            var actualResponse = subject.listModels();
+            var actualResponse = subject.listModels(null, null, null);
 
             // Then
             assertThat(actualResponse).isEqualTo(expectedResponse);
@@ -388,12 +389,38 @@ class DefaultAnthropicClientTest {
             DefaultAnthropicClient subject = createClient(mockHttpClient);
 
             // When
-            subject.listModels();
+            subject.listModels(null, null, null);
 
             // Then
             HttpRequest sentRequest = mockHttpClient.request();
             assertThat(sentRequest.method()).isEqualTo(HttpMethod.GET);
             assertThat(sentRequest.url()).isEqualTo(TEST_BASE_URL + "/models");
+            assertThat(sentRequest.headers().get("x-api-key")).containsExactly(TEST_API_KEY);
+            assertThat(sentRequest.headers().get("anthropic-version")).containsExactly(TEST_VERSION);
+        }
+
+        @Test
+        void shouldSendListModelsHttpRequestWithPagingAndLifecycles() {
+            // Given
+            SuccessfulHttpResponse httpResponse = SuccessfulHttpResponse.builder()
+                    .statusCode(200)
+                    .body(Json.toJson(createEmptyModelsListResponse()))
+                    .build();
+            MockHttpClient mockHttpClient = MockHttpClient.thatAlwaysResponds(httpResponse);
+
+            DefaultAnthropicClient subject = createClient(mockHttpClient);
+
+            // When
+            subject.listModels(
+                    1000, "claude-last", List.of(AnthropicModelLifecycle.ACTIVE, AnthropicModelLifecycle.DEPRECATED));
+
+            // Then
+            HttpRequest sentRequest = mockHttpClient.request();
+            assertThat(sentRequest.method()).isEqualTo(HttpMethod.GET);
+            assertThat(sentRequest.url())
+                    .isEqualTo(
+                            TEST_BASE_URL
+                                    + "/models?lifecycle%5B%5D=active&lifecycle%5B%5D=deprecated&limit=1000&after_id=claude-last");
             assertThat(sentRequest.headers().get("x-api-key")).containsExactly(TEST_API_KEY);
             assertThat(sentRequest.headers().get("anthropic-version")).containsExactly(TEST_VERSION);
         }
@@ -897,8 +924,10 @@ class DefaultAnthropicClientTest {
                     createMessageStartEvent(),
                     blockStart(0, "{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"sig-1\"}"),
                     blockStop(0),
-                    blockStart(1, "{\"type\":\"tool_use\",\"id\":\"tool_1\",\"name\":\"get_weather\","
-                            + "\"input\":{\"city\":\"Ljubljana\"}}"),
+                    blockStart(
+                            1,
+                            "{\"type\":\"tool_use\",\"id\":\"tool_1\",\"name\":\"get_weather\","
+                                    + "\"input\":{\"city\":\"Ljubljana\"}}"),
                     blockStop(1),
                     createMessageDeltaWithToolUse(),
                     createMessageStopEvent());
@@ -907,7 +936,8 @@ class DefaultAnthropicClientTest {
             AiMessage aiMessage = stream(events, true).aiMessage();
 
             // then
-            assertThat(objectMapper.readTree(aiMessage.toolExecutionRequests().get(0).arguments()))
+            assertThat(objectMapper.readTree(
+                            aiMessage.toolExecutionRequests().get(0).arguments()))
                     .isEqualTo(objectMapper.readTree("{\"city\":\"Ljubljana\"}"));
             assertThat(objectMapper.readTree(Json.toJson(
                             toAnthropicMessages(List.of(aiMessage), true).get(0).content)))
@@ -992,21 +1022,27 @@ class DefaultAnthropicClientTest {
                     blockStart(0, "{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}"),
                     blockDelta(0, "{\"type\":\"signature_delta\",\"signature\":\"sig-1\"}"),
                     blockStop(0),
-                    blockStart(1, "{\"type\":\"server_tool_use\",\"id\":\"srvtoolu_1\",\"name\":\"web_search\","
-                            + "\"input\":{},\"caller\":{\"type\":\"direct\"}}"),
+                    blockStart(
+                            1,
+                            "{\"type\":\"server_tool_use\",\"id\":\"srvtoolu_1\",\"name\":\"web_search\","
+                                    + "\"input\":{},\"caller\":{\"type\":\"direct\"}}"),
                     blockDelta(1, "{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"query\\\": \"}"),
                     blockDelta(1, "{\"type\":\"input_json_delta\",\"partial_json\":\"\\\"Ljubljana\\\"}\"}"),
                     blockStop(1),
-                    blockStart(2, "{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"srvtoolu_1\","
-                            + "\"content\":[{\"type\":\"web_search_result\",\"url\":\"https://example.com\","
-                            + "\"encrypted_content\":\"enc-1\",\"page_age\":null}]}"),
+                    blockStart(
+                            2,
+                            "{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"srvtoolu_1\","
+                                    + "\"content\":[{\"type\":\"web_search_result\",\"url\":\"https://example.com\","
+                                    + "\"encrypted_content\":\"enc-1\",\"page_age\":null}]}"),
                     blockStop(2),
                     blockStart(3, "{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}"),
                     blockDelta(3, "{\"type\":\"signature_delta\",\"signature\":\"sig-2\"}"),
                     blockStop(3),
                     blockStart(4, "{\"type\":\"text\",\"text\":\"\",\"citations\":[]}"),
-                    blockDelta(4, "{\"type\":\"citations_delta\",\"citation\":{\"type\":\"web_search_result_location\","
-                            + "\"url\":\"https://example.com\",\"encrypted_index\":\"idx-1\",\"cited_text\":\"298,000\"}}"),
+                    blockDelta(
+                            4,
+                            "{\"type\":\"citations_delta\",\"citation\":{\"type\":\"web_search_result_location\","
+                                    + "\"url\":\"https://example.com\",\"encrypted_index\":\"idx-1\",\"cited_text\":\"298,000\"}}"),
                     blockDelta(4, "{\"type\":\"text_delta\",\"text\":\"About 298,000.\"}"),
                     blockStop(4),
                     createMessageDeltaEvent(),
