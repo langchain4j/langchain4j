@@ -1114,6 +1114,7 @@ Details on how to integrate the Micrometer Observation API library with SpringBo
 - [Arize Phoenix](https://github.com/Arize-ai/phoenix) is the open-source, self-hosted option from Arize AI for local trace inspection and experimentation.
 - [Arize AX](https://arize.com/docs/ax/integrations/java/langchain4j/langchain4j-tracing) supports managed cloud and enterprise self-hosted observability for production LangChain4j applications.
 - For evaluation workflows that build on traces, see Arize's [agent evaluation guide](https://arize.com/ai-agents/agent-evaluation/) and [LLM evaluation guide](https://arize.com/resources/llm-evaluation/).
+- [cetra](https://cetra.sh) is an open-source LLM observability and evaluation platform that runs as a single binary and ingests OpenTelemetry traces over OTLP. It can receive LangChain4j model calls through the [OpenInference LangChain4j instrumentation](https://cetra.sh/docs/integrations/langchain4j/); set `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS` to your cetra URL and `sk-cetra-…` API key.
 
 ### OpenTelemetry GenAI instrumentation
 
