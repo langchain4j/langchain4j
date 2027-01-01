@@ -149,7 +149,7 @@ If you want a ready-made experimental input guardrail that rewrites eligible sin
 In the first scenario, classes that implement `InputGuardrail` are passed. New instances of these classes are created dynamically using reflection.
 
 :::info
-The way classes are converted to instances can be customized. For example, frameworks that use dependency injection (like [Quarkus](https://quarkus.io) or [Spring](https://spring.io)) can use [extension points](#extension-points) to provide instances based on how they manage class instances rather than creating new instances via reflection each time.
+The way classes are converted to instances can be customized. For example, frameworks that use dependency injection (like [Quarkus](https://quarkus.io) or [Spring](https://spring.io)) can use [extension points](#extension-points) to provide instances based on how they manage class instances rather than creating new instances via reflection each time. To customize it for one AI Service only, set a `ClassInstanceFactory` with `guardrailClassInstanceFactory(...)` on its builder: it takes precedence over the one of the framework.
 :::
 
 #### Annotation on individual AI Service methods
@@ -349,7 +349,7 @@ var assistant = AiServices.builder(Assistant.class)
 In the first scenario, classes that implement `OutputGuardrail` are passed. New instances of these classes are created dynamically using reflection.
 
 :::info
-The way classes are converted to instances can be customized. For example, frameworks that use dependency injection (like [Quarkus](https://quarkus.io) or [Spring](https://spring.io)) can use [extension points](#extension-points) to provide instances based on how they manage class instances rather than creating new instances via reflection each time.
+The way classes are converted to instances can be customized. For example, frameworks that use dependency injection (like [Quarkus](https://quarkus.io) or [Spring](https://spring.io)) can use [extension points](#extension-points) to provide instances based on how they manage class instances rather than creating new instances via reflection each time. To customize it for one AI Service only, set a `ClassInstanceFactory` with `guardrailClassInstanceFactory(...)` on its builder: it takes precedence over the one of the framework.
 :::
 
 #### Annotation on individual AI Service methods

@@ -40,6 +40,11 @@
           "justification": "The new optional AgentBuilder toolOutputGuardrailsConfig configuration exposes ToolOutputGuardrailsConfig from the existing langchain4j-core dependency. Existing API signatures are unchanged."
         },
         {
+          "code": "java.class.externalClassExposedInAPI",
+          "new": "missing-class dev.langchain4j.spi.classloading.ClassInstanceFactory",
+          "justification": "The new optional AgentBuilder guardrailClassInstanceFactory configuration exposes ClassInstanceFactory from the existing langchain4j-core dependency. Existing API signatures are unchanged."
+        },
+        {
           "code": "java.method.addedToInterface",
           "new": "method void dev.langchain4j.agentic.scope.AgenticScope::writeExecutionContext(java.lang.String, java.lang.Object)",
           "justification": "New method to allow Planner implementations to store non-serializable execution context. Does not break existing implementations as it's a new optional feature."

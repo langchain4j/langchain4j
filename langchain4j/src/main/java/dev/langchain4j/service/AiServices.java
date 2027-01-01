@@ -53,20 +53,21 @@ import dev.langchain4j.service.guardrail.InputGuardrails;
 import dev.langchain4j.service.guardrail.OutputGuardrails;
 import dev.langchain4j.service.guardrail.ToolInputGuardrails;
 import dev.langchain4j.service.guardrail.ToolOutputGuardrails;
-import dev.langchain4j.service.tool.policy.ToolCallPolicy;
-import dev.langchain4j.service.tool.policy.ToolCallApprover;
-import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
 import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.BeforeToolExecution;
 import dev.langchain4j.service.tool.DefaultToolExecutor;
 import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
+import dev.langchain4j.service.tool.ToolCompensatingAction;
 import dev.langchain4j.service.tool.ToolErrorHandlerResult;
 import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
-import dev.langchain4j.service.tool.ToolCompensatingAction;
 import dev.langchain4j.service.tool.ToolExecutor;
 import dev.langchain4j.service.tool.ToolProvider;
+import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
+import dev.langchain4j.service.tool.policy.ToolCallApprover;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.service.tool.search.ToolSearchStrategy;
+import dev.langchain4j.spi.classloading.ClassInstanceFactory;
 import dev.langchain4j.spi.services.AiServicesFactory;
 import java.util.Collection;
 import java.util.List;
@@ -1123,6 +1124,31 @@ public abstract class AiServices<T> {
      */
     public AiServices<T> unregisterListeners(Collection<? extends AiServiceListener<?>> listeners) {
         context.eventListenerRegistrar.unregister(listeners);
+        return this;
+    }
+
+    /**
+     * Configures how the guardrails that are declared by class are created: the ones of the {@link InputGuardrails},
+     * {@link OutputGuardrails}, {@link ToolInputGuardrails} and {@link ToolOutputGuardrails} annotations, and the ones
+     * set with the {@code *GuardrailClasses(..)} methods of this builder.
+     * A framework can use it to take them from the container this AI Service belongs to.
+     * <p>
+     * If it is not set, the {@link ClassInstanceFactory} found by the {@link java.util.ServiceLoader} is used,
+     * or the default constructor if there is none.
+     *
+     * @param classInstanceFactory the factory. {@code null} means the default. The factory must not return {@code null}.
+     * @return the current instance of {@link AiServices} to allow method chaining
+     * @throws IllegalStateException if it is called after {@link #build()}
+     * @since 1.26.0
+     */
+    public AiServices<T> guardrailClassInstanceFactory(@Nullable ClassInstanceFactory classInstanceFactory) {
+        if (context.isToolGuardrailServiceBuilt()) {
+            throw new IllegalStateException(
+                    "The guardrail class instance factory of an AiServices builder cannot be"
+                            + " changed after build(): the AI services built from it already use it. Create a new builder instead.");
+        }
+        context.guardrailServiceBuilder.classInstanceFactory(classInstanceFactory);
+        context.toolGuardrailServiceBuilder.classInstanceFactory(classInstanceFactory);
         return this;
     }
 

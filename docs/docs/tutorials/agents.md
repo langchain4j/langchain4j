@@ -1012,6 +1012,10 @@ CreativeWriter creativeWriter = AgenticServices.agentBuilder(CreativeWriter.clas
         .build();
 ```
 
+Guardrails that are declared by class, on the builder or in annotations, are created by the
+[`ClassInstanceFactory`](guardrails.md#extension-points) of your framework, or by the one set with
+`guardrailClassInstanceFactory(...)` on the builder of the agent, which takes precedence.
+
 Tool guardrails only run for the tools that an AI agent calls for its LLM. An
 [MCP tool agent](#mcp-based-tool-agents) calls its MCP tool directly, so no tool guardrail checks what it returns: to
 check that, add an [input guardrail](guardrails.md#input-guardrails) (`inputGuardrails(...)`) to the AI agent

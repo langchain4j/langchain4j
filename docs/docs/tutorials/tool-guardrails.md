@@ -578,7 +578,8 @@ return.
 The methods are `toolInputGuardrails(...)`, `toolInputGuardrailClasses(...)`, `toolOutputGuardrails(...)`,
 `toolOutputGuardrailClasses(...)`, and `toolInputGuardrailsConfig(...)` / `toolOutputGuardrailsConfig(...)`.
 Classes are instantiated with their default constructor, or by the
-[`ClassInstanceFactory`](guardrails.md#extension-points) of your framework. Call these methods before
+[`ClassInstanceFactory`](guardrails.md#extension-points) of your framework, or by the one set with
+`guardrailClassInstanceFactory(...)` on the builder, which takes precedence. Call these methods before
 `build()`: after it, they throw an `IllegalStateException`. To build another AI Service with other tool guardrails,
 start from a new builder.
 

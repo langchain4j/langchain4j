@@ -5,11 +5,13 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import dev.langchain4j.classinstance.ClassInstanceLoader;
 import dev.langchain4j.guardrail.Guardrail;
 import dev.langchain4j.guardrail.config.GuardrailsConfig;
+import dev.langchain4j.spi.classloading.ClassInstanceFactory;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import org.jspecify.annotations.Nullable;
 
 /**
  * What a guardrail service builder has been given for one kind of guardrail (for example the input guardrails of AI
@@ -25,8 +27,13 @@ import java.util.stream.Stream;
 final class GuardrailBuilderSettings<G extends Guardrail<?, ?>, C extends GuardrailsConfig> {
 
     private C config;
+    private ClassInstanceFactory classInstanceFactory;
     private final List<G> guardrails = new ArrayList<>();
     private final List<Class<? extends G>> guardrailClasses = new ArrayList<>();
+
+    void classInstanceFactory(@Nullable ClassInstanceFactory classInstanceFactory) {
+        this.classInstanceFactory = classInstanceFactory;
+    }
 
     GuardrailBuilderSettings<G, C> config(C config) {
         this.config = ensureNotNull(config, "config");
@@ -87,20 +94,27 @@ final class GuardrailBuilderSettings<G extends Guardrail<?, ?>, C extends Guardr
     }
 
     private List<G> instantiateGuardrailClasses() {
-        return this.guardrailClasses.stream()
-                .<G>map(GuardrailBuilderSettings::instantiate)
-                .toList();
+        return this.guardrailClasses.stream().<G>map(this::create).toList();
     }
 
-    static <G> List<G> instantiateAll(Class<? extends G>[] guardrailClasses) {
+    List<G> createAll(Class<? extends G>[] guardrailClasses) {
         ensureNotNull(guardrailClasses, "guardrailClasses");
-        return Stream.of(guardrailClasses)
-                .<G>map(GuardrailBuilderSettings::instantiate)
-                .toList();
+        return Stream.of(guardrailClasses).<G>map(this::create).toList();
     }
 
-    static <G> G instantiate(Class<? extends G> guardrailClass) {
+    G create(Class<? extends G> guardrailClass) {
+        return instantiate(guardrailClass, this.classInstanceFactory);
+    }
+
+    static <G> G instantiate(Class<? extends G> guardrailClass, @Nullable ClassInstanceFactory classInstanceFactory) {
         ensureNotNull(guardrailClass, "guardrailClass");
-        return ClassInstanceLoader.getClassInstance(guardrailClass);
+        if (classInstanceFactory == null) {
+            return ClassInstanceLoader.getClassInstance(guardrailClass);
+        }
+        // the executors skip a null guardrail, so it must be rejected here
+        return ensureNotNull(
+                classInstanceFactory.getInstanceOfClass(guardrailClass),
+                "The ClassInstanceFactory returned no instance of %s",
+                guardrailClass.getName());
     }
 }

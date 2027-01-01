@@ -107,9 +107,9 @@ class GuardrailBuilderSettingsTest {
 
     @Test
     void instantiate_creates_a_guardrail_and_rejects_null() {
-        assertThat(GuardrailBuilderSettings.<InputGuardrail>instantiate(First.class))
+        assertThat(GuardrailBuilderSettings.<InputGuardrail>instantiate(First.class, null))
                 .isExactlyInstanceOf(First.class);
-        assertThatThrownBy(() -> GuardrailBuilderSettings.instantiate(null))
+        assertThatThrownBy(() -> GuardrailBuilderSettings.instantiate(null, null))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
@@ -118,10 +118,9 @@ class GuardrailBuilderSettingsTest {
     void instantiate_all_creates_the_guardrails_in_order_and_rejects_null() {
         Class<? extends InputGuardrail>[] classes = new Class[] {Second.class, First.class};
 
-        assertThat(GuardrailBuilderSettings.<InputGuardrail>instantiateAll(classes))
+        assertThat(settings().createAll(classes))
                 .extracting(Object::getClass)
                 .containsExactly(Second.class, First.class);
-        assertThatThrownBy(() -> GuardrailBuilderSettings.instantiateAll(null))
-                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> settings().createAll(null)).isInstanceOf(IllegalArgumentException.class);
     }
 }

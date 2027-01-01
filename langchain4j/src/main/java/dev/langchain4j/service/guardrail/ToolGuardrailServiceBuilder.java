@@ -9,8 +9,10 @@ import dev.langchain4j.guardrail.ToolOutputGuardrail;
 import dev.langchain4j.guardrail.config.ToolInputGuardrailsConfig;
 import dev.langchain4j.guardrail.config.ToolOutputGuardrailsConfig;
 import dev.langchain4j.service.guardrail.ToolGuardrailService.Builder;
+import dev.langchain4j.spi.classloading.ClassInstanceFactory;
 import java.util.List;
 import java.util.stream.Stream;
+import org.jspecify.annotations.Nullable;
 
 final class ToolGuardrailServiceBuilder implements Builder {
 
@@ -19,8 +21,18 @@ final class ToolGuardrailServiceBuilder implements Builder {
     private final GuardrailBuilderSettings<ToolOutputGuardrail, ToolOutputGuardrailsConfig> output =
             new GuardrailBuilderSettings<>();
 
+    private ClassInstanceFactory classInstanceFactory;
+
     ToolGuardrailServiceBuilder(Class<?> aiServiceClass) {
         ensureNotNull(aiServiceClass, "aiServiceClass");
+    }
+
+    @Override
+    public Builder classInstanceFactory(@Nullable ClassInstanceFactory classInstanceFactory) {
+        this.classInstanceFactory = classInstanceFactory;
+        this.input.classInstanceFactory(classInstanceFactory);
+        this.output.classInstanceFactory(classInstanceFactory);
+        return this;
     }
 
     @Override
@@ -62,11 +74,12 @@ final class ToolGuardrailServiceBuilder implements Builder {
     @Override
     public ToolGuardrailService build() {
         return new DefaultToolGuardrailService(new ToolGuardrailChainResolver(
-                        globalGuardrails(this.input),
-                        globalGuardrails(this.output),
-                        this.input.config().orElse(null),
-                        this.output.config().orElse(null),
-                        ClassMetadataProvider.getClassMetadataProviderFactory()));
+                globalGuardrails(this.input),
+                globalGuardrails(this.output),
+                this.input.config().orElse(null),
+                this.output.config().orElse(null),
+                ClassMetadataProvider.getClassMetadataProviderFactory(),
+                this.classInstanceFactory));
     }
 
     /**
@@ -78,8 +91,8 @@ final class ToolGuardrailServiceBuilder implements Builder {
         return Stream.concat(
                         settings.guardrailInstances().stream().map(GuardrailEntry::fromInstance),
                         settings.guardrailClasses().stream()
-                                .map(guardrailClass -> GuardrailEntry.<G>fromClass(
-                                        guardrailClass, GuardrailBuilderSettings.instantiate(guardrailClass))))
+                                .map(guardrailClass ->
+                                        GuardrailEntry.<G>fromClass(guardrailClass, settings.create(guardrailClass))))
                 .toList();
     }
 }

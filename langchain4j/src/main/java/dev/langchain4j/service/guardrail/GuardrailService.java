@@ -15,11 +15,13 @@ import dev.langchain4j.guardrail.OutputGuardrailResult;
 import dev.langchain4j.internal.AsyncNotSupported;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.service.guardrail.spi.GuardrailServiceBuilderFactory;
+import dev.langchain4j.spi.classloading.ClassInstanceFactory;
 import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Optional;
 import java.util.ServiceLoader;
 import java.util.concurrent.CompletableFuture;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Defines a service for executing guardrails associated with methods in an AI service.
@@ -210,6 +212,21 @@ public interface GuardrailService {
      * Builder class for building {@link GuardrailService} instances
      */
     interface Builder {
+        /**
+         * Sets the factory that creates the guardrails that are declared by class.
+         * If it is not set, the {@link ClassInstanceFactory} found by the {@link java.util.ServiceLoader} is used,
+         * or the default constructor if there is none.
+         * <p>
+         * The default implementation ignores the factory: a custom builder must override this method to support it.
+         *
+         * @param classInstanceFactory the factory. {@code null} means the default. The factory must not return {@code null}.
+         * @return this builder
+         * @since 1.26.0
+         */
+        default Builder classInstanceFactory(@Nullable ClassInstanceFactory classInstanceFactory) {
+            return this;
+        }
+
         /**
          * Configures the input guardrails for the builder.
          *

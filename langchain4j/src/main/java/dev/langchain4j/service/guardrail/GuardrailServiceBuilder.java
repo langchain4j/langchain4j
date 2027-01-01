@@ -10,9 +10,11 @@ import dev.langchain4j.guardrail.OutputGuardrailExecutor;
 import dev.langchain4j.guardrail.config.InputGuardrailsConfig;
 import dev.langchain4j.guardrail.config.OutputGuardrailsConfig;
 import dev.langchain4j.service.guardrail.GuardrailService.Builder;
+import dev.langchain4j.spi.classloading.ClassInstanceFactory;
 import dev.langchain4j.spi.classloading.ClassMetadataProviderFactory;
 import java.util.HashMap;
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 
 /**
  * A builder class for creating and configuring a {@link GuardrailService} instance, which provides input and output guardrail
@@ -31,6 +33,13 @@ final class GuardrailServiceBuilder implements Builder {
 
     GuardrailServiceBuilder(Class<?> aiServiceClass) {
         this.aiServiceClass = ensureNotNull(aiServiceClass, "aiServiceClass");
+    }
+
+    @Override
+    public Builder classInstanceFactory(@Nullable ClassInstanceFactory classInstanceFactory) {
+        this.input.classInstanceFactory(classInstanceFactory);
+        this.output.classInstanceFactory(classInstanceFactory);
+        return this;
     }
 
     /**
@@ -139,13 +148,11 @@ final class GuardrailServiceBuilder implements Builder {
     }
 
     private InputGuardrailExecutor defaultInputExecutor() {
-        return newInputExecutor(
-                this.input.config().orElse(null), this.input.resolveGuardrails());
+        return newInputExecutor(this.input.config().orElse(null), this.input.resolveGuardrails());
     }
 
     private OutputGuardrailExecutor defaultOutputExecutor() {
-        return newOutputExecutor(
-                this.output.config().orElse(null), this.output.resolveGuardrails());
+        return newOutputExecutor(this.output.config().orElse(null), this.output.resolveGuardrails());
     }
 
     /**
@@ -202,9 +209,7 @@ final class GuardrailServiceBuilder implements Builder {
     private InputGuardrailExecutor computeInputGuardrails(InputGuardrails annotation) {
         return newInputExecutor(
                 this.input.config().orElseGet(() -> computeConfig(annotation)),
-                this.input.hasGuardrails()
-                        ? this.input.resolveGuardrails()
-                        : GuardrailBuilderSettings.<InputGuardrail>instantiateAll(annotation.value()));
+                this.input.hasGuardrails() ? this.input.resolveGuardrails() : this.input.createAll(annotation.value()));
     }
 
     private OutputGuardrailExecutor computeOutputGuardrails(OutputGuardrails annotation) {
@@ -212,7 +217,7 @@ final class GuardrailServiceBuilder implements Builder {
                 this.output.config().orElseGet(() -> computeConfig(annotation)),
                 this.output.hasGuardrails()
                         ? this.output.resolveGuardrails()
-                        : GuardrailBuilderSettings.<OutputGuardrail>instantiateAll(annotation.value()));
+                        : this.output.createAll(annotation.value()));
     }
 
     private <MethodKey> InputGuardrailExecutor computeInputGuardrailsForAiServiceMethod(
