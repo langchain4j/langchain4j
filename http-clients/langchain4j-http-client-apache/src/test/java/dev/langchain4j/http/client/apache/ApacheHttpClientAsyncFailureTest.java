@@ -10,6 +10,7 @@ import dev.langchain4j.http.client.sse.HttpStreamingEvent;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Flow;
+import org.apache.hc.core5.http.ProtocolException;
 import org.junit.jupiter.api.Test;
 import dev.langchain4j.http.client.sse.DefaultServerSentEventParser;
 import dev.langchain4j.http.client.sse.ServerSentEventListener;
@@ -70,6 +71,18 @@ class ApacheHttpClientAsyncFailureTest {
                 .doesNotThrowAnyException();
 
         assertThat(error).succeedsWithin(Duration.ofSeconds(5)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void execute_should_report_a_url_without_host_to_the_listener() {
+
+        HttpRequest request = HttpRequest.builder().method(GET).url("/stream").build();
+        CompletableFuture<Throwable> error = new CompletableFuture<>();
+        ServerSentEventListener listener = error::complete;
+
+        ApacheHttpClient.builder().build().execute(request, new DefaultServerSentEventParser(), listener);
+
+        assertThat(error).succeedsWithin(Duration.ofSeconds(5)).isInstanceOf(ProtocolException.class);
     }
 
     @Test
