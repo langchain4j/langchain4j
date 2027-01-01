@@ -864,12 +864,12 @@ ScoringResponse response = scoringModel.score(ScoringRequest.builder()
 ```
 
 The listener is notified around `score(ScoringRequest)` and its asynchronous counterpart `scoreAsync(ScoringRequest)`.
-`CohereScoringModel`, `JinaScoringModel`, `VoyageAiScoringModel`, `WatsonxScoringModel` and `DecisionScoringModel`
-support `listeners(...)`. For these models, the listener is also notified when you call `scoreAll(...)` or
+`CohereScoringModel`, `JinaScoringModel`, `VoyageAiScoringModel`, `WatsonxScoringModel`, `DecisionScoringModel` and
+the in-process `OnnxScoringModel` support `listeners(...)`. For these models, the listener is also notified when you call `scoreAll(...)` or
 `score(text, query)`, so it observes the scoring done by a `ReRankingContentAggregator` as well. One exception:
 `WatsonxScoringModel.scoreAll(segments, query, parameters)` (with `RerankParameters`) does not notify listeners;
 use `score(ScoringRequest)` to observe calls with per-request parameters.
-Other scoring models (for example the in-process ONNX and Vertex AI ones) do not support listeners yet.
+Other scoring models (for example the Vertex AI one) do not support listeners yet.
 
 `DecisionScoringModel` is backed by a decision model: the `tokenUsage()` of its response is the sum of the decision
 calls, which the listeners of the decision model already observe one by one. When you add up token usage, do not count

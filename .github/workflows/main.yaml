@@ -85,6 +85,16 @@ jobs:
           path: ~/.m2/repository
           key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
+      - name: Check the documentation pages against the code
+        # The reference blocks of the pages show the builders of the code, and docs/reference overrides name their
+        # options: a renamed class or option fails here, in the PR that renames it, not in a later docs deployment.
+        # The expansion step uses Node.js built-ins only, so the Node.js of the runner is enough. The generator was compiled
+        # by the compile step (-Pdocs). This step runs after the cache is saved, so a page that fails here does not stop the save.
+        if: matrix.java_version == 25
+        run: |
+          java -cp docs/tools/reference-generator/target/classes dev.langchain4j.docs.reference.ReferenceGenerator --repository . --output docs/.generated/reference --overrides docs/reference
+          node docs/scripts/expand.mjs
+
       - name: Publish test summary
         if: always()
         env:

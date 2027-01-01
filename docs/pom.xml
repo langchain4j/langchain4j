@@ -17,6 +17,7 @@
 
     <modules>
         <module>snippets/core</module>
+        <module>tools/reference-generator</module>
     </modules>
 
     <properties>

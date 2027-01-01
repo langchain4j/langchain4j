@@ -236,7 +236,13 @@ public final class AgenticScopeCheckpoint {
         /** The scope was rolled back to another of its checkpoints, which is the {@link #source()}. */
         ROLLED_BACK,
         /** The scope was created as a fork of a checkpoint of another scope, which is the {@link #source()}. */
-        FORKED
+        FORKED,
+        /**
+         * A call of the root agent started: the checkpoint holds the inputs of the call, and nothing of its agents
+         * yet. A call that goes on with one in progress, instead of starting, has none. It is the last of the
+         * constants because it was added after the others were released, and not for what it means.
+         */
+        CALL_STARTED
     }
 
     /**
