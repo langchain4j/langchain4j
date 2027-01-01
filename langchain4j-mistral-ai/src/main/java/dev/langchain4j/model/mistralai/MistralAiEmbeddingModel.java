@@ -5,18 +5,21 @@ import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.model.mistralai.internal.mapper.MistralAiMapper.tokenUsageFrom;
 import static dev.langchain4j.spi.ServiceHelper.loadFactories;
+import static java.util.Collections.nCopies;
 import static java.util.stream.Collectors.toList;
 
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.http.client.HttpClientBuilder;
 import dev.langchain4j.model.embedding.DimensionAwareEmbeddingModel;
+import dev.langchain4j.model.mistralai.internal.api.MistralAiEmbedding;
 import dev.langchain4j.model.mistralai.internal.api.MistralAiEmbeddingRequest;
 import dev.langchain4j.model.mistralai.internal.api.MistralAiEmbeddingResponse;
 import dev.langchain4j.model.mistralai.internal.client.MistralAiClient;
 import dev.langchain4j.model.mistralai.spi.MistralAiEmbeddingModelBuilderFactory;
 import dev.langchain4j.model.output.Response;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
@@ -67,11 +70,32 @@ public class MistralAiEmbeddingModel extends DimensionAwareEmbeddingModel {
 
         MistralAiEmbeddingResponse response = withRetryMappingExceptions(() -> client.embedding(request), maxRetries);
 
-        List<Embedding> embeddings = response.getData().stream()
-                .map(mistralAiEmbedding -> Embedding.from(mistralAiEmbedding.getEmbedding()))
-                .collect(toList());
-
+        List<Embedding> embeddings = embeddingsInInputOrder(response.getData(), textSegments.size());
         return Response.from(embeddings, tokenUsageFrom(response.getUsage()));
+    }
+
+    private static List<Embedding> embeddingsInInputOrder(List<MistralAiEmbedding> data, int inputCount) {
+        if (data == null || data.size() != inputCount) {
+            throw new IllegalArgumentException("Expected one embedding per input");
+        }
+        if (data.stream().allMatch(entry -> entry.getIndex() == null)) {
+            return data.stream()
+                    .map(entry -> Embedding.from(entry.getEmbedding()))
+                    .collect(toList());
+        }
+
+        List<Embedding> embeddings = new ArrayList<>(nCopies(inputCount, null));
+        for (MistralAiEmbedding entry : data) {
+            Integer index = entry.getIndex();
+            if (index == null || index < 0 || index >= inputCount) {
+                throw new IllegalArgumentException("Invalid embedding index: " + index);
+            }
+            if (embeddings.get(index) != null) {
+                throw new IllegalArgumentException("Duplicate embedding index: " + index);
+            }
+            embeddings.set(index, Embedding.from(entry.getEmbedding()));
+        }
+        return embeddings;
     }
 
     @Override
