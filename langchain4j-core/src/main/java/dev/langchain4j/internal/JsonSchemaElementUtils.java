@@ -265,13 +265,14 @@ public class JsonSchemaElementUtils {
             if (isStatic(field.getModifiers()) || fieldName.equals("__$hits$__") || fieldName.startsWith("this$")) {
                 continue;
             }
+            String propertyName = jsonPropertyName(field);
             if (isRequired(field, areSubFieldsRequiredByDefault)) {
-                required.add(fieldName);
+                required.add(propertyName);
             }
             String fieldDescription = descriptionFrom(field);
             JsonSchemaElement jsonSchemaElement = jsonSchemaElementFrom(
                     field.getType(), field.getGenericType(), fieldDescription, areSubFieldsRequiredByDefault, visited);
-            properties.put(fieldName, jsonSchemaElement);
+            properties.put(propertyName, jsonSchemaElement);
         }
 
         JsonObjectSchema.Builder builder = JsonObjectSchema.builder()
@@ -294,6 +295,23 @@ public class JsonSchemaElementUtils {
         }
 
         return builder.build();
+    }
+
+    /**
+     * Returns the name of the JSON property that Jackson reads and writes for the given field:
+     * the name given in {@link JsonProperty#value()} if there is one, otherwise the field name.
+     * The JSON schema and format instructions must use this name, otherwise the JSON that the LLM
+     * produces by following them cannot be deserialized.
+     *
+     * @param field the field
+     * @return the name of the JSON property for the field
+     */
+    public static String jsonPropertyName(Field field) {
+        JsonProperty jsonProperty = field.getAnnotation(JsonProperty.class);
+        if (jsonProperty != null && !jsonProperty.value().isEmpty()) {
+            return jsonProperty.value();
+        }
+        return field.getName();
     }
 
     private static boolean isRequired(Field field, boolean defaultValue) {
