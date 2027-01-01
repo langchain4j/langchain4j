@@ -10,6 +10,7 @@ import com.google.genai.types.HttpOptions;
 import com.google.genai.types.HttpRetryOptions;
 import java.time.Duration;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import okhttp3.OkHttpClient;
@@ -18,6 +19,10 @@ import org.jspecify.annotations.Nullable;
 class GoogleGenAiClientFactory {
 
     static final Duration DEFAULT_TIMEOUT = Duration.ofMinutes(20);
+
+    // RetryUtils controls retries for callers that pass this option; other callers keep the SDK defaults.
+    static final HttpRetryOptions NO_SDK_RETRIES =
+            HttpRetryOptions.builder().attempts(1).httpStatusCodes(List.of()).build();
 
     private static final Duration MIN_TIMEOUT = Duration.ofMillis(1);
     private static final Duration MAX_TIMEOUT = Duration.ofDays(24);
