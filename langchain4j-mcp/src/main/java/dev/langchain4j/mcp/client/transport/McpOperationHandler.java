@@ -12,6 +12,7 @@ import dev.langchain4j.mcp.client.progress.McpProgressNotification;
 import dev.langchain4j.mcp.protocol.McpPingResponse;
 import dev.langchain4j.mcp.protocol.McpRootsListResponse;
 import dev.langchain4j.mcp.protocol.McpServerMethod;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CancellationException;
@@ -300,12 +301,12 @@ public class McpOperationHandler {
 
     /**
      * Registers a client-initiated request whose response is awaited; the future is completed with
-     * the response as unparsed JSON text. Cancelling the future removes its registration.
+     * the response as unparsed JSON text. Cancelling or failing the future removes its registration.
      */
     public void expectResponse(Long id, CompletableFuture<String> future) {
         pendingOperations.put(id, future);
         future.whenComplete((response, error) -> {
-            if (future.isCancelled()) {
+            if (error != null) {
                 // A retry may already have registered another future with the same id.
                 pendingOperations.remove(id, future);
             }
@@ -313,11 +314,12 @@ public class McpOperationHandler {
     }
 
     public synchronized void cancelAllPendingOperations(String reason) {
-        for (CompletableFuture<String> future : pendingOperations.values()) {
+        List<CompletableFuture<String>> pending = new ArrayList<>(pendingOperations.values());
+        pendingOperations.clear();
+        for (CompletableFuture<String> future : pending) {
             future.completeExceptionally(
                     new IllegalStateException("Operation cancelled due to transport failure: " + reason));
         }
-        pendingOperations.clear();
     }
 
     /**
