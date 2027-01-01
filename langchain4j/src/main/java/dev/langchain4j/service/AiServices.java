@@ -53,19 +53,19 @@ import dev.langchain4j.service.guardrail.InputGuardrails;
 import dev.langchain4j.service.guardrail.OutputGuardrails;
 import dev.langchain4j.service.guardrail.ToolInputGuardrails;
 import dev.langchain4j.service.guardrail.ToolOutputGuardrails;
-import dev.langchain4j.service.tool.policy.ToolCallPolicy;
-import dev.langchain4j.service.tool.policy.ToolCallApprover;
-import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
 import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.BeforeToolExecution;
 import dev.langchain4j.service.tool.DefaultToolExecutor;
 import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
+import dev.langchain4j.service.tool.ToolCompensatingAction;
 import dev.langchain4j.service.tool.ToolErrorHandlerResult;
 import dev.langchain4j.service.tool.ToolExecution;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
-import dev.langchain4j.service.tool.ToolCompensatingAction;
 import dev.langchain4j.service.tool.ToolExecutor;
 import dev.langchain4j.service.tool.ToolProvider;
+import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
+import dev.langchain4j.service.tool.policy.ToolCallApprover;
+import dev.langchain4j.service.tool.policy.ToolCallPolicy;
 import dev.langchain4j.service.tool.search.ToolSearchStrategy;
 import dev.langchain4j.spi.services.AiServicesFactory;
 import java.util.Collection;
@@ -533,6 +533,22 @@ public abstract class AiServices<T> {
      */
     public AiServices<T> tools(Collection<Object> objectsWithTools) {
         context.toolService.tools(objectsWithTools);
+        return this;
+    }
+
+    /**
+     * Registers annotated tools, routing those marked {@code @Tool(executionMode = USER)} to the
+     * supplied executor. All other tools on these objects run locally as usual.
+     * The executor is responsible for obtaining the user's response and correlating it with the call.
+     * For asynchronous AI Services it must implement {@link ToolExecutor#executeAsync}.
+     *
+     * @param userToolExecutor executor for user interactions on these objects
+     * @param objectsWithTools objects containing annotated methods
+     * @return this builder
+     */
+    @Experimental
+    public AiServices<T> toolsWithUserExecutor(ToolExecutor userToolExecutor, Object... objectsWithTools) {
+        context.toolService.tools(asList(objectsWithTools), ensureNotNull(userToolExecutor, "userToolExecutor"));
         return this;
     }
 

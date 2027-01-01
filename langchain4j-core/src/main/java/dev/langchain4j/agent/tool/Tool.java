@@ -1,13 +1,12 @@
 package dev.langchain4j.agent.tool;
 
-import dev.langchain4j.Experimental;
-import dev.langchain4j.model.chat.ChatModel;
-
-import java.lang.annotation.Retention;
-import java.lang.annotation.Target;
-
 import static java.lang.annotation.ElementType.METHOD;
 import static java.lang.annotation.RetentionPolicy.RUNTIME;
+
+import dev.langchain4j.Experimental;
+import dev.langchain4j.model.chat.ChatModel;
+import java.lang.annotation.Retention;
+import java.lang.annotation.Target;
 
 /**
  * Java methods annotated with {@code @Tool} are considered tools/functions that language model can execute/call.
@@ -69,6 +68,15 @@ public @interface Tool {
      */
     @Experimental
     ReturnBehavior returnBehavior() default ReturnBehavior.TO_LLM;
+
+    /**
+     * For annotated objects registered with AI Services, selects who executes the tool.
+     * A {@link ToolExecutionMode#USER} tool requires registration with
+     * {@code AiServices.toolsWithUserExecutor(...)}. Its method describes the tool but is not invoked.
+     * Approval and the destination of the result are configured separately.
+     */
+    @Experimental
+    ToolExecutionMode executionMode() default ToolExecutionMode.SYSTEM;
 
     /**
      * Specifies how this tool participates in tool search.
