@@ -116,7 +116,7 @@ public class AnthropicRequestMapper {
                     "Vertex AI Anthropic does not support non-text content in tool results. "
                             + "Only text content is supported.");
         }
-        return AnthropicContent.toolResult(message.id(), message.text());
+        return AnthropicContent.toolResult(message.id(), message.text(), message.isError());
     }
 
     private static List<AnthropicContent> toAnthropicMessageContents(UserMessage message) {
