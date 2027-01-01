@@ -45,12 +45,13 @@ StreamingChatModel model = OpenAiStreamingChatModel.builder()
         .accumulateToolCallId(false) // Set to false for DeepSeek, Qwen, etc.
         .build();
     ```
-Below we provide specific examples for popular OpenAI-compatible APIs, including OrcaRouter, Tuning Engines, Groq, Docker Model Runner, GPT4All, Ollama, and LM Studio.
+Below we provide specific examples for popular OpenAI-compatible APIs, including OrcaRouter, Tuning Engines, GreenPT, Groq, Docker Model Runner, GPT4All, Ollama, and LM Studio.
 
 ### Contents:
 - [Prerequisites for Using OpenAI-Compatible Language Models](#prerequisites-for-using-openai-compatible-language-models)
 - [OrcaRouter](#orcarouter)
 - [Tuning Engines](#tuning-engines)
+- [GreenPT](#greenpt)
 - [Groq](#groq)
 - [Docker Model Runner](#docker-model-runner)
 - [GPT4All](#gpt4all)
@@ -118,6 +119,29 @@ ChatModel model = OpenAiChatModel.builder()
         .modelName("gpt-6-luna")
         .build();
 ```
+
+## GreenPT
+
+Use the [GreenPT Chat Completions API](https://docs.greenpt.ai/get-started) with the OpenAI module.
+Set `GREENPT_API_KEY` in the environment of the process running your application.
+
+```java
+String key = System.getenv("GREENPT_API_KEY");
+if (key == null || key.isBlank()) {
+    throw new IllegalStateException("Set GREENPT_API_KEY before creating the chat model");
+}
+
+ChatModel model = OpenAiChatModel.builder()
+        .baseUrl("https://api.greenpt.ai/v1")
+        .apiKey(key)
+        // With API credits, you can also use "glm-5.4".
+        .modelName("deepseek-v4.1-flash-1214")
+        .build();
+```
+
+The example uses the EU endpoint. Supply the base URL through `/v1` because the client appends
+`/chat/completions`. If you change regions or keys, use the [Models API](https://docs.greenpt.ai/models)
+on the same endpoint to check which model IDs are available.
 
 ## Groq
 
