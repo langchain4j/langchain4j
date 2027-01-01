@@ -1,6 +1,7 @@
 package dev.langchain4j.store.embedding.qdrant;
 
 import static dev.langchain4j.internal.Utils.randomUUID;
+import static dev.langchain4j.store.embedding.TestUtils.awaitUntilAsserted;
 import static io.qdrant.client.grpc.Collections.Distance.Cosine;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -121,6 +122,30 @@ class QdrantEmbeddingStoreIT extends EmbeddingStoreWithFilteringIT {
         assertThat(relevant).hasSize(1);
         assertThat(relevant.get(0).embeddingId()).isEqualTo(integerId);
         assertThat(relevant.get(0).embedded().text()).isEqualTo(text);
+    }
+
+    @Test
+    void should_compare_float_metadata_with_the_stored_value() {
+        // given: 1.1f has no exact double representation, it is stored as 1.10000002384185791015625
+        TextSegment segment = TextSegment.from("float", new Metadata().put("price", 1.1f));
+        Embedding embedding = embeddingModel().embed(segment).content();
+        embeddingStore().add(embedding, segment);
+        awaitUntilAsserted(() -> assertThat(getAllEmbeddings()).hasSize(1));
+
+        // then
+        assertThat(search(embedding, new IsLessThanOrEqualTo("price", 1.1f))).hasSize(1);
+        assertThat(search(embedding, new IsGreaterThanOrEqualTo("price", 1.1f))).hasSize(1);
+        assertThat(search(embedding, new IsGreaterThan("price", 1.1f))).isEmpty();
+        assertThat(search(embedding, new IsLessThan("price", 1.1f))).isEmpty();
+    }
+
+    private List<EmbeddingMatch<TextSegment>> search(Embedding embedding, Filter filter) {
+        return embeddingStore()
+                .search(EmbeddingSearchRequest.builder()
+                        .queryEmbedding(embedding)
+                        .filter(filter)
+                        .build())
+                .matches();
     }
 
     @Override
