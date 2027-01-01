@@ -62,7 +62,7 @@ public class AiMessage implements ChatMessage {
     public AiMessage(List<ToolExecutionRequest> toolExecutionRequests) {
         this.text = null;
         this.thinking = null;
-        this.toolExecutionRequests = ensureNotEmpty(toolExecutionRequests, "toolExecutionRequests");
+        this.toolExecutionRequests = copy(ensureNotEmpty(toolExecutionRequests, "toolExecutionRequests"));
         this.attributes = Map.of();
     }
 
