@@ -7,6 +7,11 @@ import static java.util.Collections.singletonList;
 
 import com.google.cloud.vertexai.api.FunctionResponse;
 import com.google.cloud.vertexai.api.Part;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParser;
+import com.google.gson.Strictness;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
 import com.google.protobuf.InvalidProtocolBufferException;
 import com.google.protobuf.Struct;
 import com.google.protobuf.Value;
@@ -27,6 +32,7 @@ import dev.langchain4j.data.message.VideoContent;
 import dev.langchain4j.data.pdf.PdfFile;
 import dev.langchain4j.data.video.Video;
 import dev.langchain4j.exception.UnsupportedFeatureException;
+import java.io.StringReader;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -177,7 +183,8 @@ class PartsMapper {
 
     private static Part getPart(URI url, String mimeType, String base64data) {
         if (base64data == null && url != null) {
-            if (url.getScheme() == null || !URL_SCHEMES_PASSED_ON.contains(url.getScheme().toLowerCase(Locale.ROOT))) {
+            if (url.getScheme() == null
+                    || !URL_SCHEMES_PASSED_ON.contains(url.getScheme().toLowerCase(Locale.ROOT))) {
                 throw new UnsupportedFeatureException(URL_NOT_SUPPORTED);
             }
             return fromMimeTypeAndData(getOrDefault(mimeType, () -> detectMimeType(url)), url);
@@ -199,21 +206,16 @@ class PartsMapper {
     }
 
     private static Struct parseFunctionResponseToStruct(String functionResponseText) {
-        try {
-            Struct.Builder structBuilder = Struct.newBuilder();
-            JsonFormat.parser().merge(functionResponseText, structBuilder);
-            return structBuilder.build();
-        } catch (InvalidProtocolBufferException e) {
-            // Not a JSON object
-        }
-
-        try {
-            String wrappedJson = "{\"result\":" + functionResponseText + "}";
-            Struct.Builder structBuilder = Struct.newBuilder();
-            JsonFormat.parser().merge(wrappedJson, structBuilder);
-            return structBuilder.build();
-        } catch (InvalidProtocolBufferException e) {
-            // Not a valid JSON
+        JsonElement json = parseJsonStrictly(functionResponseText);
+        if (json != null) {
+            try {
+                Struct.Builder structBuilder = Struct.newBuilder();
+                String jsonToMerge = json.isJsonObject() ? json.toString() : "{\"result\":" + json + "}";
+                JsonFormat.parser().merge(jsonToMerge, structBuilder);
+                return structBuilder.build();
+            } catch (InvalidProtocolBufferException e) {
+                // Not representable as a protobuf Struct; preserve the original text.
+            }
         }
 
         return Struct.newBuilder()
@@ -221,5 +223,21 @@ class PartsMapper {
                         "result",
                         Value.newBuilder().setStringValue(functionResponseText).build())
                 .build();
+    }
+
+    private static JsonElement parseJsonStrictly(String text) {
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        try (JsonReader reader = new JsonReader(new StringReader(text))) {
+            reader.setStrictness(Strictness.STRICT);
+            JsonElement element = JsonParser.parseReader(reader);
+            if (reader.peek() != JsonToken.END_DOCUMENT) {
+                return null;
+            }
+            return element;
+        } catch (Exception e) {
+            return null;
+        }
     }
 }

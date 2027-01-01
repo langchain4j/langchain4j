@@ -1,29 +1,30 @@
 package dev.langchain4j.model.vertexai.gemini;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
 import com.google.cloud.vertexai.api.Part;
 import dev.langchain4j.data.audio.Audio;
 import dev.langchain4j.data.image.Image;
 import dev.langchain4j.data.message.AudioContent;
 import dev.langchain4j.data.message.ImageContent;
 import dev.langchain4j.data.message.PdfFileContent;
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.VideoContent;
 import dev.langchain4j.exception.UnsupportedFeatureException;
+import java.io.IOException;
+import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Base64;
+import java.util.List;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
-
-import java.io.IOException;
-import java.net.URI;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.Base64;
-import java.util.stream.Stream;
-
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class PartsMapperTest {
 
@@ -47,10 +48,7 @@ class PartsMapperTest {
 
         // given
         String mimeType = "image/png";
-        Image image = Image.builder()
-                .url(IMAGE_URL)
-                .mimeType(mimeType)
-                .build();
+        Image image = Image.builder().url(IMAGE_URL).mimeType(mimeType).build();
         ImageContent imageContent = ImageContent.from(image);
 
         // when
@@ -135,7 +133,7 @@ class PartsMapperTest {
     void should_send_images_read_from_local_files(@TempDir Path tempDir) throws IOException {
 
         // given
-        Path imagePath = Files.write(tempDir.resolve("test-image.jpg"), new byte[]{1, 2, 3});
+        Path imagePath = Files.write(tempDir.resolve("test-image.jpg"), new byte[] {1, 2, 3});
 
         // when
         Part part = PartsMapper.map(ImageContent.from(imagePath, "image/jpeg"));
@@ -164,46 +162,39 @@ class PartsMapperTest {
                 Arguments.of("http://example.org/cat.png", "image/png"),
                 Arguments.of("http://example.org/cat.PNG", "image/png"),
                 Arguments.of("http://example.org/cat.png?query=dog.jpg", "image/png"),
-
                 Arguments.of("http://example.org/cat.jpeg", "image/jpeg"),
                 Arguments.of("http://example.org/cat.JPEG", "image/jpeg"),
                 Arguments.of("http://example.org/cat.jpeg?query=dog.png", "image/jpeg"),
-
                 Arguments.of("http://example.org/cat.jpg", "image/jpeg"),
                 Arguments.of("http://example.org/cat.JPG", "image/jpeg"),
                 Arguments.of("http://example.org/cat.jpg?query=dog.png", "image/jpeg"),
-
                 Arguments.of("http://example.org/cat.mp3", "audio/mp3"),
                 Arguments.of("http://example.org/cat.MP3", "audio/mp3"),
                 Arguments.of("http://example.org/cat.mp3?query=dog.png", "audio/mp3"),
-
                 Arguments.of("http://example.org/cat.m4a", "audio/m4a"),
                 Arguments.of("http://example.org/cat.M4A", "audio/m4a"),
                 Arguments.of("http://example.org/cat.m4a?query=dog.png", "audio/m4a"),
-
                 Arguments.of("http://example.org/cat.mp4", "video/mp4"),
                 Arguments.of("http://example.org/cat.MP4", "video/mp4"),
                 Arguments.of("http://example.org/cat.mp4?query=dog.png", "video/mp4"),
-
                 Arguments.of("http://example.org/cat.wmv", "video/wmv"),
                 Arguments.of("http://example.org/cat.WMV", "video/wmv"),
                 Arguments.of("http://example.org/cat.wmv?query=dog.png", "video/wmv"),
-
-                Arguments.of("https://storage.googleapis.com/cloud-samples-data/generative-ai/audio/pixel.mp3", "audio/mp3"),
+                Arguments.of(
+                        "https://storage.googleapis.com/cloud-samples-data/generative-ai/audio/pixel.mp3", "audio/mp3"),
                 Arguments.of("gs://cloud-samples-data/generative-ai/audio/pixel.mp3", "audio/mp3"),
-
                 Arguments.of("https://storage.googleapis.com/cloud-samples-data/video/animals.mp4", "video/mp4"),
-                Arguments.of("gs://cloud-samples-data/video/animals.mp4", "video/mp4")
-        );
+                Arguments.of("gs://cloud-samples-data/video/animals.mp4", "video/mp4"));
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {
-            "http://example.org/cat.banana",
-            "http://example.org/cat.mmv",
-            "http://example.org/cat.mpa",
-            "http://example.org/cat"
-    })
+    @ValueSource(
+            strings = {
+                "http://example.org/cat.banana",
+                "http://example.org/cat.mmv",
+                "http://example.org/cat.mpa",
+                "http://example.org/cat"
+            })
     void should_fail_to_detect_mime_type_of_unsupported_extension(String url) {
 
         // given
@@ -228,5 +219,67 @@ class PartsMapperTest {
         assertThat(mp3urlPart.hasInlineData()).isFalse();
         assertThat(mp3urlPart.getFileData().getFileUri()).isEqualTo(mp3url.toString());
         assertThat(mp3urlPart.getFileData().getMimeType()).isEqualTo("audio/mp3");
+    }
+
+    @Test
+    void should_preserve_json_like_text_tool_result_as_string() {
+        ToolExecutionResultMessage message = ToolExecutionResultMessage.from("0", "weigh", "1,\"unit\":\"kg\"");
+
+        List<Part> parts = PartsMapper.map(message);
+
+        assertThat(parts).hasSize(1);
+        assertThat(parts.get(0).getFunctionResponse().getResponse().getFieldsMap())
+                .containsOnlyKeys("result");
+        assertThat(parts.get(0)
+                        .getFunctionResponse()
+                        .getResponse()
+                        .getFieldsMap()
+                        .get("result")
+                        .getStringValue())
+                .isEqualTo("1,\"unit\":\"kg\"");
+    }
+
+    @Test
+    void should_not_truncate_tool_result_with_trailing_text() {
+        ToolExecutionResultMessage message = ToolExecutionResultMessage.from("0", "weigh", "{\"x\":1} trailing words");
+
+        List<Part> parts = PartsMapper.map(message);
+
+        assertThat(parts.get(0).getFunctionResponse().getResponse().getFieldsMap())
+                .containsOnlyKeys("result");
+        assertThat(parts.get(0)
+                        .getFunctionResponse()
+                        .getResponse()
+                        .getFieldsMap()
+                        .get("result")
+                        .getStringValue())
+                .isEqualTo("{\"x\":1} trailing words");
+    }
+
+    @Test
+    void should_keep_valid_json_object_and_wrap_array_tool_results() {
+        Part objectPart = PartsMapper.map(ToolExecutionResultMessage.from("0", "tool", "{\"x\":1}"))
+                .get(0);
+        assertThat(objectPart.getFunctionResponse().getResponse().getFieldsMap())
+                .containsOnlyKeys("x");
+        assertThat(objectPart
+                        .getFunctionResponse()
+                        .getResponse()
+                        .getFieldsMap()
+                        .get("x")
+                        .getNumberValue())
+                .isEqualTo(1.0);
+
+        Part arrayPart = PartsMapper.map(ToolExecutionResultMessage.from("0", "tool", "[1,2]"))
+                .get(0);
+        assertThat(arrayPart.getFunctionResponse().getResponse().getFieldsMap()).containsOnlyKeys("result");
+        assertThat(arrayPart
+                        .getFunctionResponse()
+                        .getResponse()
+                        .getFieldsMap()
+                        .get("result")
+                        .getListValue()
+                        .getValuesCount())
+                .isEqualTo(2);
     }
 }
