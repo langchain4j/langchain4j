@@ -248,6 +248,10 @@ public class DefaultRetrievalAugmentor implements RetrievalAugmentor {
         // Preserve request order (LinkedHashMap) so aggregation sees queries in the same order as the sync path.
         Map<Query, CompletableFuture<Collection<List<Content>>>> queryToFutureContents = new LinkedHashMap<>();
         for (Query query : queries) {
+            if (queryToFutureContents.containsKey(query)) {
+                // An equal query is routed once and keeps the first retrieval in the completion barrier.
+                continue;
+            }
             CompletableFuture<Collection<List<Content>>> futureContents = chain.track(
                             nativeOrOffload(query, () -> queryRouter.routeAsync(query), () -> queryRouter.route(query)))
                     .thenCompose(retrievers -> retrieveFromAllAsync(chain, retrievers, query));
