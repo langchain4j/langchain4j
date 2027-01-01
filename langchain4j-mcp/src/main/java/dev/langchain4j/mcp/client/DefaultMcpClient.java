@@ -88,6 +88,7 @@ import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.LongSupplier;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -139,6 +140,8 @@ public class DefaultMcpClient implements McpClient {
     // The tool list of the last successful fetch, kept even when it was not cached (caching is off, or the
     // cache was invalidated while the fetch was in flight). Only used to build Mcp-Param headers.
     private volatile List<ToolSpecification> lastFetchedToolList;
+    // source of System.nanoTime() readings for the ttlMs checks of the caches; tests replace it to move time forward
+    private final LongSupplier nanoTime;
     private final BiConsumer<McpClient, String> onResourceUpdated;
     private final Duration reconnectInterval;
     private volatile boolean closed = false;
@@ -178,6 +181,7 @@ public class DefaultMcpClient implements McpClient {
         maxListPages =
                 ensureGreaterThanZero(getOrDefault(builder.maxListPages, DEFAULT_MAX_LIST_PAGES), "maxListPages");
         maxListSize = ensureGreaterThanZero(getOrDefault(builder.maxListSize, DEFAULT_MAX_LIST_SIZE), "maxListSize");
+        nanoTime = builder.nanoTime != null ? builder.nanoTime : System::nanoTime;
         try {
             key = getOrDefault(builder.key, () -> UUID.randomUUID().toString());
             hasExplicitKey = builder.key != null;
@@ -1667,13 +1671,13 @@ public class DefaultMcpClient implements McpClient {
      */
     private <T> List<T> retrieveWithPossibleCaching(
             boolean useCache,
-            BiFunction<InvocationContext, Consumer<List<T>>, List<T>> retriever,
+            BiFunction<InvocationContext, ListPublisher<T>, List<T>> retriever,
             ListCache<T> cache,
             InvocationContext invocationContext) {
         if (!useCache) {
-            return retriever.apply(invocationContext, result -> {});
+            return retriever.apply(invocationContext, (result, freshUntilNanos) -> {});
         }
-        StartOrJoin<T> action = cache.getOrStartFetch();
+        StartOrJoin<T> action = cache.getOrStartFetch(nanoTime.getAsLong());
         if (action.cached() != null) {
             return action.cached();
         }
@@ -1683,8 +1687,8 @@ public class DefaultMcpClient implements McpClient {
                 // The retriever publishes the result before it notifies the after-list listeners, so that a
                 // listener calling the same list operation finds the result (or starts a fetch of its own if
                 // the cache was invalidated meanwhile) instead of waiting for the fetch it is running in.
-                return retriever.apply(invocationContext, result -> {
-                    cache.putIfCurrent(action.generation(), result);
+                return retriever.apply(invocationContext, (result, freshUntilNanos) -> {
+                    cache.putIfCurrent(action.generation(), result, freshUntilNanos);
                     newUpdate.complete(result);
                     cache.clearInFlight(newUpdate);
                 });
@@ -1705,11 +1709,28 @@ public class DefaultMcpClient implements McpClient {
         }
     }
 
+    /**
+     * Hands the result of a list fetch to the cache before the after-list listeners run.
+     * {@code freshUntilNanos} is the {@code System.nanoTime()} reading until which the list is fresh (MCP caching,
+     * {@code ttlMs}), or {@code null} when the server sent no {@code ttlMs}, so the list stays cached until it is
+     * invalidated.
+     */
+    @FunctionalInterface
+    private interface ListPublisher<T> {
+        void publish(List<T> result, Long freshUntilNanos);
+
+        default void accept(List<T> result) {
+            publish(result, null);
+        }
+    }
+
     private record StartOrJoin<T>(
             List<T> cached, CompletableFuture<List<T>> inFlight, long generation, boolean owner) {}
 
     private static final class ListCache<T> {
         private List<T> cached;
+        // System.nanoTime() until which cached is fresh; null when it stays cached until invalidated
+        private Long cachedFreshUntilNanos;
         private CompletableFuture<List<T>> inFlight;
         private long generation;
 
@@ -1720,10 +1741,17 @@ public class DefaultMcpClient implements McpClient {
         synchronized void invalidate() {
             generation++;
             cached = null;
+            cachedFreshUntilNanos = null;
             inFlight = null;
         }
 
-        synchronized StartOrJoin<T> getOrStartFetch() {
+        synchronized StartOrJoin<T> getOrStartFetch(long nowNanos) {
+            if (cached != null && cachedFreshUntilNanos != null && nowNanos - cachedFreshUntilNanos >= 0) {
+                // the ttlMs has expired: fetch the list again. This is no invalidation, so the generation stays and
+                // a fetch already in flight may still store its result.
+                cached = null;
+                cachedFreshUntilNanos = null;
+            }
             if (cached != null) {
                 return new StartOrJoin<>(cached, null, generation, false);
             }
@@ -1735,9 +1763,10 @@ public class DefaultMcpClient implements McpClient {
             return new StartOrJoin<>(null, newUpdate, generation, true);
         }
 
-        synchronized void putIfCurrent(long expectedGeneration, List<T> value) {
+        synchronized void putIfCurrent(long expectedGeneration, List<T> value, Long freshUntilNanos) {
             if (generation == expectedGeneration) {
                 cached = value;
+                cachedFreshUntilNanos = freshUntilNanos;
             }
         }
 
@@ -1749,10 +1778,13 @@ public class DefaultMcpClient implements McpClient {
     }
 
     private List<ToolSpecification> obtainToolList(
-            InvocationContext invocationContext, Consumer<List<ToolSpecification>> publisher) {
+            InvocationContext invocationContext, ListPublisher<ToolSpecification> publisher) {
         McpCallContext listenerContext =
                 new McpCallContext(invocationContext, new McpListToolsRequest(idGenerator.getAndIncrement(), null));
         notifyListeners(l -> l.beforeToolsList(listenerContext));
+        // the freshness clock starts before the first page is requested, so it never runs longer than the server's
+        long requestedAtNanos = nanoTime.getAsLong();
+        AtomicReference<Long> shortestTtlMs = new AtomicReference<>();
         try {
             // all pages of the list share one limit, so that many pages cannot add up to more than maxToolSchemaSize
             ToolSpecificationHelper.RefInlining schemaBudget =
@@ -1773,13 +1805,20 @@ public class DefaultMcpClient implements McpClient {
                             log.warn("Result does not contain 'tools' element: {}", result);
                             throw new IllegalResponseException("Result does not contain 'tools' element");
                         }
+                        if (parsed.getTtlMs() != null) {
+                            // a negative ttlMs counts as 0; each page has its own, so the list is fresh only while
+                            // every page is
+                            long ttlMs = Math.max(0, parsed.getTtlMs());
+                            shortestTtlMs.accumulateAndGet(ttlMs, (a, b) -> a == null ? b : Math.min(a, b));
+                        }
                         return new McpPage<>(
                                 ToolSpecificationHelper.toolSpecificationListFromMcpResponse(
                                         parsed.getTools(), schemaBudget),
                                 parsed.getNextCursor());
                     });
             lastFetchedToolList = list;
-            publisher.accept(list);
+            Long ttlMs = shortestTtlMs.get();
+            publisher.publish(list, ttlMs == null ? null : requestedAtNanos + freshNanos(ttlMs));
             notifyListeners(l -> l.afterToolsList(listenerContext, list));
             return list;
         } catch (RuntimeException e) {
@@ -1788,8 +1827,13 @@ public class DefaultMcpClient implements McpClient {
         }
     }
 
+    private static long freshNanos(long ttlMs) {
+        // cap far below Long.MAX_VALUE nanoseconds (~292 years), so that adding it to System.nanoTime() can't overflow
+        return TimeUnit.MILLISECONDS.toNanos(Math.min(ttlMs, TimeUnit.DAYS.toMillis(365)));
+    }
+
     private List<McpResource> obtainResourceList(
-            InvocationContext invocationContext, Consumer<List<McpResource>> publisher) {
+            InvocationContext invocationContext, ListPublisher<McpResource> publisher) {
         McpCallContext listenerContext =
                 new McpCallContext(invocationContext, new McpListResourcesRequest(idGenerator.getAndIncrement(), null));
         notifyListeners(l -> l.beforeResourcesList(listenerContext));
@@ -1810,7 +1854,7 @@ public class DefaultMcpClient implements McpClient {
     }
 
     private List<McpResourceTemplate> obtainResourceTemplateList(
-            InvocationContext invocationContext, Consumer<List<McpResourceTemplate>> publisher) {
+            InvocationContext invocationContext, ListPublisher<McpResourceTemplate> publisher) {
         McpCallContext listenerContext = new McpCallContext(
                 invocationContext, new McpListResourceTemplatesRequest(idGenerator.getAndIncrement(), null));
         notifyListeners(l -> l.beforeResourceTemplatesList(listenerContext));
@@ -1830,7 +1874,7 @@ public class DefaultMcpClient implements McpClient {
         }
     }
 
-    private List<McpPrompt> obtainPromptList(InvocationContext invocationContext, Consumer<List<McpPrompt>> publisher) {
+    private List<McpPrompt> obtainPromptList(InvocationContext invocationContext, ListPublisher<McpPrompt> publisher) {
         McpCallContext listenerContext =
                 new McpCallContext(invocationContext, new McpListPromptsRequest(idGenerator.getAndIncrement(), null));
         notifyListeners(l -> l.beforePromptsList(listenerContext));
@@ -2200,6 +2244,7 @@ public class DefaultMcpClient implements McpClient {
         private Boolean subscribeToToolListChanges;
         private Boolean subscribeToPromptListChanges;
         private Boolean subscribeToResourceListChanges;
+        private LongSupplier nanoTime;
 
         /**
          * Sets the transport protocol to use for communicating with the
@@ -2447,7 +2492,9 @@ public class DefaultMcpClient implements McpClient {
         /**
          * If set to true, the client will cache the tool list obtained
          * from the server until it's notified by the server that the tools
-         * have changed or until the cache is evicted. If set to false,
+         * have changed or until the cache is evicted. If the server sends a
+         * {@code ttlMs} caching hint with the list, the list is also fetched
+         * again on the first {@code listTools()} call after it expires. If set to false,
          * there is no tool caching and the client will always fetch the
          * tool list from the server.
          * The default is true.
@@ -2664,6 +2711,14 @@ public class DefaultMcpClient implements McpClient {
          */
         public Builder maxListSize(Integer maxListSize) {
             this.maxListSize = maxListSize;
+            return this;
+        }
+
+        /**
+         * Replaces {@link System#nanoTime()} for the ttlMs checks of the tool list cache. For tests only.
+         */
+        Builder nanoTime(LongSupplier nanoTime) {
+            this.nanoTime = nanoTime;
             return this;
         }
 

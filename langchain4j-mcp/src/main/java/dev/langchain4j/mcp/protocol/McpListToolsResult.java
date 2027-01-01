@@ -33,13 +33,16 @@ public class McpListToolsResult extends McpJsonRpcMessage {
 
         private final List<Map<String, Object>> tools;
         private final String nextCursor;
+        private final Long ttlMs;
 
         @JsonCreator
         public Result(
                 @JsonProperty("tools") List<Map<String, Object>> tools,
-                @JsonProperty("nextCursor") String nextCursor) {
+                @JsonProperty("nextCursor") String nextCursor,
+                @JsonProperty("ttlMs") Long ttlMs) {
             this.tools = tools;
             this.nextCursor = nextCursor;
+            this.ttlMs = ttlMs;
         }
 
         public List<Map<String, Object>> getTools() {
@@ -48,6 +51,14 @@ public class McpListToolsResult extends McpJsonRpcMessage {
 
         public String getNextCursor() {
             return nextCursor;
+        }
+
+        /**
+         * The caching hint of the MCP 2026-07-28 caching utility: how many milliseconds the client may consider
+         * this page fresh. {@code null} when the server did not send one.
+         */
+        public Long getTtlMs() {
+            return ttlMs;
         }
     }
 }
