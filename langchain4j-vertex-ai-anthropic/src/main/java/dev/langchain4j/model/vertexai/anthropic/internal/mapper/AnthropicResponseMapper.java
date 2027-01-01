@@ -1,6 +1,7 @@
 package dev.langchain4j.model.vertexai.anthropic.internal.mapper;
 
 import static dev.langchain4j.internal.Utils.isNotNullOrBlank;
+import static dev.langchain4j.internal.Utils.isNotNullOrEmpty;
 import static dev.langchain4j.internal.Utils.isNullOrEmpty;
 import static java.util.stream.Collectors.joining;
 import static java.util.stream.Collectors.toList;
@@ -14,14 +15,31 @@ import dev.langchain4j.model.output.FinishReason;
 import dev.langchain4j.model.output.TokenUsage;
 import dev.langchain4j.model.vertexai.anthropic.internal.Constants;
 import dev.langchain4j.model.vertexai.anthropic.internal.api.AnthropicResponse;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 
 public class AnthropicResponseMapper {
+
+    /**
+     * Keys of the {@link AiMessage#attributes()} that hold the thinking signature and the redacted thinking data.
+     * They are the same as in {@code langchain4j-anthropic}, so that persisted chat memory works with both modules.
+     */
+    public static final String THINKING_SIGNATURE_KEY =
+            "thinking_signature"; // do not change, will break backward compatibility!
+
+    public static final String REDACTED_THINKING_KEY =
+            "redacted_thinking"; // do not change, will break backward compatibility!
 
     private AnthropicResponseMapper() {}
 
     public static ChatResponse toChatResponse(AnthropicResponse anthropicResponse) {
-        AiMessage aiMessage = toAiMessage(anthropicResponse);
+        return toChatResponse(anthropicResponse, false);
+    }
+
+    public static ChatResponse toChatResponse(AnthropicResponse anthropicResponse, boolean returnThinking) {
+        AiMessage aiMessage = toAiMessage(anthropicResponse, returnThinking);
         TokenUsage tokenUsage = toTokenUsage(anthropicResponse);
         FinishReason finishReason = toFinishReason(anthropicResponse.stopReason);
 
@@ -39,6 +57,10 @@ public class AnthropicResponseMapper {
     }
 
     public static AiMessage toAiMessage(AnthropicResponse anthropicResponse) {
+        return toAiMessage(anthropicResponse, false);
+    }
+
+    public static AiMessage toAiMessage(AnthropicResponse anthropicResponse, boolean returnThinking) {
         if (anthropicResponse.content == null || anthropicResponse.content.isEmpty()) {
             return AiMessage.from("");
         }
@@ -59,13 +81,42 @@ public class AnthropicResponseMapper {
                         .build())
                 .collect(toList());
 
-        if (isNotNullOrBlank(text) && !isNullOrEmpty(toolExecutionRequests)) {
-            return AiMessage.from(text, toolExecutionRequests);
-        } else if (!isNullOrEmpty(toolExecutionRequests)) {
-            return AiMessage.from(toolExecutionRequests);
-        } else {
-            return AiMessage.from(text);
+        String thinking = null;
+        Map<String, Object> attributes = new HashMap<>();
+        if (returnThinking) {
+            thinking = anthropicResponse.content.stream()
+                    .filter(content -> content != null && Constants.THINKING_CONTENT_TYPE.equals(content.type))
+                    .map(content -> content.thinking)
+                    .filter(Objects::nonNull)
+                    .collect(joining("\n"));
+
+            String signature = anthropicResponse.content.stream()
+                    .filter(content -> content != null && Constants.THINKING_CONTENT_TYPE.equals(content.type))
+                    .map(content -> content.signature)
+                    .filter(Objects::nonNull)
+                    .collect(joining("\n"));
+            if (isNotNullOrEmpty(signature)) {
+                attributes.put(THINKING_SIGNATURE_KEY, signature);
+            }
+
+            List<String> redactedThinkings = anthropicResponse.content.stream()
+                    .filter(content -> content != null && Constants.REDACTED_THINKING_CONTENT_TYPE.equals(content.type))
+                    .map(content -> content.data)
+                    .filter(Objects::nonNull)
+                    .toList();
+            if (!redactedThinkings.isEmpty()) {
+                attributes.put(REDACTED_THINKING_KEY, redactedThinkings);
+            }
         }
+
+        boolean hasToolExecutionRequests = !isNullOrEmpty(toolExecutionRequests);
+        return AiMessage.builder()
+                // as before: blank text is dropped when the message has tool calls, otherwise kept as is
+                .text(hasToolExecutionRequests && !isNotNullOrBlank(text) ? null : text)
+                .thinking(isNullOrEmpty(thinking) ? null : thinking)
+                .toolExecutionRequests(hasToolExecutionRequests ? toolExecutionRequests : List.of())
+                .attributes(attributes)
+                .build();
     }
 
     private static TokenUsage toTokenUsage(AnthropicResponse anthropicResponse) {

@@ -2,9 +2,12 @@ package dev.langchain4j.model.vertexai.anthropic.internal.mapper;
 
 import static dev.langchain4j.internal.Exceptions.illegalArgument;
 import static dev.langchain4j.internal.JsonSchemaElementUtils.toMap;
+import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.Utils.isNotNullOrBlank;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
+import static dev.langchain4j.model.vertexai.anthropic.internal.mapper.AnthropicResponseMapper.REDACTED_THINKING_KEY;
+import static dev.langchain4j.model.vertexai.anthropic.internal.mapper.AnthropicResponseMapper.THINKING_SIGNATURE_KEY;
 import static java.util.Collections.emptyList;
 import static java.util.Collections.emptyMap;
 import static java.util.stream.Collectors.toList;
@@ -40,6 +43,36 @@ public class AnthropicRequestMapper {
             Integer topK,
             List<String> stopSequences,
             Boolean enablePromptCaching) {
+        return toRequest(
+                model,
+                messages,
+                toolSpecs,
+                toolChoice,
+                maxTokens,
+                temperature,
+                topP,
+                topK,
+                stopSequences,
+                enablePromptCaching,
+                null,
+                null,
+                true);
+    }
+
+    public static AnthropicRequest toRequest(
+            String model,
+            List<ChatMessage> messages,
+            List<ToolSpecification> toolSpecs,
+            ToolChoice toolChoice,
+            Integer maxTokens,
+            Double temperature,
+            Double topP,
+            Integer topK,
+            List<String> stopSequences,
+            Boolean enablePromptCaching,
+            AnthropicThinking thinking,
+            AnthropicOutputConfig outputConfig,
+            boolean sendThinking) {
         if (model == null || model.trim().isEmpty()) {
             throw new IllegalArgumentException("model cannot be null or empty");
         }
@@ -54,9 +87,11 @@ public class AnthropicRequestMapper {
         request.topK = topK;
         request.stopSequences = stopSequences;
         request.stream = false;
+        request.thinking = thinking;
+        request.outputConfig = outputConfig;
 
         // Process messages like the original AnthropicMapper
-        List<AnthropicMessage> anthropicMessages = toAnthropicMessages(messages);
+        List<AnthropicMessage> anthropicMessages = toAnthropicMessages(messages, sendThinking);
         List<AnthropicSystemMessage> systemMessages = toAnthropicSystemMessages(messages);
 
         // Apply cache control if enabled
@@ -78,7 +113,31 @@ public class AnthropicRequestMapper {
         return request;
     }
 
+    /**
+     * Returns the {@code thinking} request object, or {@code null} when neither a type nor a budget is set,
+     * so that the request stays unchanged. Values are passed through as is: which combinations are accepted
+     * depends on the model, and the API reports invalid ones.
+     */
+    public static AnthropicThinking toThinking(
+            String thinkingType, Integer thinkingBudgetTokens, String thinkingDisplay) {
+        if (thinkingType == null && thinkingBudgetTokens == null) {
+            return null;
+        }
+        return new AnthropicThinking(thinkingType, thinkingBudgetTokens, thinkingDisplay);
+    }
+
+    /**
+     * Returns the {@code output_config} request object, or {@code null} when no effort is set.
+     */
+    public static AnthropicOutputConfig toOutputConfig(String effort) {
+        return effort == null ? null : new AnthropicOutputConfig(effort);
+    }
+
     public static List<AnthropicMessage> toAnthropicMessages(List<ChatMessage> messages) {
+        return toAnthropicMessages(messages, true);
+    }
+
+    public static List<AnthropicMessage> toAnthropicMessages(List<ChatMessage> messages, boolean sendThinking) {
         List<AnthropicMessage> anthropicMessages = new ArrayList<>();
         List<AnthropicContent> toolContents = new ArrayList<>();
 
@@ -97,7 +156,7 @@ public class AnthropicRequestMapper {
                     List<AnthropicContent> contents = toAnthropicMessageContents((UserMessage) message);
                     anthropicMessages.add(new AnthropicMessage(Constants.USER_ROLE, contents));
                 } else if (message instanceof AiMessage) {
-                    List<AnthropicContent> contents = toAnthropicMessageContents((AiMessage) message);
+                    List<AnthropicContent> contents = toAnthropicMessageContents((AiMessage) message, sendThinking);
                     anthropicMessages.add(new AnthropicMessage(Constants.ASSISTANT_ROLE, contents));
                 }
             }
@@ -146,8 +205,23 @@ public class AnthropicRequestMapper {
                 .collect(toList());
     }
 
-    private static List<AnthropicContent> toAnthropicMessageContents(AiMessage message) {
+    private static List<AnthropicContent> toAnthropicMessageContents(AiMessage message, boolean sendThinking) {
         List<AnthropicContent> contents = new ArrayList<>();
+
+        if (sendThinking) {
+            String signature = message.attribute(THINKING_SIGNATURE_KEY, String.class);
+            if (isNotNullOrBlank(signature)) {
+                // "thinking" is required by the API, so an empty string is sent when the model returned no text
+                contents.add(AnthropicContent.thinking(getOrDefault(message.thinking(), ""), signature));
+            }
+
+            if (message.attributes().containsKey(REDACTED_THINKING_KEY)) {
+                List<String> redactedThinkings = message.attribute(REDACTED_THINKING_KEY, List.class);
+                for (String redactedThinking : redactedThinkings) {
+                    contents.add(AnthropicContent.redactedThinking(redactedThinking));
+                }
+            }
+        }
 
         if (isNotNullOrBlank(message.text())) {
             contents.add(AnthropicContent.textContent(message.text()));

@@ -15,8 +15,10 @@ import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.vertexai.anthropic.internal.ValidationUtils;
+import dev.langchain4j.model.vertexai.anthropic.internal.api.AnthropicOutputConfig;
 import dev.langchain4j.model.vertexai.anthropic.internal.api.AnthropicRequest;
 import dev.langchain4j.model.vertexai.anthropic.internal.api.AnthropicResponse;
+import dev.langchain4j.model.vertexai.anthropic.internal.api.AnthropicThinking;
 import dev.langchain4j.model.vertexai.anthropic.internal.client.VertexAiAnthropicClient;
 import dev.langchain4j.model.vertexai.anthropic.internal.mapper.AnthropicRequestMapper;
 import dev.langchain4j.model.vertexai.anthropic.internal.mapper.AnthropicResponseMapper;
@@ -68,6 +70,10 @@ public class VertexAiAnthropicChatModel implements ChatModel, Closeable {
     private final Boolean logRequests;
     private final Boolean logResponses;
     private final Boolean enablePromptCaching;
+    private final AnthropicThinking thinking;
+    private final AnthropicOutputConfig outputConfig;
+    private final boolean returnThinking;
+    private final boolean sendThinking;
     private final List<ChatModelListener> listeners;
     private final String location;
 
@@ -86,6 +92,11 @@ public class VertexAiAnthropicChatModel implements ChatModel, Closeable {
         this.logRequests = getOrDefault(builder.logRequests, false);
         this.logResponses = getOrDefault(builder.logResponses, false);
         this.enablePromptCaching = getOrDefault(builder.enablePromptCaching, false);
+        this.thinking = AnthropicRequestMapper.toThinking(
+                builder.thinkingType, builder.thinkingBudgetTokens, builder.thinkingDisplay);
+        this.outputConfig = AnthropicRequestMapper.toOutputConfig(builder.effort);
+        this.returnThinking = getOrDefault(builder.returnThinking, false);
+        this.sendThinking = getOrDefault(builder.sendThinking, true);
         this.listeners = builder.listeners != null ? List.copyOf(builder.listeners) : List.of();
         this.location = ensureNotBlank(builder.location, "location");
     }
@@ -127,7 +138,10 @@ public class VertexAiAnthropicChatModel implements ChatModel, Closeable {
                                     && !parameters.stopSequences().isEmpty()
                             ? parameters.stopSequences()
                             : stopSequences,
-                    enablePromptCaching);
+                    enablePromptCaching,
+                    thinking,
+                    outputConfig,
+                    sendThinking);
 
             if (logRequests) {
                 logger.debug("Anthropic request: {}", anthropicRequest);
@@ -139,7 +153,7 @@ public class VertexAiAnthropicChatModel implements ChatModel, Closeable {
                 logger.debug("Anthropic response: {}", anthropicResponse);
             }
 
-            return AnthropicResponseMapper.toChatResponse(anthropicResponse);
+            return AnthropicResponseMapper.toChatResponse(anthropicResponse, returnThinking);
         } catch (IOException e) {
             throw VertexAiAnthropicExceptionMapper.INSTANCE.mapException(e);
         }
@@ -179,6 +193,12 @@ public class VertexAiAnthropicChatModel implements ChatModel, Closeable {
         private Boolean logRequests;
         private Boolean logResponses;
         private Boolean enablePromptCaching;
+        private String thinkingType;
+        private Integer thinkingBudgetTokens;
+        private String thinkingDisplay;
+        private String effort;
+        private Boolean returnThinking;
+        private Boolean sendThinking;
         private List<ChatModelListener> listeners;
         private GoogleCredentials credentials;
 
@@ -261,6 +281,115 @@ public class VertexAiAnthropicChatModel implements ChatModel, Closeable {
          */
         public VertexAiAnthropicChatModelBuilder enablePromptCaching(Boolean enablePromptCaching) {
             this.enablePromptCaching = enablePromptCaching;
+            return this;
+        }
+
+        /**
+         * Sets the {@code type} of the <a href="https://platform.claude.com/docs/en/build-with-claude/extended-thinking">thinking</a>
+         * request parameter, for example {@code "adaptive"}, {@code "disabled"} or {@code "enabled"}.
+         * <p>
+         * When neither this nor {@link #thinkingBudgetTokens(Integer)} is set, no {@code thinking} parameter is sent
+         * and the model uses its default. The value is sent as is; which types are accepted depends on the model.
+         *
+         * @see #thinkingBudgetTokens(Integer)
+         * @see #thinkingDisplay(String)
+         * @see #effort(String)
+         */
+        public VertexAiAnthropicChatModelBuilder thinkingType(String thinkingType) {
+            this.thinkingType = thinkingType;
+            return this;
+        }
+
+        /**
+         * Sets the {@code budget_tokens} of the thinking request parameter. Used with thinking type {@code "enabled"},
+         * which only older models accept; current models use {@code "adaptive"} thinking together with
+         * {@link #effort(String)} instead.
+         *
+         * @see #thinkingType(String)
+         */
+        public VertexAiAnthropicChatModelBuilder thinkingBudgetTokens(Integer thinkingBudgetTokens) {
+            this.thinkingBudgetTokens = thinkingBudgetTokens;
+            return this;
+        }
+
+        /**
+         * Controls whether the API returns readable thinking text next to the thinking signature.
+         * <p>
+         * Valid values:
+         * <ul>
+         *     <li>{@code "summarized"}: thinking blocks contain a readable summary of the reasoning.</li>
+         *     <li>{@code "omitted"}: thinking blocks contain an empty thinking text,
+         *     only the encrypted signature is returned.</li>
+         * </ul>
+         * When this is not set, the API picks a default that depends on the model:
+         * recent Claude models default to {@code "omitted"}, older ones to {@code "summarized"}.
+         * Set it to {@code "summarized"} whenever the thinking text itself is needed,
+         * for example in order to show it to the end user.
+         * Only sent together with {@link #thinkingType(String)} or {@link #thinkingBudgetTokens(Integer)}.
+         * <p>
+         * The model thinks and is billed the same way in both cases;
+         * only the visibility of the thinking text changes.
+         *
+         * @see #thinkingType(String)
+         * @see #returnThinking(Boolean)
+         */
+        public VertexAiAnthropicChatModelBuilder thinkingDisplay(String thinkingDisplay) {
+            this.thinkingDisplay = thinkingDisplay;
+            return this;
+        }
+
+        /**
+         * Sets the <a href="https://platform.claude.com/docs/en/build-with-claude/effort">effort</a>
+         * ({@code output_config.effort}), for example {@code "low"}, {@code "medium"}, {@code "high"},
+         * {@code "xhigh"} or {@code "max"}. When not set, the model uses its default.
+         * The value is sent as is; which levels are accepted depends on the model.
+         *
+         * @see #thinkingType(String)
+         */
+        public VertexAiAnthropicChatModelBuilder effort(String effort) {
+            this.effort = effort;
+            return this;
+        }
+
+        /**
+         * Controls whether to return thinking/reasoning text (if available) inside {@link dev.langchain4j.data.message.AiMessage#thinking()}.
+         * Please note that this does not enable thinking/reasoning for the LLM;
+         * it only controls whether to parse the {@code thinking} field from the API response
+         * and return it inside the {@link dev.langchain4j.data.message.AiMessage}.
+         * <p>
+         * Disabled by default.
+         * If enabled, the thinking text will be stored within the {@code AiMessage} and may be persisted.
+         * If enabled, thinking signatures will also be stored and returned inside the
+         * {@link dev.langchain4j.data.message.AiMessage#attributes()}.
+         * <p>
+         * Please note that {@code AiMessage#thinking()} stays empty when the API returns no thinking text,
+         * which is the default for recent Claude models. See {@link #thinkingDisplay(String)}.
+         * <p>
+         * Enable this to retain thinking for replay when sending tool results (see {@link #sendThinking(Boolean)}).
+         *
+         * @see #thinkingType(String)
+         * @see #thinkingBudgetTokens(Integer)
+         * @see #thinkingDisplay(String)
+         * @see #sendThinking(Boolean)
+         */
+        public VertexAiAnthropicChatModelBuilder returnThinking(Boolean returnThinking) {
+            this.returnThinking = returnThinking;
+            return this;
+        }
+
+        /**
+         * Controls whether to send thinking/reasoning text to the LLM in follow-up requests.
+         * <p>
+         * Enabled by default.
+         * Thinking text is sent only when the message contains a thinking signature.
+         * Stored redacted thinking blocks are also sent.
+         *
+         * @see #thinkingType(String)
+         * @see #thinkingBudgetTokens(Integer)
+         * @see #returnThinking(Boolean)
+         */
+        public VertexAiAnthropicChatModelBuilder sendThinking(Boolean sendThinking) {
+            this.sendThinking = sendThinking;
             return this;
         }
 
