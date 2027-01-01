@@ -638,6 +638,9 @@ public class AgentUtil {
                 default -> value;
             };
         }
+        if ("java.lang.String".equals(type.getName()) && !(value instanceof String)) {
+            return Json.toJson(value);
+        }
         if (value instanceof Map && !Map.class.isAssignableFrom(type)) {
             return readArgument(Json.toJson(value), declaredType, argumentName);
         }

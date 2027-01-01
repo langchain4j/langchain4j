@@ -7,8 +7,10 @@ import dev.langchain4j.agent.tool.P;
 import dev.langchain4j.agentic.agent.AgentInvocationException;
 import dev.langchain4j.agentic.planner.AgentArgument;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
+import dev.langchain4j.internal.Json;
 import java.lang.reflect.Method;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -86,6 +88,42 @@ class AgentUtilTest {
                 AgentUtil.agentInvocationArguments(scope, List.of(new AgentArgument(Boolean.class, "flag")));
 
         assertThat(args.positionalArgs()[0]).isEqualTo(true);
+    }
+
+    @Test
+    void should_coerce_boolean_to_string() throws Exception {
+        should_coerce_json_value_to_string(Boolean.TRUE);
+    }
+
+    @Test
+    void should_coerce_list_to_string() throws Exception {
+        should_coerce_json_value_to_string(List.of("cats", "dogs"));
+    }
+
+    @Test
+    void should_coerce_map_to_string() throws Exception {
+        should_coerce_json_value_to_string(Map.of("title", "cats", "pages", 3));
+    }
+
+    private void should_coerce_json_value_to_string(Object value) throws Exception {
+        DefaultAgenticScope scope = DefaultAgenticScope.ephemeralAgenticScope();
+        scope.writeState("topic", value);
+
+        AgentInvocationArguments args =
+                AgentUtil.agentInvocationArguments(scope, List.of(new AgentArgument(String.class, "topic")));
+
+        assertThat(args.positionalArgs()[0]).isEqualTo(Json.toJson(value));
+    }
+
+    @Test
+    void should_coerce_integer_to_string() throws Exception {
+        DefaultAgenticScope scope = DefaultAgenticScope.ephemeralAgenticScope();
+        scope.writeState("count", 12);
+
+        AgentInvocationArguments args =
+                AgentUtil.agentInvocationArguments(scope, List.of(new AgentArgument(String.class, "count")));
+
+        assertThat(args.positionalArgs()[0]).isEqualTo("12");
     }
 
     @Test
