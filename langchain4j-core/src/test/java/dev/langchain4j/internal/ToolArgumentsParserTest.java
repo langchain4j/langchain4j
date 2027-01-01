@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.langchain4j.exception.ToolArgumentsException;
+import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -83,6 +84,21 @@ class ToolArgumentsParserTest {
                 .containsEntry("foo", "bar")
                 .containsEntry("qux", 12)
                 .containsEntry("abc", 1.23);
+    }
+
+    @Test
+    void argumentsAsExactMap_preserves_decimal_digits_and_leaves_other_values_unchanged() {
+        Map<String, Object> arguments = ToolArgumentsParser.argumentsAsExactMap(
+                "{\"foo\":\"bar\", \"qux\": 12, \"abc\": 0.10000000000000001, \"nested\": [{\"x\": 2.5000000000000001}],}");
+
+        assertThat(arguments)
+                .containsEntry("foo", "bar")
+                .containsEntry("qux", 12)
+                .containsEntry("abc", new BigDecimal("0.10000000000000001"));
+        List<?> nested = (List<?>) arguments.get("nested");
+        assertThat(((Map<?, ?>) nested.get(0)).get("x")).isEqualTo(new BigDecimal("2.5000000000000001"));
+        assertThat(ToolArgumentsParser.argumentsAsExactMap("null")).isEmpty();
+        assertThat(ToolArgumentsParser.argumentsAsExactMap(" ")).isEmpty();
     }
 
     @Test

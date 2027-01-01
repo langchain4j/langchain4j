@@ -1,14 +1,13 @@
 package dev.langchain4j.internal;
 
+import static dev.langchain4j.spi.ServiceHelper.loadFactory;
+
 import dev.langchain4j.Internal;
 import dev.langchain4j.exception.JsonException;
 import dev.langchain4j.exception.JsonReadException;
 import dev.langchain4j.exception.JsonWriteException;
 import dev.langchain4j.spi.json.JsonCodecFactory;
-
 import java.lang.reflect.Type;
-
-import static dev.langchain4j.spi.ServiceHelper.loadFactory;
 
 /**
  * JSON helper class. It is supposed to be used by "tools" and "structured output" functionalities.
@@ -16,8 +15,7 @@ import static dev.langchain4j.spi.ServiceHelper.loadFactory;
 @Internal
 public class Json {
 
-    private Json() {
-    }
+    private Json() {}
 
     /**
      * The abstract JSON codec interface.
@@ -69,6 +67,28 @@ public class Json {
          *         implementation that reports the typed exceptions; otherwise a {@link RuntimeException}.
          */
         <T> T fromJson(String json, Type type);
+
+        /**
+         * Convert the given JSON string to an object of the given type, reading every floating-point JSON
+         * number as a {@link java.math.BigDecimal} when the target type does not determine the numeric Java
+         * type (for example {@code Object}, {@code Map<String, Object>} or {@code List<Object>}).
+         * This keeps the decimal digits of the JSON text exactly as written, instead of rounding them to the
+         * nearest {@code double} (for example {@code 0.10000000000000001} would otherwise become {@code 0.1}).
+         * Integral numbers, strings, booleans and null are read as by {@link #fromJson(String, Type)}.
+         *
+         * <p>The default implementation delegates to {@link #fromJson(String, Type)}; implementations that can
+         * preserve the decimal digits override it.
+         *
+         * @param json the JSON string.
+         * @param type the type of the object.
+         * @param <T>  the type of the object.
+         * @return the object.
+         * @throws JsonReadException if the JSON is malformed or does not describe the given type, from an
+         *         implementation that reports the typed exceptions; otherwise a {@link RuntimeException}.
+         */
+        default <T> T fromJsonWithBigDecimalsForFloats(String json, Type type) {
+            return fromJson(json, type);
+        }
     }
 
     private static final JsonCodec CODEC = loadCodec();
@@ -119,5 +139,22 @@ public class Json {
      */
     public static <T> T fromJson(String json, Type type) {
         return CODEC.fromJson(json, type);
+    }
+
+    /**
+     * Convert the given JSON string to an object of the given type, reading every floating-point JSON number
+     * as a {@link java.math.BigDecimal} when the target type does not determine the numeric Java type.
+     * Unlike {@link #fromJson(String, Type)}, this keeps the decimal digits of the JSON text exactly as written
+     * instead of rounding them to the nearest {@code double}.
+     *
+     * @param json the JSON string.
+     * @param type the type of the object.
+     * @param <T>  the type of the object.
+     * @return the object.
+     * @throws JsonReadException if the JSON is malformed or does not describe the given type, from an
+     *         implementation that reports the typed exceptions; otherwise a {@link RuntimeException}.
+     */
+    public static <T> T fromJsonWithBigDecimalsForFloats(String json, Type type) {
+        return CODEC.fromJsonWithBigDecimalsForFloats(json, type);
     }
 }

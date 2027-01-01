@@ -3,6 +3,7 @@ package dev.langchain4j.internal;
 import static com.fasterxml.jackson.annotation.JsonAutoDetect.Visibility.ANY;
 import static com.fasterxml.jackson.annotation.PropertyAccessor.FIELD;
 import static com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES;
+import static com.fasterxml.jackson.databind.DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS;
 import static com.fasterxml.jackson.databind.MapperFeature.ACCEPT_CASE_INSENSITIVE_ENUMS;
 import static com.fasterxml.jackson.databind.SerializationFeature.INDENT_OUTPUT;
 import static java.time.format.DateTimeFormatter.ISO_LOCAL_DATE;
@@ -13,7 +14,6 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.AnnotationIntrospector;
 import com.fasterxml.jackson.databind.DeserializationContext;
 import com.fasterxml.jackson.databind.JsonDeserializer;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -23,10 +23,10 @@ import com.fasterxml.jackson.databind.cfg.MapperConfig;
 import com.fasterxml.jackson.databind.introspect.AnnotatedClass;
 import com.fasterxml.jackson.databind.introspect.AnnotationIntrospectorPair;
 import com.fasterxml.jackson.databind.introspect.NopAnnotationIntrospector;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.jsontype.NamedType;
 import com.fasterxml.jackson.databind.jsontype.TypeResolverBuilder;
 import com.fasterxml.jackson.databind.jsontype.impl.StdTypeResolverBuilder;
-import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.fasterxml.jackson.databind.ser.std.StdSerializer;
 import dev.langchain4j.Internal;
@@ -48,6 +48,7 @@ import java.util.Optional;
 class JacksonJsonCodec implements Json.JsonCodec {
 
     private final ObjectMapper objectMapper;
+    private final ObjectMapper objectMapperWithBigDecimalsForFloats;
 
     private static ObjectMapper createObjectMapper() {
 
@@ -148,7 +149,8 @@ class JacksonJsonCodec implements Json.JsonCodec {
         // having to add @JsonTypeInfo+@JsonSubTypes. We synthesize equivalent metadata via a
         // custom AnnotationIntrospector consulted ahead of Jackson's default one.
         mapper.setAnnotationIntrospector(AnnotationIntrospectorPair.pair(
-                new SealedTypePolymorphicIntrospector(), mapper.getDeserializationConfig().getAnnotationIntrospector()));
+                new SealedTypePolymorphicIntrospector(),
+                mapper.getDeserializationConfig().getAnnotationIntrospector()));
         return mapper;
     }
 
@@ -159,6 +161,7 @@ class JacksonJsonCodec implements Json.JsonCodec {
      */
     public JacksonJsonCodec(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
+        this.objectMapperWithBigDecimalsForFloats = objectMapper.copy().enable(USE_BIG_DECIMAL_FOR_FLOATS);
     }
 
     /**
@@ -194,6 +197,16 @@ class JacksonJsonCodec implements Json.JsonCodec {
     public <T> T fromJson(String json, Type type) {
         try {
             return objectMapper.readValue(json, objectMapper.constructType(type));
+        } catch (JsonProcessingException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    @Override
+    public <T> T fromJsonWithBigDecimalsForFloats(String json, Type type) {
+        try {
+            return objectMapperWithBigDecimalsForFloats.readValue(
+                    json, objectMapperWithBigDecimalsForFloats.constructType(type));
         } catch (JsonProcessingException e) {
             throw new RuntimeException(e);
         }
