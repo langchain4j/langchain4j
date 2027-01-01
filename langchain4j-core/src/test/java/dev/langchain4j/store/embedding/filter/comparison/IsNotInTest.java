@@ -6,6 +6,7 @@ import static org.assertj.core.api.AssertionsForClassTypes.assertThatThrownBy;
 import dev.langchain4j.data.document.Metadata;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class IsNotInTest {
@@ -35,6 +36,46 @@ class IsNotInTest {
         IsNotIn isNotIn = new IsNotIn("key", List.of("value1", "value2"));
         Metadata metadata = new Metadata(Map.of("key", "value3"));
         assertThat(isNotIn.test(metadata)).isTrue();
+    }
+
+    @Test
+    void shouldCompareOnlyCompatibleValuesInMixedCollection() {
+        IsNotIn isNotIn = new IsNotIn("key", List.of(1, "text"));
+
+        assertThat(isNotIn.test(Metadata.from("key", "text"))).isFalse();
+        assertThat(isNotIn.test(Metadata.from("key", "1"))).isTrue();
+        assertThat(isNotIn.test(new Metadata().put("key", 1))).isFalse();
+        assertThat(isNotIn.test(new Metadata().put("key", 2))).isTrue();
+    }
+
+    @Test
+    void shouldCompareMixedNumbersWithoutParsingStrings() {
+        IsNotIn isNotIn = new IsNotIn("key", List.of(1, 2L, "3"));
+
+        assertThat(isNotIn.test(new Metadata().put("key", 2.0))).isFalse();
+        assertThat(isNotIn.test(new Metadata().put("key", 3))).isTrue();
+        assertThat(isNotIn.test(new Metadata().put("key", Double.NaN))).isTrue();
+    }
+
+    @Test
+    void shouldCompareBothUUIDsAndPlainStrings() {
+        String uuidText = "ABCDEFAB-1234-5678-9ABC-0123456789AB";
+        UUID uuid = UUID.fromString(uuidText);
+        IsNotIn isNotIn = new IsNotIn("key", List.of(uuid, "text"));
+
+        assertThat(isNotIn.test(new Metadata().put("key", uuid))).isFalse();
+        assertThat(isNotIn.test(Metadata.from("key", uuidText))).isFalse();
+        assertThat(isNotIn.test(Metadata.from("key", "text"))).isFalse();
+        assertThat(isNotIn.test(Metadata.from("key", "other"))).isTrue();
+    }
+
+    @Test
+    void shouldThrowWhenNoComparisonValueIsCompatible() {
+        IsNotIn isNotIn = new IsNotIn("key", List.of(1, true));
+
+        assertThatThrownBy(() -> isNotIn.test(Metadata.from("key", "text")))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessageStartingWith("Type mismatch:");
     }
 
     @Test

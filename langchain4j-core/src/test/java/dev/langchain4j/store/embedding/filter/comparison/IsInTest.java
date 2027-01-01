@@ -39,6 +39,66 @@ class IsInTest {
     }
 
     @Test
+    void shouldCompareOnlyCompatibleValuesInMixedCollection() {
+        IsIn isIn = new IsIn("key", List.of(1, "text"));
+
+        assertThat(isIn.test(Metadata.from("key", "text"))).isTrue();
+        assertThat(isIn.test(Metadata.from("key", "1"))).isFalse();
+        assertThat(isIn.test(new Metadata().put("key", 1))).isTrue();
+        assertThat(isIn.test(new Metadata().put("key", 2))).isFalse();
+    }
+
+    @Test
+    void shouldCompareMixedNumbersWithoutParsingStrings() {
+        IsIn isIn = new IsIn("key", List.of(1, 2L, "3"));
+
+        assertThat(isIn.test(new Metadata().put("key", 2.0))).isTrue();
+        assertThat(isIn.test(new Metadata().put("key", 3))).isFalse();
+        assertThat(isIn.test(new Metadata().put("key", Double.NaN))).isFalse();
+    }
+
+    @Test
+    void shouldCompareBothUUIDsAndPlainStrings() {
+        String uuidText = "ABCDEFAB-1234-5678-9ABC-0123456789AB";
+        UUID uuid = UUID.fromString(uuidText);
+        IsIn isIn = new IsIn("key", List.of(uuid, "text"));
+
+        assertThat(isIn.test(new Metadata().put("key", uuid))).isTrue();
+        assertThat(isIn.test(Metadata.from("key", uuidText))).isTrue();
+        assertThat(isIn.test(Metadata.from("key", "text"))).isTrue();
+        assertThat(isIn.test(Metadata.from("key", "other"))).isFalse();
+    }
+
+    @Test
+    void shouldMatchEitherUUIDInMixedCollection() {
+        UUID first = new UUID(0, 1);
+        UUID second = new UUID(0, 2);
+        IsIn isIn = new IsIn("key", List.of(first, "text", second));
+
+        assertThat(isIn.test(Metadata.from("key", first.toString()))).isTrue();
+        assertThat(isIn.test(Metadata.from("key", second.toString()))).isTrue();
+        assertThat(isIn.test(Metadata.from("key", "other"))).isFalse();
+    }
+
+    @Test
+    void shouldRejectInvalidUUIDTextWhenComparingOnlyWithUUIDs() {
+        IsIn isIn = new IsIn("key", List.of(UUID.randomUUID()));
+
+        assertThatThrownBy(() -> isIn.test(Metadata.from("key", "text")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Invalid UUID string: text");
+    }
+
+    @Test
+    void shouldThrowWhenNoComparisonValueIsCompatible() {
+        IsIn isIn = new IsIn("key", List.of(1, true));
+
+        assertThatThrownBy(() -> isIn.test(Metadata.from("key", "text")))
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessageStartingWith("Type mismatch:");
+    }
+
+    @Test
     void shouldReturnTrueWhenActualValueIsUUIDAsString() {
         UUID uuid = UUID.randomUUID();
         IsIn isIn = new IsIn("key", List.of(uuid));
