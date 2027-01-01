@@ -1,15 +1,14 @@
 package dev.langchain4j.rag.content.aggregator;
 
-import dev.langchain4j.rag.content.Content;
+import static dev.langchain4j.internal.ValidationUtils.ensureBetween;
 
+import dev.langchain4j.rag.content.Content;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-
-import static dev.langchain4j.internal.ValidationUtils.ensureBetween;
 
 /**
  * Implementation of Reciprocal Rank Fusion.
@@ -54,7 +53,7 @@ public class ReciprocalRankFuser {
                 Content content = singleListOfContent.get(i);
                 double currentScore = scores.getOrDefault(content, 0.0);
                 int rank = i + 1;
-                double newScore = currentScore + 1.0 / (k + rank);
+                double newScore = currentScore + 1.0 / ((double) k + rank);
                 scores.put(content, newScore);
             }
         }
