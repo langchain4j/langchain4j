@@ -25,6 +25,10 @@ https://localai.io/
 - `LocalAiLanguageModel`
 - `LocalAiStreamingLanguageModel`
 
+For HTTP errors, `LocalAiStreamingChatModel` passes the same exception types to
+`StreamingChatResponseHandler.onError` that `LocalAiChatModel` throws.
+For example, HTTP 429 produces a `RateLimitException` with the original `HttpException` as its cause.
+
 
 ## Examples
 
