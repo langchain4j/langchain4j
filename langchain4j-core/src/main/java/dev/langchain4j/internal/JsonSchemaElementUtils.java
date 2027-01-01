@@ -471,7 +471,7 @@ public class JsonSchemaElementUtils {
             if (jsonEnumSchema.description() != null) {
                 map.put("description", jsonEnumSchema.description());
             }
-            map.put("enum", jsonEnumSchema.enumValues());
+            putEnumValues(map, jsonEnumSchema.enumValues(), strict && enumType == null, required);
             return map;
         } else if (jsonSchemaElement instanceof JsonStringSchema jsonStringSchema) {
             Map<String, Object> map = new LinkedHashMap<>();
