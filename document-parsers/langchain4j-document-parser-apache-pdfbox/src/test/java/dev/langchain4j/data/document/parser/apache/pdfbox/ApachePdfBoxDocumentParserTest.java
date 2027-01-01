@@ -1,8 +1,17 @@
 package dev.langchain4j.data.document.parser.apache.pdfbox;
 
+import static java.nio.charset.StandardCharsets.US_ASCII;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
 import dev.langchain4j.data.document.BlankDocumentException;
 import dev.langchain4j.data.document.Document;
 import dev.langchain4j.data.document.DocumentParser;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import org.apache.pdfbox.cos.COSName;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
@@ -15,17 +24,6 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
-
-import static java.nio.charset.StandardCharsets.US_ASCII;
-
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class ApachePdfBoxDocumentParserTest {
 
@@ -46,11 +44,28 @@ class ApachePdfBoxDocumentParserTest {
     void should_throw_BlankDocumentException() {
         try (InputStream inputStream = getClass().getClassLoader().getResourceAsStream("blank-file.pdf")) {
             DocumentParser parser = new ApachePdfBoxDocumentParser();
-            assertThatThrownBy(() -> parser.parse(inputStream))
-                    .isExactlyInstanceOf(BlankDocumentException.class);
+            assertThatThrownBy(() -> parser.parse(inputStream)).isExactlyInstanceOf(BlankDocumentException.class);
         } catch (IOException e) {
             throw new RuntimeException(e);
         }
+    }
+
+    @Test
+    void should_throw_BlankDocumentException_for_empty_input() {
+        DocumentParser parser = new ApachePdfBoxDocumentParser();
+
+        assertThatThrownBy(() -> parser.parse(new ByteArrayInputStream(new byte[0])))
+                .isExactlyInstanceOf(BlankDocumentException.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"   \n", "not a PDF"})
+    void should_fail_for_input_that_is_not_a_pdf(String content) {
+        DocumentParser parser = new ApachePdfBoxDocumentParser();
+
+        assertThatThrownBy(() -> parser.parse(new ByteArrayInputStream(content.getBytes(US_ASCII))))
+                .isExactlyInstanceOf(RuntimeException.class)
+                .hasCauseInstanceOf(IOException.class);
     }
 
     @Test

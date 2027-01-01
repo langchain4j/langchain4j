@@ -1,9 +1,16 @@
 package dev.langchain4j.data.document.parser.apache.pdfbox;
 
+import static dev.langchain4j.internal.Exceptions.illegalArgument;
+import static dev.langchain4j.internal.Utils.getOrDefault;
+import static dev.langchain4j.internal.Utils.isNullOrBlank;
+
 import dev.langchain4j.data.document.BlankDocumentException;
 import dev.langchain4j.data.document.Document;
 import dev.langchain4j.data.document.DocumentParser;
 import dev.langchain4j.data.document.Metadata;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.Writer;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDDocumentInformation;
@@ -11,14 +18,6 @@ import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.apache.pdfbox.text.TextPosition;
 import org.jspecify.annotations.Nullable;
-
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.Writer;
-
-import static dev.langchain4j.internal.Exceptions.illegalArgument;
-import static dev.langchain4j.internal.Utils.getOrDefault;
-import static dev.langchain4j.internal.Utils.isNullOrBlank;
 
 /**
  * Parses a PDF file into a {@link Document} using the Apache PDFBox library.
@@ -104,8 +103,8 @@ public class ApachePdfBoxDocumentParser implements DocumentParser {
      */
     protected ApachePdfBoxDocumentParser(Builder builder) {
         this.includeMetadata = getOrDefault(builder.includeMetadata, false);
-        this.maxCharacters = ensureValidLimit(
-                getOrDefault(builder.maxCharacters, DEFAULT_MAX_CHARACTERS), "maxCharacters");
+        this.maxCharacters =
+                ensureValidLimit(getOrDefault(builder.maxCharacters, DEFAULT_MAX_CHARACTERS), "maxCharacters");
         this.maxCharactersPerPage = ensureValidLimit(
                 getOrDefault(builder.maxCharactersPerPage, DEFAULT_MAX_CHARACTERS_PER_PAGE), "maxCharactersPerPage");
     }
@@ -130,16 +129,25 @@ public class ApachePdfBoxDocumentParser implements DocumentParser {
 
     @Override
     public Document parse(InputStream inputStream) {
-        try (PDDocument pdfDocument = Loader.loadPDF(inputStream.readAllBytes())) {
+        byte[] bytes;
+        try {
+            bytes = inputStream.readAllBytes();
+        } catch (IOException e) {
+            throw new RuntimeException(e);
+        }
+        if (bytes.length == 0) {
+            // PDFBox fails on empty input with "End-of-File, expected line at offset 0"
+            throw new BlankDocumentException();
+        }
+
+        try (PDDocument pdfDocument = Loader.loadPDF(bytes)) {
             LimitedWriter writer = new LimitedWriter(maxCharacters);
             new LimitedTextStripper(maxCharacters, maxCharactersPerPage).writeText(pdfDocument, writer);
             String text = writer.toString();
             if (isNullOrBlank(text)) {
                 throw new BlankDocumentException();
             }
-            return includeMetadata
-                    ? Document.from(text, toMetadata(pdfDocument))
-                    : Document.from(text);
+            return includeMetadata ? Document.from(text, toMetadata(pdfDocument)) : Document.from(text);
         } catch (IOException e) {
             throw new RuntimeException(e);
         }
