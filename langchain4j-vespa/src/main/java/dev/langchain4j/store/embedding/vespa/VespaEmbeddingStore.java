@@ -50,8 +50,9 @@ public class VespaEmbeddingStore implements EmbeddingStore<TextSegment> {
 
     // SNAKE_CASE matches the @JsonNaming that Record.Fields still carries for Retrofit's own mapper,
     // so both paths agree whichever JSON library backs this codec.
-    private static final Json.JsonCodec CODEC = ProviderJson.codec(
-            ProviderJsonSpec.builder().propertyNaming(ProviderJsonSpec.PropertyNaming.SNAKE_CASE).build());
+    private static final Json.JsonCodec CODEC = ProviderJson.codec(ProviderJsonSpec.builder()
+            .propertyNaming(ProviderJsonSpec.PropertyNaming.SNAKE_CASE)
+            .build());
 
     private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(5);
     static final String DEFAULT_NAMESPACE = "namespace";
@@ -99,7 +100,8 @@ public class VespaEmbeddingStore implements EmbeddingStore<TextSegment> {
      *                     <a href="https://docs.vespa.ai/en/operations/batch-delete.html">here</a>
      * @param rankProfile  rank profile from your .sd schema. Provided example schema configures cosine similarity match
      * @param targetHits   sets the number of hits (10 is default) exposed to the real Vespa's first-phase ranking
-     *                     function per content node, find more details
+     *                     function per content node. If a search requests more results
+     *                     ({@code maxResults}), that number is used instead. Find more details
      *                     <a href="https://docs.vespa.ai/en/nearest-neighbor-search.html#querying-using-nearestneighbor-query-operator">here</a>.
      * @param avoidDups    if true (default), then <code>VespaEmbeddingStore</code> will generate a hashed ID based on
      *                     provided text segment, which avoids duplicated entries in DB.
@@ -190,9 +192,7 @@ public class VespaEmbeddingStore implements EmbeddingStore<TextSegment> {
             }
 
             jsonFeeder.feedMany(
-                    new ByteArrayInputStream(
-                            CODEC.toJson(records).getBytes()),
-                    new JsonFeeder.ResultCallback() {
+                    new ByteArrayInputStream(CODEC.toJson(records).getBytes()), new JsonFeeder.ResultCallback() {
                         @Override
                         public void onNextResult(Result result, FeedException error) {
                             if (error != null) {
@@ -225,7 +225,7 @@ public class VespaEmbeddingStore implements EmbeddingStore<TextSegment> {
         try {
             String searchQuery = Q.select(FIELD_NAME_DOCUMENT_ID, FIELD_NAME_TEXT_SEGMENT, FIELD_NAME_VECTOR)
                     .from(documentType)
-                    .where(buildNearestNeighbor())
+                    .where(buildNearestNeighbor(request.maxResults()))
                     .fix()
                     .hits(request.maxResults())
                     .ranking(rankProfile)
@@ -311,9 +311,11 @@ public class VespaEmbeddingStore implements EmbeddingStore<TextSegment> {
         return new Record(documentId.toString(), null, new Fields(null, text, new Vector(embedding.vectorAsList())));
     }
 
-    private NearestNeighbor buildNearestNeighbor() {
+    private NearestNeighbor buildNearestNeighbor(int maxResults) {
         NearestNeighbor nb = Q.nearestNeighbor(FIELD_NAME_VECTOR, "q");
-        nb.annotate(A.a("targetHits", targetHits));
+        // Approximate (HNSW) search exposes exactly targetHits hits to ranking,
+        // so a lower value would cap the number of results below maxResults.
+        nb.annotate(A.a("targetHits", Math.max(targetHits, maxResults)));
         return nb;
     }
 
@@ -404,7 +406,8 @@ public class VespaEmbeddingStore implements EmbeddingStore<TextSegment> {
 
         /**
          * @param targetHits sets the number of hits (10 is default) exposed to the real Vespa's first-phase ranking
-         *                   function per content node, find more details
+         *                   function per content node. If a search requests more results
+         *                   ({@code maxResults}), that number is used instead. Find more details
          *                   <a href="https://docs.vespa.ai/en/nearest-neighbor-search.html#querying-using-nearestneighbor-query-operator">here</a>.
          */
         public Builder targetHits(Integer targetHits) {

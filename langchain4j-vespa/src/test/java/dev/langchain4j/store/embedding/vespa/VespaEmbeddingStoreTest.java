@@ -1,7 +1,9 @@
 package dev.langchain4j.store.embedding.vespa;
 
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.anyRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.anyUrl;
+import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static dev.langchain4j.store.embedding.filter.MetadataFilterBuilder.metadataKey;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -12,10 +14,14 @@ import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.store.embedding.EmbeddingSearchRequest;
 import java.lang.reflect.Field;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Paths;
 import java.time.Duration;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class VespaEmbeddingStoreTest {
 
@@ -121,9 +127,8 @@ class VespaEmbeddingStoreTest {
         WireMockServer wireMockServer = new WireMockServer(0);
         wireMockServer.start();
         try {
-            VespaEmbeddingStore store = VespaEmbeddingStore.builder()
-                    .url(wireMockServer.baseUrl())
-                    .build();
+            VespaEmbeddingStore store =
+                    VespaEmbeddingStore.builder().url(wireMockServer.baseUrl()).build();
 
             EmbeddingSearchRequest request = EmbeddingSearchRequest.builder()
                     .queryEmbedding(Embedding.from(new float[] {1f, 2f}))
@@ -136,6 +141,41 @@ class VespaEmbeddingStoreTest {
                             + "Use an embedding store that supports filtering by metadata.");
 
             wireMockServer.verify(0, anyRequestedFor(anyUrl()));
+        } finally {
+            wireMockServer.stop();
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "10, 3, 10", // maxResults below targetHits: targetHits is kept
+        "10, 20, 20", // maxResults above targetHits: targetHits is raised to maxResults
+        "50, 20, 50"
+    })
+    void should_request_at_least_max_results_as_target_hits(int targetHits, int maxResults, int expectedTargetHits) {
+        WireMockServer wireMockServer = new WireMockServer(0);
+        wireMockServer.start();
+        try {
+            wireMockServer.stubFor(get(anyUrl())
+                    .willReturn(aResponse()
+                            .withHeader("Content-Type", "application/json")
+                            .withBody("{\"root\":{\"children\":[]}}")));
+
+            VespaEmbeddingStore store = VespaEmbeddingStore.builder()
+                    .url(wireMockServer.baseUrl())
+                    .targetHits(targetHits)
+                    .build();
+
+            store.search(EmbeddingSearchRequest.builder()
+                    .queryEmbedding(Embedding.from(new float[] {1f, 2f}))
+                    .maxResults(maxResults)
+                    .build());
+
+            String url = URLDecoder.decode(
+                    wireMockServer.getAllServeEvents().get(0).getRequest().getUrl(), StandardCharsets.UTF_8);
+            assertThat(url)
+                    .contains("[{\"targetHits\":" + expectedTargetHits + "}]nearestNeighbor(vector, q)")
+                    .contains("&hits=" + maxResults + "&");
         } finally {
             wireMockServer.stop();
         }
