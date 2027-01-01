@@ -8,6 +8,7 @@ import static java.util.stream.Collectors.toList;
 
 import com.azure.core.credential.AzureKeyCredential;
 import com.azure.core.credential.TokenCredential;
+import com.azure.core.http.HttpClient;
 import com.azure.search.documents.SearchClient;
 import com.azure.search.documents.SearchClientBuilder;
 import com.azure.search.documents.indexes.SearchIndexClient;
@@ -64,6 +65,8 @@ public abstract class AbstractAzureAiSearchEmbeddingStore implements EmbeddingSt
 
     protected List<String> metadataFieldNames = List.of();
 
+    protected HttpClient httpClient;
+
     private boolean defaultIndex;
 
     protected void initialize(
@@ -75,6 +78,28 @@ public abstract class AbstractAzureAiSearchEmbeddingStore implements EmbeddingSt
             SearchIndex index,
             String indexName,
             AzureAiSearchFilterMapper filterMapper) {
+        initialize(
+                endpoint,
+                keyCredential,
+                tokenCredential,
+                createOrUpdateIndex,
+                dimensions,
+                index,
+                indexName,
+                filterMapper,
+                null);
+    }
+
+    protected void initialize(
+            String endpoint,
+            AzureKeyCredential keyCredential,
+            TokenCredential tokenCredential,
+            boolean createOrUpdateIndex,
+            int dimensions,
+            SearchIndex index,
+            String indexName,
+            AzureAiSearchFilterMapper filterMapper,
+            HttpClient httpClient) {
         ensureNotNull(endpoint, "endpoint");
 
         if (filterMapper == null) {
@@ -94,33 +119,31 @@ public abstract class AbstractAzureAiSearchEmbeddingStore implements EmbeddingSt
             this.indexName = getOrDefault(indexName, DEFAULT_INDEX_NAME);
         }
         this.createOrUpdateIndex = createOrUpdateIndex;
-        if (keyCredential != null) {
-            if (createOrUpdateIndex) {
-                searchIndexClient = new SearchIndexClientBuilder()
-                        .endpoint(endpoint)
-                        .credential(keyCredential)
-                        .buildClient();
+        this.httpClient = httpClient;
+        if (createOrUpdateIndex) {
+            SearchIndexClientBuilder indexClientBuilder = new SearchIndexClientBuilder().endpoint(endpoint);
+            if (keyCredential != null) {
+                indexClientBuilder.credential(keyCredential);
+            } else {
+                indexClientBuilder.credential(tokenCredential);
             }
-
-            searchClient = new SearchClientBuilder()
-                    .endpoint(endpoint)
-                    .credential(keyCredential)
-                    .indexName(this.indexName)
-                    .buildClient();
-        } else {
-            if (createOrUpdateIndex) {
-                searchIndexClient = new SearchIndexClientBuilder()
-                        .endpoint(endpoint)
-                        .credential(tokenCredential)
-                        .buildClient();
+            if (httpClient != null) {
+                indexClientBuilder.httpClient(httpClient);
             }
-
-            searchClient = new SearchClientBuilder()
-                    .endpoint(endpoint)
-                    .credential(tokenCredential)
-                    .indexName(this.indexName)
-                    .buildClient();
+            searchIndexClient = indexClientBuilder.buildClient();
         }
+
+        SearchClientBuilder searchClientBuilder =
+                new SearchClientBuilder().endpoint(endpoint).indexName(this.indexName);
+        if (keyCredential != null) {
+            searchClientBuilder.credential(keyCredential);
+        } else {
+            searchClientBuilder.credential(tokenCredential);
+        }
+        if (httpClient != null) {
+            searchClientBuilder.httpClient(httpClient);
+        }
+        searchClient = searchClientBuilder.buildClient();
 
         if (createOrUpdateIndex) {
             if (index == null) {

@@ -5,6 +5,7 @@ import static dev.langchain4j.internal.ValidationUtils.ensureTrue;
 
 import com.azure.core.credential.AzureKeyCredential;
 import com.azure.core.credential.TokenCredential;
+import com.azure.core.http.HttpClient;
 import com.azure.search.documents.indexes.models.SearchIndex;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.rag.content.retriever.azure.search.AzureAiSearchFilterMapper;
@@ -59,6 +60,28 @@ public class AzureAiSearchEmbeddingStore extends AbstractAzureAiSearchEmbeddingS
         this.initialize(endpoint, null, tokenCredential, createOrUpdateIndex, 0, index, indexName, filterMapper);
     }
 
+    private AzureAiSearchEmbeddingStore(
+            String endpoint,
+            AzureKeyCredential keyCredential,
+            TokenCredential tokenCredential,
+            boolean createOrUpdateIndex,
+            int dimensions,
+            SearchIndex index,
+            String indexName,
+            AzureAiSearchFilterMapper filterMapper,
+            HttpClient httpClient) {
+        this.initialize(
+                endpoint,
+                keyCredential,
+                tokenCredential,
+                createOrUpdateIndex,
+                dimensions,
+                index,
+                indexName,
+                filterMapper,
+                httpClient);
+    }
+
     public static Builder builder() {
         return new Builder();
     }
@@ -82,6 +105,8 @@ public class AzureAiSearchEmbeddingStore extends AbstractAzureAiSearchEmbeddingS
         private AzureAiSearchFilterMapper filterMapper;
 
         private List<String> metadataFieldNames = List.of();
+
+        private HttpClient httpClient;
 
         /**
          * Sets the Azure AI Search endpoint. This is a mandatory parameter.
@@ -191,29 +216,34 @@ public class AzureAiSearchEmbeddingStore extends AbstractAzureAiSearchEmbeddingS
             return this;
         }
 
+        /**
+         * Sets a custom HTTP client to be used by the underlying Azure AI Search clients
+         * ({@code SearchClient} and {@code SearchIndexClient}), for example to route traffic
+         * through a corporate proxy. If not set, the Azure SDK default HTTP client is used.
+         *
+         * @param httpClient The HTTP client to use.
+         * @return builder
+         */
+        public Builder httpClient(HttpClient httpClient) {
+            this.httpClient = httpClient;
+            return this;
+        }
+
         public AzureAiSearchEmbeddingStore build() {
             ensureNotNull(endpoint, "endpoint");
             ensureTrue(
                     keyCredential != null || tokenCredential != null, "either apiKey or tokenCredential must be set");
             ensureTrue(dimensions > 0 || index != null, "either dimensions or index must be set");
-            AzureAiSearchEmbeddingStore store;
-            if (keyCredential == null) {
-                if (index == null) {
-                    store = new AzureAiSearchEmbeddingStore(
-                            endpoint, tokenCredential, createOrUpdateIndex, dimensions, indexName, filterMapper);
-                } else {
-                    store = new AzureAiSearchEmbeddingStore(
-                            endpoint, tokenCredential, createOrUpdateIndex, index, indexName, filterMapper);
-                }
-            } else {
-                if (index == null) {
-                    store = new AzureAiSearchEmbeddingStore(
-                            endpoint, keyCredential, createOrUpdateIndex, dimensions, indexName, filterMapper);
-                } else {
-                    store = new AzureAiSearchEmbeddingStore(
-                            endpoint, keyCredential, createOrUpdateIndex, index, indexName, filterMapper);
-                }
-            }
+            AzureAiSearchEmbeddingStore store = new AzureAiSearchEmbeddingStore(
+                    endpoint,
+                    keyCredential,
+                    tokenCredential,
+                    createOrUpdateIndex,
+                    index == null ? dimensions : 0,
+                    index,
+                    indexName,
+                    filterMapper,
+                    httpClient);
             store.metadataFieldNames = metadataFieldNames;
             return store;
         }

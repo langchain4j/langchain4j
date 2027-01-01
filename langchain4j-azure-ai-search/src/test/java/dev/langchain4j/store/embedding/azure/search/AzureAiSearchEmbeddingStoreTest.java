@@ -2,16 +2,29 @@ package dev.langchain4j.store.embedding.azure.search;
 
 import static dev.langchain4j.store.embedding.azure.search.AbstractAzureAiSearchEmbeddingStore.metadataFrom;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.fail;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.azure.core.credential.AzureKeyCredential;
+import com.azure.core.http.HttpClient;
+import com.azure.core.http.HttpHeaders;
+import com.azure.core.http.HttpRequest;
+import com.azure.core.http.HttpResponse;
 import com.azure.search.documents.indexes.models.SearchIndex;
 import dev.langchain4j.data.document.Metadata;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 class AzureAiSearchEmbeddingStoreTest {
 
@@ -165,6 +178,89 @@ class AzureAiSearchEmbeddingStoreTest {
                 .build();
 
         assertThat(store.metadataFieldNames).isEmpty();
+    }
+
+    @Test
+    void builder_configures_http_client() {
+        HttpClient httpClient = mock(HttpClient.class);
+
+        AzureAiSearchEmbeddingStore store = AzureAiSearchEmbeddingStore.builder()
+                .endpoint(endpoint)
+                .apiKey("test")
+                .createOrUpdateIndex(false)
+                .dimensions(dimensions)
+                .httpClient(httpClient)
+                .build();
+
+        assertThat(store.httpClient).isSameAs(httpClient);
+    }
+
+    @Test
+    void builder_without_http_client_leaves_it_unset() {
+        AzureAiSearchEmbeddingStore store = AzureAiSearchEmbeddingStore.builder()
+                .endpoint(endpoint)
+                .apiKey("test")
+                .createOrUpdateIndex(false)
+                .dimensions(dimensions)
+                .build();
+
+        assertThat(store.httpClient).isNull();
+    }
+
+    @Test
+    void custom_http_client_is_used_by_search_client() {
+        List<HttpRequest> requests = new ArrayList<>();
+        AzureAiSearchEmbeddingStore store = AzureAiSearchEmbeddingStore.builder()
+                .endpoint("https://localhost")
+                .apiKey("test")
+                .createOrUpdateIndex(false)
+                .dimensions(dimensions)
+                .httpClient(errorHttpClient(requests))
+                .build();
+
+        assertThatThrownBy(() -> store.remove("1")).isInstanceOf(RuntimeException.class);
+
+        assertThat(requests).hasSize(1);
+        assertThat(requests.get(0).getUrl().toString()).startsWith("https://localhost");
+    }
+
+    @Test
+    void custom_http_client_is_used_by_search_index_client() {
+        List<HttpRequest> requests = new ArrayList<>();
+
+        assertThatThrownBy(() -> AzureAiSearchEmbeddingStore.builder()
+                        .endpoint("https://localhost")
+                        .apiKey("test")
+                        .createOrUpdateIndex(true)
+                        .dimensions(dimensions)
+                        .httpClient(errorHttpClient(requests))
+                        .build())
+                .isInstanceOf(RuntimeException.class);
+
+        assertThat(requests).hasSize(1);
+        assertThat(requests.get(0).getUrl().toString()).startsWith("https://localhost");
+    }
+
+    private static HttpClient errorHttpClient(List<HttpRequest> requests) {
+        byte[] body =
+                "{\"error\":{\"code\":\"BadRequest\",\"message\":\"bad request\"}}".getBytes(StandardCharsets.UTF_8);
+        HttpResponse response = mock(HttpResponse.class);
+        when(response.getStatusCode()).thenReturn(400);
+        when(response.getHeaders()).thenReturn(new HttpHeaders());
+        when(response.getBody()).thenAnswer(invocation -> Flux.just(ByteBuffer.wrap(body)));
+        when(response.getBodyAsString()).thenReturn(Mono.just(new String(body, StandardCharsets.UTF_8)));
+        when(response.getBodyAsByteArray()).thenReturn(Mono.just(body));
+
+        HttpClient httpClient = mock(HttpClient.class);
+        when(httpClient.send(any())).thenAnswer(invocation -> {
+            requests.add(invocation.getArgument(0));
+            return Mono.just(response);
+        });
+        when(httpClient.sendSync(any(), any())).thenAnswer(invocation -> {
+            requests.add(invocation.getArgument(0));
+            return response;
+        });
+        return httpClient;
     }
 
     @Test
