@@ -64,10 +64,7 @@ public class RoutingStreamingChatModel implements StreamingChatModel {
 
     protected RoutingStreamingChatModel(Builder builder) {
         this.selector = new RouteSelector<>(
-                builder.routes,
-                builder.router,
-                builder.defaultRoute,
-                StreamingChatModel::supportedCapabilities);
+                builder.routes, builder.router, builder.defaultRoute, StreamingChatModel::supportedCapabilities);
     }
 
     @Override
@@ -114,20 +111,25 @@ public class RoutingStreamingChatModel implements StreamingChatModel {
                         invocationId, () -> selector.selectAsync(request, ChatRequestOptions.EMPTY));
                 subscription.setRouting(route);
                 route.whenComplete((routeName, routingError) -> {
-                    if (subscription.isCancelled()) {
+                    if (subscription.isTerminated()) {
                         return;
                     }
                     if (routingError != null) {
-                        downstream.onError(unwrapCompletionException(routingError));
+                        if (subscription.terminateAndCancel()) {
+                            downstream.onError(unwrapCompletionException(routingError));
+                        }
                         return;
                     }
                     try {
                         CurrentInvocation.callWithIdOrWithout(
-                                        invocationId, () -> selector.model(routeName).chat(request))
+                                        invocationId,
+                                        () -> selector.model(routeName).chat(request))
                                 .subscribe(new RouteRecordingSubscriber(downstream, subscription, routeName));
                     } catch (Throwable error) {
                         restoreInterruptIfInterrupted(error);
-                        downstream.onError(error);
+                        if (subscription.terminateAndCancel()) {
+                            downstream.onError(error);
+                        }
                     }
                 });
             };
@@ -156,21 +158,31 @@ public class RoutingStreamingChatModel implements StreamingChatModel {
 
         @Override
         public void onNext(ChatModelStreamingEvent event) {
-            if (event instanceof CompleteResponse completeResponse) {
-                downstream.onNext(new CompleteResponse(RouteSelector.withRoute(completeResponse.chatResponse(), routeName)));
-            } else {
-                downstream.onNext(event);
+            synchronized (subscription) {
+                if (subscription.isTerminated()) {
+                    return;
+                }
+                if (event instanceof CompleteResponse completeResponse) {
+                    downstream.onNext(
+                            new CompleteResponse(RouteSelector.withRoute(completeResponse.chatResponse(), routeName)));
+                } else {
+                    downstream.onNext(event);
+                }
             }
         }
 
         @Override
         public void onError(Throwable error) {
-            downstream.onError(error);
+            if (subscription.terminate()) {
+                downstream.onError(error);
+            }
         }
 
         @Override
         public void onComplete() {
-            downstream.onComplete();
+            if (subscription.terminate()) {
+                downstream.onComplete();
+            }
         }
     }
 
@@ -195,7 +207,7 @@ public class RoutingStreamingChatModel implements StreamingChatModel {
         private volatile Subscription upstream;
         private CompletableFuture<?> routing;
         private long pendingDemand;
-        private boolean cancelled;
+        private boolean terminated;
 
         private DeferredSubscription(Subscriber<? super ChatModelStreamingEvent> downstream) {
             this.downstream = downstream;
@@ -203,6 +215,9 @@ public class RoutingStreamingChatModel implements StreamingChatModel {
 
         @Override
         public void request(long n) {
+            if (isTerminated()) {
+                return;
+            }
             Subscription current = upstream;
             if (current != null) {
                 current.request(n); // the upstream validates n and serializes its own signals
@@ -210,13 +225,12 @@ public class RoutingStreamingChatModel implements StreamingChatModel {
             }
             boolean invalid = false;
             synchronized (this) {
-                if (cancelled) {
+                if (terminated) {
                     return;
                 }
                 current = upstream;
                 if (current == null) {
                     if (n <= 0) {
-                        cancelled = true;
                         invalid = true;
                     } else {
                         pendingDemand = pendingDemand + n < 0 ? Long.MAX_VALUE : pendingDemand + n;
@@ -225,7 +239,7 @@ public class RoutingStreamingChatModel implements StreamingChatModel {
             }
             if (current != null) {
                 current.request(n);
-            } else if (invalid) {
+            } else if (invalid && terminateAndCancel()) {
                 downstream.onError(new IllegalArgumentException(
                         "The number of requested elements must be positive, but was " + n));
             }
@@ -233,10 +247,46 @@ public class RoutingStreamingChatModel implements StreamingChatModel {
 
         @Override
         public void cancel() {
+            if (terminate()) {
+                cancelResources();
+            }
+        }
+
+        void setRouting(CompletableFuture<?> routing) {
+            boolean cancel;
+            synchronized (this) {
+                this.routing = routing;
+                cancel = terminated;
+            }
+            if (cancel) {
+                routing.cancel(true);
+            }
+        }
+
+        synchronized boolean isTerminated() {
+            return terminated;
+        }
+
+        synchronized boolean terminate() {
+            if (terminated) {
+                return false;
+            }
+            terminated = true;
+            return true;
+        }
+
+        boolean terminateAndCancel() {
+            if (!terminate()) {
+                return false;
+            }
+            cancelResources();
+            return true;
+        }
+
+        private void cancelResources() {
             Subscription current;
             CompletableFuture<?> currentRouting;
             synchronized (this) {
-                cancelled = true;
                 current = upstream;
                 currentRouting = routing;
             }
@@ -248,28 +298,13 @@ public class RoutingStreamingChatModel implements StreamingChatModel {
             }
         }
 
-        void setRouting(CompletableFuture<?> routing) {
-            boolean cancel;
-            synchronized (this) {
-                this.routing = routing;
-                cancel = cancelled;
-            }
-            if (cancel) {
-                routing.cancel(true);
-            }
-        }
-
-        synchronized boolean isCancelled() {
-            return cancelled;
-        }
-
         void setUpstream(Subscription upstream) {
             long demand;
             boolean cancel;
             synchronized (this) {
                 demand = pendingDemand;
                 pendingDemand = 0;
-                cancel = cancelled;
+                cancel = terminated;
                 this.upstream = upstream;
             }
             if (cancel) {
