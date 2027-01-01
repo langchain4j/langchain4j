@@ -1,6 +1,7 @@
 package dev.langchain4j.http.client.okhttp;
 
 import static dev.langchain4j.http.client.sse.ServerSentEventListenerUtils.ignoringExceptions;
+import static dev.langchain4j.http.client.sse.ServerSentEventListenerUtils.terminateOnce;
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.Exceptions.restoreInterruptIfInterrupted;
 import static dev.langchain4j.internal.Utils.getOrDefault;
@@ -216,10 +217,11 @@ public class OkHttpClient implements HttpClient {
     private Call enqueueServerSentEvents(
             HttpRequest request,
             ServerSentEventParser parser,
-            ServerSentEventListener listener,
+            ServerSentEventListener rawListener,
             BiConsumer<Integer, Map<String, List<String>>> onErrorResponseHead) {
         Request okRequest = toOkHttpRequest(request);
         Call call = client.newCall(okRequest);
+        ServerSentEventListener listener = terminateOnce(rawListener);
         call.enqueue(new Callback() {
             @Override
             public void onResponse(Call call, Response response) {
