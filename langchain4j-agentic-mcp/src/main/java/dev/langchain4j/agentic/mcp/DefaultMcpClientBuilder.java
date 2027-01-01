@@ -434,15 +434,32 @@ public class DefaultMcpClientBuilder<T> implements McpClientBuilder<T>, Internal
         return type == Object.class ? String.class : type;
     }
 
+    /**
+     * Omit optional tool inputs that have no value: MCP servers validate against JSON Schema where absence is allowed
+     * but explicit {@code null} often is not.
+     */
+    private static boolean includeInToolArguments(String inputKey, Object value, List<String> requiredInputs) {
+        if (value != null) {
+            return true;
+        }
+        return requiredInputs.contains(inputKey);
+    }
+
     private Object invokeTool(Method method, Object[] args) {
         ToolSpecification resolvedTool = resolveTool();
         Type returnType = getReturnType(method);
         Map<String, Object> argsMap = new HashMap<>();
+        JsonObjectSchema parameters = resolvedTool.parameters();
+        List<String> requiredInputs =
+                parameters == null || parameters.required() == null ? List.of() : parameters.required();
 
         if (agentServiceClass == UntypedAgent.class) {
             Map<String, Object> params = (Map<String, Object>) args[0];
             for (String inputKey : inputKeys) {
-                argsMap.put(inputKey, params.get(inputKey));
+                Object value = params.get(inputKey);
+                if (includeInToolArguments(inputKey, value, requiredInputs)) {
+                    argsMap.put(inputKey, value);
+                }
             }
         } else {
             String[] keys = inputKeys;
@@ -452,7 +469,10 @@ public class DefaultMcpClientBuilder<T> implements McpClientBuilder<T>, Internal
                         .toArray(String[]::new);
             }
             for (int i = 0; i < keys.length && i < args.length; i++) {
-                argsMap.put(keys[i], args[i]);
+                Object value = args[i];
+                if (includeInToolArguments(keys[i], value, requiredInputs)) {
+                    argsMap.put(keys[i], value);
+                }
             }
         }
 
