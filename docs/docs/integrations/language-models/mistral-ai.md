@@ -466,6 +466,19 @@ ChatModel model = MistralAiChatModel.builder()
         .build();
 ```
 
+## Token Usage
+
+`MistralAiChatModel` and `MistralAiStreamingChatModel` return a `MistralAiTokenUsage`, which adds the number of
+input tokens read from Mistral's prompt cache to the standard input, output and total counts:
+
+```java
+MistralAiTokenUsage tokenUsage = (MistralAiTokenUsage) chatResponse.tokenUsage();
+
+Integer cachedTokens = tokenUsage.cachedTokens();
+```
+
+The cached tokens are a subset of `inputTokenCount()`. `cachedTokens()` is `null` when Mistral does not report them.
+
 ## Custom Parameters
 
 Use `customParameters` to send Mistral request parameters that LangChain4j does not support yet.

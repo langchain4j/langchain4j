@@ -32,6 +32,7 @@ import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.model.chat.request.ResponseFormat;
 import dev.langchain4j.model.chat.request.ToolChoice;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
+import dev.langchain4j.model.mistralai.MistralAiTokenUsage;
 import dev.langchain4j.model.mistralai.internal.api.MistralAiAudioBase64Content;
 import dev.langchain4j.model.mistralai.internal.api.MistralAiAudioUrlContent;
 import dev.langchain4j.model.mistralai.internal.api.MistralAiChatCompletionResponse;
@@ -44,6 +45,7 @@ import dev.langchain4j.model.mistralai.internal.api.MistralAiImageBase64Content;
 import dev.langchain4j.model.mistralai.internal.api.MistralAiImageUrlContent;
 import dev.langchain4j.model.mistralai.internal.api.MistralAiMessageContent;
 import dev.langchain4j.model.mistralai.internal.api.MistralAiParameters;
+import dev.langchain4j.model.mistralai.internal.api.MistralAiPromptTokensDetails;
 import dev.langchain4j.model.mistralai.internal.api.MistralAiResponseFormat;
 import dev.langchain4j.model.mistralai.internal.api.MistralAiResponseFormatType;
 import dev.langchain4j.model.mistralai.internal.api.MistralAiRole;
@@ -138,10 +140,16 @@ public class MistralAiMapper {
         if (mistralAiUsage == null) {
             return null;
         }
-        return new TokenUsage(
-                mistralAiUsage.getPromptTokens(),
-                mistralAiUsage.getCompletionTokens(),
-                mistralAiUsage.getTotalTokens());
+        MistralAiPromptTokensDetails promptTokensDetails = mistralAiUsage.getPromptTokensDetails();
+        Integer cachedTokens = promptTokensDetails == null
+                ? mistralAiUsage.getNumCachedTokens()
+                : promptTokensDetails.getCachedTokens();
+        return MistralAiTokenUsage.builder()
+                .inputTokenCount(mistralAiUsage.getPromptTokens())
+                .outputTokenCount(mistralAiUsage.getCompletionTokens())
+                .totalTokenCount(mistralAiUsage.getTotalTokens())
+                .cachedTokens(cachedTokens)
+                .build();
     }
 
     public static FinishReason finishReasonFrom(String mistralAiFinishReason) {
