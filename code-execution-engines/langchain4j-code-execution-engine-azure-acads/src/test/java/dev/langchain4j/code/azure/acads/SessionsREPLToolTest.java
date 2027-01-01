@@ -78,7 +78,8 @@ class SessionsREPLToolTest {
     @BeforeEach
     void setUp() {
         credential = mock(DefaultAzureCredential.class);
-        AccessToken accessToken = new AccessToken(TEST_TOKEN, OffsetDateTime.now().plusHours(1));
+        AccessToken accessToken =
+                new AccessToken(TEST_TOKEN, OffsetDateTime.now().plusHours(1));
         when(credential.getToken(any(TokenRequestContext.class))).thenReturn(Mono.just(accessToken));
     }
 
@@ -189,14 +190,44 @@ class SessionsREPLToolTest {
     }
 
     @Test
+    void downloadFile_should_report_missing_file_when_404_body_does_not_mention_status_code() {
+        SessionsREPLTool sessionsREPLTool = tool(MockHttpClient.thatAlwaysFails(
+                new HttpException(404, "{\"error\":{\"code\":\"FileNotFound\",\"message\":\"File not found.\"}}")));
+
+        String result = sessionsREPLTool.new DefaultFileDownloader().downloadFile("missing.txt");
+
+        assertThat(result).isEqualTo("File not found: missing.txt");
+    }
+
+    @Test
+    void downloadFile_should_not_report_missing_file_when_other_error_body_contains_404() {
+        SessionsREPLTool sessionsREPLTool = tool(MockHttpClient.thatAlwaysFails(
+                new HttpException(500, "{\"error\":{\"message\":\"Internal error\",\"traceId\":\"a1404b7\"}}")));
+
+        assertThatThrownBy(() -> sessionsREPLTool.new DefaultFileDownloader().downloadFile("notes.txt"))
+                .isExactlyInstanceOf(RuntimeException.class)
+                .hasMessageStartingWith("Failed to download file: ")
+                .hasCauseInstanceOf(HttpException.class);
+    }
+
+    @Test
+    void downloadFile_should_wrap_failure_without_message() {
+        SessionsREPLTool sessionsREPLTool = tool(MockHttpClient.thatAlwaysFails(new IllegalStateException()));
+
+        assertThatThrownBy(() -> sessionsREPLTool.new DefaultFileDownloader().downloadFile("notes.txt"))
+                .isExactlyInstanceOf(RuntimeException.class)
+                .hasMessageStartingWith("Failed to download file: ")
+                .hasCauseInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
     void uploadFile_should_send_multipart_request_through_configured_http_client() throws Exception {
         byte[] fileBytes = new byte[] {(byte) 0xFF, (byte) 0xFE, (byte) 0x00, (byte) 0x01, (byte) 0xC0};
         Path file = Files.write(tempDir.resolve("data.bin"), fileBytes);
         MockHttpClient httpClient = new MockHttpClient(UPLOAD_RESPONSE);
         SessionsREPLTool sessionsREPLTool = tool(httpClient);
 
-        SessionsREPLTool.RemoteFileMetadata metadata =
-                sessionsREPLTool.new DefaultFileUploader().uploadFileToAca(file);
+        SessionsREPLTool.RemoteFileMetadata metadata = sessionsREPLTool.new DefaultFileUploader().uploadFileToAca(file);
 
         assertThat(metadata.getFilename()).isEqualTo("data.bin");
         assertThat(metadata.getSizeInBytes()).isEqualTo(5);
@@ -258,7 +289,8 @@ class SessionsREPLToolTest {
         tool.executeCode(CODE_IN_MARKDOWN);
 
         HttpRequest request = httpClient.request();
-        assertThat(request.url()).matches(".*identifier=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}&.*");
+        assertThat(request.url())
+                .matches(".*identifier=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}&.*");
         assertThat(request.body()).contains("print('Hello World')").doesNotContain("```");
         assertThat(request.headers().get("Authorization")).containsExactly("Bearer " + TEST_TOKEN);
     }
