@@ -17,10 +17,12 @@ import dev.langchain4j.http.client.sse.HttpStreamingEvent;
 import dev.langchain4j.http.client.sse.ServerSentEvent;
 import dev.langchain4j.http.client.sse.ServerSentEventListener;
 import dev.langchain4j.http.client.sse.ServerSentEventParser;
+import dev.langchain4j.internal.DefaultExecutorProvider;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -29,10 +31,12 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Future;
 import java.util.concurrent.Flow;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 import mutiny.zero.BackpressureStrategy;
 import mutiny.zero.TubeConfiguration;
@@ -425,51 +429,181 @@ public class ApacheHttpClient implements HttpClient {
         }
     }
 
-    /**
-     * Starts a server-sent-events request and returns the in-flight Apache {@link Future}, so
-     * a caller (the reactive {@link #stream}) can abort the underlying HTTP request. The listener callbacks are
-     * unchanged.
-     */
-    private Future<SimpleHttpResponse> executeServerSentEvents(
+    private void executeServerSentEvents(
             HttpRequest request, ServerSentEventParser parser, ServerSentEventListener listener) {
-        SimpleHttpRequest apacheRequest = toSimpleApacheRequest(request);
-        return asyncClient().execute(apacheRequest, new FutureCallback<>() {
-            @Override
-            public void completed(SimpleHttpResponse apacheResponse) {
-                if (!isSuccessful(apacheResponse)) {
-                    HttpException exception = new HttpException(apacheResponse.getCode(), apacheResponse.getBodyText());
-                    ignoringExceptions(() -> listener.onError(exception));
-                    return;
-                }
+        ListenerResponseConsumer consumer = new ListenerResponseConsumer(parser, listener);
+        Future<Void> future = asyncClient()
+                .execute(
+                        SimpleRequestProducer.create(toSimpleApacheRequest(request)), consumer, new FutureCallback<>() {
+                            @Override
+                            public void completed(Void result) {}
 
-                SuccessfulHttpResponse response = fromApacheResponse(apacheResponse);
-                ignoringExceptions(() -> listener.onOpen(response));
+                            @Override
+                            public void failed(Exception ex) {
+                                consumer.failed(ex); // the consumer is not notified if the exchange did not start
+                            }
 
-                try (InputStream inputStream = getInputStream(apacheResponse)) {
-                    parser.parse(inputStream, listener);
-                    ignoringExceptions(listener::onClose);
-                } catch (Exception e) {
-                    ignoringExceptions(() -> listener.onError(e));
-                }
-            }
-
-            @Override
-            public void failed(Exception ex) {
-                if (ex instanceof SocketTimeoutException) {
-                    ignoringExceptions(() -> listener.onError(new TimeoutException(ex)));
-                } else {
-                    ignoringExceptions(() -> listener.onError(ex));
-                }
-            }
-
-            @Override
-            public void cancelled() {}
-        });
+                            @Override
+                            public void cancelled() {}
+                        });
+        consumer.body.exchange.complete(future);
     }
 
-    private InputStream getInputStream(SimpleHttpResponse apacheResponse) {
-        byte[] bodyBytes = apacheResponse.getBody().getBodyBytes();
-        return new ByteArrayInputStream(Objects.requireNonNullElseGet(bodyBytes, () -> new byte[0]));
+    /**
+     * Passes the response body to a {@link ServerSentEventParser} while it arrives. The parser and the listener run
+     * on the default executor, so that a slow listener does not block the I/O thread.
+     */
+    private static final class ListenerResponseConsumer implements AsyncResponseConsumer<Void> {
+
+        private final ServerSentEventParser parser;
+        private final ServerSentEventListener listener;
+        private final ResponseBody body = new ResponseBody();
+        private final AtomicBoolean started = new AtomicBoolean();
+        private FutureCallback<Void> resultCallback;
+
+        ListenerResponseConsumer(ServerSentEventParser parser, ServerSentEventListener listener) {
+            this.parser = parser;
+            this.listener = listener;
+        }
+
+        @Override
+        public void consumeResponse(
+                HttpResponse response,
+                EntityDetails entityDetails,
+                HttpContext context,
+                FutureCallback<Void> resultCallback)
+                throws IOException {
+            if (!started.compareAndSet(false, true)) {
+                // a retry strategy repeated the request, its events would be duplicates
+                throw new IOException("The connection was lost after the response had started");
+            }
+            this.resultCallback = resultCallback;
+            try {
+                DefaultExecutorProvider.getDefaultExecutor().execute(() -> deliver(response));
+            } catch (RuntimeException e) {
+                ignoringExceptions(() -> listener.onError(e)); // the executor did not accept the task
+                throw e;
+            }
+            if (entityDetails == null) {
+                streamEnd(null);
+            }
+        }
+
+        private void deliver(HttpResponse response) {
+            try (body) {
+                int status = response.getCode();
+                if (status < 200 || status >= 300) {
+                    throw new HttpException(status, new String(body.readAllBytes(), StandardCharsets.UTF_8));
+                }
+                SuccessfulHttpResponse open = successfulResponseFrom(response, null);
+                ignoringExceptions(() -> listener.onOpen(open));
+                try {
+                    parser.parse(body, listener);
+                } catch (TimeoutException e) {
+                    ignoringExceptions(() -> listener.onError(e)); // parsers only report an IOException themselves
+                }
+                ignoringExceptions(listener::onClose);
+            } catch (Exception e) {
+                ignoringExceptions(() -> listener.onError(e));
+            }
+        }
+
+        @Override
+        public void informationResponse(HttpResponse response, HttpContext context) {}
+
+        @Override
+        public void updateCapacity(CapacityChannel capacityChannel) throws IOException {
+            capacityChannel.update(Integer.MAX_VALUE);
+        }
+
+        @Override
+        public void consume(ByteBuffer src) {
+            byte[] chunk = new byte[src.remaining()];
+            src.get(chunk);
+            body.chunks.add(chunk);
+        }
+
+        @Override
+        public void streamEnd(List<? extends Header> trailers) {
+            resultCallback.completed(null);
+            body.chunks.add(ResponseBody.END);
+        }
+
+        @Override
+        public void failed(Exception cause) {
+            if (started.compareAndSet(false, true)) {
+                Exception mapped = cause instanceof SocketTimeoutException ? new TimeoutException(cause) : cause;
+                ignoringExceptions(() -> listener.onError(mapped));
+            } else {
+                body.fail(cause);
+            }
+        }
+
+        @Override
+        public void releaseResources() {}
+    }
+
+    /**
+     * The response body as a blocking stream. Closing it before its end aborts the request.
+     */
+    private static final class ResponseBody extends InputStream {
+
+        private static final byte[] END = new byte[0];
+
+        private final BlockingQueue<byte[]> chunks = new LinkedBlockingQueue<>();
+        private final CompletableFuture<Future<Void>> exchange = new CompletableFuture<>();
+        private volatile Exception failure;
+        private volatile boolean closed;
+        private ByteArrayInputStream chunk = new ByteArrayInputStream(END);
+        private boolean ended;
+
+        void fail(Exception cause) {
+            if (failure == null && !closed) {
+                failure = cause;
+                chunks.add(END);
+            }
+        }
+
+        @Override
+        public int read() throws IOException {
+            byte[] single = new byte[1];
+            return read(single, 0, 1) == -1 ? -1 : single[0] & 0xFF;
+        }
+
+        @Override
+        public int read(byte[] target, int offset, int length) throws IOException {
+            if (length == 0) {
+                return 0;
+            }
+            while (!closed && !ended && chunk.available() == 0) {
+                byte[] next;
+                try {
+                    next = chunks.take();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new InterruptedIOException();
+                }
+                ended = next == END;
+                chunk = new ByteArrayInputStream(next);
+            }
+            if (closed) {
+                throw new IOException("closed");
+            }
+            if (ended && failure instanceof SocketTimeoutException) {
+                throw new TimeoutException(failure);
+            }
+            if (ended && failure != null) {
+                throw failure instanceof IOException ioException ? ioException : new IOException(failure);
+            }
+            return chunk.read(target, offset, length);
+        }
+
+        @Override
+        public void close() {
+            closed = true;
+            chunks.add(END);
+            exchange.thenAccept(future -> future.cancel(true)); // has no effect once the response has ended
+        }
     }
 
     private SuccessfulHttpResponse fromApacheResponse(ClassicHttpResponse httpResponse) throws IOException {
