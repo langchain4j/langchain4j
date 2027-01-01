@@ -1,7 +1,10 @@
 package dev.langchain4j.store.embedding.qdrant;
 
 import static dev.langchain4j.internal.Utils.randomUUID;
+import static dev.langchain4j.store.embedding.filter.Filter.not;
+import static dev.langchain4j.store.embedding.filter.MetadataFilterBuilder.metadataKey;
 import static io.qdrant.client.grpc.Collections.Distance.Cosine;
+import static java.util.Arrays.asList;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import dev.langchain4j.data.document.Metadata;
@@ -25,7 +28,6 @@ import dev.langchain4j.store.embedding.filter.comparison.IsNotIn;
 import io.qdrant.client.QdrantClient;
 import io.qdrant.client.QdrantGrpcClient;
 import io.qdrant.client.grpc.Collections.VectorParams;
-import java.lang.reflect.Method;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
@@ -131,39 +133,28 @@ class QdrantEmbeddingStoreIT extends EmbeddingStoreWithFilteringIT {
         super.should_filter_by_metadata_not(metadataFilter, matchingMetadatas, notMatchingMetadatas);
     }
 
+    @Test
+    void should_filter_by_metadata_not_is_not_in() {
+        should_filter_by_metadata_not(
+                not(metadataKey("name").isNotIn("Klaus", "Alice")),
+                asList(new Metadata().put("name", "Klaus"), new Metadata().put("name", "Alice")),
+                asList(new Metadata().put("name", "Zoe"), new Metadata().put("name2", "Klaus"), new Metadata()));
+    }
+
     // - Eq, NEq, In, NIn don't allow float and double values. Only integers and
     // strings.
     // - LT, GT, LTE, GTE allow only numbers, not alphabets.
-    // - For In and NIn conditions, if the key doesn't exist in the metadata, it is
-    // not matched.
 
     protected static Stream<Arguments> should_filter_by_metadata_not_qdrant() {
         return EmbeddingStoreWithFilteringIT.should_filter_by_metadata_not().filter(arguments -> {
             Filter filter = (Filter) arguments.get()[0];
-            if (filter instanceof IsNotIn) {
-                try {
-                    IsNotIn notIn = (IsNotIn) filter;
-                    Method method = notIn.getClass().getMethod("key");
-                    String key = (String) method.invoke(filter);
-
-                    List<Metadata> matchingMetadatas =
-                            (List<Metadata>) arguments.get()[1];
-                    // For NIn conditions, if the key doesn't exist in the metadata it is not
-                    // matched.
-                    Boolean matching = matchingMetadatas.stream().allMatch(metadata -> metadata.containsKey(key));
-                    if (!matching) {
-                        return false;
-                    }
-
-                    Object firstValue =
-                            notIn.comparisonValues().stream().findFirst().get();
-                    return firstValue instanceof String
-                            || firstValue instanceof UUID
-                            || firstValue instanceof Integer
-                            || firstValue instanceof Long;
-                } catch (Exception e) {
-                    throw new RuntimeException(e);
-                }
+            if (filter instanceof final IsNotIn notIn) {
+                Object firstValue =
+                        notIn.comparisonValues().stream().findFirst().get();
+                return firstValue instanceof String
+                        || firstValue instanceof UUID
+                        || firstValue instanceof Integer
+                        || firstValue instanceof Long;
             } else if (filter instanceof final IsNotEqualTo notEqualTo) {
                 return notEqualTo.comparisonValue() instanceof String
                         || notEqualTo.comparisonValue() instanceof UUID

@@ -208,7 +208,7 @@ class QdrantFilterConverter {
             for (Object valueObj : valueList) {
                 stringValues.add(valueObj.toString());
             }
-            return ConditionFactory.matchExceptKeywords(key, stringValues);
+            return matchExceptOrMissing(key, ConditionFactory.matchExceptKeywords(key, stringValues));
         } else if (firstValue instanceof Integer || firstValue instanceof Long) {
             // If the first value is a number, then all values should be numbers
             List<Long> longValues = new ArrayList<Long>();
@@ -216,10 +216,20 @@ class QdrantFilterConverter {
                 Long longValue = Long.parseLong(valueObj.toString());
                 longValues.add(longValue);
             }
-            return ConditionFactory.matchExceptValues(key, longValues);
+            return matchExceptOrMissing(key, ConditionFactory.matchExceptValues(key, longValues));
         } else {
             throw new RuntimeException(
                     "Unsupported value in IsNotIn value list. Only supports String or Integer or Long");
         }
+    }
+
+    /**
+     * Qdrant's "except" match does not match points that don't have the key, but {@link IsNotIn} does.
+     */
+    private static Condition matchExceptOrMissing(String key, Condition matchExcept) {
+        return ConditionFactory.filter(Common.Filter.newBuilder()
+                .addShould(matchExcept)
+                .addShould(ConditionFactory.isEmpty(key))
+                .build());
     }
 }
