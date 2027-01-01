@@ -313,7 +313,9 @@ class InternalAzureOpenAiHelper {
         if (image.url() != null) {
             return image.url().toString();
         }
-        return String.format("data:%s;base64,%s", image.mimeType(), image.base64Data());
+        // an image without a MIME type (e.g. a generated image) would otherwise be sent as "data:null;base64,..."
+        String mimeType = isNullOrBlank(image.mimeType()) ? DEFAULT_IMAGE_MIME_TYPE : image.mimeType();
+        return String.format("data:%s;base64,%s", mimeType, image.base64Data());
     }
 
     private static List<ChatCompletionsToolCall> toolExecutionRequestsFrom(ChatMessage message) {
@@ -356,6 +358,8 @@ class InternalAzureOpenAiHelper {
     private static BinaryData getParameters(ToolSpecification toolSpecification) {
         return toOpenAiParameters(toolSpecification.parameters());
     }
+
+    private static final String DEFAULT_IMAGE_MIME_TYPE = "image/jpeg";
 
     private static final Map<String, Object> NO_PARAMETER_DATA = new HashMap<>();
 
