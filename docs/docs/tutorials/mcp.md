@@ -57,6 +57,22 @@ If the server needs to run in a particular project directory, configure
 The directory applies to the server subprocess on both startup and restart. When
 omitted, the subprocess inherits the current process's working directory.
 
+#### Example: Persistent agent memory with Claude-Mem
+
+To give an AI service persistent cross-session memory (`search`, `timeline`, `get_observations`) with per-project isolation and no API key required for local SQLite/FTS5 reads, run [Claude-Mem](https://github.com/thedotmack/claude-mem) over `StdioMcpTransport`:
+
+```java
+McpTransport memoryTransport = StdioMcpTransport.builder()
+    .command(List.of("npx", "-y", "claude-mem@17.18.1", "mcp"))
+    .workingDirectory(Path.of("/path/to/project"))
+    .build();
+
+McpClient memoryClient = DefaultMcpClient.builder()
+    .key("claude-mem")
+    .transport(memoryTransport)
+    .build();
+```
+
 For the Streamable HTTP transport, you need to provide a URL to the server's `POST` endpoint:
 
 ```java
