@@ -32,6 +32,7 @@ public class AnthropicChatRequestParameters extends DefaultChatRequestParameters
     private final String cacheTtl;
     private final String thinkingType;
     private final Integer thinkingBudgetTokens;
+    private final String effort;
     private final Boolean sendThinking;
     private final Boolean midConversationSystemMessages;
     private final Boolean returnThinking;
@@ -49,6 +50,7 @@ public class AnthropicChatRequestParameters extends DefaultChatRequestParameters
         this.cacheTtl = builder.cacheTtl == null ? null : ensureNotBlank(builder.cacheTtl, "cacheTtl");
         this.thinkingType = builder.thinkingType;
         this.thinkingBudgetTokens = builder.thinkingBudgetTokens;
+        this.effort = builder.effort;
         this.sendThinking = builder.sendThinking;
         this.midConversationSystemMessages = builder.midConversationSystemMessages;
         this.returnThinking = builder.returnThinking;
@@ -81,6 +83,13 @@ public class AnthropicChatRequestParameters extends DefaultChatRequestParameters
 
     public Integer thinkingBudgetTokens() {
         return thinkingBudgetTokens;
+    }
+
+    /**
+     * See {@link AnthropicChatModel.AnthropicChatModelBuilder#effort(String)}.
+     */
+    public String effort() {
+        return effort;
     }
 
     public Boolean sendThinking() {
@@ -161,6 +170,7 @@ public class AnthropicChatRequestParameters extends DefaultChatRequestParameters
                 && Objects.equals(cacheTtl, that.cacheTtl)
                 && Objects.equals(thinkingType, that.thinkingType)
                 && Objects.equals(thinkingBudgetTokens, that.thinkingBudgetTokens)
+                && Objects.equals(effort, that.effort)
                 && Objects.equals(sendThinking, that.sendThinking)
                 && Objects.equals(midConversationSystemMessages, that.midConversationSystemMessages)
                 && Objects.equals(returnThinking, that.returnThinking)
@@ -181,6 +191,7 @@ public class AnthropicChatRequestParameters extends DefaultChatRequestParameters
                 cacheTtl,
                 thinkingType,
                 thinkingBudgetTokens,
+                effort,
                 sendThinking,
                 midConversationSystemMessages,
                 returnThinking,
@@ -211,6 +222,7 @@ public class AnthropicChatRequestParameters extends DefaultChatRequestParameters
                 + ", cacheTtl=" + cacheTtl
                 + ", thinkingType=" + thinkingType
                 + ", thinkingBudgetTokens=" + thinkingBudgetTokens
+                + ", effort=" + effort
                 + ", sendThinking=" + sendThinking
                 + ", midConversationSystemMessages=" + midConversationSystemMessages
                 + ", returnThinking=" + returnThinking
@@ -238,6 +250,7 @@ public class AnthropicChatRequestParameters extends DefaultChatRequestParameters
         private String cacheTtl;
         private String thinkingType;
         private Integer thinkingBudgetTokens;
+        private String effort;
         private Boolean sendThinking;
         private Boolean midConversationSystemMessages;
         private Boolean returnThinking;
@@ -257,6 +270,7 @@ public class AnthropicChatRequestParameters extends DefaultChatRequestParameters
                 cacheTtl(getOrDefault(anthropicParameters.cacheTtl(), cacheTtl));
                 thinkingType(getOrDefault(anthropicParameters.thinkingType(), thinkingType));
                 thinkingBudgetTokens(getOrDefault(anthropicParameters.thinkingBudgetTokens(), thinkingBudgetTokens));
+                effort(getOrDefault(anthropicParameters.effort(), effort));
                 sendThinking(getOrDefault(anthropicParameters.sendThinking(), sendThinking));
                 midConversationSystemMessages(getOrDefault(
                         anthropicParameters.midConversationSystemMessages(), midConversationSystemMessages));
@@ -309,6 +323,14 @@ public class AnthropicChatRequestParameters extends DefaultChatRequestParameters
 
         public Builder thinkingBudgetTokens(Integer thinkingBudgetTokens) {
             this.thinkingBudgetTokens = thinkingBudgetTokens;
+            return this;
+        }
+
+        /**
+         * See {@link AnthropicChatModel.AnthropicChatModelBuilder#effort(String)}.
+         */
+        public Builder effort(String effort) {
+            this.effort = effort;
             return this;
         }
 

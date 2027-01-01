@@ -141,6 +141,7 @@ public class AnthropicChatModel implements ChatModel {
                 .thinkingType(getOrDefault(builder.thinkingType, anthropicDefaults.thinkingType()))
                 .thinkingBudgetTokens(
                         getOrDefault(builder.thinkingBudgetTokens, anthropicDefaults.thinkingBudgetTokens()))
+                .effort(getOrDefault(builder.effort, anthropicDefaults.effort()))
                 .sendThinking(getOrDefault(builder.sendThinking, anthropicDefaults.sendThinking()))
                 .midConversationSystemMessages(getOrDefault(
                         builder.midConversationSystemMessages, anthropicDefaults.midConversationSystemMessages()))
@@ -189,6 +190,7 @@ public class AnthropicChatModel implements ChatModel {
         private String thinkingType;
         private Integer thinkingBudgetTokens;
         private String thinkingDisplay;
+        private String effort;
         private Boolean returnThinking;
         private Boolean sendThinking;
         private Boolean midConversationSystemMessages;
@@ -670,6 +672,24 @@ public class AnthropicChatModel implements ChatModel {
         }
 
         /**
+         * Sets the <a href="https://platform.claude.com/docs/en/build-with-claude/effort">effort</a>
+         * the model puts into a response, for example {@code "low"}, {@code "medium"} or {@code "high"}.
+         * The supported values and the default depend on the model.
+         * <p>
+         * It is sent as {@code output_config.effort}, in the same {@code output_config} object as the format
+         * of a JSON schema response format.
+         * Not set by default: the parameter is not sent, and the model uses its own default.
+         *
+         * @param effort the effort level
+         * @return {@code this}
+         * @see #thinkingType(String)
+         */
+        public AnthropicChatModelBuilder effort(String effort) {
+            this.effort = effort;
+            return this;
+        }
+
+        /**
          * Controls whether to return thinking/reasoning text (if available) inside {@link AiMessage#thinking()}.
          * Please note that this does not enable thinking/reasoning for the LLM;
          * it only controls whether to parse the {@code thinking} field from the API response
@@ -976,6 +996,7 @@ public class AnthropicChatModel implements ChatModel {
         return createAnthropicRequest(
                 chatRequest,
                 toThinking(parameters.thinkingType(), parameters.thinkingBudgetTokens(), this.thinkingDisplay),
+                parameters.effort(),
                 getOrDefault(parameters.sendThinking(), true),
                 getOrDefault(parameters.midConversationSystemMessages(), false),
                 getOrDefault(parameters.cacheSystemMessages(), false) ? EPHEMERAL : NO_CACHE,

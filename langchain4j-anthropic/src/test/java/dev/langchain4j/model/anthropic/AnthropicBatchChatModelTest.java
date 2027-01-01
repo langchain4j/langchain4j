@@ -297,13 +297,15 @@ class AnthropicBatchChatModelTest {
                 .defaultRequestParameters(AnthropicChatRequestParameters.builder()
                         .thinkingType("enabled")
                         .thinkingBudgetTokens(1024)
+                        .effort("low")
                         .build())
                 .build();
 
         model.submit(new BatchRequest<>(List.of(
                 ChatRequest.builder().messages(UserMessage.from("first")).build())));
 
-        assertThat(capturedCreateBody.get()).contains("\"thinking\"", "\"budget_tokens\" : 1024");
+        assertThat(capturedCreateBody.get())
+                .contains("\"thinking\"", "\"budget_tokens\" : 1024", "\"effort\" : \"low\"");
     }
 
     @Test
