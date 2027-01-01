@@ -6,6 +6,7 @@ import com.fasterxml.jackson.annotation.JsonAutoDetect;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.fasterxml.jackson.databind.annotation.JsonPOJOBuilder;
 import java.util.List;
@@ -23,6 +24,10 @@ public class MistralAiModelCard {
     private String root;
     private String parent;
     private List<MistralAiModelPermission> permission;
+    private String name;
+    private String description;
+    private Integer maxContextLength;
+    private MistralAiModelCapabilities capabilities;
 
     @JsonCreator
     private MistralAiModelCard(MistralAiModelCardBuilder builder) {
@@ -33,6 +38,10 @@ public class MistralAiModelCard {
         this.root = builder.root;
         this.parent = builder.parent;
         this.permission = builder.permission;
+        this.name = builder.name;
+        this.description = builder.description;
+        this.maxContextLength = builder.maxContextLength;
+        this.capabilities = builder.capabilities;
     }
 
     public String getId() {
@@ -63,6 +72,22 @@ public class MistralAiModelCard {
         return this.permission;
     }
 
+    public String getName() {
+        return this.name;
+    }
+
+    public String getDescription() {
+        return this.description;
+    }
+
+    public Integer getMaxContextLength() {
+        return this.maxContextLength;
+    }
+
+    public MistralAiModelCapabilities getCapabilities() {
+        return this.capabilities;
+    }
+
     @Override
     public int hashCode() {
         int hash = 3;
@@ -73,6 +98,10 @@ public class MistralAiModelCard {
         hash = 83 * hash + Objects.hashCode(this.root);
         hash = 83 * hash + Objects.hashCode(this.parent);
         hash = 83 * hash + Objects.hashCode(this.permission);
+        hash = 83 * hash + Objects.hashCode(this.name);
+        hash = 83 * hash + Objects.hashCode(this.description);
+        hash = 83 * hash + Objects.hashCode(this.maxContextLength);
+        hash = 83 * hash + Objects.hashCode(this.capabilities);
         return hash;
     }
 
@@ -87,7 +116,11 @@ public class MistralAiModelCard {
                 && Objects.equals(this.root, other.root)
                 && Objects.equals(this.parent, other.parent)
                 && Objects.equals(this.created, other.created)
-                && Objects.equals(this.permission, other.permission);
+                && Objects.equals(this.permission, other.permission)
+                && Objects.equals(this.name, other.name)
+                && Objects.equals(this.description, other.description)
+                && Objects.equals(this.maxContextLength, other.maxContextLength)
+                && Objects.equals(this.capabilities, other.capabilities);
     }
 
     @Override
@@ -100,6 +133,10 @@ public class MistralAiModelCard {
                 .add("root=" + this.getRoot())
                 .add("parent=" + this.getParent())
                 .add("permission=" + this.getPermission())
+                .add("name=" + this.getName())
+                .add("description=" + this.getDescription())
+                .add("maxContextLength=" + this.getMaxContextLength())
+                .add("capabilities=" + this.getCapabilities())
                 .toString();
     }
 
@@ -114,10 +151,17 @@ public class MistralAiModelCard {
         private String id;
         private String object;
         private Integer created;
+
+        @JsonProperty("owned_by")
         private String ownerBy;
+
         private String root;
         private String parent;
         private List<MistralAiModelPermission> permission;
+        private String name;
+        private String description;
+        private Integer maxContextLength;
+        private MistralAiModelCapabilities capabilities;
 
         private MistralAiModelCardBuilder() {}
 
@@ -174,6 +218,38 @@ public class MistralAiModelCard {
          */
         public MistralAiModelCardBuilder permission(List<MistralAiModelPermission> permission) {
             this.permission = permission;
+            return this;
+        }
+
+        /**
+         * @return {@code this}.
+         */
+        public MistralAiModelCardBuilder name(String name) {
+            this.name = name;
+            return this;
+        }
+
+        /**
+         * @return {@code this}.
+         */
+        public MistralAiModelCardBuilder description(String description) {
+            this.description = description;
+            return this;
+        }
+
+        /**
+         * @return {@code this}.
+         */
+        public MistralAiModelCardBuilder maxContextLength(Integer maxContextLength) {
+            this.maxContextLength = maxContextLength;
+            return this;
+        }
+
+        /**
+         * @return {@code this}.
+         */
+        public MistralAiModelCardBuilder capabilities(MistralAiModelCapabilities capabilities) {
+            this.capabilities = capabilities;
             return this;
         }
 
