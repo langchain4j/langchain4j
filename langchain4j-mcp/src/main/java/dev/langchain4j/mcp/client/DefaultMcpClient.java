@@ -88,7 +88,6 @@ import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -133,18 +132,13 @@ public class DefaultMcpClient implements McpClient {
     private final McpOperationHandler messageHandler;
     private final McpLogMessageHandler logHandler;
     private final McpProgressHandler progressHandler;
-    private final AtomicReference<List<McpResource>> resourceRefs = new AtomicReference<>();
-    private final AtomicReference<List<McpResourceTemplate>> resourceTemplateRefs = new AtomicReference<>();
-    private final AtomicReference<List<McpPrompt>> promptRefs = new AtomicReference<>();
-    private final AtomicReference<List<ToolSpecification>> toolListRefs = new AtomicReference<>();
-    private final AtomicReference<CompletableFuture<List<ToolSpecification>>> toolListUpdateInProgress =
-            new AtomicReference<>(null);
-    private final AtomicReference<CompletableFuture<List<McpResource>>> resourceListUpdateInProgress =
-            new AtomicReference<>(null);
-    private final AtomicReference<CompletableFuture<List<McpResourceTemplate>>> resourceTemplateListUpdateInProgress =
-            new AtomicReference<>(null);
-    private final AtomicReference<CompletableFuture<List<McpPrompt>>> promptListUpdateInProgress =
-            new AtomicReference<>(null);
+    private final ListCache<McpResource> resourceCache = new ListCache<>();
+    private final ListCache<McpResourceTemplate> resourceTemplateCache = new ListCache<>();
+    private final ListCache<McpPrompt> promptCache = new ListCache<>();
+    private final ListCache<ToolSpecification> toolListCache = new ListCache<>();
+    // The tool list of the last successful fetch, kept even when it was not cached (caching is off, or the
+    // cache was invalidated while the fetch was in flight). Only used to build Mcp-Param headers.
+    private volatile List<ToolSpecification> lastFetchedToolList;
     private final BiConsumer<McpClient, String> onResourceUpdated;
     private final Duration reconnectInterval;
     private volatile boolean closed = false;
@@ -181,7 +175,8 @@ public class DefaultMcpClient implements McpClient {
         maxToolSchemaSize = ensureGreaterThanZero(
                 getOrDefault(builder.maxToolSchemaSize, ToolSpecificationHelper.DEFAULT_MAX_TOOL_SCHEMA_SIZE),
                 "maxToolSchemaSize");
-        maxListPages = ensureGreaterThanZero(getOrDefault(builder.maxListPages, DEFAULT_MAX_LIST_PAGES), "maxListPages");
+        maxListPages =
+                ensureGreaterThanZero(getOrDefault(builder.maxListPages, DEFAULT_MAX_LIST_PAGES), "maxListPages");
         maxListSize = ensureGreaterThanZero(getOrDefault(builder.maxListSize, DEFAULT_MAX_LIST_SIZE), "maxListSize");
         try {
             key = getOrDefault(builder.key, () -> UUID.randomUUID().toString());
@@ -237,18 +232,18 @@ public class DefaultMcpClient implements McpClient {
                         notifyListeners(l -> l.onNotificationMessage(message));
                     })
                     .onToolListUpdate(() -> {
-                        toolListRefs.set(null);
+                        toolListCache.invalidate();
                         onListChangeSubscriptionLive();
                         notifyListeners(l -> l.onNotificationToolsListChanged());
                     })
                     .onResourceListUpdate(() -> {
-                        resourceRefs.set(null);
-                        resourceTemplateRefs.set(null);
+                        resourceCache.invalidate();
+                        resourceTemplateCache.invalidate();
                         onListChangeSubscriptionLive();
                         notifyListeners(l -> l.onNotificationResourcesListChanged());
                     })
                     .onPromptListUpdate(() -> {
-                        promptRefs.set(null);
+                        promptCache.invalidate();
                         onListChangeSubscriptionLive();
                         notifyListeners(l -> l.onNotificationPromptsListChanged());
                     })
@@ -858,7 +853,7 @@ public class DefaultMcpClient implements McpClient {
             applyMeta(retryOperation, retryContext);
             CompletableFuture<String> resultFuture = executeViaTransport(retryContext);
             try {
-                result = resultFuture.get(timeoutMillis, TimeUnit.MILLISECONDS);
+                result = awaitResponse(retryContext, resultFuture, timeoutMillis);
             } catch (TimeoutException timeout) {
                 throw new McpOperationTimeoutException(retryOperationId, resultFuture, timeout);
             }
@@ -871,6 +866,28 @@ public class DefaultMcpClient implements McpClient {
             throw new RuntimeException("Unexpected resultType for " + operationName + ": " + resultType);
         }
         return result;
+    }
+
+    private String awaitResponse(McpCallContext context, CompletableFuture<String> future, long timeoutMillis)
+            throws InterruptedException, ExecutionException, TimeoutException {
+        try {
+            return future.get(timeoutMillis, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException interrupted) {
+            // Cancel the round that was interrupted. The original request may already have
+            // returned input_required, in which case it has a different ID and future.
+            if (context.message() instanceof McpCallToolRequest request) {
+                try {
+                    if (future.cancel(true)) {
+                        sendCancellationNotification(request.getId(), "Interrupted", context.invocationContext());
+                    }
+                } catch (RuntimeException cleanupFailure) {
+                    interrupted.addSuppressed(cleanupFailure);
+                } finally {
+                    pendingOperations.remove(request.getId());
+                }
+            }
+            throw interrupted;
+        }
     }
 
     private void cancelTimedOutOperation(
@@ -947,12 +964,7 @@ public class DefaultMcpClient implements McpClient {
     @Override
     public List<ToolSpecification> listTools(InvocationContext invocationContext) {
         assertNotClosed();
-        return retrieveWithPossibleCaching(
-                cacheToolList,
-                this::obtainToolList,
-                toolListUpdateInProgress,
-                () -> toolListRefs.get(),
-                invocationContext);
+        return retrieveWithPossibleCaching(cacheToolList, this::obtainToolList, toolListCache, invocationContext);
     }
 
     /**
@@ -961,7 +973,7 @@ public class DefaultMcpClient implements McpClient {
      * from the MCP server.
      */
     public void evictToolListCache() {
-        toolListRefs.set(null);
+        toolListCache.invalidate();
     }
 
     @Override
@@ -987,7 +999,7 @@ public class DefaultMcpClient implements McpClient {
             notifyListeners(l -> l.beforeExecuteTool(context));
             applyMeta(operation, context);
             resultFuture = executeViaTransport(context);
-            result = resultFuture.get(timeoutMillis, TimeUnit.MILLISECONDS);
+            result = awaitResponse(context, resultFuture, timeoutMillis);
 
             final Map<String, Object> finalArguments = arguments;
             result = handleMultiRoundTrip(
@@ -1165,11 +1177,7 @@ public class DefaultMcpClient implements McpClient {
     public List<McpResource> listResources(InvocationContext invocationContext) {
         assertNotClosed();
         return retrieveWithPossibleCaching(
-                cacheResourceList,
-                this::obtainResourceList,
-                resourceListUpdateInProgress,
-                () -> resourceRefs.get(),
-                invocationContext);
+                cacheResourceList, this::obtainResourceList, resourceCache, invocationContext);
     }
 
     @Override
@@ -1236,8 +1244,7 @@ public class DefaultMcpClient implements McpClient {
     @Override
     public List<McpPrompt> listPrompts() {
         assertNotClosed();
-        return retrieveWithPossibleCaching(
-                cachePromptList, this::obtainPromptList, promptListUpdateInProgress, () -> promptRefs.get(), null);
+        return retrieveWithPossibleCaching(cachePromptList, this::obtainPromptList, promptCache, null);
     }
 
     @Override
@@ -1644,11 +1651,7 @@ public class DefaultMcpClient implements McpClient {
     public List<McpResourceTemplate> listResourceTemplates(InvocationContext invocationContext) {
         assertNotClosed();
         return retrieveWithPossibleCaching(
-                cacheResourceList,
-                this::obtainResourceTemplateList,
-                resourceTemplateListUpdateInProgress,
-                () -> resourceTemplateRefs.get(),
-                invocationContext);
+                cacheResourceList, this::obtainResourceTemplateList, resourceTemplateCache, invocationContext);
     }
 
     /**
@@ -1657,59 +1660,103 @@ public class DefaultMcpClient implements McpClient {
      * it launches a CompletableFuture that represents a running update so that we avoid
      * updating multiple times concurrently. If an update is already running, this method
      * will, instead of starting a new update, join on the existing update and return its result when available.
+     *
+     * Each cache tracks a generation counter so that an in-flight fetch started before an invalidation
+     * (from a list_changed notification or {@link #evictToolListCache()}) cannot overwrite the cache with
+     * stale data or clear a newer in-flight fetch.
      */
-    private <T> T retrieveWithPossibleCaching(
+    private <T> List<T> retrieveWithPossibleCaching(
             boolean useCache,
-            Function<InvocationContext, T> retriever,
-            AtomicReference<CompletableFuture<T>> updateInProgressReference,
-            Supplier<T> cachedReferenceSupplier,
+            BiFunction<InvocationContext, Consumer<List<T>>, List<T>> retriever,
+            ListCache<T> cache,
             InvocationContext invocationContext) {
-        if (useCache) {
-            T cachedValue = cachedReferenceSupplier.get();
-            if (cachedValue != null) {
-                // if there is a value in the cache, just return it
-                return cachedValue;
-            } else {
-                // we need to fetch a new value from the server
-                CompletableFuture<T> newUpdate = new CompletableFuture<>();
-                CompletableFuture<T> updateInProgress = updateInProgressReference.compareAndExchange(null, newUpdate);
-                if (updateInProgress == null) {
-                    // if no update is in progress, start one and retrieve a fresh value
-                    try {
-                        T result = retriever.apply(invocationContext);
-                        newUpdate.complete(result);
-                        return result;
-                    } catch (Throwable t) {
-                        newUpdate.completeExceptionally(t);
-                        throw t;
-                    } finally {
-                        updateInProgressReference.set(null);
-                    }
-                } else {
-                    // if an update is already in progress, wait for it to finish and return its result
-                    try {
-                        return updateInProgress.join();
-                    } catch (CompletionException e) {
-                        if (e.getCause() instanceof Error error) {
-                            throw error;
-                        }
-                        throw e;
-                    }
-                }
+        if (!useCache) {
+            return retriever.apply(invocationContext, result -> {});
+        }
+        StartOrJoin<T> action = cache.getOrStartFetch();
+        if (action.cached() != null) {
+            return action.cached();
+        }
+        if (action.owner()) {
+            CompletableFuture<List<T>> newUpdate = action.inFlight();
+            try {
+                // The retriever publishes the result before it notifies the after-list listeners, so that a
+                // listener calling the same list operation finds the result (or starts a fetch of its own if
+                // the cache was invalidated meanwhile) instead of waiting for the fetch it is running in.
+                return retriever.apply(invocationContext, result -> {
+                    cache.putIfCurrent(action.generation(), result);
+                    newUpdate.complete(result);
+                    cache.clearInFlight(newUpdate);
+                });
+            } catch (Throwable t) {
+                newUpdate.completeExceptionally(t);
+                throw t;
+            } finally {
+                cache.clearInFlight(newUpdate);
             }
-        } else {
-            // if not using cache, always fetch a fresh value
-            return retriever.apply(invocationContext);
+        }
+        try {
+            return action.inFlight().join();
+        } catch (CompletionException e) {
+            if (e.getCause() instanceof Error error) {
+                throw error;
+            }
+            throw e;
         }
     }
 
-    private List<ToolSpecification> obtainToolList(InvocationContext invocationContext) {
+    private record StartOrJoin<T>(
+            List<T> cached, CompletableFuture<List<T>> inFlight, long generation, boolean owner) {}
+
+    private static final class ListCache<T> {
+        private List<T> cached;
+        private CompletableFuture<List<T>> inFlight;
+        private long generation;
+
+        synchronized List<T> get() {
+            return cached;
+        }
+
+        synchronized void invalidate() {
+            generation++;
+            cached = null;
+            inFlight = null;
+        }
+
+        synchronized StartOrJoin<T> getOrStartFetch() {
+            if (cached != null) {
+                return new StartOrJoin<>(cached, null, generation, false);
+            }
+            if (inFlight != null) {
+                return new StartOrJoin<>(null, inFlight, generation, false);
+            }
+            CompletableFuture<List<T>> newUpdate = new CompletableFuture<>();
+            inFlight = newUpdate;
+            return new StartOrJoin<>(null, newUpdate, generation, true);
+        }
+
+        synchronized void putIfCurrent(long expectedGeneration, List<T> value) {
+            if (generation == expectedGeneration) {
+                cached = value;
+            }
+        }
+
+        synchronized void clearInFlight(CompletableFuture<List<T>> expected) {
+            if (inFlight == expected) {
+                inFlight = null;
+            }
+        }
+    }
+
+    private List<ToolSpecification> obtainToolList(
+            InvocationContext invocationContext, Consumer<List<ToolSpecification>> publisher) {
         McpCallContext listenerContext =
                 new McpCallContext(invocationContext, new McpListToolsRequest(idGenerator.getAndIncrement(), null));
         notifyListeners(l -> l.beforeToolsList(listenerContext));
         try {
             // all pages of the list share one limit, so that many pages cannot add up to more than maxToolSchemaSize
-            ToolSpecificationHelper.RefInlining schemaBudget = new ToolSpecificationHelper.RefInlining(maxToolSchemaSize);
+            ToolSpecificationHelper.RefInlining schemaBudget =
+                    new ToolSpecificationHelper.RefInlining(maxToolSchemaSize);
             List<ToolSpecification> list = fetchPaginatedList(
                     "tools/list",
                     (id, cursor) -> new McpListToolsRequest(id, cursor),
@@ -1731,7 +1778,8 @@ public class DefaultMcpClient implements McpClient {
                                         parsed.getTools(), schemaBudget),
                                 parsed.getNextCursor());
                     });
-            toolListRefs.set(list);
+            lastFetchedToolList = list;
+            publisher.accept(list);
             notifyListeners(l -> l.afterToolsList(listenerContext, list));
             return list;
         } catch (RuntimeException e) {
@@ -1740,7 +1788,8 @@ public class DefaultMcpClient implements McpClient {
         }
     }
 
-    private List<McpResource> obtainResourceList(InvocationContext invocationContext) {
+    private List<McpResource> obtainResourceList(
+            InvocationContext invocationContext, Consumer<List<McpResource>> publisher) {
         McpCallContext listenerContext =
                 new McpCallContext(invocationContext, new McpListResourcesRequest(idGenerator.getAndIncrement(), null));
         notifyListeners(l -> l.beforeResourcesList(listenerContext));
@@ -1751,7 +1800,7 @@ public class DefaultMcpClient implements McpClient {
                     resourcesTimeout,
                     invocationContext,
                     ResourcesHelper::parseResourceRefs);
-            resourceRefs.set(list);
+            publisher.accept(list);
             notifyListeners(l -> l.afterResourcesList(listenerContext, list));
             return list;
         } catch (RuntimeException e) {
@@ -1760,7 +1809,8 @@ public class DefaultMcpClient implements McpClient {
         }
     }
 
-    private List<McpResourceTemplate> obtainResourceTemplateList(InvocationContext invocationContext) {
+    private List<McpResourceTemplate> obtainResourceTemplateList(
+            InvocationContext invocationContext, Consumer<List<McpResourceTemplate>> publisher) {
         McpCallContext listenerContext = new McpCallContext(
                 invocationContext, new McpListResourceTemplatesRequest(idGenerator.getAndIncrement(), null));
         notifyListeners(l -> l.beforeResourceTemplatesList(listenerContext));
@@ -1771,7 +1821,7 @@ public class DefaultMcpClient implements McpClient {
                     resourcesTimeout,
                     invocationContext,
                     ResourcesHelper::parseResourceTemplateRefs);
-            resourceTemplateRefs.set(list);
+            publisher.accept(list);
             notifyListeners(l -> l.afterResourceTemplatesList(listenerContext, list));
             return list;
         } catch (RuntimeException e) {
@@ -1780,7 +1830,7 @@ public class DefaultMcpClient implements McpClient {
         }
     }
 
-    private List<McpPrompt> obtainPromptList(InvocationContext invocationContext) {
+    private List<McpPrompt> obtainPromptList(InvocationContext invocationContext, Consumer<List<McpPrompt>> publisher) {
         McpCallContext listenerContext =
                 new McpCallContext(invocationContext, new McpListPromptsRequest(idGenerator.getAndIncrement(), null));
         notifyListeners(l -> l.beforePromptsList(listenerContext));
@@ -1791,7 +1841,7 @@ public class DefaultMcpClient implements McpClient {
                     promptsTimeout,
                     invocationContext,
                     PromptsHelper::parsePromptRefs);
-            promptRefs.set(list);
+            publisher.accept(list);
             notifyListeners(l -> l.afterPromptsList(listenerContext, list));
             return list;
         } catch (RuntimeException e) {
@@ -2022,7 +2072,11 @@ public class DefaultMcpClient implements McpClient {
 
     @SuppressWarnings("unchecked")
     private Map<String, String> buildMcpParamHeaders(String toolName, Map<String, Object> arguments) {
-        List<ToolSpecification> tools = toolListRefs.get();
+        List<ToolSpecification> tools = toolListCache.get();
+        if (tools == null) {
+            // nothing cached: fall back to the list of the last fetch, which is all the caller can know about
+            tools = lastFetchedToolList;
+        }
         if (tools == null) {
             log.warn(
                     "Executing tool '{}' before the tool list is known, so no Mcp-Param headers can be sent."

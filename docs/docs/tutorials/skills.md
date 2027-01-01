@@ -180,7 +180,7 @@ Because only your pre-defined tools can be invoked, **there is no risk of arbitr
 [tool hint](tool-approval.md#approval-by-what-a-tool-does-tool-hints) `READ_ONLY`.
 `ToolCallPolicy.requireApprovalForSideEffects()` lets them run without approval. They have no `CLOSED_WORLD` hint,
 because a `Skill` or `SkillResource` of your own may read its content from outside your application. So a policy that
-requires `CLOSED_WORLD`, such as `ToolCallPolicy.requireApprovalUnlessAll(ToolHint.NON_DESTRUCTIVE, ToolHint.CLOSED_WORLD)`,
+requires `CLOSED_WORLD`, such as `ToolCallPolicy.requireApprovalUnlessAll(NON_DESTRUCTIVE, CLOSED_WORLD)`,
 requires approval for them. If you load skills that you do not trust, for example from a folder that others write to,
 require approval for these tools by name with `ToolCallPolicy.requireApprovalFor("activate_skill", "read_skill_resource")`,
 combined with your other policies through `ToolCallPolicy.strictest(...)`. These are the default names: if you renamed

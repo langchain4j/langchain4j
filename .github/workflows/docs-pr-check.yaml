@@ -23,6 +23,21 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Set up JDK 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+
+      # The builder options and capabilities that the reference blocks of the pages show (docs/tools/reference-generator).
+      # It reads the Java sources without building them. No Maven cache: restoring the 1+ GB build cache takes longer
+      # than downloading the few plugins this step needs. -am also builds the modules the generator's build needs (the
+      # parent POM and the test-retry module it inherits), so a new version works before its first snapshot.
+      - name: Generate the reference data
+        run: |
+          mvn -B -q -Pdocs -pl docs/tools/reference-generator -am compile
+          java -cp docs/tools/reference-generator/target/classes dev.langchain4j.docs.reference.ReferenceGenerator --repository . --output docs/.generated/reference --overrides docs/reference
+
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
@@ -40,4 +55,18 @@ jobs:
           if grep -q '"docusaurus-plugin-llms"' docs/package.json; then
             test -s docs/build/llms.txt
             test -s docs/build/llms-full.txt
+          fi
+
+      # The unreleased docs (docs/docs, served at /next/) must not be found by search engines or the site search:
+      # readers who search should land on the docs of the release they use.
+      - name: Check that the unreleased docs are not indexed
+        run: |
+          grep -q 'noindex' docs/build/next/intro/index.html
+          if grep -q '"url":"/next/' docs/build/search-doc.json; then
+            echo "::error::The site search index has pages under /next/"
+            exit 1
+          fi
+          if grep -q '/next/' docs/build/sitemap.xml; then
+            echo "::error::The sitemap has pages under /next/"
+            exit 1
           fi

@@ -1,8 +1,8 @@
 {
   "versions": {
-    "core": "1.25.1",
-    "beta": "1.25.1-beta35",
+    "core": "1.26.0",
+    "beta": "1.26.0-beta36",
     "community": "1.25.0-beta35",
-    "spring": "1.25.1-beta35"
+    "spring": "1.26.0-beta36"
   }
 }

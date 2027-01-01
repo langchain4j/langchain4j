@@ -1070,12 +1070,12 @@ public class CrossAgentCompensationTest {
         AgenticScope scope = agent.getAgenticScope("memory");
         assertThat(scope.history())
                 .extracting(AgenticScopeCheckpoint::agentName)
-                .containsExactly(null, "check", "creditAgent", null);
-        AgenticScopeCheckpoint failure = scope.history().get(3);
+                .containsExactly(null, null, "check", "creditAgent", null);
+        AgenticScopeCheckpoint failure = scope.history().get(4);
         assertThat(failure.event()).isEqualTo(AgenticScopeCheckpoint.Event.CALL_FAILED);
         assertThat(failure.compensatedSince())
-                .isEqualTo(scope.history().get(1).id());
-        assertThatThrownBy(() -> scope.rollback(scope.history().get(2).id()))
+                .isEqualTo(scope.history().get(2).id());
+        assertThatThrownBy(() -> scope.rollback(scope.history().get(3).id()))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("were compensated");
 
@@ -1112,11 +1112,11 @@ public class CrossAgentCompensationTest {
         AgenticScope scope = agent.getAgenticScope("memory");
         assertThat(scope.history())
                 .extracting(AgenticScopeCheckpoint::agentName)
-                .containsExactly(null, "check", "creditAgent", "failingToolAgent", null);
-        AgenticScopeCheckpoint end = scope.history().get(4);
+                .containsExactly(null, null, "check", "creditAgent", "failingToolAgent", null);
+        AgenticScopeCheckpoint end = scope.history().get(5);
         assertThat(end.event()).isEqualTo(AgenticScopeCheckpoint.Event.CALL_ENDED);
-        assertThat(end.compensatedSince()).isEqualTo(scope.history().get(1).id());
-        assertThatThrownBy(() -> scope.rollback(scope.history().get(2).id()))
+        assertThat(end.compensatedSince()).isEqualTo(scope.history().get(2).id());
+        assertThatThrownBy(() -> scope.rollback(scope.history().get(3).id()))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("were compensated");
 

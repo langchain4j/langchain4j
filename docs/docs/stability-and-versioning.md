@@ -52,12 +52,15 @@ after an upgrade.
 In stable modules, breaking changes are rare. Each one is decided case by case. Most of them fix a security problem
 or behavior that is clearly wrong.
 
-Every breaking change is listed in the [release notes](https://github.com/langchain4j/langchain4j/releases) under
-**Breaking Changes**, with what to do instead. This also applies to patch releases: a security fix sometimes has to
-change behavior, for example to reject input that was accepted before.
+Every breaking change is listed, with what to do instead, in the
+[release notes](https://github.com/langchain4j/langchain4j/releases) under **Breaking Changes**. When the list is long,
+it is in the upgrade notes of the release blog post, and the **Breaking Changes** section links to them. This also
+applies to patch releases: a security fix sometimes has to change behavior, for example to reject input that was
+accepted before.
 Breaking changes to beta modules are listed there too.
 
-Before you upgrade, read the "Breaking Changes" sections of all releases between your version and the new one.
+Before you upgrade, read the "Breaking Changes" sections of all releases between your version and the new one, and
+the upgrade notes that they link to.
 
 ## Deprecation
 
@@ -93,7 +96,9 @@ Beta modules and experimental APIs can change without being deprecated first.
 - Patch releases come out when they are needed, for example for a security fix.
 - The [release notes](https://github.com/langchain4j/langchain4j/releases) list the changes of each release.
 
-The documentation on this site is built from the main branch. It can describe features that are not released yet.
+The documentation on this site describes the latest release by default. Select "Next (unreleased)" in the version
+menu at the top of the page to read the documentation built from the main branch, which can describe features that
+are not released yet.
 
 ## Older release lines
 
