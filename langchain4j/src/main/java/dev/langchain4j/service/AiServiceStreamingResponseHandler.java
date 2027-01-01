@@ -836,7 +836,10 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                         (firstError instanceof RuntimeException re) ? re : new RuntimeException(firstError);
                 // the calls of the round cannot be matched to the calls of the response when a position is unknown
                 failRoundBeforeRethrow(positionError.isPresent() ? List.of() : calls, errorToRethrow);
-                throw errorToRethrow;
+                // A streaming model may deliver the response on its own thread, where a failure thrown here would
+                // escape it: the application hears about it through onError instead.
+                onError(errorToRethrow);
+                return;
             }
         } else {
             for (int i = 0; i < calls.size(); i++) {
@@ -852,7 +855,8 @@ class AiServiceStreamingResponseHandler implements StreamingChatResponseHandler 
                     throw e;
                 } catch (RuntimeException | Error e) {
                     failRoundBeforeRethrow(calls, e);
-                    throw e;
+                    onError(e);
+                    return;
                 }
             }
         }
