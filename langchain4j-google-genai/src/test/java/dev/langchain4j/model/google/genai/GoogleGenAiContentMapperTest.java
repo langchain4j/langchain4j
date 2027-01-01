@@ -180,10 +180,7 @@ class GoogleGenAiContentMapperTest {
     @ValueSource(strings = {"file:///etc/hosts.png", "/home/me/cat.png", "cat.png", "ftp://example.com/cat.png"})
     void should_reject_media_given_by_other_urls(String url) {
         for (dev.langchain4j.data.message.Content content : List.of(
-                ImageContent.from(url),
-                AudioContent.from(url),
-                VideoContent.from(url),
-                PdfFileContent.from(url))) {
+                ImageContent.from(url), AudioContent.from(url), VideoContent.from(url), PdfFileContent.from(url))) {
 
             assertThatThrownBy(() -> GoogleGenAiContentMapper.toContent(UserMessage.from(content)))
                     .isExactlyInstanceOf(UnsupportedFeatureException.class)
@@ -325,6 +322,53 @@ class GoogleGenAiContentMapperTest {
         assertThat(result.aiMessage().text()).isEqualTo("Empty response");
         assertThat(result.finishReason()).isEqualTo(OTHER);
         assertThat(result.tokenUsage().inputTokenCount()).isEqualTo(0);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"SAFETY", "OTHER", "PROHIBITED_CONTENT", "NEW_BLOCK_REASON"})
+    void should_report_prompt_blocks_even_for_reasons_unknown_to_the_sdk(String reason) {
+        GenerateContentResponse response = GenerateContentResponse.fromJson("""
+            {"candidates":[],"promptFeedback":{"blockReason":"%s"}}
+            """.formatted(reason));
+
+        ChatResponse result = GoogleGenAiContentMapper.toChatResponse(response, "test-model");
+
+        assertThat(result.finishReason()).isEqualTo(CONTENT_FILTER);
+        assertThat(result.aiMessage().text()).isEmpty();
+        assertThat(((GoogleGenAiChatResponseMetadata) result.metadata()).rawResponse())
+                .isSameAs(response);
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "{}",
+                "{\"blockReason\":\" \"}",
+                "{\"blockReason\":\"BLOCKED_REASON_UNSPECIFIED\"}",
+                "{\"blockReason\":\"BLOCK_REASON_UNSPECIFIED\"}"
+            })
+    void should_keep_the_empty_response_when_no_block_reason_is_specified(String feedback) {
+        GenerateContentResponse response = GenerateContentResponse.fromJson("{\"promptFeedback\":" + feedback + "}");
+
+        ChatResponse result = GoogleGenAiContentMapper.toChatResponse(response, "test-model");
+
+        assertThat(result.finishReason()).isEqualTo(OTHER);
+        assertThat(result.aiMessage().text()).isEqualTo("Empty response");
+    }
+
+    @Test
+    void should_prefer_a_candidate_when_prompt_feedback_is_also_present() {
+        GenerateContentResponse response = GenerateContentResponse.fromJson("""
+            {
+              "candidates":[{"content":{"role":"model","parts":[{"text":"Hello"}]},"finishReason":"STOP"}],
+              "promptFeedback":{"blockReason":"SAFETY"}
+            }
+            """);
+
+        ChatResponse result = GoogleGenAiContentMapper.toChatResponse(response, "test-model");
+
+        assertThat(result.finishReason()).isEqualTo(STOP);
+        assertThat(result.aiMessage().text()).isEqualTo("Hello");
     }
 
     @Test
