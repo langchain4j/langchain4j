@@ -4,6 +4,8 @@ import dev.langchain4j.data.document.Document;
 import dev.langchain4j.data.document.DocumentSplitter;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.model.TokenCountEstimator;
+import java.util.Iterator;
+import java.util.regex.Pattern;
 
 /**
  * Splits the provided {@link Document} into words and attempts to fit as many words as possible
@@ -28,33 +30,39 @@ import dev.langchain4j.model.TokenCountEstimator;
  */
 public class DocumentByWordSplitter extends HierarchicalDocumentSplitter {
 
-    public DocumentByWordSplitter(int maxSegmentSizeInChars,
-                                  int maxOverlapSizeInChars) {
+    private static final Pattern DELIMITER = Pattern.compile("\\s+");
+
+    public DocumentByWordSplitter(int maxSegmentSizeInChars, int maxOverlapSizeInChars) {
         super(maxSegmentSizeInChars, maxOverlapSizeInChars, null, null);
     }
 
-    public DocumentByWordSplitter(int maxSegmentSizeInChars,
-                                  int maxOverlapSizeInChars,
-                                  DocumentSplitter subSplitter) {
+    public DocumentByWordSplitter(int maxSegmentSizeInChars, int maxOverlapSizeInChars, DocumentSplitter subSplitter) {
         super(maxSegmentSizeInChars, maxOverlapSizeInChars, null, subSplitter);
     }
 
-    public DocumentByWordSplitter(int maxSegmentSizeInTokens,
-                                  int maxOverlapSizeInTokens,
-                                  TokenCountEstimator tokenCountEstimator) {
+    public DocumentByWordSplitter(
+            int maxSegmentSizeInTokens, int maxOverlapSizeInTokens, TokenCountEstimator tokenCountEstimator) {
         super(maxSegmentSizeInTokens, maxOverlapSizeInTokens, tokenCountEstimator, null);
     }
 
-    public DocumentByWordSplitter(int maxSegmentSizeInTokens,
-                                  int maxOverlapSizeInTokens,
-                                  TokenCountEstimator tokenCountEstimator,
-                                  DocumentSplitter subSplitter) {
+    public DocumentByWordSplitter(
+            int maxSegmentSizeInTokens,
+            int maxOverlapSizeInTokens,
+            TokenCountEstimator tokenCountEstimator,
+            DocumentSplitter subSplitter) {
         super(maxSegmentSizeInTokens, maxOverlapSizeInTokens, tokenCountEstimator, subSplitter);
     }
 
     @Override
+    Iterator<String> splitParts(String text) {
+        return getClass() == DocumentByWordSplitter.class
+                ? DELIMITER.splitAsStream(text).iterator()
+                : super.splitParts(text);
+    }
+
+    @Override
     public String[] split(String text) {
-        return text.split("\\s+"); // additional whitespaces are ignored
+        return DELIMITER.split(text); // additional whitespaces are ignored
     }
 
     @Override

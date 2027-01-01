@@ -14,8 +14,9 @@ import dev.langchain4j.model.TokenCountEstimator;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.NoSuchElementException;
 
 /**
  * Base class for hierarchical document splitters.
@@ -121,40 +122,115 @@ public abstract class HierarchicalDocumentSplitter implements DocumentSplitter {
         ensureNotNull(document, "document");
 
         List<TextSegment> segments = new ArrayList<>();
-        SegmentBuilder segmentBuilder = new SegmentBuilder(maxSegmentSize, this::estimateSize, joinDelimiter());
-        AtomicInteger index = new AtomicInteger(0);
+        new SegmentIterator(document, false).forEachRemaining(segments::add);
+        return segments;
+    }
 
-        String[] parts = split(document.text());
-        String overlap = null;
-        for (String part : parts) {
-            int partSize = segmentBuilder.sizeOf(part);
+    @Override
+    public Iterable<TextSegment> splitToIterable(Document document) {
+        ensureNotNull(document, "document");
+        return () -> new SegmentIterator(document, true);
+    }
 
-            if (segmentBuilder.hasSpaceFor(partSize)) {
-                // The part fits in the current segment, so we append it.
-                segmentBuilder.append(part);
-                continue;
+    // Custom splitters may override split(String) with their own part boundaries.
+    Iterator<String> splitParts(String text) {
+        return Arrays.asList(split(text)).iterator();
+    }
+
+    private final class SegmentIterator implements Iterator<TextSegment> {
+
+        private final Document document;
+        private final boolean lazy;
+        private final Iterator<String> parts;
+        private final SegmentBuilder segmentBuilder =
+                new SegmentBuilder(maxSegmentSize, HierarchicalDocumentSplitter.this::estimateSize, joinDelimiter());
+
+        private int index;
+        private String overlap;
+        private String pendingPart;
+        private int pendingPartSize;
+        private Iterator<TextSegment> subSegments = Collections.emptyIterator();
+        private String lastSubSegment;
+        private String next;
+
+        private SegmentIterator(Document document, boolean lazy) {
+            this.document = document;
+            this.lazy = lazy;
+            this.parts = lazy
+                    ? splitParts(document.text())
+                    : Arrays.asList(split(document.text())).iterator();
+        }
+
+        @Override
+        public boolean hasNext() {
+            if (next == null) {
+                next = advance();
+            }
+            return next != null;
+        }
+
+        @Override
+        public TextSegment next() {
+            if (!hasNext()) {
+                throw new NoSuchElementException();
+            }
+            TextSegment segment = createSegment(next, document, index++);
+            next = null;
+            return segment;
+        }
+
+        private String advance() {
+            if (subSegments.hasNext()) {
+                return nextSubSegment();
+            }
+            if (lastSubSegment != null) {
+                startWithOverlap(lastSubSegment);
+                lastSubSegment = null;
+                subSegments = Collections.emptyIterator();
             }
 
-            if (segmentBuilder.isNotEmpty()) {
-                // The part won't fit in the current segment, so we flush the current segment.
-                String segmentText = segmentBuilder.toString();
-                if (!segmentText.equals(overlap)) {
-                    segments.add(createSegment(segmentText, document, index.getAndIncrement()));
-
-                    overlap = overlapFrom(segmentText);
-
-                    segmentBuilder.reset();
-                    segmentBuilder.append(overlap);
-
-                    if (segmentBuilder.hasSpaceFor(partSize)) {
-                        // The part fits in the current segment, so we append it.
-                        segmentBuilder.append(part);
-                        continue;
-                    }
+            while (pendingPart != null || parts.hasNext()) {
+                String part = pendingPart != null ? pendingPart : parts.next();
+                int partSize = pendingPart != null ? pendingPartSize : segmentBuilder.sizeOf(part);
+                pendingPart = null;
+                if (segmentBuilder.hasSpaceFor(partSize)) {
+                    segmentBuilder.append(part);
+                } else if (hasNewText()) {
+                    // Return the current segment before attempting to split the part that did not fit.
+                    pendingPart = part;
+                    pendingPartSize = partSize;
+                    String text = segmentBuilder.toString();
+                    startWithOverlap(text);
+                    return text;
+                } else {
+                    splitFurther(part);
+                    return nextSubSegment();
                 }
             }
+            if (!hasNewText()) {
+                return null;
+            }
+            String text = segmentBuilder.toString();
+            segmentBuilder.reset();
+            return text;
+        }
 
-            // Enforce that we have a sub-splitter defined.
+        private boolean hasNewText() {
+            return segmentBuilder.isNotEmpty() && !segmentBuilder.toString().equals(overlap);
+        }
+
+        private void startWithOverlap(String text) {
+            overlap = overlapFrom(text);
+            segmentBuilder.reset();
+            segmentBuilder.append(overlap);
+        }
+
+        private String nextSubSegment() {
+            lastSubSegment = subSegments.next().text();
+            return lastSubSegment;
+        }
+
+        private void splitFurther(String part) {
             if (subSplitter == null) {
                 throw new RuntimeException(String.format(
                         "The text \"%s...\" (%s %s long) doesn't fit into the maximum segment size (%s %s), "
@@ -166,13 +242,13 @@ public abstract class HierarchicalDocumentSplitter implements DocumentSplitter {
                         tokenCountEstimator == null ? "characters" : "tokens"));
             }
 
-            // Delegate the splitting of the part to the sub-splitter.
             segmentBuilder.append(part);
             String textToSubSplit = segmentBuilder.toString();
-            List<TextSegment> subSegments = subSplitter.split(Document.from(textToSubSplit));
-
-            // Enforce that the sub-splitter produced something to work with.
-            if (subSegments.isEmpty()) {
+            segmentBuilder.reset();
+            Document nested = Document.from(textToSubSplit);
+            // Preserve overrides of split(Document) on the list-based path.
+            subSegments = (lazy ? subSplitter.splitToIterable(nested) : subSplitter.split(nested)).iterator();
+            if (!subSegments.hasNext()) {
                 throw new RuntimeException(String.format(
                         "The subSplitter %s returned no segments for the text \"%s...\" (%s %s long), "
                                 + "so it cannot be split further.",
@@ -181,22 +257,7 @@ public abstract class HierarchicalDocumentSplitter implements DocumentSplitter {
                         estimateSize(textToSubSplit),
                         tokenCountEstimator == null ? "characters" : "tokens"));
             }
-
-            for (TextSegment segment : subSegments) {
-                segments.add(createSegment(segment.text(), document, index.getAndIncrement()));
-            }
-
-            overlap = overlapFrom(subSegments.get(subSegments.size() - 1).text());
-
-            segmentBuilder.reset();
-            segmentBuilder.append(overlap);
         }
-
-        if (segmentBuilder.isNotEmpty() && !segmentBuilder.toString().equals(overlap)) {
-            segments.add(createSegment(segmentBuilder.toString(), document, index.getAndIncrement()));
-        }
-
-        return segments;
     }
 
     /**

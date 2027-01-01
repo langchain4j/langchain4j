@@ -1,11 +1,13 @@
 package dev.langchain4j.data.document.splitter;
 
+import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
+
 import dev.langchain4j.data.document.Document;
 import dev.langchain4j.data.document.DocumentSplitter;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.model.TokenCountEstimator;
-
-import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
+import java.util.Iterator;
+import java.util.regex.Pattern;
 
 /**
  * Splits the provided {@link Document} into parts using the provided {@code regex} and attempts to fit as many parts
@@ -28,44 +30,52 @@ public class DocumentByRegexSplitter extends HierarchicalDocumentSplitter {
     private final String regex;
     private final String joinDelimiter;
 
-    public DocumentByRegexSplitter(String regex,
-                                   String joinDelimiter,
-                                   int maxSegmentSizeInChars,
-                                   int maxOverlapSizeInChars) {
+    public DocumentByRegexSplitter(
+            String regex, String joinDelimiter, int maxSegmentSizeInChars, int maxOverlapSizeInChars) {
         super(maxSegmentSizeInChars, maxOverlapSizeInChars, null, null);
         this.regex = ensureNotNull(regex, "regex");
         this.joinDelimiter = ensureNotNull(joinDelimiter, "joinDelimiter");
     }
 
-    public DocumentByRegexSplitter(String regex,
-                                   String joinDelimiter,
-                                   int maxSegmentSizeInChars,
-                                   int maxOverlapSizeInChars,
-                                   DocumentSplitter subSplitter) {
+    public DocumentByRegexSplitter(
+            String regex,
+            String joinDelimiter,
+            int maxSegmentSizeInChars,
+            int maxOverlapSizeInChars,
+            DocumentSplitter subSplitter) {
         super(maxSegmentSizeInChars, maxOverlapSizeInChars, null, subSplitter);
         this.regex = ensureNotNull(regex, "regex");
         this.joinDelimiter = ensureNotNull(joinDelimiter, "joinDelimiter");
     }
 
-    public DocumentByRegexSplitter(String regex,
-                                   String joinDelimiter,
-                                   int maxSegmentSizeInTokens,
-                                   int maxOverlapSizeInTokens,
-                                   TokenCountEstimator tokenCountEstimator) {
+    public DocumentByRegexSplitter(
+            String regex,
+            String joinDelimiter,
+            int maxSegmentSizeInTokens,
+            int maxOverlapSizeInTokens,
+            TokenCountEstimator tokenCountEstimator) {
         super(maxSegmentSizeInTokens, maxOverlapSizeInTokens, tokenCountEstimator, null);
         this.regex = ensureNotNull(regex, "regex");
         this.joinDelimiter = ensureNotNull(joinDelimiter, "joinDelimiter");
     }
 
-    public DocumentByRegexSplitter(String regex,
-                                   String joinDelimiter,
-                                   int maxSegmentSizeInTokens,
-                                   int maxOverlapSizeInTokens,
-                                   TokenCountEstimator tokenCountEstimator,
-                                   DocumentSplitter subSplitter) {
+    public DocumentByRegexSplitter(
+            String regex,
+            String joinDelimiter,
+            int maxSegmentSizeInTokens,
+            int maxOverlapSizeInTokens,
+            TokenCountEstimator tokenCountEstimator,
+            DocumentSplitter subSplitter) {
         super(maxSegmentSizeInTokens, maxOverlapSizeInTokens, tokenCountEstimator, subSplitter);
         this.regex = ensureNotNull(regex, "regex");
         this.joinDelimiter = ensureNotNull(joinDelimiter, "joinDelimiter");
+    }
+
+    @Override
+    Iterator<String> splitParts(String text) {
+        return getClass() == DocumentByRegexSplitter.class
+                ? Pattern.compile(regex).splitAsStream(text).iterator()
+                : super.splitParts(text);
     }
 
     @Override

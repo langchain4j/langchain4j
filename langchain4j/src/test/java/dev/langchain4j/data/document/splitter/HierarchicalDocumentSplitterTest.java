@@ -13,6 +13,80 @@ import org.junit.jupiter.api.Test;
 
 class HierarchicalDocumentSplitterTest implements WithAssertions {
 
+    @Test
+    void should_not_split_the_rest_of_the_document_when_only_the_first_segment_is_requested() {
+        DocumentSplitter splitter = new ExampleImpl(3, 0);
+        Document document = Document.from("one.two.oversized");
+        var segments = splitter.splitToIterable(document).iterator();
+        assertThat(segments.hasNext()).isTrue();
+        assertThat(segments.hasNext()).isTrue();
+        assertThat(segments.next().text()).isEqualTo("one");
+        assertThat(segments.next().text()).isEqualTo("two");
+        assertThatThrownBy(segments::hasNext).hasMessageContaining("oversized");
+    }
+
+    @Test
+    void should_not_read_ahead_in_a_nested_splitter() {
+        DocumentSplitter splitter = new DocumentByLineSplitter(3, 0, new ExampleImpl(3, 0));
+        var segments =
+                splitter.splitToIterable(Document.from("one.two.oversized")).iterator();
+
+        assertThat(segments.next().text()).isEqualTo("one");
+        assertThat(segments.next().text()).isEqualTo("two");
+        assertThatThrownBy(segments::hasNext).hasMessageContaining("oversized");
+    }
+
+    @Test
+    void should_respect_custom_part_boundaries() {
+        DocumentSplitter splitter = new DocumentByWordSplitter(3, 0) {
+            @Override
+            public String[] split(String text) {
+                return text.split(",");
+            }
+        };
+        assertThat(splitter.splitToIterable(Document.from("one,two")))
+                .extracting(TextSegment::text)
+                .containsExactly("one", "two");
+    }
+
+    @Test
+    void should_keep_the_original_order_metadata_and_indexes_across_sub_splitters_and_traversals() {
+        DocumentSplitter splitter = new DocumentByLineSplitter(4, 0);
+        Document document = Document.from("one\nabcdefghij\ntwo");
+        document.metadata().put("source", "file");
+
+        Iterable<TextSegment> segments = splitter.splitToIterable(document);
+        List<TextSegment> expected = splitter.split(document);
+
+        assertThat(segments).containsExactlyElementsOf(expected);
+        assertThat(segments).extracting(TextSegment::text).containsExactly("one", "abcd", "efgh", "ij", "two");
+        assertThat(segments)
+                .extracting(segment -> segment.metadata().getString("index"))
+                .containsExactly("0", "1", "2", "3", "4");
+        assertThat(segments)
+                .allSatisfy(segment ->
+                        assertThat(segment.metadata().getString("source")).isEqualTo("file"));
+        var iterator = segments.iterator();
+        iterator.forEachRemaining(segment -> {});
+        assertThat(iterator.hasNext()).isFalse();
+        assertThatThrownBy(iterator::next).isInstanceOf(java.util.NoSuchElementException.class);
+    }
+
+    @Test
+    void should_keep_overlapping_sentences_when_iterating() {
+        DocumentSplitter splitter = new DocumentByLineSplitter(13, 6);
+        Document document = Document.from("Hello.\nWorld.\nAgain.");
+        assertThat(splitter.splitToIterable(document))
+                .extracting(TextSegment::text)
+                .containsExactly("Hello.\nWorld.", "World.\nAgain.");
+    }
+
+    @Test
+    void should_support_existing_splitters_implementing_only_split() {
+        DocumentSplitter splitter = document -> List.of(TextSegment.from(document.text()));
+        assertThat(splitter.splitToIterable(Document.from("text"))).containsExactly(TextSegment.from("text"));
+    }
+
     private static final String NBSP = "\u00A0"; // non-breaking space
 
     public static class ExampleImpl extends HierarchicalDocumentSplitter {

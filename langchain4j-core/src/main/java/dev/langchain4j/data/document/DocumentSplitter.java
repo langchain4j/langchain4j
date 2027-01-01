@@ -28,6 +28,18 @@ public interface DocumentSplitter {
     List<TextSegment> split(Document document);
 
     /**
+     * Returns segments in document order for incremental consumption.
+     * Each iterator starts a new traversal. The default implementation calls {@link #split(Document)}
+     * when the iterator is requested. Implementations can override this to produce segments on demand.
+     *
+     * @param document The document to split.
+     * @return An iterable over the document's segments.
+     */
+    default Iterable<TextSegment> splitToIterable(Document document) {
+        return () -> split(document).iterator();
+    }
+
+    /**
      * Splits a list of Documents into a list of TextSegment objects.
      * This is a convenience method that calls the split method for each Document in the list.
      *
