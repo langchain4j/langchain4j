@@ -306,6 +306,131 @@ class OpenAiOfficialResponsesStreamingChatModelTest {
         assertThat(response.metadata().finishReason()).isEqualTo(FinishReason.LENGTH);
     }
 
+    // the usage snippet carries its own trailing comma, like in incompleteResponseJson
+    private static String completedResponseJson(String usageJson) {
+        return """
+                {
+                  "id": "resp_completed",
+                  "created_at": 1745310000,
+                  "model": "gpt-5.4",
+                  "object": "response",
+                  "status": "completed",
+                  "parallel_tool_calls": true,
+                  "tool_choice": "auto",
+                  %s
+                  "output": [
+                    {
+                      "id": "msg_1",
+                      "type": "message",
+                      "role": "assistant",
+                      "status": "completed",
+                      "content": [{"type": "output_text", "text": "Paris", "annotations": []}]
+                    }
+                  ]
+                }
+                """.formatted(usageJson);
+    }
+
+    // the usage shape llama-server sends: no output_tokens_details
+    private static final String USAGE_WITHOUT_OUTPUT_TOKENS_DETAILS = "\"usage\": {"
+            + "\"input_tokens\": 12, \"output_tokens\": 5, \"total_tokens\": 17,"
+            + " \"input_tokens_details\": {\"cached_tokens\": 8}},";
+
+    private static final String USAGE_WITHOUT_INPUT_TOKENS_DETAILS = "\"usage\": {"
+            + "\"input_tokens\": 12, \"output_tokens\": 5, \"total_tokens\": 17,"
+            + " \"output_tokens_details\": {\"reasoning_tokens\": 3}},";
+
+    @Test
+    void should_keep_token_counts_when_usage_has_no_output_tokens_details() {
+        ChatResponse chatResponse = chatWith(completedResponseJson(USAGE_WITHOUT_OUTPUT_TOKENS_DETAILS));
+
+        OpenAiOfficialTokenUsage tokenUsage =
+                (OpenAiOfficialTokenUsage) chatResponse.metadata().tokenUsage();
+        assertThat(tokenUsage.inputTokenCount()).isEqualTo(12);
+        assertThat(tokenUsage.outputTokenCount()).isEqualTo(5);
+        assertThat(tokenUsage.totalTokenCount()).isEqualTo(17);
+        assertThat(tokenUsage.inputTokensDetails().cachedTokens()).isEqualTo(8);
+        assertThat(tokenUsage.inputTokensDetails().cacheWriteTokens()).isNull();
+        assertThat(tokenUsage.outputTokensDetails()).isNull();
+    }
+
+    @Test
+    void should_keep_token_counts_when_usage_has_no_input_tokens_details() {
+        ChatResponse chatResponse = chatWith(completedResponseJson(USAGE_WITHOUT_INPUT_TOKENS_DETAILS));
+
+        OpenAiOfficialTokenUsage tokenUsage =
+                (OpenAiOfficialTokenUsage) chatResponse.metadata().tokenUsage();
+        assertThat(tokenUsage.inputTokenCount()).isEqualTo(12);
+        assertThat(tokenUsage.outputTokenCount()).isEqualTo(5);
+        assertThat(tokenUsage.totalTokenCount()).isEqualTo(17);
+        assertThat(tokenUsage.inputTokensDetails()).isNull();
+        assertThat(tokenUsage.outputTokensDetails().reasoningTokens()).isEqualTo(3);
+    }
+
+    @Test
+    void should_map_token_usage_details_when_reported() {
+        ChatResponse chatResponse = chatWith(completedResponseJson("\"usage\": {"
+                + "\"input_tokens\": 12, \"output_tokens\": 5, \"total_tokens\": 17,"
+                + " \"input_tokens_details\": {\"cached_tokens\": 8, \"cache_write_tokens\": 0},"
+                + " \"output_tokens_details\": {\"reasoning_tokens\": 3}},"));
+
+        OpenAiOfficialTokenUsage tokenUsage =
+                (OpenAiOfficialTokenUsage) chatResponse.metadata().tokenUsage();
+        assertThat(tokenUsage.inputTokenCount()).isEqualTo(12);
+        assertThat(tokenUsage.outputTokenCount()).isEqualTo(5);
+        assertThat(tokenUsage.totalTokenCount()).isEqualTo(17);
+        assertThat(tokenUsage.inputTokensDetails().cachedTokens()).isEqualTo(8);
+        assertThat(tokenUsage.inputTokensDetails().cacheWriteTokens()).isZero();
+        assertThat(tokenUsage.outputTokensDetails().reasoningTokens()).isEqualTo(3);
+    }
+
+    @Test
+    void should_return_no_token_usage_when_usage_is_absent() {
+        ChatResponse chatResponse = chatWith(completedResponseJson(""));
+
+        assertThat(chatResponse.metadata().tokenUsage()).isNull();
+    }
+
+    private static ChatResponse completeStreamWith(String usageJson) {
+        CapturingStreamingHandler handler = new CapturingStreamingHandler();
+        var eventHandler = new OpenAiOfficialResponsesStreamingChatModel.ResponsesEventHandler(
+                handler, new AtomicReference<>(), "gpt-5.4-mini", new ActiveStreamingHandle());
+
+        eventHandler.handleEvent(ResponseStreamEvent.ofCompleted(ResponseCompletedEvent.builder()
+                .response(response(completedResponseJson(usageJson)))
+                .sequenceNumber(1)
+                .build()));
+
+        assertThat(handler.error).isNull();
+        return handler.completed;
+    }
+
+    @Test
+    void should_complete_stream_when_usage_has_no_output_tokens_details() {
+        ChatResponse chatResponse = completeStreamWith(USAGE_WITHOUT_OUTPUT_TOKENS_DETAILS);
+
+        OpenAiOfficialTokenUsage tokenUsage =
+                (OpenAiOfficialTokenUsage) chatResponse.metadata().tokenUsage();
+        assertThat(tokenUsage.inputTokenCount()).isEqualTo(12);
+        assertThat(tokenUsage.outputTokenCount()).isEqualTo(5);
+        assertThat(tokenUsage.totalTokenCount()).isEqualTo(17);
+        assertThat(tokenUsage.inputTokensDetails().cachedTokens()).isEqualTo(8);
+        assertThat(tokenUsage.outputTokensDetails()).isNull();
+    }
+
+    @Test
+    void should_complete_stream_when_usage_has_no_input_tokens_details() {
+        ChatResponse chatResponse = completeStreamWith(USAGE_WITHOUT_INPUT_TOKENS_DETAILS);
+
+        OpenAiOfficialTokenUsage tokenUsage =
+                (OpenAiOfficialTokenUsage) chatResponse.metadata().tokenUsage();
+        assertThat(tokenUsage.inputTokenCount()).isEqualTo(12);
+        assertThat(tokenUsage.outputTokenCount()).isEqualTo(5);
+        assertThat(tokenUsage.totalTokenCount()).isEqualTo(17);
+        assertThat(tokenUsage.inputTokensDetails()).isNull();
+        assertThat(tokenUsage.outputTokensDetails().reasoningTokens()).isEqualTo(3);
+    }
+
     @Test
     void should_report_content_filter_when_stream_ends_incomplete_because_of_the_content_filter() {
         CapturingStreamingHandler handler = new CapturingStreamingHandler();
