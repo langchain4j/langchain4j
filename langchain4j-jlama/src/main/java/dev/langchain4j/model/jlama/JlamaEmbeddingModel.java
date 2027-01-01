@@ -17,6 +17,16 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
+/**
+ * An embedding model that runs a model inside the JVM with <a href="https://github.com/tjake/Jlama">Jlama</a>.
+ *
+ * @deprecated Jlama has had no release since January 2025, so this module will be removed in a future
+ * release, not before July 2027.
+ * Use another embedding model instead, for example an in-process ONNX embedding model such as
+ * {@code AllMiniLmL6V2EmbeddingModel} from the {@code langchain4j-embeddings-all-minilm-l6-v2} module, or
+ * {@code OllamaEmbeddingModel} from the {@code langchain4j-ollama} module.
+ */
+@Deprecated(since = "1.26.0-beta36", forRemoval = true)
 public class JlamaEmbeddingModel extends DimensionAwareEmbeddingModel {
     private final BertModel model;
     private final Generator.PoolingType poolingType;
@@ -81,6 +91,12 @@ public class JlamaEmbeddingModel extends DimensionAwareEmbeddingModel {
         return this.modelName;
     }
 
+    /**
+     * @deprecated JlamaEmbeddingModel is deprecated: Jlama has had no release since January 2025,
+     * so this module will be removed in a future release, not before July 2027.
+     * See {@link JlamaEmbeddingModel} for the replacements.
+     */
+    @Deprecated(since = "1.26.0-beta36", forRemoval = true)
     public static class JlamaEmbeddingModelBuilder {
         private Path modelCachePath;
         private String modelName;

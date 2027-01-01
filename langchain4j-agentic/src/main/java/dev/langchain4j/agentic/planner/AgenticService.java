@@ -1,5 +1,6 @@
 package dev.langchain4j.agentic.planner;
 
+import dev.langchain4j.agentic.UntypedAgent;
 import dev.langchain4j.agentic.agent.ErrorContext;
 import dev.langchain4j.agentic.agent.ErrorRecoveryResult;
 import dev.langchain4j.agentic.declarative.AgenticScopeStoreSupplier;
@@ -60,7 +61,9 @@ public interface AgenticService<T, A> {
 
     /**
      * Sets the name of this agentic service. If not provided, the method name
-     * of the agent interface is used.
+     * of the agent interface is used. An untyped agentic system, built without an agent interface, is named after
+     * its kind by default, like {@code Sequential}, and its name is also what identifies its scopes in an
+     * {@link AgenticScopeStore}: see {@link #agenticScopeStore(AgenticScopeStore)}.
      *
      * @param name the name of the agentic service
      * @return this builder for fluent chaining
@@ -169,8 +172,14 @@ public interface AgenticService<T, A> {
      * Sets the store where the {@link AgenticScope}s of this agentic system are persisted, in place of the one set
      * globally through {@link AgenticScopePersister}. When it is not set, or set to {@code null}, the global
      * store is used, if there is one. Only the scopes of the invocations with a memory ID, like the one of a
-     * {@code @MemoryId} parameter of the agent method, are kept in the store: the scope of a stateless invocation
-     * is discarded when the invocation ends.
+     * {@code @MemoryId} parameter of the agent method, or of the {@link UntypedAgent#MEMORY_ID_KEY} entry of the
+     * input of an untyped system, are kept in the store: the scope of a stateless invocation is discarded when the
+     * invocation ends.
+     * <p>
+     * The scopes of an agentic system are identified in the store by the type of its agent interface, together with
+     * their memory ids. An untyped system has no interface of its own, so it is identified by its
+     * {@link #name(String) name}: it must be given one before it is invoked with a memory ID and a store, a call
+     * that is otherwise refused, and two untyped systems with the same name share their scopes.
      * <p>
      * The store is used when this agentic system is invoked directly. When it runs as a subagent of another agentic
      * system it works on the scope of that system, persisted in the store of the root one, and the store set here

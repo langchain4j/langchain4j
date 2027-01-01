@@ -2,6 +2,8 @@ name: "Documentation: update community version"
 
 # Community artifacts (langchain4j-community-*) are released from another repository, a few days after each core release,
 # so the docs show the latest langchain4j-community-bom release instead of the core version.
+# This updates the pages in docs/docs, which the site serves at /next/. The release snapshot at / keeps the community
+# version it was made with, until the snapshot is made again (see "Release snapshots" in docs/README.md).
 
 on:
   schedule:

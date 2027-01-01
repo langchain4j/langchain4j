@@ -8,7 +8,7 @@ description: "Build AI agents in Java with LangChain4j: agents with tools, workf
 
 This page is an overview of how to build AI agents in Java with LangChain4j: what an agent is, the ways to build one,
 how to run agents in production, and which dependency to add for what.
-The full guide, with every option and many more examples, is [Agents and Agentic AI](/tutorials/agents).
+The full guide, with every option and many more examples, is [Agents and Agentic AI](agents.md).
 
 ## What is an AI agent?
 
@@ -30,7 +30,7 @@ can call a workflow.
 
 ### An AI Service with tools
 
-An [AI Service](/tutorials/ai-services) with [tools](/tutorials/tools) is already a simple agent.
+An [AI Service](ai-services.md) with [tools](tools.md) is already a simple agent.
 You describe it as a Java interface, and give it your Java methods as tools:
 
 ```java
@@ -64,13 +64,13 @@ String answer = agent.chat("Please cancel order 12345 if it has not been shipped
 
 LangChain4j runs the loop for you: it sends the message to the model, runs the tools that the model asks for, sends
 their results back to the model, and repeats until the model gives its final answer.
-The tools can also come from [MCP](/tutorials/mcp) (Model Context Protocol) servers.
+The tools can also come from [MCP](mcp.md) (Model Context Protocol) servers.
 This is often all you need: start here.
 
 ### Workflows
 
 When a task has several steps, each with its own instructions, the `langchain4j-agentic` module lets you define each
-step as an agent and combine them into a [workflow](/tutorials/agents#workflow-patterns):
+step as an agent and combine them into a [workflow](agents.md#workflow-patterns):
 
 - **Sequence**: run agents one after the other.
 - **Loop**: repeat agents until a condition holds, for example until a reviewer is satisfied.
@@ -79,11 +79,11 @@ step as an agent and combine them into a [workflow](/tutorials/agents#workflow-p
 
 Workflows can be nested: a step of a workflow can be another workflow.
 You can define them with builders, as in the example below, or with annotations
-(the [declarative API](/tutorials/agents#declarative-api)).
+(the [declarative API](agents.md#declarative-api)).
 
 ### A supervisor agent
 
-A [supervisor agent](/tutorials/agents#pure-agentic-ai) gets a request and a set of agents.
+A [supervisor agent](agents.md#pure-agentic-ai) gets a request and a set of agents.
 It asks a model which agent to call next, calls it, and repeats until the request is done.
 Use it when the steps cannot be known in advance.
 
@@ -92,16 +92,16 @@ Use it when the steps cannot be known in advance.
 The `langchain4j-agentic-patterns` module provides further ways to coordinate agents:
 goal-oriented planning (GOAP), peer-to-peer, blackboard, voting, debate, belief-desire-intention (BDI),
 decision router, confidence cascade and decision scheduler.
-See [Custom agentic patterns](/tutorials/agents#custom-agentic-patterns).
+See [Custom agentic patterns](agents.md#custom-agentic-patterns).
 All patterns, the built-in workflows included, are written against the same `Planner` interface, which you can
 implement to write your own.
 
 ### Remote agents and tools: A2A and MCP
 
 - The `langchain4j-agentic-a2a` module calls agents that run in other services over the
-  [A2A (Agent2Agent) protocol](/tutorials/agents#a2a-integration), and uses them like local agents.
+  [A2A (Agent2Agent) protocol](agents.md#a2a-integration), and uses them like local agents.
 - The `langchain4j-agentic-mcp` module turns a single tool of an MCP server into an
-  [agent of a workflow](/tutorials/agents#mcp-based-tool-agents).
+  [agent of a workflow](agents.md#mcp-based-tool-agents).
 
 ## A small example
 
@@ -149,7 +149,7 @@ StoryCreator storyCreator = AgenticServices.sequenceBuilder(StoryCreator.class)
         .outputKey("story")
         .build();
 
-String story = storyCreator.createStory("a dragon who is afraid of fire", "children");
+String story = storyCreator.createStory("a girl who builds her first robot", "children");
 ```
 
 To let a model decide which agent to call instead, give the same agents to a supervisor:
@@ -160,7 +160,7 @@ SupervisorAgent supervisor = AgenticServices.supervisorBuilder()
         .subAgents(writer, editor)
         .build();
 
-String result = supervisor.invoke("Write a story about a dragon who is afraid of fire, for children");
+String result = supervisor.invoke("Write a story about a girl who builds her first robot, for children");
 ```
 
 ## Running agents in production
@@ -170,34 +170,34 @@ wait for people, fail halfway, and need to be observed. These are the parts that
 
 - **Durable state.** By default, the state of a run lives in memory. Implement the `AgenticScopeStore` interface to
   keep it in your own database or file system, without any framework.
-  See [persistence](/tutorials/agents#agenticscope-registry-and-persistence).
+  See [persistence](agents.md#agenticscope-registry-and-persistence).
 - **Checkpoints and recovery.** With a store configured, the state of a run that has an ID (a `@MemoryId`
   argument) is saved after each step, together with the position of the workflow. After a crash or a restart, the
   run continues from where it stopped instead of starting over.
-  See [recoverability](/tutorials/agents#agenticscope-and-agentic-systems-recoverability).
+  See [recoverability](agents.md#agenticscope-and-agentic-systems-recoverability).
 - **Human-in-the-loop.** A step can ask a person for input or approval.
   For an answer that comes in seconds, the run waits. For one that takes hours or days, the run is suspended:
   its state is saved, the thread is released, and you resume the run later with the answer.
-  See [human-in-the-loop](/tutorials/agents#human-in-the-loop).
+  See [human-in-the-loop](agents.md#human-in-the-loop).
 - **Error handling and compensation.** An error handler can retry a failed agent or replace its result.
   When a run fails partway, the tool calls that already changed something can be undone in reverse order.
-  See [error handling](/tutorials/agents#error-handling) and
-  [cross-agent compensation](/tutorials/agents#cross-agent-compensation).
+  See [error handling](agents.md#error-handling) and
+  [cross-agent compensation](agents.md#cross-agent-compensation).
 - **Observability.** Agent listeners see every agent call, result, error and suspension.
   The built-in `AgentMonitor` records the calls of a run, and `HtmlReportGenerator` turns them into an HTML report.
   The model calls inside agents can also be observed with model listeners and
-  [Micrometer metrics](/tutorials/observability).
-  See [observability](/tutorials/agents#observability).
+  [Micrometer metrics](observability.md).
+  See [observability](agents.md#observability).
 - **Guardrails.** Each agent can check its input and its output with
-  [guardrails](/tutorials/guardrails), like any AI Service.
+  [guardrails](guardrails.md), like any AI Service.
 - **Concurrency and streaming.** Independent agents can run in parallel or asynchronously, and an agent can stream
-  its answer token by token. See [asynchronous agents](/tutorials/agents#asynchronous-agents) and
-  [streaming agents](/tutorials/agents#streaming-agents).
+  its answer token by token. See [asynchronous agents](agents.md#asynchronous-agents) and
+  [streaming agents](agents.md#streaming-agents).
 - **Typed inputs and outputs.** Agents and workflows can be typed Java interfaces with typed state keys, so a
   misspelled key or a wrong type shows up at compile time.
-  See [strongly typed inputs and outputs](/tutorials/agents#strongly-typed-inputs-and-outputs).
+  See [strongly typed inputs and outputs](agents.md#strongly-typed-inputs-and-outputs).
 - **Tests.** Agents take any `ChatModel`, so you can test them with the mock models of `langchain4j-test`,
-  without calling a real model. See [Testing](/tutorials/testing).
+  without calling a real model. See [Testing](testing.md).
 
 ## Which dependency to add
 
@@ -213,7 +213,7 @@ wait for people, fail halfway, and need to be observed. These are the parts that
 Each artifact also brings the ones it builds on: `langchain4j-agentic-patterns`, `langchain4j-agentic-a2a` and
 `langchain4j-agentic-mcp` bring `langchain4j-agentic`, which brings `langchain4j`.
 The decision router, confidence cascade and decision scheduler patterns also need a
-[decision model](/tutorials/decision-models) integration.
+[decision model](decision-models.md) integration.
 
 For example, for workflows and the additional patterns with OpenAI models:
 
@@ -221,21 +221,21 @@ For example, for workflows and the additional patterns with OpenAI models:
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-agentic-patterns</artifactId>
-    <version>1.25.0-beta35</version>
+    <version>1.26.0-beta36</version>
 </dependency>
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-open-ai</artifactId>
-    <version>1.25.0</version>
+    <version>1.26.0</version>
 </dependency>
 ```
 
 The agentic modules have a `-beta` version: their API can still change in a future release.
-To keep the versions of all modules in line, use the `langchain4j-bom`, as shown in [Get Started](/get-started).
+To keep the versions of all modules in line, use the `langchain4j-bom`, as shown in [Get Started](../get-started.md).
 
 ## Next steps
 
-- [Agents and Agentic AI](/tutorials/agents): the full guide.
-- [When to Use What](/when-to-use-what): AI Services, agents or the low-level API.
-- [Tools](/tutorials/tools) and [MCP](/tutorials/mcp): give agents the means to act.
+- [Agents and Agentic AI](agents.md): the full guide.
+- [When to Use What](../when-to-use-what.md): AI Services, agents or the low-level API.
+- [Tools](tools.md) and [MCP](mcp.md): give agents the means to act.
 - [Examples](https://github.com/langchain4j/langchain4j-examples): complete applications.

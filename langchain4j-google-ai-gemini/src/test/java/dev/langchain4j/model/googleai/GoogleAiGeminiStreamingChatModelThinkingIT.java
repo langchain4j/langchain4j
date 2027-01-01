@@ -3,6 +3,7 @@ package dev.langchain4j.model.googleai;
 import static dev.langchain4j.JsonTestUtils.jsonify;
 import static dev.langchain4j.MockitoUtils.ignoreInteractions;
 import static dev.langchain4j.model.googleai.GoogleAiGeminiChatModelThinkingIT.THOUGHT_LENGTH_THRESHOLD;
+import static dev.langchain4j.model.googleai.GoogleAiGeminiChatModelThinkingIT.thoughtTextsOfModelContents;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeast;
@@ -317,7 +318,9 @@ class GoogleAiGeminiStreamingChatModelThinkingIT {
         assertThat(httpRequests).hasSize(4);
 
         if (sendThinking) {
-            assertThat(httpRequests.get(1).body()).contains(jsonify(thinking1)).contains(jsonify(signature1));
+            // each streamed thought chunk is sent back as its own part, so their texts are compared joined
+            assertThat(thoughtTextsOfModelContents(httpRequests.get(1).body(), "")).containsExactly(thinking1);
+            assertThat(httpRequests.get(1).body()).contains(jsonify(signature1));
         } else {
             assertThat(httpRequests.get(1).body())
                     .doesNotContain(jsonify(thinking1))
@@ -325,7 +328,11 @@ class GoogleAiGeminiStreamingChatModelThinkingIT {
         }
 
         if (sendThinking) {
-            assertThat(httpRequests.get(3).body()).contains(jsonify(thinking2)).contains(jsonify(signature2));
+            List<String> thoughtTexts = thoughtTextsOfModelContents(httpRequests.get(3).body(), "");
+            assertThat(thoughtTexts).hasSize(3);
+            assertThat(thoughtTexts.get(0)).isEqualTo(thinking1);
+            assertThat(thoughtTexts.get(2)).isEqualTo(thinking2);
+            assertThat(httpRequests.get(3).body()).contains(jsonify(signature2));
         } else {
             assertThat(httpRequests.get(3).body())
                     .doesNotContain(jsonify(thinking2))

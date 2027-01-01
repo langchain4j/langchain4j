@@ -14,7 +14,7 @@ sidebar_position: 7
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-watsonx</artifactId>
-    <version>1.25.0-beta35</version>
+    <version>1.26.0-beta36</version>
 </dependency>
 ```
 
@@ -146,7 +146,7 @@ System.out.println(scores);
 
 ## Observability
 
-Attach [listeners](/tutorials/observability#scoringmodel-listener) with `WatsonxScoringModel.builder().listeners(...)` to observe
+Attach [listeners](../../tutorials/observability.md#scoringmodel-listener) with `WatsonxScoringModel.builder().listeners(...)` to observe
 requests, responses and errors.
 
 ## Examples

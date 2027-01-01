@@ -149,7 +149,7 @@ When the JVM is started this way, the model runs on the GPU, using the backend t
 | `think`                    | model default                                        | Whether reasoning models think before answering. `false` makes them answer directly.                                |
 | `returnThinking`           | `false`                                              | Return the thinking of reasoning models in `AiMessage.thinking()` and stream it to `onPartialThinking`.             |
 | `defaultRequestParameters` |                                                      | Default `ChatRequestParameters`; the values above take precedence.                                                  |
-| `listeners`                |                                                      | [Listeners](/tutorials/observability) notified about requests, responses and errors.                                |
+| `listeners`                |                                                      | [Listeners](../../tutorials/observability.md) notified about requests, responses and errors.                                |
 
 `temperature`, `topP`, `maxOutputTokens` and `stopSequences` can also be set per request in `ChatRequestParameters`.
 
@@ -169,7 +169,7 @@ concurrent requests wait for each other.
 
 ## Migrating from GPULlama3.java
 
-jitLLM is the successor of [GPULlama3.java](/integrations/language-models/gpullama3-java), and `langchain4j-jitllm`
+jitLLM is the successor of [GPULlama3.java](gpullama3-java.md), and `langchain4j-jitllm`
 replaces the deprecated `langchain4j-gpu-llama3` module:
 
 * Replace `GPULlama3ChatModel` with `JitLLMChatModel` and `GPULlama3StreamingChatModel` with `JitLLMStreamingChatModel`.

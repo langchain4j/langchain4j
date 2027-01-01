@@ -6,10 +6,10 @@ import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
+import dev.langchain4j.agentic.patterns.internal.DecisionInputs;
 import dev.langchain4j.Experimental;
 import dev.langchain4j.agentic.internal.DelayedResponse;
 import dev.langchain4j.agentic.planner.Action;
-import dev.langchain4j.agentic.planner.AgentArgument;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.AgenticSystemTopology;
 import dev.langchain4j.agentic.planner.InitPlanningContext;
@@ -201,11 +201,7 @@ public class DecisionRouterPlanner implements Planner {
                     + "and cannot be reused: give the agentic system a supplier creating a new instance at each "
                     + "invocation, for example planner(() -> new DecisionRouterPlanner(decisionModel))");
         }
-        // framework-provided arguments, like @MemoryId, are not part of the request
-        this.inputKeys = initPlanningContext.plannerAgent().arguments().stream()
-                .map(AgentArgument::name)
-                .filter(name -> !name.startsWith("@"))
-                .toList();
+        this.inputKeys = DecisionInputs.keys(initPlanningContext.plannerAgent());
         if (inputKeys.isEmpty()) {
             throw new IllegalArgumentException("DecisionRouterPlanner requires a typed agent interface whose method "
                     + "arguments are the input of the routing decision");

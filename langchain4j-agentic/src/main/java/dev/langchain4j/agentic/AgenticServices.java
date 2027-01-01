@@ -670,10 +670,7 @@ public class AgenticServices {
         Class<?> agentServiceClass = helpers.agentType();
         return helpers.select(
                         ChatModelSupplier.class, method -> frameworkParameterCount(agentServiceClass, method) == 0)
-                .map(helper -> {
-                    checkReturnType(helper.method(), ChatModel.class);
-                    return invokeSupplierWithResolvers(agentServiceClass, helper, ChatModel.class);
-                })
+                .map(helper -> invokeSupplierWithResolvers(agentServiceClass, helper, ChatModel.class))
                 .orElse(null);
     }
 
@@ -687,44 +684,53 @@ public class AgenticServices {
 
     private static <T> T createComposedAgent(
             Class<T> agentServiceClass, ChatModel chatModel, AgentConfigurator agentConfigurator) {
-        Optional<Method> sequenceMethod = getAnnotatedMethodOnClass(agentServiceClass, SequenceAgent.class);
-        if (sequenceMethod.isPresent()) {
-            return buildSequentialAgent(agentServiceClass, sequenceMethod.get(), chatModel, agentConfigurator);
-        }
+        return composedAgentMethod(agentServiceClass)
+                .map(method -> buildComposedAgent(agentServiceClass, method, chatModel, agentConfigurator))
+                .orElse(null);
+    }
 
-        Optional<Method> loopMethod = getAnnotatedMethodOnClass(agentServiceClass, LoopAgent.class);
-        if (loopMethod.isPresent()) {
-            return buildLoopAgent(agentServiceClass, loopMethod.get(), chatModel, agentConfigurator);
-        }
+    /**
+     * @return the method that declares the given class as an agent made of other agents: a workflow, a supervisor
+     *         or a planner agent. When the class has methods for several of them, the first one in this order wins
+     */
+    private static Optional<Method> composedAgentMethod(Class<?> agentServiceClass) {
+        return Stream.of(
+                        SequenceAgent.class,
+                        LoopAgent.class,
+                        ConditionalAgent.class,
+                        ParallelAgent.class,
+                        ParallelMapperAgent.class,
+                        dev.langchain4j.agentic.declarative.SupervisorAgent.class,
+                        PlannerAgent.class)
+                .map(annotation -> getAnnotatedMethodOnClass(agentServiceClass, annotation))
+                .flatMap(Optional::stream)
+                .findFirst();
+    }
 
-        Optional<Method> conditionalMethod = getAnnotatedMethodOnClass(agentServiceClass, ConditionalAgent.class);
-        if (conditionalMethod.isPresent()) {
-            return buildConditionalAgent(agentServiceClass, conditionalMethod.get(), chatModel, agentConfigurator);
+    /**
+     * Builds the agent declared by the given method, found with {@link #composedAgentMethod(Class)}.
+     */
+    private static <T> T buildComposedAgent(
+            Class<T> agentServiceClass, Method method, ChatModel chatModel, AgentConfigurator agentConfigurator) {
+        if (method.isAnnotationPresent(SequenceAgent.class)) {
+            return buildSequentialAgent(agentServiceClass, method, chatModel, agentConfigurator);
         }
-
-        Optional<Method> parallelMethod = getAnnotatedMethodOnClass(agentServiceClass, ParallelAgent.class);
-        if (parallelMethod.isPresent()) {
-            return buildParallelAgent(agentServiceClass, parallelMethod.get(), chatModel, agentConfigurator);
+        if (method.isAnnotationPresent(LoopAgent.class)) {
+            return buildLoopAgent(agentServiceClass, method, chatModel, agentConfigurator);
         }
-
-        Optional<Method> parallelMapperMethod = getAnnotatedMethodOnClass(agentServiceClass, ParallelMapperAgent.class);
-        if (parallelMapperMethod.isPresent()) {
-            return buildParallelMapperAgent(
-                    agentServiceClass, parallelMapperMethod.get(), chatModel, agentConfigurator);
+        if (method.isAnnotationPresent(ConditionalAgent.class)) {
+            return buildConditionalAgent(agentServiceClass, method, chatModel, agentConfigurator);
         }
-
-        Optional<Method> supervisorMethod =
-                getAnnotatedMethodOnClass(agentServiceClass, dev.langchain4j.agentic.declarative.SupervisorAgent.class);
-        if (supervisorMethod.isPresent()) {
-            return buildSupervisorAgent(agentServiceClass, supervisorMethod.get(), chatModel, agentConfigurator);
+        if (method.isAnnotationPresent(ParallelAgent.class)) {
+            return buildParallelAgent(agentServiceClass, method, chatModel, agentConfigurator);
         }
-
-        Optional<Method> plannerMethod = getAnnotatedMethodOnClass(agentServiceClass, PlannerAgent.class);
-        if (plannerMethod.isPresent()) {
-            return buildPlannerAgent(agentServiceClass, plannerMethod.get(), chatModel, agentConfigurator);
+        if (method.isAnnotationPresent(ParallelMapperAgent.class)) {
+            return buildParallelMapperAgent(agentServiceClass, method, chatModel, agentConfigurator);
         }
-
-        return null;
+        if (method.isAnnotationPresent(dev.langchain4j.agentic.declarative.SupervisorAgent.class)) {
+            return buildSupervisorAgent(agentServiceClass, method, chatModel, agentConfigurator);
+        }
+        return buildPlannerAgent(agentServiceClass, method, chatModel, agentConfigurator);
     }
 
     private static void setAgentInstanceFactory(Object builder, AgentConfigurator agentConfigurator) {
@@ -1014,60 +1020,11 @@ public class AgenticServices {
 
     private static AgentExecutor createBuiltInAgentExecutor(
             Class<?> agentServiceClass, ChatModel chatModel, AgentConfigurator agentConfigurator) {
-        Optional<Method> sequenceMethod = getAnnotatedMethodOnClass(agentServiceClass, SequenceAgent.class);
-        if (sequenceMethod.isPresent()) {
-            Method method = sequenceMethod.get();
+        Optional<Method> composedAgentMethod = composedAgentMethod(agentServiceClass);
+        if (composedAgentMethod.isPresent()) {
+            Method method = composedAgentMethod.get();
             InternalAgent agent =
-                    (InternalAgent) buildSequentialAgent(agentServiceClass, method, chatModel, agentConfigurator);
-            return new AgentExecutor(AgentInvoker.fromMethod(agent, method), agent);
-        }
-
-        Optional<Method> loopMethod = getAnnotatedMethodOnClass(agentServiceClass, LoopAgent.class);
-        if (loopMethod.isPresent()) {
-            Method method = loopMethod.get();
-            InternalAgent agent =
-                    (InternalAgent) buildLoopAgent(agentServiceClass, method, chatModel, agentConfigurator);
-            return new AgentExecutor(AgentInvoker.fromMethod(agent, method), agent);
-        }
-
-        Optional<Method> conditionalMethod = getAnnotatedMethodOnClass(agentServiceClass, ConditionalAgent.class);
-        if (conditionalMethod.isPresent()) {
-            Method method = conditionalMethod.get();
-            InternalAgent agent =
-                    (InternalAgent) buildConditionalAgent(agentServiceClass, method, chatModel, agentConfigurator);
-            return new AgentExecutor(AgentInvoker.fromMethod(agent, method), agent);
-        }
-
-        Optional<Method> parallelMethod = getAnnotatedMethodOnClass(agentServiceClass, ParallelAgent.class);
-        if (parallelMethod.isPresent()) {
-            Method method = parallelMethod.get();
-            InternalAgent agent =
-                    (InternalAgent) buildParallelAgent(agentServiceClass, method, chatModel, agentConfigurator);
-            return new AgentExecutor(AgentInvoker.fromMethod(agent, method), agent);
-        }
-
-        Optional<Method> parallelMapperMethod = getAnnotatedMethodOnClass(agentServiceClass, ParallelMapperAgent.class);
-        if (parallelMapperMethod.isPresent()) {
-            Method method = parallelMapperMethod.get();
-            InternalAgent agent =
-                    (InternalAgent) buildParallelMapperAgent(agentServiceClass, method, chatModel, agentConfigurator);
-            return new AgentExecutor(AgentInvoker.fromMethod(agent, method), agent);
-        }
-
-        Optional<Method> supervisorMethod =
-                getAnnotatedMethodOnClass(agentServiceClass, dev.langchain4j.agentic.declarative.SupervisorAgent.class);
-        if (supervisorMethod.isPresent()) {
-            Method method = supervisorMethod.get();
-            InternalAgent agent =
-                    (InternalAgent) buildSupervisorAgent(agentServiceClass, method, chatModel, agentConfigurator);
-            return new AgentExecutor(AgentInvoker.fromMethod(agent, method), agent);
-        }
-
-        Optional<Method> plannerMethod = getAnnotatedMethodOnClass(agentServiceClass, PlannerAgent.class);
-        if (plannerMethod.isPresent()) {
-            Method method = plannerMethod.get();
-            InternalAgent agent =
-                    (InternalAgent) buildPlannerAgent(agentServiceClass, method, chatModel, agentConfigurator);
+                    (InternalAgent) buildComposedAgent(agentServiceClass, method, chatModel, agentConfigurator);
             return new AgentExecutor(AgentInvoker.fromMethod(agent, method), agent);
         }
 
@@ -1212,7 +1169,6 @@ public class AgenticServices {
         }
 
         if (supplierMethod.isPresent()) {
-            checkReturnType(supplierMethod.get().method(), String.class);
             return invokeSupplierWithResolvers(helpers.agentType(), supplierMethod.get(), String.class);
         }
 

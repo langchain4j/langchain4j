@@ -8,7 +8,10 @@ import static org.mockito.Mockito.verify;
 
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.service.memory.ChatMemoryService;
 import dev.langchain4j.test.mock.MockChatModel;
+import java.util.ArrayList;
+import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -129,5 +132,77 @@ class AiServiceChatMemoryConfigTest {
         // when-then
         assertThat(aiService.chat("   ", "request")).isEqualTo("Berlin");
         verify(chatModel).chat(chatRequest("request"));
+    }
+
+    interface AiServiceWithoutMemoryId {
+        String chat(@UserMessage String message, @V("conversation") String conversation);
+    }
+
+    @Test
+    void should_resolve_memory_id_from_arguments_when_method_has_no_memory_id_parameter() {
+        // given
+        ChatModel chatModel = MockChatModel.thatResponds("response").thenRepeats();
+        List<Object> memoryIds = new ArrayList<>();
+        AiServiceContext context = AiServiceContext.create(AiServiceWithoutMemoryId.class);
+        context.memoryIdResolver = args -> args[1];
+        AiServices<AiServiceWithoutMemoryId> builder = AiServices.builder(context);
+        AiServiceWithoutMemoryId aiService = builder.chatModel(chatModel)
+                .chatMemoryProvider(memoryId -> {
+                    memoryIds.add(memoryId);
+                    return MessageWindowChatMemory.withMaxMessages(10);
+                })
+                .build();
+
+        // when
+        aiService.chat("first", "id1");
+        aiService.chat("second", "id2");
+        aiService.chat("third", "id1");
+
+        // then
+        assertThat(memoryIds).containsExactly("id1", "id2");
+    }
+
+    @Test
+    void should_prefer_memory_id_parameter_over_memory_id_resolver() {
+        // given
+        ChatModel chatModel = MockChatModel.thatResponds("response").thenRepeats();
+        List<Object> memoryIds = new ArrayList<>();
+        AiServiceContext context = AiServiceContext.create(AiService.class);
+        context.memoryIdResolver = args -> "from resolver";
+        AiServices<AiService> builder = AiServices.builder(context);
+        AiService aiService = builder.chatModel(chatModel)
+                .chatMemoryProvider(memoryId -> {
+                    memoryIds.add(memoryId);
+                    return MessageWindowChatMemory.withMaxMessages(10);
+                })
+                .build();
+
+        // when
+        aiService.chat("from parameter", "request");
+
+        // then
+        assertThat(memoryIds).containsExactly("from parameter");
+    }
+
+    @Test
+    void should_use_default_memory_id_when_memory_id_resolver_returns_null() {
+        // given
+        ChatModel chatModel = MockChatModel.thatResponds("response").thenRepeats();
+        List<Object> memoryIds = new ArrayList<>();
+        AiServiceContext context = AiServiceContext.create(AiServiceWithoutMemoryId.class);
+        context.memoryIdResolver = args -> null;
+        AiServices<AiServiceWithoutMemoryId> builder = AiServices.builder(context);
+        AiServiceWithoutMemoryId aiService = builder.chatModel(chatModel)
+                .chatMemoryProvider(memoryId -> {
+                    memoryIds.add(memoryId);
+                    return MessageWindowChatMemory.withMaxMessages(10);
+                })
+                .build();
+
+        // when
+        aiService.chat("first", "id1");
+
+        // then
+        assertThat(memoryIds).containsExactly(ChatMemoryService.DEFAULT);
     }
 }

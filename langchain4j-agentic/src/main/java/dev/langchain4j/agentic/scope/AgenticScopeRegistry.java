@@ -6,6 +6,8 @@ import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.beforeA
 import static dev.langchain4j.agentic.scope.DefaultAgenticScope.ephemeralAgenticScope;
 
 import dev.langchain4j.Internal;
+import dev.langchain4j.agentic.agent.ErrorContext;
+import dev.langchain4j.agentic.agent.ErrorRecoveryResult;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.scope.AgenticScopeCheckpoint.Event;
 import java.time.Instant;
@@ -16,6 +18,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -47,6 +50,25 @@ public class AgenticScopeRegistry {
          *         has its own memory id there
          */
         Set<String> memoryIdKeys();
+
+        /**
+         * @return what the root agent does about the failure of one of its agents, or {@code null} when it was
+         *         given no error handler
+         */
+        @Nullable
+        Function<ErrorContext, ErrorRecoveryResult> errorHandler();
+
+        /**
+         * @return whether the given scope holds the position of a call of the root agent that did not end, see
+         *         {@link AgenticScope#hasCallInProgress()}
+         */
+        boolean hasCallInProgress(DefaultAgenticScope agenticScope);
+
+        /**
+         * Makes the call of the root agent that is in progress on the given scope go on, with the inputs that the
+         * scope holds in place of the arguments of a call: see {@link AgenticScope#resume(Class)}.
+         */
+        <T> T resume(DefaultAgenticScope agenticScope, Class<T> resultType);
     }
 
     private final String agentId;
@@ -60,8 +82,8 @@ public class AgenticScopeRegistry {
     }
 
     /**
-     * @param agentId the name of the type of the root agent, which identifies its scopes in the store together with
-     *        their memory ids
+     * @param agentId what identifies the scopes of the root agent in the store, together with their memory ids: the
+     *        name of its type or, for an untyped agentic system, its name
      * @param store the store where the scopes are persisted, or {@code null} to use the global store of
      *        {@link AgenticScopePersister}, if there is one
      */
@@ -70,8 +92,8 @@ public class AgenticScopeRegistry {
     }
 
     /**
-     * @param agentId the name of the type of the root agent, which identifies its scopes in the store together with
-     *        their memory ids
+     * @param agentId what identifies the scopes of the root agent in the store, together with their memory ids: the
+     *        name of its type or, for an untyped agentic system, its name
      * @param store the store where the scopes are persisted, or {@code null} to use the global store of
      *        {@link AgenticScopePersister}, if there is one
      * @param owner the agentic system that this registry belongs to, or {@code null} for a registry without one,
@@ -83,7 +105,33 @@ public class AgenticScopeRegistry {
         this.owner = owner;
     }
 
-    private boolean hasStore() {
+    /**
+     * @return whether this registry belongs to an agentic system, which its scopes can be resumed on
+     */
+    boolean hasOwner() {
+        return owner != null;
+    }
+
+    /**
+     * @return whether a call of the root agent is in progress on the given scope, see
+     *         {@link AgenticScope#hasCallInProgress()}: never for a registry that belongs to no agentic system
+     */
+    boolean hasCallInProgress(DefaultAgenticScope agenticScope) {
+        return owner != null && owner.hasCallInProgress(agenticScope);
+    }
+
+    /**
+     * Resumes the agentic system of this registry from the given scope, see {@link AgenticScope#resume(Class)}. The
+     * caller checked that the registry belongs to one.
+     */
+    <T> T resume(DefaultAgenticScope agenticScope, Class<T> resultType) {
+        return owner.resume(agenticScope, resultType);
+    }
+
+    /**
+     * @return whether the scopes of this registry that have a memory id are saved in a store
+     */
+    public boolean hasStore() {
         return store != null;
     }
 
@@ -112,8 +160,13 @@ public class AgenticScopeRegistry {
      * same call: this instance stops using the scope, which is dropped from memory without being saved again, and
      * the call fails with an {@link AgenticScopeConflictException}. When the save fails with an exception, the scope
      * keeps its version, so that the next save expects the copy still in the store.
+     * <p>
+     * A store that does not check versions has nothing to refuse: when its
+     * {@link AgenticScopeStore#save(AgenticScopeKey, DefaultAgenticScope)} returns false it did not save the scope,
+     * which is a failure of the save like an exception of the store, and no conflict.
      *
      * @return the checkpoint that was saved, or {@code null} when the scope has no history
+     * @throws IllegalStateException if the store tells that it did not save the scope
      */
     AgenticScopeCheckpoint save(
             DefaultAgenticScope agenticScope,
@@ -142,7 +195,11 @@ public class AgenticScopeRegistry {
                         .build();
         if (!store.checksVersion()) {
             if (checkpoint == null) {
-                store.save(key, agenticScope);
+                if (!store.save(key, agenticScope)) {
+                    throw new IllegalStateException("AgenticScope '" + key.memoryId() + "' of agent '" + key.agentId()
+                            + "' was not saved: the save method of its store " + store.getClass().getName()
+                            + " returned false");
+                }
             } else {
                 checkpointStore.saveCheckpoint(key, checkpoint, agenticScope);
             }
@@ -380,6 +437,15 @@ public class AgenticScopeRegistry {
 
     private AgentListener listener() {
         return owner == null ? null : owner.listener();
+    }
+
+    /**
+     * @return what the error handler of the agentic system that this registry belongs to does about the given
+     *         failure of an agent, which is to rethrow it when there is no such handler
+     */
+    ErrorRecoveryResult handleError(ErrorContext errorContext) {
+        Function<ErrorContext, ErrorRecoveryResult> errorHandler = owner == null ? null : owner.errorHandler();
+        return errorHandler == null ? ErrorRecoveryResult.throwException() : errorHandler.apply(errorContext);
     }
 
     public DefaultAgenticScope get(Object memoryId) {

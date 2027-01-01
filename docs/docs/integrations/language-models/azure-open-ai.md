@@ -10,9 +10,9 @@ This is the documentation for the `Azure OpenAI` integration, that uses the Azur
 
 LangChain4j provides 3 different integrations with OpenAI for using chat models, and this is #3 :
 
-- [OpenAI](/integrations/language-models/open-ai) uses a custom Java implementation of the OpenAI REST API, that works best with Quarkus (as it uses the Quarkus REST client) and Spring (as it uses Spring's RestClient).
-- [OpenAI Official SDK](/integrations/language-models/open-ai-official) uses the official OpenAI Java SDK.
-- [Azure OpenAI](/integrations/language-models/azure-open-ai) uses the Azure SDK from Microsoft, and works best if you are using the Microsoft Java stack, including advanced Azure authentication mechanisms.
+- [OpenAI](open-ai.md) uses a custom Java implementation of the OpenAI REST API, that works best with Quarkus (as it uses the Quarkus REST client) and Spring (as it uses Spring's RestClient).
+- [OpenAI Official SDK](open-ai-official.md) uses the official OpenAI Java SDK.
+- [Azure OpenAI](azure-open-ai.md) uses the Azure SDK from Microsoft, and works best if you are using the Microsoft Java stack, including advanced Azure authentication mechanisms.
 
 :::
 
@@ -32,7 +32,7 @@ The `langchain4j-azure-open-ai` library is available on Maven Central.
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-azure-open-ai</artifactId>
-    <version>1.25.0</version>
+    <version>1.26.0</version>
 </dependency>
 ```
 
@@ -44,13 +44,13 @@ A Spring Boot starter is available to configure the `langchain4j-azure-open-ai` 
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-azure-open-ai-spring-boot4-starter</artifactId>
-    <version>1.25.0-beta35</version>
+    <version>1.26.0-beta36</version>
 </dependency>
 ```
 
 :::note
 This starter requires **Spring Boot 4**. On **Spring Boot 3**, use `langchain4j-azure-open-ai-spring-boot-starter` instead.
-See [Spring Boot Integration](/tutorials/spring-boot-integration#supported-versions) for details.
+See [Spring Boot Integration](../../tutorials/spring-boot-integration.md#supported-versions) for details.
 :::
 
 :::note
@@ -103,7 +103,7 @@ langchain4j.azure-open-ai.chat-model.reasoningEffort=...
 See the description of some of the parameters above [here](https://learn.microsoft.com/en-us/azure/ai-services/openai/reference#completions).
 
 This configuration will create an `AzureOpenAiChatModel` bean (with default model parameters),
-which can be either used by an [AI Service](/tutorials/spring-boot-integration/#spring-boot-starter-for-declarative-ai-services)
+which can be either used by an [AI Service](../../tutorials/spring-boot-integration.md#spring-boot-starter-for-declarative-ai-services)
 or autowired where needed, for example:
 
 ```java
@@ -157,7 +157,7 @@ Tools, also known as "Function Calling", is supported an allows the model to cal
 "Function Calling" is described in the OpenAI documentation [here](https://platform.openai.com/docs/guides/function-calling).
 
 :::note
-There is a complete tutorial on how to use "Function Calling" in LangChain4j [here](/tutorials/tools/).
+There is a complete tutorial on how to use "Function Calling" in LangChain4j [here](../../tutorials/tools.md).
 :::
 
 Functions can be specified using the `ToolSpecification` class, or more easily using the `@Tool` annotation, like in the following example:
@@ -210,7 +210,7 @@ public class Demo {
 Structured Outputs ensure that a model's responses adhere to a JSON schema.
 
 :::note
-The documentation for using Structured Outputs in LangChain4j is available [here](/tutorials/structured-outputs), and in the section below you will find Azure OpenAI-specific information.
+The documentation for using Structured Outputs in LangChain4j is available [here](../../tutorials/structured-outputs.md), and in the section below you will find Azure OpenAI-specific information.
 :::
 
 The model needs to be configured with the `strictJsonSchema` parameter set to `true` in order to force the adherence to a JSON Schema:
@@ -363,7 +363,7 @@ The audio transcription feature is included in the main `langchain4j-azure-open-
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-azure-open-ai</artifactId>
-    <version>1.25.0</version>
+    <version>1.26.0</version>
 </dependency>
 ```
 
@@ -375,6 +375,7 @@ You can transcribe audio files with the `AzureOpenAiAudioTranscriptionModel`:
 import dev.langchain4j.data.audio.Audio;
 import dev.langchain4j.model.audio.AudioTranscriptionRequest;
 import dev.langchain4j.model.audio.AudioTranscriptionResponse;
+import dev.langchain4j.model.azure.AzureOpenAiAudioTranscriptionModel;
 import java.io.File;
 import java.nio.file.Files;
 

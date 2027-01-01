@@ -5,4 +5,4 @@ description: "Use LangChain4j in Spring Boot applications: Spring Boot starters 
 
 # Spring Boot
 
-Documentation on Spring Boot integration can be found [here](/tutorials/spring-boot-integration).
+Documentation on Spring Boot integration can be found [here](../../tutorials/spring-boot-integration.md).

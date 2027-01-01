@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>dev.langchain4j</groupId>
+        <artifactId>langchain4j-docs-parent</artifactId>
+        <version>1.27.0-beta37-SNAPSHOT</version>
+        <relativePath>../../pom.xml</relativePath>
+    </parent>
+
+    <artifactId>langchain4j-docs-reference-generator</artifactId>
+    <name>LangChain4j :: Docs :: Reference generator</name>
+    <description>Reads the builders of the integrations from the sources and writes the reference data of the
+        documentation (one JSON file per artifact). Uses only the JDK.</description>
+</project>

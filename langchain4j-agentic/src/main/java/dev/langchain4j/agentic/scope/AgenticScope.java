@@ -97,10 +97,14 @@ public interface AgenticScope extends LangChain4jManaged {
     /**
      * Reads the value associated with the given key from the shared state.
      * If the value is a {@link dev.langchain4j.agentic.internal.DelayedResponse}, this method
-     * blocks until the response is available.
+     * blocks until the response is available, unless the response is one that suspends the agentic system until
+     * somebody completes it, like the question of a human-in-the-loop step that is not answered yet: this method
+     * then throws an {@link AgenticSystemSuspendedException} instead of blocking.
      *
      * @param key the state key
      * @return the value, or {@code null} if the key is not present
+     * @throws AgenticSystemSuspendedException if the value is a response, like the question of a human-in-the-loop
+     *         step, that is still to be completed
      */
     Object readState(String key);
 
@@ -108,12 +112,16 @@ public interface AgenticScope extends LangChain4jManaged {
      * Reads the value associated with the given key from the shared state,
      * returning a default value if the key is not present.
      * If the value is a {@link dev.langchain4j.agentic.internal.DelayedResponse}, this method
-     * blocks until the response is available.
+     * blocks until the response is available, unless the response is one that suspends the agentic system until
+     * somebody completes it, like the question of a human-in-the-loop step that is not answered yet: this method
+     * then throws an {@link AgenticSystemSuspendedException} instead of blocking.
      *
      * @param key          the state key
      * @param defaultValue the value to return if the key is not present
      * @param <T>          the type of the value
      * @return the value, or {@code defaultValue} if the key is not present
+     * @throws AgenticSystemSuspendedException if the value is a response, like the question of a human-in-the-loop
+     *         step, that is still to be completed
      */
     <T> T readState(String key, T defaultValue);
 
@@ -121,11 +129,15 @@ public interface AgenticScope extends LangChain4jManaged {
      * Reads the value associated with the given typed key from the shared state.
      * The key's name and default value are derived from the {@link TypedKey} class.
      * If the value is a {@link dev.langchain4j.agentic.internal.DelayedResponse}, this method
-     * blocks until the response is available.
+     * blocks until the response is available, unless the response is one that suspends the agentic system until
+     * somebody completes it, like the question of a human-in-the-loop step that is not answered yet: this method
+     * then throws an {@link AgenticSystemSuspendedException} instead of blocking.
      *
      * @param key the typed key class
      * @param <T> the type of the value
      * @return the value, or the key's default value if not present
+     * @throws AgenticSystemSuspendedException if the value is a response, like the question of a human-in-the-loop
+     *         step, that is still to be completed
      */
     <T> T readState(Class<? extends TypedKey<T>> key);
 
@@ -184,11 +196,19 @@ public interface AgenticScope extends LangChain4jManaged {
      * Completes a {@link DeferredResponse} stored in this scope's state.
      * This is typically called by an external system (e.g., a REST endpoint) to provide
      * a human's response after a process restart or when using a polling/event-driven model.
+     * <p>
+     * A scope kept in an {@link AgenticScopeStore} is saved with the value before this method returns, so an answer
+     * is not lost when the application stops before the agentic system is invoked again. When the store fails, its
+     * exception is thrown, and the response is completed in this instance of the scope anyway: calling this method
+     * again then returns {@code false}, and the answer is saved with the next save of the scope. Since it can write
+     * to the store, this method can block the calling thread.
      *
      * @param responseId the unique identifier of the pending response
      * @param value the value to complete the response with, or {@code null} to complete it with no value,
      *              which removes the key from the state as {@link #writeState(String, Object)} does
      * @return {@code true} if a matching pending response was found and completed
+     * @throws IllegalStateException if several responses with that id are pending, under different keys: the id
+     *         does not tell which of them the value is for, so none is completed
      */
     default boolean completePendingResponse(String responseId, Object value) {
         return false;
@@ -284,7 +304,9 @@ public interface AgenticScope extends LangChain4jManaged {
      * its context become the ones of that checkpoint, and the chat memories of its agents the ones they had then.
      * The next call of the root agent with the memory id of this scope goes on from there, as a call resuming on a
      * scope saved at that point does after a restart: the agents that had completed by then are not invoked again,
-     * and the others are. A value written to the scope between the rollback and that call is the one they read.
+     * and the others are. A value written to the scope between the rollback and that call is the one they read,
+     * unless it is under the name of an argument of the root agent, which the call overwrites with its own argument:
+     * {@link #resume(Class)} goes on from there too, and leaves that value as it is.
      * After a rollback to a checkpoint that is not in the middle of a call, like the
      * {@link AgenticScopeCheckpoint.Event#CALL_ENDED} one of a previous call, there is nothing to resume, so the
      * next call is a new one: this is how the last answer of a conversation is asked again.
@@ -295,7 +317,7 @@ public interface AgenticScope extends LangChain4jManaged {
      * <p>
      * A rollback does not undo what the agents did outside the scope and their chat memories, like the effects of
      * their tools, and does not run the compensating actions of those tools. It does not rewind either a chat
-     * memory that is not bound to this scope, like the single chat memory of an agent whose method has no
+     * memory that is not bound to this scope, like the single chat memory of a typed agent whose method has no
      * {@code @MemoryId} parameter, which is shared by all the scopes.
      * <p>
      * The checkpoints of a call that failed are kept like the others, and a rollback to one of them goes on with
@@ -344,15 +366,15 @@ public interface AgenticScope extends LangChain4jManaged {
      * is, and can even have a call of the root agent running.
      * <p>
      * A call of the root agent with the new memory id goes on from the checkpoint, as described for
-     * {@link #rollback(long)}, independently from this scope: the two can then be given different inputs and their
-     * results compared. The new scope has its own history, which starts with a
-     * {@link AgenticScopeCheckpoint.Event#FORKED} checkpoint. A checkpoint that a rollback refuses, because the tools
-     * of the agents whose results it holds were compensated, is refused here too, also while the call that
-     * compensated them is still running.
+     * {@link #rollback(long)}, and so does the new scope when it is {@link #resume(Class) resumed}, independently
+     * from this scope: the two can then be given different inputs and their results compared. The new scope has its
+     * own history, which starts with a {@link AgenticScopeCheckpoint.Event#FORKED} checkpoint. A checkpoint that a
+     * rollback refuses, because the tools of the agents whose results it holds were compensated, is refused here too,
+     * also while the call that compensated them is still running.
      * <p>
      * What the agents hold outside the scope and their chat memories is not copied: the new scope shares with this
-     * one a task waited for on a remote agent, and the chat memory of an agent whose method has no {@code @MemoryId}
-     * parameter.
+     * one a task waited for on a remote agent, and the chat memory of a typed agent whose method has no
+     * {@code @MemoryId} parameter.
      * <p>
      * A fork that fails does not exist. It is saved before its chat memories are written, so one that its store
      * cannot save leaves no chat memory under the new memory id, and one whose chat memories cannot all be written
@@ -373,6 +395,91 @@ public interface AgenticScope extends LangChain4jManaged {
      */
     default AgenticScope fork(long checkpointId, Object newMemoryId) {
         throw new UnsupportedOperationException(getClass().getName() + " does not support checkpoints");
+    }
+
+    /**
+     * Resumes the call of the root agent that is in progress on this scope, from what the scope holds: the agentic
+     * system does what the next call of its root agent with the memory id of this scope would do, except for its
+     * inputs. A call writes its arguments to the scope, over what the scope holds under their names. Here nothing is
+     * written, and the agents read what the scope holds: a value written to the scope beforehand is the one they
+     * read, also under the name of an argument of the root agent.
+     * <p>
+     * The call goes on from where the scope is. This is the case of a scope that was {@link #rollback(long) rolled
+     * back} to a checkpoint taken in the middle of a call or {@link #fork(long, Object) forked} from one, of one
+     * loaded from its store after its call was interrupted, and of one that was suspended and whose pending response
+     * was completed. A scope that is still waiting for a response suspends again.
+     * <p>
+     * A scope with no call in progress has nothing to go on from, and is refused: one whose last call ended, with a
+     * result or with a failure, and one rolled back to where no call had started, like a
+     * {@link AgenticScopeCheckpoint.Event#CALL_ENDED} checkpoint. Another call is started by calling the root agent,
+     * and never by resuming, so that whoever resumes the scopes of an agentic system, like a job recovering the calls
+     * interrupted by a crash, does not run again the ones that completed: {@link #hasCallInProgress()} tells them
+     * apart.
+     * <p>
+     * Everything else is as for a call. The function given to {@code beforeCall} for the root agent runs, so a key
+     * that it writes whatever the scope holds cannot be edited in this way. The listeners of the root agent are
+     * given, as its inputs, what the scope holds under the names of its arguments, and for an untyped agentic
+     * system, whose arguments are not told from the rest, the state of the scope. An agent that needs a value that
+     * the scope does not hold fails, or is skipped if it is optional, as when the caller gives no value for it.
+     * The system runs directly, and not through the object that the root agent is called on, so what intercepts the
+     * calls of that object, like a proxy that checks permissions, does not see it.
+     * <p>
+     * The {@code InvocationParameters} of a call stay with the scope that the call was made on, in memory, and are
+     * not saved with it. So a scope resumed in the JVM where its agentic system was called gives its agents the ones
+     * of its last call that had some, also after a rollback, while a fork, and a scope loaded from its store, have
+     * none, and their agents are given empty ones. A scope is given the ones to resume with by
+     * {@link #writeExecutionContext(Class, Object) writeExecutionContext(InvocationParameters.class, parameters)}.
+     * <p>
+     * It cannot be asked for while a call of the root agent is running on this scope, so not by an agent, a tool or
+     * a listener of that call either. As a call does, it first waits for the asynchronous agents of the last call that
+     * are still running, so one of them cannot ask for it: on the thread it runs on it is refused, while what it runs
+     * on another thread, like a tool executed concurrently by an executor, is not recognized as its own and waits for
+     * it forever. Of the resumes that start at the same time only the first one runs, and the others are refused as
+     * when a call is running. A resume and a call of the root agent that start at the same time are not excluded
+     * from each other: the caller has to start one once the other has returned. It does not wait for a
+     * {@code TokenStream} that the last call returned and that is still open: consume it first.
+     *
+     * @param resultType the type of the result: the one that the agentic method of the root agent returns, or a
+     *        supertype of it, like {@code Object.class}. For a method returning a {@link ResultWithAgenticScope} it
+     *        is the type of the result held there, and for a primitive either that type or its wrapper. It is
+     *        checked before anything runs, unless the agentic system declares no type for its result, as an untyped
+     *        one, or declares {@code Object}: the result is then cast once the system has run
+     * @return the result of the agentic system: what its agentic method returns, without the scope when that method
+     *         returns its result together with it, and {@code null} when it returns nothing
+     * @throws IllegalArgumentException if the type is {@code null}, or is not one that the agentic method returns
+     * @throws IllegalStateException if this scope has no call in progress, was evicted, is the one of a call made
+     *         without a memory id, belongs to no agentic system, like one read from its JSON by hand, or has a call of
+     *         its root agent running, or if one of its asynchronous agents still running asks for it on the thread it
+     *         runs on
+     * @throws AgenticSystemSuspendedException if the agentic system suspends, whatever its agentic method returns
+     * @throws ClassCastException if the type could not be checked before the agentic system ran, and its result is
+     *         not of that type
+     * @throws UnsupportedOperationException if this implementation of {@code AgenticScope} cannot be resumed, which
+     *         is what this default method throws
+     */
+    default <T> T resume(Class<T> resultType) {
+        throw new UnsupportedOperationException(getClass().getName() + " does not support being resumed");
+    }
+
+    /**
+     * Tells whether a call of the root agent is in progress on this scope: one that started and did not end. It is
+     * what {@link #resume(Class)} goes on with, and what a call of the root agent with the memory id of this scope
+     * resumes instead of starting a new one.
+     * <p>
+     * A call is in progress from when it starts, before its first agent, which is also when it is saved with its
+     * inputs. So one is in progress on the scope of a call that was interrupted, like one loaded from its store after
+     * a crash, on a suspended scope, whether its pending response was completed or not, and on a scope
+     * {@link #rollback(long) rolled back} to a checkpoint taken in the middle of a call or
+     * {@link #fork(long, Object) forked} from one. It is also while the call is still running, when resuming is
+     * refused. None is in progress once a call ended, with a result or with a failure, nor on a scope that was just
+     * created or was rolled back to where no call had started.
+     *
+     * @return whether a call of the root agent is in progress on this scope. Always {@code false} for a scope that
+     *         belongs to no agentic system or was evicted, and for an implementation of {@code AgenticScope} that
+     *         cannot be resumed, which is what this default method returns
+     */
+    default boolean hasCallInProgress() {
+        return false;
     }
 
     /**

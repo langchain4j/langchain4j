@@ -17,6 +17,16 @@ import java.nio.file.Path;
 import java.util.Optional;
 import java.util.UUID;
 
+/**
+ * A {@link StreamingLanguageModel} that runs a model inside the JVM with <a href="https://github.com/tjake/Jlama">Jlama</a>.
+ *
+ * @deprecated Jlama has had no release since January 2025, so this module will be removed in a future
+ * release, not before July 2027.
+ * Use another {@link StreamingLanguageModel} instead, for example {@code OllamaStreamingLanguageModel} from
+ * the {@code langchain4j-ollama} module, or a streaming chat model such as {@code GPULlama3StreamingChatModel}
+ * from the {@code langchain4j-gpu-llama3} module to run the model inside the JVM.
+ */
+@Deprecated(since = "1.26.0-beta36", forRemoval = true)
 public class JlamaStreamingLanguageModel implements StreamingLanguageModel {
     private final AbstractModel model;
     private final Float temperature;
@@ -75,6 +85,12 @@ public class JlamaStreamingLanguageModel implements StreamingLanguageModel {
         }
     }
 
+    /**
+     * @deprecated JlamaStreamingLanguageModel is deprecated: Jlama has had no release since January 2025,
+     * so this module will be removed in a future release, not before July 2027.
+     * See {@link JlamaStreamingLanguageModel} for the replacements.
+     */
+    @Deprecated(since = "1.26.0-beta36", forRemoval = true)
     public static class JlamaStreamingLanguageModelBuilder {
         private Path modelCachePath;
         private String modelName;

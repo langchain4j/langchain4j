@@ -42,6 +42,16 @@ import static dev.langchain4j.model.jlama.JlamaLanguageModel.toFinishReason;
 import static dev.langchain4j.model.jlama.Json.fromJson;
 import static dev.langchain4j.spi.ServiceHelper.loadFactories;
 
+/**
+ * A {@link ChatModel} that runs a model inside the JVM with <a href="https://github.com/tjake/Jlama">Jlama</a>.
+ *
+ * @deprecated Jlama has had no release since January 2025, so this module will be removed in a future
+ * release, not before July 2027.
+ * Use another {@link ChatModel} instead, for example {@code OllamaChatModel} from the {@code langchain4j-ollama}
+ * module, or, to run the model inside the JVM,
+ * {@code GPULlama3ChatModel} from the {@code langchain4j-gpu-llama3} module.
+ */
+@Deprecated(since = "1.26.0-beta36", forRemoval = true)
 public class JlamaChatModel implements ChatModel {
     private final AbstractModel model;
     private final Float temperature;
@@ -183,6 +193,12 @@ public class JlamaChatModel implements ChatModel {
         return Response.from(AiMessage.from(r.responseText), new TokenUsage(r.promptTokens, r.generatedTokens), toFinishReason(r.finishReason));
     }
 
+    /**
+     * @deprecated JlamaChatModel is deprecated: Jlama has had no release since January 2025,
+     * so this module will be removed in a future release, not before July 2027.
+     * See {@link JlamaChatModel} for the replacements.
+     */
+    @Deprecated(since = "1.26.0-beta36", forRemoval = true)
     public static class JlamaChatModelBuilder {
         private Path modelCachePath;
         private String modelName;

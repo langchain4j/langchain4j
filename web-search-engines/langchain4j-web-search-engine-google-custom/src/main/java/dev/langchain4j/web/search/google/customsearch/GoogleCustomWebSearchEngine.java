@@ -30,7 +30,15 @@ import java.util.Objects;
 /**
  * An implementation of a {@link WebSearchEngine} that uses
  * <a href="https://programmablesearchengine.google.com/">Google Custom Search API</a> for performing web searches.
+ *
+ * @deprecated Google discontinues the Custom Search JSON API on January 1, 2027
+ * (see the <a href="https://developers.google.com/custom-search/v1/overview">announcement</a>).
+ * After that date, this class will no longer work. It will be removed in a future release.
+ * Use another {@link WebSearchEngine} instead, for example {@code TavilyWebSearchEngine}
+ * from the {@code langchain4j-web-search-engine-tavily} module or {@code SearchApiWebSearchEngine}
+ * from the {@code langchain4j-web-search-engine-searchapi} module.
  */
+@Deprecated(since = "1.26.0-beta36", forRemoval = true)
 public class GoogleCustomWebSearchEngine implements WebSearchEngine {
 
     private final GoogleCustomSearchApiClient googleCustomSearchApiClient;

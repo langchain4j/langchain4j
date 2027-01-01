@@ -1,11 +1,12 @@
 package dev.langchain4j.agentic.patterns.blackboard;
 
 import static dev.langchain4j.agentic.internal.AgentUtil.hasSuspendedResponses;
+import static dev.langchain4j.agentic.internal.AgentUtil.intState;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static java.util.stream.Collectors.toMap;
 
 import dev.langchain4j.agentic.planner.Action;
-import dev.langchain4j.agentic.planner.AgentArgument;
+import dev.langchain4j.agentic.patterns.internal.AgentActivator;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.AgenticSystemConfigurationException;
 import dev.langchain4j.agentic.planner.AgenticSystemTopology;
@@ -65,10 +66,9 @@ public class BlackboardPlanner implements Planner {
 
     private AgentInstance plannerAgent;
 
+    // the agent selected for the current step is the one executing, until it completes
     private Map<String, AgentActivator> agentActivators;
     private int invocationCounter = 0;
-    // the agent selected for the current step, until it completes
-    private String selectedAgentId;
 
     public BlackboardPlanner() {
         this(null, DEFAULT_MAX_INVOCATIONS, ConflictResolutionStrategy.DECLARATION_ORDER);
@@ -131,15 +131,15 @@ public class BlackboardPlanner implements Planner {
     @Override
     public Action nextAction(PlanningContext planningContext) {
         AgenticScope scope = planningContext.agenticScope();
-        selectedAgentId = null;
+        agentActivators.values().forEach(AgentActivator::finishExecution);
 
         AgentInvocation lastInvocation = planningContext.previousAgentInvocation();
         AgentActivator lastExecutedAgent = agentActivators.get(lastInvocation.agentId());
         // a skipped agent didn't change the state, so it doesn't activate other agents
         if (lastExecutedAgent != null && !lastInvocation.skipped()) {
-            agentActivators.values().forEach(a -> a.onStateChanged(lastExecutedAgent.agent.outputKey()));
+            agentActivators.values().forEach(a -> a.onStateChanged(lastExecutedAgent.agent().outputKey()));
             if (scope instanceof DefaultAgenticScope agenticScope) {
-                agenticScope.recordComputedKeys(plannerAgent.agentId(), lastExecutedAgent.agent);
+                agenticScope.recordComputedKeys(plannerAgent.agentId(), lastExecutedAgent.agent());
             }
         }
 
@@ -178,21 +178,20 @@ public class BlackboardPlanner implements Planner {
             LOG.info("No agents can fire — blackboard quiescent after {} invocations", invocationCounter);
             return done();
         }
-        selected.markFired();
-        selectedAgentId = selected.agent.agentId();
+        selected.startExecution();
         invocationCounter++;
 
-        LOG.info("Activating agent '{}' (invocation #{})", selected.agent.name(), invocationCounter);
-        return call(selected.agent);
+        LOG.info("Activating agent '{}' (invocation #{})", selected.agent().name(), invocationCounter);
+        return call(selected.agent());
     }
 
     private AgentActivator selectActivator(List<AgentActivator> ready, AgenticScope scope) {
-        List<AgentInstance> candidates = ready.stream().map(a -> a.agent).toList();
+        List<AgentInstance> candidates = ready.stream().map(AgentActivator::agent).toList();
         AgentInstance selected = conflictResolutionStrategy.resolve(scope, candidates);
         return selected == null
                 ? null
                 : ready.stream()
-                        .filter(a -> a.agent == selected)
+                        .filter(a -> a.agent() == selected)
                         .findFirst()
                         .orElseThrow(() -> new IllegalStateException("Agent not found in ready list"));
     }
@@ -207,60 +206,23 @@ public class BlackboardPlanner implements Planner {
         if (agentActivators == null) {
             return Map.of(INVOCATION_COUNTER_KEY, invocationCounter);
         }
-        List<String> agentsToRun = agentActivators.entrySet().stream()
-                .filter(entry -> entry.getValue().shouldExecute || entry.getKey().equals(selectedAgentId))
-                .map(Map.Entry::getKey)
-                .toList();
         return Map.of(
                 INVOCATION_COUNTER_KEY,
-                selectedAgentId == null ? invocationCounter : invocationCounter - 1,
+                invocationCounter - AgentActivator.executing(agentActivators),
                 AGENTS_TO_RUN_KEY,
-                agentsToRun);
+                AgentActivator.agentsToRun(agentActivators));
     }
 
     @Override
     public void restoreExecutionState(Map<String, Object> state) {
-        Object savedCounter = state.get(INVOCATION_COUNTER_KEY);
-        if (savedCounter instanceof Number n) {
-            this.invocationCounter = n.intValue();
-        }
+        this.invocationCounter = intState(state, INVOCATION_COUNTER_KEY, invocationCounter);
         if (state.get(AGENTS_TO_RUN_KEY) instanceof List<?> agentsToRun) {
-            agentActivators.forEach(
-                    (agentId, activator) -> activator.shouldExecute = agentsToRun.contains(agentId));
+            agentActivators.forEach((agentId, activator) -> activator.restore(agentsToRun.contains(agentId)));
         }
     }
 
     @Override
     public AgenticSystemTopology topology() {
         return AgenticSystemTopology.STAR;
-    }
-
-    private static class AgentActivator {
-        private final AgentInstance agent;
-        private final List<String> argumentNames;
-
-        private boolean shouldExecute = true;
-
-        AgentActivator(AgentInstance agent) {
-            this.agent = agent;
-            this.argumentNames =
-                    agent.arguments().stream().map(AgentArgument::name).toList();
-        }
-
-        private boolean canActivate(PlanningContext planningContext) {
-            return shouldExecute
-                    && argumentNames.stream().allMatch(planningContext.agenticScope()::hasState)
-                    && planningContext.isActive(agent);
-        }
-
-        private void markFired() {
-            shouldExecute = false;
-        }
-
-        private void onStateChanged(String state) {
-            if (argumentNames.contains(state)) {
-                shouldExecute = true;
-            }
-        }
     }
 }
