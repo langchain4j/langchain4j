@@ -465,8 +465,10 @@ class CustomMimeTypesFileTypeDetectorTest {
 
         // when-then
         assertThat(detector.probeContentTypeFromName(file.toUri())).isNull();
-        assertThat(detector.probeContentTypeFromName(URI.create(file.toUri().getPath()))).isNull();
-        assertThat(detector.probeContentTypeFromName(directory.resolve("picture.png").toUri()))
+        assertThat(detector.probeContentTypeFromName(URI.create(file.toUri().getPath())))
+                .isNull();
+        assertThat(detector.probeContentTypeFromName(
+                        directory.resolve("picture.png").toUri()))
                 .isEqualTo("image/png");
     }
 
@@ -483,5 +485,80 @@ class CustomMimeTypesFileTypeDetectorTest {
 
         // when/then
         assertThatCode(() -> detector.probeContentType(Path.of("/"))).doesNotThrowAnyException();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "file:///C:/dir/picture.png, image/png",
+        "file:/C:/dir/picture.png, image/png",
+        "file:///C:/dir/picture.png?v=1, image/png",
+        "file:///C:/dir/picture.png#section, image/png",
+        "file://localhost/C:/dir/picture.png, image/png",
+        "file://localhost/tmp/picture.png, image/png",
+        "file:///tmp/picture.png?v=1#section, image/png",
+        "file:///tmp/my%20picture.png, image/png",
+        "file:///C:/dir/my%20picture.png?v=1, image/png",
+        "FILE:///C:/dir/picture.png?v=1, image/png",
+        "/tmp/picture.png, image/png",
+        "/tmp/picture.png?v=1, image/png",
+        "docs/readme.txt, text/plain"
+    })
+    void should_detect_mime_type_for_file_and_schemeless_uris(String url, String expectedMimeType) {
+        // given
+        CustomMimeTypesFileTypeDetector detector = new CustomMimeTypesFileTypeDetector();
+
+        // when
+        String mimeType = detector.probeContentType(URI.create(url));
+
+        // then
+        assertThat(mimeType).isEqualTo(expectedMimeType);
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "file:///",
+                "file://localhost/",
+                "file:///C:/",
+                "file:///C:/dir/picture",
+                "file:///C:/dir/picture.banana?v=1",
+                "file:notes.txt"
+            })
+    void should_return_null_for_file_uri_without_detectable_mime_type(String url) {
+        // given
+        CustomMimeTypesFileTypeDetector detector = new CustomMimeTypesFileTypeDetector();
+
+        // when
+        String mimeType = detector.probeContentType(URI.create(url));
+
+        // then
+        assertThat(mimeType).isNull();
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+            nullValues = "NULL",
+            value = {
+                "NULL, NULL, NULL",
+                "NULL, v=1, NULL",
+                "NULL, NULL, foo",
+                "localhost, NULL, NULL",
+                "localhost, v=1, foo"
+            })
+    void should_sniff_local_file_content_for_file_uri_variants(
+            String authority, String query, String fragment, @TempDir Path directory) throws Exception {
+        // given
+        CustomMimeTypesFileTypeDetector detector = new CustomMimeTypesFileTypeDetector();
+        Path file = directory.resolve("my picture");
+        byte[] pngHeader = {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 0, 0, 0, 0x0D, 'I', 'H', 'D', 'R'};
+        Files.write(file, pngHeader);
+        URI base = file.toUri();
+        URI uri = new URI(base.getScheme(), authority, base.getPath(), query, fragment);
+
+        // when
+        String mimeType = detector.probeContentType(uri);
+
+        // then
+        assertThat(mimeType).isEqualTo("image/png");
     }
 }
