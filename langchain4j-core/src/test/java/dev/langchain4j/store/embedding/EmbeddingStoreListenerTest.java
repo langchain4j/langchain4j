@@ -1,10 +1,13 @@
 package dev.langchain4j.store.embedding;
 
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNoException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.data.MapEntry.entry;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
@@ -12,6 +15,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 import dev.langchain4j.data.embedding.Embedding;
+import dev.langchain4j.exception.AsyncNotSupportedException;
 import dev.langchain4j.internal.CurrentInvocation;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.store.embedding.filter.Filter;
@@ -23,6 +27,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -310,6 +316,129 @@ class EmbeddingStoreListenerTest {
         EmbeddingStoreResponseContext.Search<?> searchResponseContext =
                 (EmbeddingStoreResponseContext.Search<?>) responseCaptor.getValue();
         assertThat(searchResponseContext.searchResult()).isNotNull();
+    }
+
+    @Test
+    void searchAsync_should_notify_listeners_before_dispatch_and_after_completion() {
+        // given
+        EmbeddingSearchRequest request = searchRequest();
+        CompletableFuture<EmbeddingSearchResult<String>> pending = new CompletableFuture<>();
+        TestEmbeddingStore delegate = spy(new TestEmbeddingStore());
+        doReturn(pending).when(delegate).searchAsync(request);
+        EmbeddingStoreListener listener = mock(EmbeddingStoreListener.class);
+        EmbeddingStore<String> store = delegate.addListener(listener);
+        UUID invocationId = UUID.randomUUID();
+
+        // when
+        CompletableFuture<EmbeddingSearchResult<String>> future =
+                CurrentInvocation.callWithId(invocationId, () -> store.searchAsync(request));
+
+        // then
+        assertThat(future).isNotDone();
+        ArgumentCaptor<EmbeddingStoreRequestContext.Search<?>> start = ArgumentCaptor.captor();
+        InOrder order = inOrder(listener, delegate);
+        order.verify(listener).onRequest(start.capture());
+        order.verify(delegate).searchAsync(request);
+        verifyNoMoreInteractions(listener);
+        assertThat(start.getValue().searchRequest()).isSameAs(request);
+
+        // when
+        EmbeddingSearchResult<String> result = new EmbeddingSearchResult<>(List.of());
+        pending.complete(result);
+
+        // then
+        assertThat(future).isCompletedWithValue(result);
+        ArgumentCaptor<EmbeddingStoreResponseContext.Search<?>> end = ArgumentCaptor.captor();
+        order.verify(listener).onResponse(end.capture());
+        verifyNoMoreInteractions(listener);
+        assertThat(end.getValue().requestContext()).isSameAs(start.getValue());
+        assertThat(end.getValue().attributes()).isSameAs(start.getValue().attributes());
+        assertThat(end.getValue().invocationId()).isEqualTo(invocationId);
+        assertThat(end.getValue().searchResult()).isSameAs(result);
+    }
+
+    @Test
+    void searchAsync_should_report_the_original_cause_of_a_failed_search() {
+        EmbeddingSearchRequest request = searchRequest();
+        RuntimeException failure = new IllegalStateException("search failed");
+        TestEmbeddingStore delegate = spy(new TestEmbeddingStore());
+        doReturn(CompletableFuture.failedFuture(new CompletionException(failure)))
+                .when(delegate)
+                .searchAsync(request);
+        EmbeddingStoreListener listener = mock(EmbeddingStoreListener.class);
+
+        var future = delegate.addListener(listener).searchAsync(request);
+
+        assertThat(future)
+                .failsWithin(5, SECONDS)
+                .withThrowableThat()
+                .havingCause()
+                .isSameAs(failure);
+        ArgumentCaptor<EmbeddingStoreErrorContext<?>> error = ArgumentCaptor.captor();
+        verify(listener).onRequest(any());
+        verify(listener).onError(error.capture());
+        assertThat(error.getValue().error()).isSameAs(failure);
+        verifyNoMoreInteractions(listener);
+    }
+
+    @Test
+    void searchAsync_should_propagate_cancellation_without_reporting_an_error() {
+        EmbeddingSearchRequest request = searchRequest();
+        CompletableFuture<EmbeddingSearchResult<String>> pending = new CompletableFuture<>();
+        TestEmbeddingStore delegate = spy(new TestEmbeddingStore());
+        doReturn(pending).when(delegate).searchAsync(request);
+        EmbeddingStoreListener listener = mock(EmbeddingStoreListener.class);
+
+        var future = delegate.addListener(listener).searchAsync(request);
+        future.cancel(true);
+
+        assertThat(pending).isCancelled();
+        verify(listener).onRequest(any());
+        verifyNoMoreInteractions(listener);
+    }
+
+    @Test
+    void searchAsync_should_preserve_the_failure_of_a_store_without_async_support() {
+        EmbeddingStoreListener listener = mock(EmbeddingStoreListener.class);
+        EmbeddingStore<String> store = new TestEmbeddingStore().addListener(listener);
+
+        var future = store.searchAsync(searchRequest());
+
+        assertThat(future)
+                .failsWithin(5, SECONDS)
+                .withThrowableThat()
+                .havingCause()
+                .isInstanceOf(AsyncNotSupportedException.class)
+                .withMessageContaining(TestEmbeddingStore.class.getName());
+        verify(listener).onRequest(any());
+        verify(listener).onError(any());
+        verifyNoMoreInteractions(listener);
+    }
+
+    @Test
+    void searchAsync_should_return_a_failed_future_when_the_delegate_throws() {
+        EmbeddingSearchRequest request = searchRequest();
+        TestEmbeddingStore delegate = spy(new TestEmbeddingStore());
+        IllegalStateException error = new IllegalStateException("search failed");
+        doThrow(error).when(delegate).searchAsync(request);
+        EmbeddingStoreListener listener = mock(EmbeddingStoreListener.class);
+
+        var future = delegate.addListener(listener).searchAsync(request);
+
+        assertThat(future)
+                .failsWithin(5, SECONDS)
+                .withThrowableThat()
+                .havingCause()
+                .isSameAs(error);
+        verify(listener).onRequest(any());
+        verify(listener).onError(any());
+        verifyNoMoreInteractions(listener);
+    }
+
+    private static EmbeddingSearchRequest searchRequest() {
+        return EmbeddingSearchRequest.builder()
+                .queryEmbedding(Embedding.from(List.of(1f, 2f, 3f)))
+                .build();
     }
 
     @Test

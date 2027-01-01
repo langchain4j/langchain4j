@@ -1,7 +1,5 @@
 package dev.langchain4j.rag.content.retriever;
 
-import dev.langchain4j.Experimental;
-import dev.langchain4j.exception.AsyncNotSupportedException;
 import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
 import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.Exceptions.unwrapCompletionException;
@@ -11,20 +9,23 @@ import static dev.langchain4j.internal.ValidationUtils.ensureGreaterThanZero;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 import static dev.langchain4j.spi.ServiceHelper.loadFactories;
 
+import dev.langchain4j.Experimental;
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
+import dev.langchain4j.exception.AsyncNotSupportedException;
 import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.internal.CancellationChain;
 import dev.langchain4j.internal.CurrentInvocation;
 import dev.langchain4j.internal.DefaultExecutorProvider;
+import dev.langchain4j.invocation.CapturedContextSupport;
+import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.model.embedding.EmbeddingModel;
 import dev.langchain4j.model.embedding.request.EmbeddingInputType;
 import dev.langchain4j.model.embedding.request.EmbeddingRequest;
+import dev.langchain4j.model.embedding.response.EmbeddingResponse;
 import dev.langchain4j.rag.content.Content;
 import dev.langchain4j.rag.content.ContentMetadata;
 import dev.langchain4j.rag.query.Query;
-import dev.langchain4j.invocation.CapturedContextSupport;
-import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.spi.model.embedding.EmbeddingModelFactory;
 import dev.langchain4j.store.embedding.EmbeddingSearchRequest;
 import dev.langchain4j.store.embedding.EmbeddingSearchResult;
@@ -33,6 +34,7 @@ import dev.langchain4j.store.embedding.filter.Filter;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -90,7 +92,8 @@ public class EmbeddingStoreContentRetriever implements ContentRetriever {
 
     // When the embedding model or store is not genuinely async (its doEmbedAsync/searchAsync throws), retrieveAsync
     // fails loudly by default (surfacing that exception) rather than silently offloading it. Set offloadBlocking(true)
-    // to instead offload only the blocking component to the shared default executor (virtual threads on Java 21+, platform threads on 17-20).
+    // to instead offload only the blocking component to the shared default executor (virtual threads on Java 21+,
+    // platform threads on 17-20).
     private final boolean offloadBlocking;
 
     public EmbeddingStoreContentRetriever(EmbeddingStore<TextSegment> embeddingStore, EmbeddingModel embeddingModel) {
@@ -337,10 +340,18 @@ public class EmbeddingStoreContentRetriever implements ContentRetriever {
      */
     @Override
     public CompletableFuture<List<Content>> retrieveAsync(Query query) {
+        // The search can start on the thread completing the embedding, under a different invocation.
+        InvocationContext invocationContext =
+                query != null && query.metadata() != null ? query.metadata().invocationContext() : null;
+        UUID invocationId = getOrDefault(
+                invocationContext == null ? null : invocationContext.invocationId(), CurrentInvocation.invocationId());
         CompletableFuture<List<Content>> result = new CompletableFuture<>();
         CancellationChain chain = new CancellationChain(result);
         chain.track(nativeOrOffload(
-                        query, () -> embedQueryAsync(query.text()), () -> embedQuery(query.text())))
+                        invocationContext,
+                        invocationId,
+                        () -> embedQueryAsync(query.text()),
+                        () -> embedQuery(query.text())))
                 .thenCompose(embedding -> {
                     EmbeddingSearchRequest searchRequest = EmbeddingSearchRequest.builder()
                             .query(query.text())
@@ -350,7 +361,8 @@ public class EmbeddingStoreContentRetriever implements ContentRetriever {
                             .filter(filterProvider.apply(query))
                             .build();
                     return chain.track(nativeOrOffload(
-                            query,
+                            invocationContext,
+                            invocationId,
                             () -> embeddingStore.searchAsync(searchRequest),
                             () -> embeddingStore.search(searchRequest)));
                 })
@@ -372,21 +384,25 @@ public class EmbeddingStoreContentRetriever implements ContentRetriever {
      * propagates unchanged. No reflection: the (un)availability of async is discovered by calling it.
      */
     private <T> CompletableFuture<T> nativeOrOffload(
-            Query query, Supplier<CompletableFuture<T>> asyncCall, Supplier<T> blockingCall) {
-        CompletableFuture<T> async = failOnThrow(asyncCall);
+            InvocationContext invocationContext,
+            UUID invocationId,
+            Supplier<CompletableFuture<T>> asyncCall,
+            Supplier<T> blockingCall) {
+        CompletableFuture<T> async = failOnThrow(() -> CurrentInvocation.callWithIdOrWithout(invocationId, asyncCall));
         CompletableFuture<T> result = async.exceptionallyCompose(error -> {
             Throwable cause = unwrapCompletionException(error);
             if (cause instanceof AsyncNotSupportedException) {
                 if (offloadBlocking) {
-                    InvocationContext invocationContext =
-                            query.metadata() != null ? query.metadata().invocationContext() : null;
                     return CompletableFuture.supplyAsync(
-                            () -> CurrentInvocation.callWith(invocationContext, blockingCall),
-                            CapturedContextSupport.restoringIn(DefaultExecutorProvider.getDefaultExecutor(), invocationContext));
+                            () -> CurrentInvocation.callWithIdOrWithout(invocationId, blockingCall),
+                            CapturedContextSupport.restoringIn(
+                                    DefaultExecutorProvider.getDefaultExecutor(), invocationContext));
                 }
-                return CompletableFuture.failedFuture(new UnsupportedFeatureException(cause.getMessage()
-                        + " Build the retriever with EmbeddingStoreContentRetriever.builder().offloadBlocking(true)"
-                        + " to offload this blocking component to a default executor (virtual threads on Java 21+, platform threads on 17-20) instead."));
+                return CompletableFuture.failedFuture(
+                        new UnsupportedFeatureException(
+                                cause.getMessage()
+                                        + " Build the retriever with EmbeddingStoreContentRetriever.builder().offloadBlocking(true)"
+                                        + " to offload this blocking component to a default executor (virtual threads on Java 21+, platform threads on 17-20) instead."));
             }
             return CompletableFuture.failedFuture(error);
         });
@@ -400,7 +416,11 @@ public class EmbeddingStoreContentRetriever implements ContentRetriever {
         if (embeddingInputType != null) {
             builder.inputType(embeddingInputType);
         }
-        return embeddingModel.embedAsync(builder.build()).thenApply(response -> response.embeddings().get(0));
+        CompletableFuture<EmbeddingResponse> inFlight = embeddingModel.embedAsync(builder.build());
+        CompletableFuture<Embedding> result =
+                inFlight.thenApply(response -> response.embeddings().get(0));
+        propagateCancellation(result, inFlight);
+        return result;
     }
 
     private List<Content> toContents(EmbeddingSearchResult<TextSegment> searchResult) {
