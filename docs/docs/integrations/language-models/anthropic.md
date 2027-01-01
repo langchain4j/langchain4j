@@ -989,7 +989,7 @@ For a chat model with `sendThinking(false)`, the estimate is therefore higher th
 
 ## Quarkus
 
-See more details [here](https://docs.quarkiverse.io/quarkus-langchain4j/dev/anthropic.html).
+See more details [here](https://docs.quarkiverse.io/quarkus-langchain4j/dev/anthropic-chat-model.html).
 
 ## Spring Boot
 
