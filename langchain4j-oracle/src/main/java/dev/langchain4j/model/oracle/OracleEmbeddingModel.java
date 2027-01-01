@@ -94,13 +94,14 @@ public class OracleEmbeddingModel extends DimensionAwareEmbeddingModel {
                 + "  dbms_vector.load_onnx_model(?, ?, ?,\n"
                 + "  json('{\"function\" : \"embedding\", \"embeddingOutput\" : \"embedding\" , \"input\": {\"input\": [\"DATA\"]}}'));\n"
                 + "end;";
-        PreparedStatement stmt = conn.prepareStatement(query);
-        stmt.setObject(1, modelName);
-        stmt.setObject(2, dir);
-        stmt.setObject(3, onnxFile);
-        stmt.setObject(4, modelName);
-        stmt.execute();
-        result = true;
+        try (PreparedStatement stmt = conn.prepareStatement(query)) {
+            stmt.setObject(1, modelName);
+            stmt.setObject(2, dir);
+            stmt.setObject(3, onnxFile);
+            stmt.setObject(4, modelName);
+            stmt.execute();
+            result = true;
+        }
 
         return result;
     }
