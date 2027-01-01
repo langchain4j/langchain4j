@@ -763,6 +763,7 @@ The `@Tool` annotation has these fields:
 - `value`: alias of `description`, convenient for the shorthand form `@Tool("...")`.
   Use one or the other, but not both: setting both causes an `IllegalArgumentException` at AI Service creation time.
 - `returnBehavior`: see [this](tools.md#returning-immediately-the-result-of-a-tool-execution-request) for more details
+- `searchBehavior`: controls whether the tool is searchable (`SearchBehavior.SEARCHABLE`, default) or always visible (`SearchBehavior.ALWAYS_VISIBLE`) when a `ToolSearchStrategy` is configured; see [Tool Search](tools.md#tool-search) for more details.
 - `requiresApproval`: when `true`, each call of the tool must be approved, for example by the user, before it runs;
 see [Tool Approval](tool-approval.md). It is enforced by AI Services built with `AiServices`; the Quarkus
 extension does not support it yet and runs such tools without approval.
