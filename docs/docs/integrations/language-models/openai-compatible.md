@@ -139,6 +139,25 @@ ChatModel model = OpenAiChatModel.builder()
 ```
 You can find available model names on the [Groq models page](https://console.groq.com/docs/models).
 
+## The Grid AI
+
+**Deployment:** SaaS (Key Required)
+
+**Description:** [The Grid AI](https://thegrid.ai) is a spot market for inference. Model names are market instruments: a task type (`text`, `code`, `agent`) paired with a quality tier (`standard`, `prime`, `max`), plus lab-scoped markets such as `claude-opus-latest`. Each request is filled by whichever supplier is competitive at the time, so the model reported in the response is the one that served the request, not the instrument you asked for.
+
+**Setup:**
+To use The Grid AI, you'll need an API key from [The Grid AI](https://thegrid.ai/docs/start-here/quickstart).
+
+```java
+ChatModel model = OpenAiChatModel.builder()
+        .baseUrl("https://api.thegrid.ai/v1")
+        .apiKey(System.getenv("THEGRID_API_KEY"))
+        .modelName("text-standard") // Or any other instrument, e.g. code-prime, agent-max
+        .build();
+```
+
+The same configuration works with `OpenAiStreamingChatModel`. Chat, streaming, tool calling and structured outputs are supported. You can find available instruments on [The Grid AI instruments page](https://thegrid.ai/docs/instrument-specifications/current-instruments).
+
 ## Docker Model Runner
 
 **Deployment:** Local
