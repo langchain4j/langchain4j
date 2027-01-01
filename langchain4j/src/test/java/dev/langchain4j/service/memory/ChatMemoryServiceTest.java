@@ -44,4 +44,21 @@ class ChatMemoryServiceTest {
             return false;
         }
     }
+
+    @Test
+    void should_find_default_memory_using_equal_string_id() {
+
+        ChatMemory memory =
+                MessageWindowChatMemory.withMaxMessages(10);
+
+        ChatMemoryService service = new ChatMemoryService(memory);
+
+        String memoryId = new String(ChatMemoryService.DEFAULT);
+
+        assertThat(memoryId)
+                .isNotSameAs(ChatMemoryService.DEFAULT);
+
+        assertThat(service.getChatMemory(memoryId))
+                .isSameAs(memory);
+    }
 }
