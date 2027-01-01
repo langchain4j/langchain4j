@@ -59,7 +59,7 @@ public class ClassPathSource implements DocumentSource {
         var url = ensureNotNull(
                 cl.getResource(resource), "'%s' was not found as a classpath resource", classPathResource);
 
-        return new ClassPathSource(url, classLoader);
+        return new ClassPathSource(url, cl);
     }
 
     /**
