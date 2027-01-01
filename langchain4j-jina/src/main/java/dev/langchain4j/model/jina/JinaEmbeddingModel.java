@@ -31,6 +31,7 @@ import dev.langchain4j.model.jina.internal.api.JinaMultimodalEmbeddingRequest.Ji
 import dev.langchain4j.model.jina.internal.client.JinaClient;
 import dev.langchain4j.model.output.TokenUsage;
 import java.time.Duration;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 import org.slf4j.Logger;
@@ -134,6 +135,7 @@ public class JinaEmbeddingModel extends DimensionAwareEmbeddingModel {
         embeddings = response.data == null
                 ? List.of()
                 : response.data.stream()
+                        .sorted(Comparator.comparingLong(jinaEmbedding -> jinaEmbedding.index))
                         .map(jinaEmbedding -> Embedding.from(jinaEmbedding.embedding))
                         .collect(toList());
 
