@@ -27,7 +27,7 @@ Thank you for investing your time and effort in contributing to our project, we 
 - Before opening the PR, please make sure it is complete:
   - Add unit and/or integration tests for your change (see the testing guidelines above). This is critical: no tests, no review!
   - Add [documentation](https://github.com/langchain4j/langchain4j/tree/main/docs/docs) (if required). [docs/README.md](docs/README.md) explains how to write and preview pages.
-  - Run `./mvnw spotless:check` and `./mvnw spotless:apply` to ensure compliance with the source code formatting of the project.
+  - Run `./mvnw -Pspotless spotless:check` from the repository root. To fix formatting violations, run `./mvnw -Pspotless spotless:apply` and review the diff.
 - Fill in all the sections of the PR template.
 - Please make it easier to review your PR:
   - Keep changes as small as possible.
