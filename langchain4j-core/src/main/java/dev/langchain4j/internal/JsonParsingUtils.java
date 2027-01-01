@@ -16,7 +16,8 @@ public class JsonParsingUtils {
         return extractAndParseJson(text, s -> Json.fromJson(s, type));
     }
 
-    public static <T> ParsedJson<T> extractAndParseJson(String text, ThrowingFunction<String, T> parser) throws Exception {
+    public static <T> ParsedJson<T> extractAndParseJson(String text, ThrowingFunction<String, T> parser)
+            throws Exception {
         Exception parseException = null;
         try {
             return new ParsedJson<>(parser.apply(text), text);
@@ -33,9 +34,21 @@ public class JsonParsingUtils {
                 throw parseException;
             }
 
-            int jsonStart = findJsonStart(text, jsonEnd, text.charAt(jsonEnd));
+            char closingBrace = text.charAt(jsonEnd);
+            int jsonStart = findJsonStart(text, jsonEnd, closingBrace);
             if (jsonStart < 0) {
-                throw parseException;
+                // An unmatched closing bracket (e.g. "(0, 1]" in the text after the JSON): skip it
+                // and continue with the previous closing bracket
+                index = jsonEnd - 1;
+                continue;
+            }
+
+            char openingBrace = closingBrace == '}' ? '{' : '[';
+            if (jsonStart > 0 && text.charAt(jsonStart - 1) == openingBrace) {
+                // A block such as "[[...]" or "{{...}" is invalid: reject it as a whole and
+                // continue before it, instead of extracting a block nested inside it
+                index = jsonStart;
+                continue;
             }
 
             try {
@@ -73,7 +86,7 @@ public class JsonParsingUtils {
             if (c == openingBrace) {
                 braceCount++;
                 if (braceCount == 0) {
-                    return i == 0 || text.charAt(i - 1) != openingBrace ? i : -1;
+                    return i;
                 }
             } else if (c == closingBrace) {
                 braceCount--;
