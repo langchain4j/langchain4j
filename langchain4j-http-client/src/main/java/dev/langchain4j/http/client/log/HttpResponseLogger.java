@@ -5,6 +5,7 @@ import static dev.langchain4j.http.client.log.HttpRequestLogger.format;
 import dev.langchain4j.Internal;
 import dev.langchain4j.http.client.SuccessfulHttpResponse;
 import org.slf4j.Logger;
+import java.util.Locale;
 
 @Internal
 class HttpResponseLogger {
@@ -44,7 +45,7 @@ class HttpResponseLogger {
             // Unknown content type: preserve the previous behavior and log the body as text.
             return true;
         }
-        String type = contentType.toLowerCase();
+        String type = contentType.toLowerCase(Locale.ROOT);
         return type.contains("json")
                 || type.contains("text")
                 || type.contains("xml")
