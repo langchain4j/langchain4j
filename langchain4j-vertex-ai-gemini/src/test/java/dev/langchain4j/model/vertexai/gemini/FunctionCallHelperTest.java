@@ -206,4 +206,29 @@ class FunctionCallHelperTest {
         // then
         assertThat(newExecutionRequest).isEqualTo(sameExecutionRequest);
     }
+
+    @Test
+    void should_build_ai_message_containing_both_text_and_tool_calls() {
+        FunctionCall call = FunctionCall.newBuilder().setName("update").build();
+
+        var message = FunctionCallHelper.toAiMessage("Checking", List.of(call));
+
+        assertThat(message.text()).isEqualTo("Checking");
+        assertThat(message.toolExecutionRequests()).hasSize(1);
+        assertThat(message.toolExecutionRequests().get(0).name()).isEqualTo("update");
+    }
+
+    @Test
+    void should_build_text_only_and_tool_only_ai_messages() {
+        FunctionCall call = FunctionCall.newBuilder().setName("update").build();
+
+        var textOnly = FunctionCallHelper.toAiMessage("Checking", List.of());
+        assertThat(textOnly.text()).isEqualTo("Checking");
+        assertThat(textOnly.toolExecutionRequests()).isEmpty();
+
+        var toolOnly = FunctionCallHelper.toAiMessage("", List.of(call));
+        assertThat(toolOnly.text()).isNull();
+        assertThat(toolOnly.toolExecutionRequests()).hasSize(1);
+        assertThat(toolOnly.toolExecutionRequests().get(0).name()).isEqualTo("update");
+    }
 }
