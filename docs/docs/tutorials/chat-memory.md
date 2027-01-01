@@ -53,6 +53,28 @@ Currently, LangChain4j offers 2 out-of-the-box implementations:
 
 By default, `ChatMemory` implementations store `ChatMessage`s in memory.
 
+### Expiring in-memory conversations
+
+To expire a conversation 30 minutes after its last update, pass a duration to a shared
+`InMemoryChatMemoryStore`:
+
+```java
+var store = new InMemoryChatMemoryStore(Duration.ofMinutes(30));
+ChatMemory memory = MessageWindowChatMemory.builder()
+        .id("conversation-1")
+        .maxMessages(20)
+        .chatMemoryStore(store)
+        .build();
+```
+
+The window limits how many messages each conversation retains. Expiration clears the entire
+conversation, including any system message. Each update restarts the timer for that ID.
+Reading messages does not restart it. The next read, update or delete on the same store
+reclaims expired entries across all IDs, so an idle store can retain them until it is used again.
+The no-argument constructor keeps messages until they are replaced or deleted.
+
+### Custom storage
+
 If persistence is required, a custom `ChatMemoryStore` can be implemented
 to store `ChatMessage`s in any persistent store of your choice:
 ```java
