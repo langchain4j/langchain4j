@@ -218,6 +218,78 @@ class HttpRequestTest {
     }
 
     @Test
+    void should_overwrite_header_with_different_casing() {
+        HttpRequest request = HttpRequest.builder()
+                .method(GET)
+                .url("http://example.com")
+                .addHeader("Content-Type", "application/json")
+                .addHeaders(Map.of("content-type", "application/custom+json"))
+                .build();
+
+        assertThat(request.headers()).hasSize(1);
+        assertThat(request.headers().get("CONTENT-TYPE")).containsExactly("application/custom+json");
+    }
+
+    @Test
+    void should_keep_the_last_write_even_when_exact_casing_is_reused() {
+        HttpRequest request = HttpRequest.builder()
+                .method(GET)
+                .url("http://example.com")
+                .addHeader("content-type", "first")
+                .addHeader("Content-Type", "second")
+                .addHeader("content-type", "final", "another value")
+                .build();
+
+        assertThat(request.headers()).hasSize(1);
+        assertThat(request.headers().get("Content-Type")).containsExactly("final", "another value");
+    }
+
+    @Test
+    void should_override_immutable_header_map_without_mutating_the_input() {
+        Map<String, List<String>> headers = Map.of(
+                "Content-Type", List.of("application/json"), "Accept", List.of("text/plain", "application/json"));
+        HttpRequest request = HttpRequest.builder()
+                .method(GET)
+                .url("http://example.com")
+                .addHeader("X-Discarded", "old")
+                .headers(headers)
+                .addHeader("content-type", "application/custom+json")
+                .build();
+
+        assertThat(request.headers()).hasSize(2);
+        assertThat(request.headers().get("Content-Type")).containsExactly("application/custom+json");
+        assertThat(request.headers().get("Accept")).containsExactly("text/plain", "application/json");
+        assertThat(headers.get("Content-Type")).containsExactly("application/json");
+    }
+
+    @Test
+    void should_copy_ordered_header_map_before_later_overrides() {
+        Map<String, List<String>> headers = new LinkedHashMap<>();
+        headers.put("content-type", List.of("first"));
+        headers.put("Content-Type", List.of("second"));
+        HttpRequest.Builder builder =
+                HttpRequest.builder().method(GET).url("http://example.com").headers(headers);
+
+        assertThat(builder.build().headers().get("Content-Type")).containsExactly("second");
+        builder.addHeaders(Map.of("content-type", "final"));
+        assertThat(builder.build().headers().get("Content-Type")).containsExactly("final");
+        assertThat(headers.get("content-type")).containsExactly("first");
+    }
+
+    @Test
+    void should_clear_headers_with_null_map_and_accept_later_additions() {
+        HttpRequest request = HttpRequest.builder()
+                .method(GET)
+                .url("http://example.com")
+                .addHeader("X-Discarded", "old")
+                .headers(null)
+                .addHeader("Accept", "text/plain")
+                .build();
+
+        assertThat(request.headers()).containsOnlyKeys("Accept");
+    }
+
+    @Test
     void should_build_request_with_all_components() {
         // given
         HttpRequest request = HttpRequest.builder()

@@ -12,7 +12,6 @@ import static java.util.stream.Collectors.joining;
 import dev.langchain4j.Experimental;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -145,10 +144,7 @@ public class HttpRequest {
             ensureNotBlank(name, "name");
             ensureNotEmpty(values, "values");
 
-            if (this.headers == null) {
-                this.headers = new HashMap<>();
-            }
-            this.headers.put(name, asList(values));
+            putHeader(name, asList(values));
             return this;
         }
 
@@ -156,15 +152,22 @@ public class HttpRequest {
             if (isNullOrEmpty(headers)) {
                 return this;
             }
-            if (this.headers == null) {
-                this.headers = new HashMap<>();
-            }
-            headers.forEach((name, value) -> this.headers.put(name, List.of(value)));
+            headers.forEach((name, value) -> putHeader(name, List.of(value)));
             return this;
         }
 
+        private void putHeader(String name, List<String> values) {
+            if (this.headers == null) {
+                this.headers = new LinkedHashMap<>();
+            }
+            // Normalization at build time keeps the last case-insensitive match.
+            // A repeated exact spelling must also move to the end.
+            this.headers.remove(name);
+            this.headers.put(name, values);
+        }
+
         public Builder headers(Map<String, List<String>> headers) {
-            this.headers = headers;
+            this.headers = headers == null ? null : new LinkedHashMap<>(headers);
             return this;
         }
 
