@@ -43,13 +43,12 @@ final class ListeningEmbeddingStore<Embedded> implements EmbeddingStore<Embedded
     @Override
     public String add(Embedding embedding) {
         Map<Object, Object> attributes = new ConcurrentHashMap<>();
-        EmbeddingStoreRequestContext.Add<Embedded> requestContext =
-                EmbeddingStoreRequestContext.Add.<Embedded>builder()
-                        .embeddingStore(this)
-                        .attributes(attributes)
-                        .embedding(embedding)
-                        .invocationId(CurrentInvocation.invocationId())
-                        .build();
+        EmbeddingStoreRequestContext.Add<Embedded> requestContext = EmbeddingStoreRequestContext.Add.<Embedded>builder()
+                .embeddingStore(this)
+                .attributes(attributes)
+                .embedding(embedding)
+                .invocationId(CurrentInvocation.invocationId())
+                .build();
         onRequest(requestContext, listeners);
         try {
             String id = delegate.add(embedding);
@@ -70,14 +69,13 @@ final class ListeningEmbeddingStore<Embedded> implements EmbeddingStore<Embedded
     @Override
     public void add(String id, Embedding embedding) {
         Map<Object, Object> attributes = new ConcurrentHashMap<>();
-        EmbeddingStoreRequestContext.Add<Embedded> requestContext =
-                EmbeddingStoreRequestContext.Add.<Embedded>builder()
-                        .embeddingStore(this)
-                        .attributes(attributes)
-                        .id(id)
-                        .embedding(embedding)
-                        .invocationId(CurrentInvocation.invocationId())
-                        .build();
+        EmbeddingStoreRequestContext.Add<Embedded> requestContext = EmbeddingStoreRequestContext.Add.<Embedded>builder()
+                .embeddingStore(this)
+                .attributes(attributes)
+                .id(id)
+                .embedding(embedding)
+                .invocationId(CurrentInvocation.invocationId())
+                .build();
         onRequest(requestContext, listeners);
         try {
             delegate.add(id, embedding);
@@ -97,14 +95,13 @@ final class ListeningEmbeddingStore<Embedded> implements EmbeddingStore<Embedded
     @Override
     public String add(Embedding embedding, Embedded embedded) {
         Map<Object, Object> attributes = new ConcurrentHashMap<>();
-        EmbeddingStoreRequestContext.Add<Embedded> requestContext =
-                EmbeddingStoreRequestContext.Add.<Embedded>builder()
-                        .embeddingStore(this)
-                        .attributes(attributes)
-                        .embedding(embedding)
-                        .embedded(embedded)
-                        .invocationId(CurrentInvocation.invocationId())
-                        .build();
+        EmbeddingStoreRequestContext.Add<Embedded> requestContext = EmbeddingStoreRequestContext.Add.<Embedded>builder()
+                .embeddingStore(this)
+                .attributes(attributes)
+                .embedding(embedding)
+                .embedded(embedded)
+                .invocationId(CurrentInvocation.invocationId())
+                .build();
         onRequest(requestContext, listeners);
         try {
             String id = delegate.add(embedding, embedded);
@@ -301,6 +298,22 @@ final class ListeningEmbeddingStore<Embedded> implements EmbeddingStore<Embedded
             onResponse(responseContext, listeners);
         } catch (Exception error) {
             onError(errorContext(error, requestContext, attributes), listeners);
+            throw error;
+        }
+    }
+
+    @Override
+    public List<Embedded> findByMetadata(Filter filter, int maxResults) {
+        Map<Object, Object> attributes = new ConcurrentHashMap<>();
+        var request = new EmbeddingStoreRequestContext.FindByMetadata<>(
+                this, attributes, CurrentInvocation.invocationId(), filter, maxResults);
+        onRequest(request, listeners);
+        try {
+            List<Embedded> results = delegate.findByMetadata(filter, maxResults);
+            onResponse(new EmbeddingStoreResponseContext.FindByMetadata<>(request, results), listeners);
+            return results;
+        } catch (Exception error) {
+            onError(errorContext(error, request, attributes), listeners);
             throw error;
         }
     }

@@ -12,6 +12,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 import dev.langchain4j.data.embedding.Embedding;
+import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.internal.CurrentInvocation;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.store.embedding.filter.Filter;
@@ -96,6 +97,45 @@ class EmbeddingStoreListenerTest {
         public void onError(EmbeddingStoreErrorContext<?> errorContext) {
             throw new RuntimeException("something went wrong in onError()");
         }
+    }
+
+    @Test
+    void should_notify_listeners_of_metadata_lookups() {
+        var listener = spy(new SuccessfulListener());
+        Filter filter = mock(Filter.class);
+        EmbeddingStore<String> store = new TestEmbeddingStore() {
+            @Override
+            public List<String> findByMetadata(Filter filter, int maxResults) {
+                return List.of("first");
+            }
+        }.addListener(listener);
+
+        assertThat(store.findByMetadata(filter, 1)).containsExactly("first");
+
+        ArgumentCaptor<EmbeddingStoreRequestContext<?>> request = ArgumentCaptor.captor();
+        ArgumentCaptor<EmbeddingStoreResponseContext<?>> response = ArgumentCaptor.captor();
+        InOrder order = inOrder(listener);
+        order.verify(listener).onRequest(request.capture());
+        order.verify(listener).onResponse(response.capture());
+        var lookup = (EmbeddingStoreRequestContext.FindByMetadata<?>) request.getValue();
+        assertThat(lookup.filter()).isSameAs(filter);
+        assertThat(lookup.maxResults()).isOne();
+        assertThat(response.getValue().requestContext()).isSameAs(lookup);
+        assertThat(((EmbeddingStoreResponseContext.FindByMetadata<?>) response.getValue()).results())
+                .isEqualTo(List.of("first"));
+    }
+
+    @Test
+    void should_report_unsupported_metadata_lookups_without_falling_back_to_vector_search() {
+        var listener = spy(new SuccessfulListener());
+        EmbeddingStore<String> store = new TestEmbeddingStore().addListener(listener);
+
+        assertThatThrownBy(() -> store.findByMetadata(mock(Filter.class), 1))
+                .isInstanceOf(UnsupportedFeatureException.class);
+        InOrder order = inOrder(listener);
+        order.verify(listener).onRequest(any());
+        order.verify(listener).onError(any());
+        verifyNoMoreInteractions(listener);
     }
 
     @Test
