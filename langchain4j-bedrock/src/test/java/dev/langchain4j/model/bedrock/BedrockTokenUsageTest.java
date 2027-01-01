@@ -250,6 +250,36 @@ class BedrockTokenUsageTest {
     // === Add Method Tests ===
 
     @Test
+    void should_add_derived_and_explicit_totals_in_both_orders() {
+        BedrockTokenUsage bedrock = BedrockTokenUsage.builder()
+                .inputTokenCount(5)
+                .outputTokenCount(4)
+                .build();
+        TokenUsage other = new TokenUsage(10, 2, 15);
+
+        assertThat(bedrock.totalTokenCount()).isEqualTo(9);
+        assertThat(bedrock.add(other).totalTokenCount()).isEqualTo(24);
+        assertThat(other.add(bedrock).totalTokenCount()).isEqualTo(24);
+    }
+
+    @Test
+    void should_preserve_and_sum_explicit_bedrock_totals() {
+        BedrockTokenUsage first = BedrockTokenUsage.builder()
+                .inputTokenCount(5)
+                .outputTokenCount(4)
+                .totalTokenCount(11)
+                .build();
+        BedrockTokenUsage second = BedrockTokenUsage.builder()
+                .inputTokenCount(10)
+                .outputTokenCount(2)
+                .totalTokenCount(15)
+                .build();
+
+        assertThat(first.totalTokenCount()).isEqualTo(11);
+        assertThat(first.add(second).totalTokenCount()).isEqualTo(26);
+    }
+
+    @Test
     void should_add_two_bedrock_token_usages() {
         BedrockTokenUsage usage1 = BedrockTokenUsage.builder()
                 .inputTokenCount(100)

@@ -17,7 +17,12 @@ public class BedrockTokenUsage extends TokenUsage {
     private final Integer cacheReadInputTokens;
 
     public BedrockTokenUsage(Builder builder) {
-        super(builder.inputTokenCount, builder.outputTokenCount);
+        super(
+                builder.inputTokenCount,
+                builder.outputTokenCount,
+                builder.totalTokenCount != null
+                        ? builder.totalTokenCount
+                        : sum(builder.inputTokenCount, builder.outputTokenCount));
         this.cacheWriteInputTokens = builder.cacheWriteInputTokens;
         this.cacheReadInputTokens = builder.cacheReadInputTokens;
     }
@@ -49,6 +54,7 @@ public class BedrockTokenUsage extends TokenUsage {
         return builder()
                 .inputTokenCount(sum(this.inputTokenCount(), that.inputTokenCount()))
                 .outputTokenCount(sum(this.outputTokenCount(), that.outputTokenCount()))
+                .totalTokenCount(sum(this.totalTokenCount(), that.totalTokenCount()))
                 .cacheWriteInputTokens(addCacheWriteInputTokens(that))
                 .cacheReadInputTokens(addCacheReadInputTokens(that))
                 .build();
@@ -103,6 +109,7 @@ public class BedrockTokenUsage extends TokenUsage {
 
         private Integer inputTokenCount;
         private Integer outputTokenCount;
+        private Integer totalTokenCount;
         private Integer cacheWriteInputTokens;
         private Integer cacheReadInputTokens;
 
@@ -113,6 +120,11 @@ public class BedrockTokenUsage extends TokenUsage {
 
         public Builder outputTokenCount(Integer outputTokenCount) {
             this.outputTokenCount = outputTokenCount;
+            return this;
+        }
+
+        public Builder totalTokenCount(Integer totalTokenCount) {
+            this.totalTokenCount = totalTokenCount;
             return this;
         }
 
