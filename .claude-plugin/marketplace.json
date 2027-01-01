@@ -1,0 +1,17 @@
+{
+    "name": "langchain4j",
+    "description": "Agent skills marketplace for LangChain4j",
+    "owner": {
+        "name": "LangChain4j"
+    },
+    "plugins": [
+        {
+            "name": "langchain4j",
+            "displayName": "LangChain4j",
+            "source": "./plugins/langchain4j",
+            "description": "Build JVM LLM apps and agents with LangChain4j: AI Services, tools, RAG, MCP client, and agentic workflows.",
+            "category": "development",
+            "keywords": ["langchain4j", "java", "llm", "ai-services", "rag", "mcp", "agents"]
+        }
+    ]
+}
