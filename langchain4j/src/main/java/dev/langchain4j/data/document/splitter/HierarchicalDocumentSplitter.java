@@ -28,9 +28,27 @@ public abstract class HierarchicalDocumentSplitter implements DocumentSplitter {
 
     private HierarchicalDocumentSplitter getOverlapSentenceSplitter() {
         if (overlapSentenceSplitter == null) {
-            overlapSentenceSplitter = new DocumentBySentenceSplitter(1, 0, null, null);
+            HierarchicalDocumentSplitter configured = configuredSentenceSplitter();
+            overlapSentenceSplitter =
+                    configured != null ? configured : new DocumentBySentenceSplitter(1, 0, null, null);
         }
         return overlapSentenceSplitter;
+    }
+
+    /**
+     * Returns the {@link DocumentBySentenceSplitter} that is used by this splitter (the splitter itself or one of its
+     * sub-splitters), so that the overlap is cut at the same sentence boundaries as the segments, including when a
+     * sentence model for another language was provided. Returns {@code null} if there is none.
+     */
+    private HierarchicalDocumentSplitter configuredSentenceSplitter() {
+        DocumentSplitter splitter = this;
+        while (splitter instanceof HierarchicalDocumentSplitter hierarchicalSplitter) {
+            if (hierarchicalSplitter instanceof DocumentBySentenceSplitter) {
+                return hierarchicalSplitter;
+            }
+            splitter = hierarchicalSplitter.subSplitter;
+        }
+        return null;
     }
 
     private static final String INDEX = "index";

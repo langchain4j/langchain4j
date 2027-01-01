@@ -7,7 +7,16 @@ import dev.langchain4j.data.document.DocumentSplitter;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.model.ExampleTestTokenCountEstimator;
 import dev.langchain4j.model.TokenCountEstimator;
+import java.io.IOException;
+import java.util.Collections;
 import java.util.List;
+import opennlp.tools.sentdetect.SentenceDetectorFactory;
+import opennlp.tools.sentdetect.SentenceDetectorME;
+import opennlp.tools.sentdetect.SentenceModel;
+import opennlp.tools.sentdetect.SentenceSample;
+import opennlp.tools.util.CollectionObjectStream;
+import opennlp.tools.util.Span;
+import opennlp.tools.util.TrainingParameters;
 import org.assertj.core.api.WithAssertions;
 import org.junit.jupiter.api.Test;
 
@@ -167,6 +176,62 @@ class HierarchicalDocumentSplitterTest implements WithAssertions {
                 .hasMessageContaining("EmptyResultSplitter")
                 .hasMessageContaining("returned no segments")
                 .hasMessageContaining("100 characters long");
+    }
+
+    @Test
+    void should_cut_overlap_with_the_sentence_model_of_the_splitter() throws IOException {
+
+        Document document = Document.from("राम घर गया। सीता बाज़ार गई। मोहन सो गया। गीता खेल रही है।");
+
+        DocumentSplitter splitter = new DocumentBySentenceSplitter(29, 15, null, null, hindiSentenceModel());
+
+        assertThat(splitter.split(document))
+                .extracting(TextSegment::text)
+                .containsExactly(
+                        "राम घर गया। सीता बाज़ार गई।", "सीता बाज़ार गई। मोहन सो गया।", "मोहन सो गया। गीता खेल रही है।");
+    }
+
+    @Test
+    void should_cut_overlap_with_the_sentence_model_of_the_sub_splitter() throws IOException {
+
+        Document document = Document.from("राम घर गया। सीता बाज़ार गई।\n\nमोहन सो गया। गीता खेल रही है।");
+
+        DocumentSplitter sentenceSplitter = new DocumentBySentenceSplitter(46, 15, null, null, hindiSentenceModel());
+        DocumentSplitter lineSplitter = new DocumentByLineSplitter(46, 15, sentenceSplitter);
+        DocumentSplitter splitter = new DocumentByParagraphSplitter(46, 15, lineSplitter);
+
+        assertThat(splitter.split(document))
+                .extracting(TextSegment::text)
+                .containsExactly("राम घर गया। सीता बाज़ार गई।", "सीता बाज़ार गई।\n\nमोहन सो गया। गीता खेल रही है।");
+    }
+
+    @Test
+    void should_cut_overlap_with_the_default_sentence_model_when_no_sentence_splitter_is_configured() {
+
+        Document document = Document.from("One two. Three four.\n\nFive six. Seven eight.");
+
+        DocumentSplitter splitter = new DocumentByParagraphSplitter(36, 12, new DocumentByWordSplitter(36, 12));
+
+        assertThat(splitter.split(document))
+                .extracting(TextSegment::text)
+                .containsExactly("One two. Three four.", "Three four.\n\nFive six. Seven eight.");
+    }
+
+    /**
+     * Trains a tiny model that ends a sentence at the danda (।), the Hindi full stop, which the default English model
+     * does not do.
+     */
+    private static SentenceModel hindiSentenceModel() throws IOException {
+        String first = "दूध 3.5 लीटर है।"; // the decimal point is the example of a character that ends no sentence
+        String second = "राम घर गया।";
+        String text = first + " " + second;
+        SentenceSample sample =
+                new SentenceSample(text, new Span(0, first.length()), new Span(first.length() + 1, text.length()));
+        return SentenceDetectorME.train(
+                "hi",
+                new CollectionObjectStream<>(Collections.nCopies(20, sample)),
+                new SentenceDetectorFactory("hi", true, null, new char[] {'।', '.'}),
+                TrainingParameters.defaultParams());
     }
 
     static class EmptyResultSplitter extends HierarchicalDocumentSplitter {
