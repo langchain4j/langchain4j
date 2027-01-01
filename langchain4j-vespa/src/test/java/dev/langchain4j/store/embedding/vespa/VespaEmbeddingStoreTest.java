@@ -121,9 +121,8 @@ class VespaEmbeddingStoreTest {
         WireMockServer wireMockServer = new WireMockServer(0);
         wireMockServer.start();
         try {
-            VespaEmbeddingStore store = VespaEmbeddingStore.builder()
-                    .url(wireMockServer.baseUrl())
-                    .build();
+            VespaEmbeddingStore store =
+                    VespaEmbeddingStore.builder().url(wireMockServer.baseUrl()).build();
 
             EmbeddingSearchRequest request = EmbeddingSearchRequest.builder()
                     .queryEmbedding(Embedding.from(new float[] {1f, 2f}))

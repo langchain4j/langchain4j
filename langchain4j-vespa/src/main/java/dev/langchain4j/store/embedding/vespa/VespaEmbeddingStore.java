@@ -50,8 +50,9 @@ public class VespaEmbeddingStore implements EmbeddingStore<TextSegment> {
 
     // SNAKE_CASE matches the @JsonNaming that Record.Fields still carries for Retrofit's own mapper,
     // so both paths agree whichever JSON library backs this codec.
-    private static final Json.JsonCodec CODEC = ProviderJson.codec(
-            ProviderJsonSpec.builder().propertyNaming(ProviderJsonSpec.PropertyNaming.SNAKE_CASE).build());
+    private static final Json.JsonCodec CODEC = ProviderJson.codec(ProviderJsonSpec.builder()
+            .propertyNaming(ProviderJsonSpec.PropertyNaming.SNAKE_CASE)
+            .build());
 
     private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(5);
     static final String DEFAULT_NAMESPACE = "namespace";
@@ -190,9 +191,7 @@ public class VespaEmbeddingStore implements EmbeddingStore<TextSegment> {
             }
 
             jsonFeeder.feedMany(
-                    new ByteArrayInputStream(
-                            CODEC.toJson(records).getBytes()),
-                    new JsonFeeder.ResultCallback() {
+                    new ByteArrayInputStream(CODEC.toJson(records).getBytes()), new JsonFeeder.ResultCallback() {
                         @Override
                         public void onNextResult(Result result, FeedException error) {
                             if (error != null) {
