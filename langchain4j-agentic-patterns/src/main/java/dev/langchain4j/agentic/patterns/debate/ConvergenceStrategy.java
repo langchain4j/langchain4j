@@ -26,8 +26,11 @@ public interface ConvergenceStrategy {
                 String text = p.toString().trim();
                 String[] tokens = text.split("\\s+");
                 String lastWord = tokens[tokens.length - 1]
-                        .replaceAll("^[^\\p{Alnum}]+|[^\\p{Alnum}]+$", "")
+                        .replaceAll("^[^\\p{L}\\p{N}]+|[^\\p{L}\\p{N}]+$", "")
                         .toUpperCase(Locale.ROOT);
+                if (lastWord.isEmpty()) {
+                    return false;
+                }
                 if (firstVerdict == null) {
                     firstVerdict = lastWord;
                 } else if (!firstVerdict.equals(lastWord)) {

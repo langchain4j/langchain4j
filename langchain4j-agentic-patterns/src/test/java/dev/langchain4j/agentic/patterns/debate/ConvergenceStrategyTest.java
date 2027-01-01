@@ -56,6 +56,26 @@ class ConvergenceStrategyTest {
     }
 
     @Test
+    void unanimousLastWord_does_not_converge_on_conflicting_non_ascii_verdicts() {
+        assertThat(ConvergenceStrategy.unanimousLastWord().hasConverged(List.of("支持", "反对")))
+                .isFalse();
+    }
+
+    @Test
+    void unanimousLastWord_converges_on_equal_non_ascii_verdicts() {
+        assertThat(ConvergenceStrategy.unanimousLastWord().hasConverged(List.of("结论 支持。", "最终 支持！")))
+                .isTrue();
+    }
+
+    @Test
+    void unanimousLastWord_does_not_converge_when_verdict_is_empty_after_normalization() {
+        assertThat(ConvergenceStrategy.unanimousLastWord().hasConverged(List.of("!!!", "???")))
+                .isFalse();
+        assertThat(ConvergenceStrategy.unanimousLastWord().hasConverged(List.of("   ", "   ")))
+                .isFalse();
+    }
+
+    @Test
     void custom_strategy_via_lambda() {
         ConvergenceStrategy atLeastTwo =
                 positions -> positions.stream().distinct().count() <= 2;
