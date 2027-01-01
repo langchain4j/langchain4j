@@ -70,6 +70,35 @@ class DefaultServerSentEventParserTest {
     }
 
     @Test
+    void parse_strips_only_one_initial_bom() {
+        String input = "\uFEFFdata: first\n\n\uFEFFdata: ignored\n\ndata: \uFEFFpayload\n\n";
+        parser.parse(new ByteArrayInputStream(input.getBytes(UTF_8)), listener);
+
+        verify(listener).onEvent(eq(new ServerSentEvent(null, "first")), any());
+        verify(listener).onEvent(eq(new ServerSentEvent(null, "\uFEFFpayload")), any());
+    }
+
+    @Test
+    void incremental_handles_a_bom_split_across_chunks_only_at_stream_start() {
+        var incremental = parser.incremental();
+        byte[] input = "\uFEFFevent: delta\ndata: first\n\n\uFEFFdata: ignored\n\ndata: \uFEFFpayload\n\n".getBytes(UTF_8);
+        List<ServerSentEvent> events = new ArrayList<>();
+        for (byte b : input) {
+            events.addAll(incremental.feed(ByteBuffer.wrap(new byte[] {b})));
+        }
+        assertThat(events)
+                .containsExactly(new ServerSentEvent("delta", "first"), new ServerSentEvent(null, "\uFEFFpayload"));
+        assertThat(incremental.flush()).isEmpty();
+    }
+
+    @Test
+    void incremental_strips_initial_bom_when_first_line_is_flushed() {
+        var incremental = parser.incremental();
+        assertThat(incremental.feed(buf("\uFEFFdata: first"))).isEmpty();
+        assertThat(incremental.flush()).containsExactly(new ServerSentEvent(null, "first"));
+    }
+
+    @Test
     void shouldParseMultiLineDataEvent() {
 
         // given
