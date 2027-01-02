@@ -37,7 +37,10 @@ import java.math.BigInteger;
 import java.net.MalformedURLException;
 import java.net.URI;
 import java.net.URL;
+import java.nio.file.Path;
 import java.util.Collection;
+import java.util.Currency;
+import java.util.IllformedLocaleException;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -451,7 +454,10 @@ public class DefaultToolExecutor implements ToolExecutor {
                 || parameterClass.isEnum()
                 || parameterClass == UUID.class
                 || parameterClass == URI.class
-                || parameterClass == URL.class) {
+                || parameterClass == URL.class
+                || parameterClass == Locale.class
+                || parameterClass == Currency.class
+                || parameterClass == Path.class) {
             return coerceArgument(defaultValue, parameterName, parameterClass, parameterType);
         }
         Object jsonParsed;
@@ -561,6 +567,24 @@ public class DefaultToolExecutor implements ToolExecutor {
             } catch (MalformedURLException e) {
                 throw new IllegalArgumentException(e.getMessage(), e);
             }
+        }
+
+        if (parameterClass == Locale.class) {
+            try {
+                return new Locale.Builder()
+                        .setLanguageTag(argument.toString().replace('_', '-'))
+                        .build();
+            } catch (IllformedLocaleException e) {
+                throw new IllegalArgumentException(e.getMessage(), e);
+            }
+        }
+
+        if (parameterClass == Currency.class) {
+            return Currency.getInstance(argument.toString());
+        }
+
+        if (parameterClass == Path.class) {
+            return Path.of(argument.toString());
         }
 
         if (argument instanceof String) {

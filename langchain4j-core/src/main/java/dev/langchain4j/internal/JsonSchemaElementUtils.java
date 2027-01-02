@@ -35,6 +35,7 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.net.URI;
 import java.net.URL;
+import java.nio.file.Path;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -43,6 +44,11 @@ public class JsonSchemaElementUtils {
 
     private static final String DEFAULT_UUID_DESCRIPTION = "String in a UUID format";
     private static final String DEFAULT_URI_DESCRIPTION = "String in a URI format";
+    private static final String DEFAULT_LOCALE_DESCRIPTION =
+            "String in a BCP 47 language tag format, for example en-US";
+    private static final String DEFAULT_CURRENCY_DESCRIPTION =
+            "String in an ISO 4217 currency code format, for example EUR";
+    private static final String DEFAULT_PATH_DESCRIPTION = "String in a file system path format";
 
     public static JsonSchemaElement jsonSchemaElementFrom(Class<?> clazz) {
         return jsonSchemaElementFrom(clazz, clazz, null, false, new LinkedHashMap<>());
@@ -319,6 +325,15 @@ public class JsonSchemaElementUtils {
         if (type == URI.class || type == URL.class) {
             return DEFAULT_URI_DESCRIPTION;
         }
+        if (type == Locale.class) {
+            return DEFAULT_LOCALE_DESCRIPTION;
+        }
+        if (type == Currency.class) {
+            return DEFAULT_CURRENCY_DESCRIPTION;
+        }
+        if (type == Path.class) {
+            return DEFAULT_PATH_DESCRIPTION;
+        }
         return descriptionFrom(type.getAnnotation(Description.class));
     }
 
@@ -593,7 +608,10 @@ public class JsonSchemaElementUtils {
                 || CharSequence.class.isAssignableFrom(type)
                 || type == UUID.class
                 || type == URI.class
-                || type == URL.class;
+                || type == URL.class
+                || type == Locale.class
+                || type == Currency.class
+                || type == Path.class;
     }
 
     static boolean isJsonArray(Class<?> type) {
