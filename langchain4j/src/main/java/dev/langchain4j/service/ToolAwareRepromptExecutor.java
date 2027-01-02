@@ -2,34 +2,41 @@ package dev.langchain4j.service;
 
 import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 
-import dev.langchain4j.exception.UnsupportedFeatureException;
-import dev.langchain4j.model.chat.ChatExchange;
 import dev.langchain4j.Internal;
 import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.guardrail.ChatExecutor;
 import dev.langchain4j.invocation.InvocationContext;
+import dev.langchain4j.model.chat.ChatExchange;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.service.tool.ToolService;
 import dev.langchain4j.service.tool.ToolServiceContext;
 import dev.langchain4j.service.tool.ToolServiceResult;
+import dev.langchain4j.service.tool.loop.ToolLoopExecutionProfile;
+import dev.langchain4j.service.tool.loop.ToolLoopModelInvoker;
+import dev.langchain4j.service.tool.loop.ToolLoopRequest;
+import dev.langchain4j.service.tool.loop.ToolLoopResult;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.BiFunction;
 import java.util.function.Function;
+import java.util.function.Supplier;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Builds the {@link ChatExecutor} handed to output guardrails on a {@code reprompt()}.
  * <p>
  * Output guardrails must only ever see a final textual response, never an intermediate tool-only
  * {@link dev.langchain4j.data.message.AiMessage}. So when the reprompted model call requests tools, this executor
- * fully resolves them through {@code ToolService.executeInferenceAndToolsLoop} before returning, instead of handing
+ * fully resolves them through the shared tool loop before returning, instead of handing
  * the raw response straight to the next guardrail.
  * <p>
- * The same logic is used by every AI Service mode; they differ only in the model invoker used to perform each
- * model call: {@link #wrap} drives the synchronous tool loop (a {@code ChatModel} for the synchronous path, a
- * blocking {@code StreamingChatModel} call for the {@code TokenStream} path), while {@link #wrapAsync} drives the
- * asynchronous tool loop (a {@code ChatModel.chatAsync} for the {@code CompletableFuture} path, a non-blocking
- * {@code StreamingChatModel} call for the reactive {@code Flow.Publisher} path).
+ * {@link #wrap} waits for the tool loop to finish. {@link #wrapAsync} composes its future with the
+ * initial exchange. A TokenStream with concurrent tools can use the latter while still invoking
+ * synchronous tool implementations and the handler-based streaming model.
  */
 @Internal
 final class ToolAwareRepromptExecutor {
@@ -39,23 +46,95 @@ final class ToolAwareRepromptExecutor {
     /**
      * The last request of the tool loop and the response it ended with.
      */
-    private static ChatExchange toolLoopExchange(ChatExchange initial, ToolServiceResult result) {
-        ChatRequest request = result.lastChatRequest() != null ? result.lastChatRequest() : initial.request();
-        return new ChatExchange(request, result.aggregateResponse());
+    private static ChatExchange toolLoopExchange(ChatExchange initial, ToolLoopResult result) {
+        var request = result.lastChatRequest().orElse(initial.request());
+        if (result instanceof ToolLoopResult.Completed completed) {
+            return new ChatExchange(request, completed.aggregateResponse());
+        } else if (result instanceof ToolLoopResult.ReturnedImmediately immediate) {
+            return new ChatExchange(request, immediate.aggregateResponse());
+        } else if (result instanceof ToolLoopResult.Suspended) {
+            throw new UnsupportedFeatureException("The LLM called a tool that requires approval while an output"
+                    + " guardrail reprompted it. A reprompt cannot suspend the invocation, so the invocation fails"
+                    + " instead of running the call without approval");
+        } else {
+            throw new UnsupportedFeatureException(
+                    "Unsupported tool loop result: %s".formatted(result.getClass().getName()));
+        }
+    }
+
+    @SuppressWarnings("removal")
+    private static ToolLoopRequest reusingOrFallbackRepromptRequest(
+            @Nullable ToolServiceResult previousResult,
+            ChatResponse response,
+            List<ChatMessage> messages,
+            Supplier<ToolLoopRequest> fallback) {
+        // Reuse keeps the original execution profile and invoker, including the future's cancellation wiring.
+        return Optional.ofNullable(previousResult)
+                .flatMap(result -> result.buildRepromptRequest(response, messages))
+                .orElseGet(fallback);
+    }
+
+    // Older overrides have no runner result to reuse.
+    @SuppressWarnings("removal")
+    private static ToolLoopRequest firstResponseRepromptRequest(
+            AiServiceContext context,
+            ChatRequestParameters parameters,
+            InvocationContext invocationContext,
+            ToolServiceContext toolServiceContext,
+            ToolLoopExecutionProfile profile,
+            ToolLoopModelInvoker invoker,
+            ChatResponse response,
+            List<ChatMessage> messages) {
+        return context.toolService.requestWithPreparedTools(context, invocationContext, toolServiceContext)
+                .executionProfile(profile)
+                .modelInvoker(invoker)
+                .parameters(parameters)
+                .firstResponse(response)
+                .messages(messages)
+                .build();
     }
 
     /**
      * Synchronous tool-aware wrapper: {@link ChatExecutor#execute(List)} resolves any reprompt-requested tools
      * through the synchronous tool loop. Used by the synchronous and {@code TokenStream} output-guardrail paths.
+     * Reuses the runner state of {@code previousResult} when it has any.
+     * Otherwise it starts from {@code toolServiceContext}.
      */
     static ChatExecutor wrap(
             ChatExecutor rawChatExecutor,
             AiServiceContext context,
-            Object memoryId,
+            @Nullable ToolServiceResult previousResult,
             ChatRequestParameters parameters,
             InvocationContext invocationContext,
             ToolServiceContext toolServiceContext,
             Function<ChatRequest, ChatResponse> chatModelInvoker) {
+        return wrap(rawChatExecutor, context, (response, chatMessages) -> reusingOrFallbackRepromptRequest(
+                previousResult,
+                response,
+                chatMessages,
+                () -> firstResponseRepromptRequest(
+                        context,
+                        parameters,
+                        invocationContext,
+                        toolServiceContext,
+                        ToolLoopExecutionProfile.sync(),
+                        model -> CompletableFuture.completedFuture(
+                                chatModelInvoker.apply(model.chatRequest())),
+                        response,
+                        chatMessages)));
+    }
+
+    /**
+     * Wraps a chat executor whose reprompt runs a tool loop synchronously.
+     *
+     * @param repromptRequest builds the request of the tool loop for one reprompt, from the response being reprompted
+     *                        and the messages sent for it. The request must carry the tools that the reprompt can use
+     *                        and no chat memory of its own. It is built for each reprompt, never shared.
+     */
+    static ChatExecutor wrap(
+            ChatExecutor rawChatExecutor,
+            AiServiceContext context,
+            BiFunction<ChatResponse, List<ChatMessage>, ToolLoopRequest> repromptRequest) {
         return new ChatExecutor() {
             @Override
             public ChatResponse execute() {
@@ -75,33 +154,10 @@ final class ToolAwareRepromptExecutor {
                     return initial;
                 }
 
-                ToolServiceResult result = context.toolService.executeInferenceAndToolsLoop(
-                        context,
-                        memoryId,
-                        initial.response(),
-                        parameters,
-                        chatMessages,
-                        null,
-                        invocationContext,
-                        toolServiceContext,
-                        chatModelInvoker);
-                return toolLoopExchange(initial, ensureNotSuspended(result));
+                var request = repromptRequest.apply(initial.response(), chatMessages);
+                return toolLoopExchange(initial, ToolService.runToolLoopSync(context, request));
             }
         };
-    }
-
-    /**
-     * A tool call the LLM makes while an output guardrail reprompts it cannot suspend the invocation: the reprompt
-     * conversation is not stored, and the guardrail needs a final answer. Running the call without approval is not an
-     * option either, so the invocation fails.
-     */
-    private static ToolServiceResult ensureNotSuspended(ToolServiceResult result) {
-        if (result.toolApprovalRequest() != null) {
-            throw new UnsupportedFeatureException("The LLM called a tool that requires approval while an output"
-                    + " guardrail reprompted it. A reprompt cannot suspend the invocation, so the invocation fails"
-                    + " instead of running the call without approval");
-        }
-        return result;
     }
 
     /**
@@ -110,15 +166,41 @@ final class ToolAwareRepromptExecutor {
      * without blocking the delivery thread. Used by the {@code CompletableFuture} and reactive output-guardrail
      * paths; {@code asyncChatModelInvoker} performs each model call (a {@code ChatModel.chatAsync} for the former,
      * a non-blocking {@code StreamingChatModel} call for the latter).
+     * Reuses the runner state of {@code previousResult} when it has any.
+     * Otherwise it starts from {@code toolServiceContext}.
      */
     static ChatExecutor wrapAsync(
             ChatExecutor rawChatExecutor,
             AiServiceContext context,
-            Object memoryId,
+            @Nullable ToolServiceResult previousResult,
             ChatRequestParameters parameters,
             InvocationContext invocationContext,
             ToolServiceContext toolServiceContext,
             Function<ChatRequest, CompletableFuture<ChatResponse>> asyncChatModelInvoker) {
+        return wrapAsync(rawChatExecutor, context, (response, chatMessages) -> reusingOrFallbackRepromptRequest(
+                previousResult,
+                response,
+                chatMessages,
+                () -> firstResponseRepromptRequest(
+                        context,
+                        parameters,
+                        invocationContext,
+                        toolServiceContext,
+                        ToolLoopExecutionProfile.async(),
+                        model -> asyncChatModelInvoker.apply(model.chatRequest()),
+                        response,
+                        chatMessages)));
+    }
+
+    /**
+     * Wraps a chat executor whose reprompt runs a tool loop asynchronously.
+     *
+     * @param repromptRequest see {@link #wrap(ChatExecutor, AiServiceContext, BiFunction)}
+     */
+    static ChatExecutor wrapAsync(
+            ChatExecutor rawChatExecutor,
+            AiServiceContext context,
+            BiFunction<ChatResponse, List<ChatMessage>, ToolLoopRequest> repromptRequest) {
         return new ChatExecutor() {
             @Override
             public ChatResponse execute() {
@@ -145,19 +227,10 @@ final class ToolAwareRepromptExecutor {
                     if (!initial.response().aiMessage().hasToolExecutionRequests()) {
                         return CompletableFuture.completedFuture(initial);
                     }
-                    return context.toolService
-                            .executeInferenceAndToolsLoopAsync(
-                                    context,
-                                    memoryId,
-                                    initial.response(),
-                                    parameters,
-                                    chatMessages,
-                                    null,
-                                    invocationContext,
-                                    toolServiceContext,
-                                    null,
-                                    asyncChatModelInvoker)
-                            .thenApply(result -> toolLoopExchange(initial, ensureNotSuspended(result)));
+                    var request = repromptRequest.apply(initial.response(), chatMessages);
+                    return context.toolLoopRunner
+                            .run(request)
+                            .thenApply(result -> toolLoopExchange(initial, result));
                 });
                 propagateCancellation(exchange, initialExchange);
                 return exchange;

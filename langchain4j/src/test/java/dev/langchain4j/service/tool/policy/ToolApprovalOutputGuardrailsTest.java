@@ -8,7 +8,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import dev.langchain4j.agent.tool.P;
 import dev.langchain4j.agent.tool.Tool;
+import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.guardrail.OutputGuardrail;
 import dev.langchain4j.guardrail.OutputGuardrailRequest;
@@ -18,6 +20,10 @@ import dev.langchain4j.model.chat.Capability;
 import dev.langchain4j.model.chat.request.ResponseFormatType;
 import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.Result;
+import dev.langchain4j.service.tool.ToolProvider;
+import dev.langchain4j.service.tool.ToolProviderRequest;
+import dev.langchain4j.service.tool.ToolProviderResult;
+import dev.langchain4j.service.tool.ToolService;
 import dev.langchain4j.service.tool.policy.ToolApprovalHarness.End;
 import dev.langchain4j.service.tool.policy.ToolApprovalHarness.Mode;
 import dev.langchain4j.service.tool.policy.ToolApprovalHarness.Model;
@@ -27,6 +33,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -111,6 +118,98 @@ class ToolApprovalOutputGuardrailsTest {
         assertThat(resumed.answer()).isEqualTo("Sent.");
         assertThat(guardrail.checked).containsExactly("A draft: sent.", "Sent.");
         assertThat(bank.calls).containsExactly("transfer Bob");
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void a_reprompt_after_approval_offers_and_reuses_the_tools_resolved_for_the_resume(Mode mode) {
+        var model = model(
+                mode,
+                AiMessage.from(toolCall("transfer", Map.of("to", "Bob"))),
+                AiMessage.from("A draft: sent."),
+                AiMessage.from(toolCall("balance", Map.of())),
+                AiMessage.from("Sent."));
+        var resolutions = new AtomicInteger();
+        var service = ToolApprovalHarness.service(mode, model, services -> services.tools(bank)
+                .toolProvider(request -> {
+                    resolutions.incrementAndGet();
+                    return new ToolProviderResult(ToolService.findTools(new Balance()));
+                })
+                .outputGuardrails(guardrail));
+
+        var approval = service.chat("Pay Bob")
+                .suspension()
+                .approveAll();
+        var resumed = service.resume(approval);
+
+        assertThat(resumed.answer()).isEqualTo("Sent.");
+        assertThat(resolutions).hasValue(2);
+        var retry = model.request(2);
+        assertThat(retry.toolSpecifications())
+                .extracting(ToolSpecification::name)
+                .containsExactlyInAnyOrder("transfer", "balance");
+        assertThat(ToolApprovalHarness.lastToolResultTexts(model.request(3))).containsExactly("100 EUR");
+        assertThat(bank.calls).containsExactly("transfer Bob");
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void a_reprompt_uses_only_the_initial_tools_even_when_a_provider_added_another_tool(Mode mode) {
+        var model = model(
+                mode,
+                AiMessage.from(toolCall("account", Map.of())),
+                AiMessage.from("A draft."),
+                AiMessage.from(toolCall("balance", Map.of())),
+                AiMessage.from("100 EUR"));
+        var service = ToolApprovalHarness.service(mode, model, services -> services.tools(new Account())
+                .toolProvider(new ToolProvider() {
+                    @Override
+                    public boolean isDynamic() {
+                        return true;
+                    }
+
+                    @Override
+                    public ToolProviderResult provideTools(ToolProviderRequest request) {
+                        if (request.messages().stream()
+                                .anyMatch(ToolExecutionResultMessage.class::isInstance)) {
+                            return new ToolProviderResult(ToolService.findTools(new Balance()));
+                        } else {
+                            return new ToolProviderResult(List.of());
+                        }
+                    }
+                })
+                .outputGuardrails(guardrail));
+
+        var end = service.chat("Check my balance");
+
+        assertThat(model.request(0).toolSpecifications())
+                .extracting(ToolSpecification::name)
+                .containsExactly("account");
+        assertThat(model.request(1).toolSpecifications())
+                .extracting(ToolSpecification::name)
+                .containsExactlyInAnyOrder("account", "balance");
+        assertThat(model.request(2).toolSpecifications())
+                .extracting(ToolSpecification::name)
+                .containsExactly("account");
+        assertThat(end.failure())
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("the 'balance' tool, but no such tool exists");
+        assertThat(model.requests()).hasSize(3);
+        assertThat(guardrail.checked).containsExactly("A draft.");
+    }
+
+    static class Account {
+        @Tool
+        String account() {
+            return "Checking";
+        }
+    }
+
+    static class Balance {
+        @Tool
+        String balance() {
+            return "100 EUR";
+        }
     }
 
     @ParameterizedTest

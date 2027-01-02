@@ -19,6 +19,7 @@ import dev.langchain4j.rag.content.Content;
 import dev.langchain4j.service.tool.BeforeToolExecution;
 import dev.langchain4j.service.tool.ToolExecution;
 import java.util.List;
+import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -33,6 +34,12 @@ import org.jspecify.annotations.Nullable;
  * It mirrors everything the handler-based {@link TokenStream} surfaces today.
  * <p>
  * Every event carries the {@link InvocationContext} of the AI Service invocation that produced it.
+ * <p>
+ * The model can request additional tools in its complete response. Every call announced through
+ * {@link CompleteToolCallEvent} must have a matching position in that response. Otherwise the stream
+ * fails with an {@link IllegalStateException} identifying the position, even if a policy deferred execution.
+ * Cancellation can still roll back tools while a final response or approval request is buffered.
+ * Once the subscriber receives that event, canceling from its callback leaves the result or approval intact.
  * <p>
  * <b>Threading — do not block in {@code onNext}.</b> Events are delivered on whichever thread produced them:
  * the model's transport I/O worker for the token-level events, or the thread that completed a tool call for the
@@ -348,14 +355,27 @@ public interface AiServiceStreamingEvent {
     final class ToolApprovalRequestedEvent extends AbstractEvent {
 
         private final ToolApprovalRequest toolApprovalRequest;
+        private final @Nullable ChatResponse suspendedResponse;
 
         /**
          * @param toolApprovalRequest the tool calls that wait for approval; must not be {@code null}.
          * @param invocationContext   the context of the invocation that suspended.
          */
         public ToolApprovalRequestedEvent(ToolApprovalRequest toolApprovalRequest, InvocationContext invocationContext) {
+            this(toolApprovalRequest, invocationContext, null);
+        }
+
+        ToolApprovalRequestedEvent(
+                ToolApprovalRequest toolApprovalRequest,
+                InvocationContext invocationContext,
+                @Nullable ChatResponse suspendedResponse) {
             super(invocationContext);
             this.toolApprovalRequest = ensureNotNull(toolApprovalRequest, "toolApprovalRequest");
+            this.suspendedResponse = suspendedResponse;
+        }
+
+        Optional<ChatResponse> suspendedResponse() {
+            return Optional.ofNullable(suspendedResponse);
         }
 
         /**

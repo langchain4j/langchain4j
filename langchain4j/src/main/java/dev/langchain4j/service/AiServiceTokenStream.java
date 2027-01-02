@@ -1,28 +1,21 @@
 package dev.langchain4j.service;
 
+import static dev.langchain4j.internal.CompletableFutureUtils.failOnThrow;
+import static dev.langchain4j.internal.CompletableFutureUtils.propagateCancellation;
 import static dev.langchain4j.internal.Exceptions.restoreInterruptIfInterrupted;
 import static dev.langchain4j.internal.Utils.copy;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotEmpty;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
-import static dev.langchain4j.service.AiServiceParamsUtil.chatRequestParameters;
 
 import dev.langchain4j.Experimental;
-import dev.langchain4j.service.tool.policy.ToolApprovalMarker;
-import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
-import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
 import dev.langchain4j.Internal;
-import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.UserMessage;
-import dev.langchain4j.guardrail.ChatExecutor;
-import dev.langchain4j.guardrail.GuardrailRequestParams;
+import dev.langchain4j.guardrail.OutputGuardrailRequest;
 import dev.langchain4j.internal.CurrentInvocation;
 import dev.langchain4j.internal.HandlerWithoutInvocation;
-import dev.langchain4j.invocation.CapturedContextSupport;
 import dev.langchain4j.invocation.InvocationContext;
-import dev.langchain4j.memory.ChatMemory;
-import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
@@ -32,16 +25,21 @@ import dev.langchain4j.model.chat.response.PartialThinking;
 import dev.langchain4j.model.chat.response.PartialThinkingContext;
 import dev.langchain4j.model.chat.response.PartialToolCall;
 import dev.langchain4j.model.chat.response.PartialToolCallContext;
-import dev.langchain4j.observability.api.event.AiServiceRequestIssuedEvent;
+import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import dev.langchain4j.observability.api.event.AiServiceStartedEvent;
 import dev.langchain4j.rag.content.Content;
 import dev.langchain4j.service.tool.BeforeToolExecution;
 import dev.langchain4j.service.tool.ToolExecution;
-import dev.langchain4j.service.tool.ToolServiceContext;
+import dev.langchain4j.service.tool.loop.ToolLoopConfig;
+import dev.langchain4j.service.tool.loop.ToolLoopModelRequest;
+import dev.langchain4j.service.tool.loop.ToolLoopObserver;
+import dev.langchain4j.service.tool.loop.ToolLoopResult;
+import dev.langchain4j.service.tool.policy.ToolApprovalMarker;
+import dev.langchain4j.service.tool.policy.ToolApprovalRequest;
+import dev.langchain4j.service.tool.policy.ToolApprovalResponse;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.Executor;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
@@ -56,15 +54,11 @@ public class AiServiceTokenStream implements TokenStream {
 
     private final List<ChatMessage> messages;
 
-    private final ToolServiceContext toolServiceContext;
-    private final Executor toolExecutor;
-    private final Executor completeResponseProcessingExecutor;
-
+    private final AiServiceTokenStreamParameters parameters;
     private final List<Content> retrievedContents;
     private final AiServiceContext context;
     private final @Nullable StreamingChatModel streamingChatModel;
     private final InvocationContext invocationContext;
-    private final GuardrailRequestParams commonGuardrailParams;
     private final Object methodKey;
     private final AtomicBoolean startedBefore = new AtomicBoolean();
     // of the first run, which can be cancelled before it starts
@@ -111,13 +105,11 @@ public class AiServiceTokenStream implements TokenStream {
      *
      * @param parameters the parameters for creating the token stream
      */
+    @SuppressWarnings("removal")
     public AiServiceTokenStream(AiServiceTokenStreamParameters parameters) {
         ensureNotNull(parameters, "parameters");
         this.messages = copy(ensureNotEmpty(parameters.messages(), "messages"));
-        this.toolServiceContext = parameters.toolServiceContext();
-        this.toolExecutor = CapturedContextSupport.restoringIn(parameters.toolExecutor(), parameters.invocationContext());
-        this.completeResponseProcessingExecutor = CapturedContextSupport.restoringIn(
-                parameters.completeResponseProcessingExecutor(), parameters.invocationContext());
+        this.parameters = parameters;
         this.retrievedContents = copy(parameters.retrievedContents());
         this.context = ensureNotNull(parameters.context(), "context");
         this.streamingChatModel = parameters.streamingChatModel();
@@ -125,7 +117,6 @@ public class AiServiceTokenStream implements TokenStream {
             ensureNotNull(this.context.streamingChatModel, "streamingChatModel");
         }
         this.invocationContext = parameters.invocationContext();
-        this.commonGuardrailParams = parameters.commonGuardrailParams();
         this.methodKey = parameters.methodKey();
         this.toolApprovalResponse = parameters.toolApprovalResponse();
     }
@@ -247,7 +238,7 @@ public class AiServiceTokenStream implements TokenStream {
     @Override
     public void start() {
         CurrentInvocation.callWithout(() -> {
-            startRun();
+            beginInvocation();
             return null;
         });
     }
@@ -259,10 +250,10 @@ public class AiServiceTokenStream implements TokenStream {
     }
 
     private StreamingChatModel streamingChatModel() {
-        return streamingChatModel != null ? streamingChatModel : context.streamingChatModel;
+        return (streamingChatModel != null) ? streamingChatModel : context.streamingChatModel;
     }
 
-    private void startRun() {
+    private void beginInvocation() {
         boolean startedAgain = startedBefore.getAndSet(true);
         InvocationContext runContext = startedAgain ? newRunContext() : invocationContext;
         // each run is cancelled, and ends, on its own: its state is never read back from the field, which another
@@ -273,7 +264,7 @@ public class AiServiceTokenStream implements TokenStream {
         }
         run.startsOnCurrentThread();
         try {
-            startRun(run, runContext, startedAgain);
+            prepareInvocation(run, runContext, startedAgain);
         } catch (Throwable t) {
             run.startReturns(t);
             throw t;
@@ -281,15 +272,16 @@ public class AiServiceTokenStream implements TokenStream {
         run.startReturns(null);
     }
 
-    private void startRun(TokenStreamCancellation run, InvocationContext runContext, boolean startedAgain) {
+    private void prepareInvocation(TokenStreamCancellation run, InvocationContext runContext, boolean startedAgain) {
         boolean configured = false;
         try {
             if (startedAgain) {
                 fireStartedEvent(runContext);
             }
-            validateConfiguration();
+            var config = StreamingToolLoopAdapter.configuration(parameters);
+            validateConfiguration(config);
             configured = true;
-            if (startedAgain && toolApprovalResponse == null && context.toolService.isToolApprovalEnabled()) {
+            if (startedAgain && (toolApprovalResponse == null) && config.isToolApprovalEnabled()) {
                 // the earlier run can have suspended in the same chat memory
                 ToolApprovalMarker.ensureNoSuspendedRound(
                         context.chatMemoryService
@@ -297,7 +289,7 @@ public class AiServiceTokenStream implements TokenStream {
                                 .messages(),
                         runContext.chatMemoryId());
             }
-            start(runContext, run);
+            registerCancellationAndDeliverContents(runContext, run, config);
         } catch (VirtualMachineError e) {
             throw e;
         } catch (Throwable t) {
@@ -344,135 +336,237 @@ public class AiServiceTokenStream implements TokenStream {
         }
     }
 
-    private void start(InvocationContext runContext, TokenStreamCancellation run) {
-        if (run.isCancelled()) {
-            // cancelled before it started: nothing is prepared, and the model is not called
+    private void registerCancellationAndDeliverContents(
+            InvocationContext runContext, TokenStreamCancellation run, ToolLoopConfig config) {
+        if (!run.registerCancellationHandler(() -> {
+            try {
+                TerminalEvents.fireCancelled(config.eventListenerRegistrar(), runContext);
+            } finally {
+                AiServiceStreamingResponseHandler.notifyCancelled(cancelledHandler);
+            }
+        })) {
             fireCancelledUnlessEnded(run, runContext);
             return;
         }
-
-        List<ToolSpecification> effectiveTools =
-                toolServiceContext != null ? toolServiceContext.effectiveTools() : null;
-
-        ChatRequest chatRequest = CurrentInvocation.callWith(
-                runContext,
-                () -> context.chatRequestTransformer.apply(
-                        ChatRequest.builder()
-                                .messages(messages)
-                                .parameters(chatRequestParameters(runContext.methodArguments(), effectiveTools))
-                                .build(),
-                        runContext.chatMemoryId()));
-
-        ChatExecutor chatExecutor = ChatExecutor.builder(streamingChatModel())
-                .chatRequest(chatRequest)
-                .invocationContext(runContext)
-                .eventListenerRegistrar(context.eventListenerRegistrar)
-                .build();
-
-        var handler = new AiServiceStreamingResponseHandler(
-                chatRequest,
-                chatExecutor,
-                context,
-                streamingChatModel,
-                runContext,
-                run,
-                partialResponseHandler,
-                partialResponseWithContextHandler,
-                partialThinkingHandler,
-                partialThinkingWithContextHandler,
-                partialToolCallHandler,
-                partialToolCallWithContextHandler,
-                beforeToolExecutionHandler,
-                rawEventHandler,
-                toolExecutionHandler,
-                intermediateResponseHandler,
-                completeResponseHandler,
-                toolApprovalRequestedHandler,
-                cancelledHandler,
-                errorHandler,
-                initTemporaryMemory(context, messages),
-                null,
-                toolServiceContext(runContext),
-                context.toolService.maxToolCallingRoundTrips(),
-                toolExecutor,
-                completeResponseProcessingExecutor,
-                guardrailParams(runContext),
-                methodKey,
-                context.toolService.newCompensableExecutionsAccumulator());
-
-        if (!run.startRound(handler)) {
-            // cancelled while it was prepared
-            fireCancelledUnlessEnded(run, runContext);
-            return;
-        }
-
-        if (toolApprovalResponse != null) {
-            // a resumed invocation starts with the suspended tool calls, not with a model call
-            CurrentInvocation.runWith(runContext, () -> handler.resume(toolApprovalResponse));
-            return;
-        }
-
-        if (contentsHandler != null && !retrievedContents.isEmpty()) {
+        if ((toolApprovalResponse == null) && (contentsHandler != null) && !retrievedContents.isEmpty()) {
             contentsHandler.accept(retrievedContents);
         }
 
-        if (run.isCancelled()) {
-            return; // cancelled from onRetrieved: the round settled the cancellation, and the model is not called
+        if (!run.isCancelled()) {
+            new TokenStreamRun(runContext, run, config).runToolLoop();
         }
-
-        context.eventListenerRegistrar.fireEvent(AiServiceRequestIssuedEvent.builder()
-                .invocationContext(runContext)
-                .request(chatRequest)
-                .build());
-
-        if (run.isCancelled()) {
-            return; // cancelled by a listener of the request
-        }
-
-        CurrentInvocation.runWith(
-                runContext, () -> streamingChatModel().chat(chatRequest, HandlerWithoutInvocation.wrap(handler)));
     }
 
-    /**
-     * The tool context of a run: a run started again has its own invocation context, which the parameters of its tool
-     * guardrails must carry too. A context that carries no guardrail parameters (one a framework built) gets the
-     * common guardrail parameters of the invocation, so its tool guardrails see the same context as the AI service
-     * guardrails.
-     */
-    private ToolServiceContext toolServiceContext(InvocationContext runContext) {
-        ToolServiceContext runToolServiceContext = sharedToolServiceContext(runContext);
-        // a run started again counts its own tool calls
-        return (runContext == invocationContext
-                        || runToolServiceContext == null
-                        || runToolServiceContext instanceof ToolServiceContext.Empty)
-                ? runToolServiceContext
-                : runToolServiceContext.toBuilder().callsOfTheTurn(null).build();
+    static void logCapturedFatalError(VirtualMachineError fatal) {
+        LOG.error("A future captured a fatal error during TokenStream delivery", fatal);
     }
 
-    private ToolServiceContext sharedToolServiceContext(InvocationContext runContext) {
-        return Optional.ofNullable(toolServiceContext)
-                .filter(context -> !(context instanceof ToolServiceContext.Empty))
-                .map(context -> context.guardrailRequestParams()
-                        .map(params -> (runContext == invocationContext)
-                                ? context
-                                : context.toBuilder()
-                                        .guardrailRequestParams(params.toBuilder()
-                                                .invocationContext(runContext)
-                                                .build())
-                                        .build())
-                        .or(() -> Optional.ofNullable(guardrailParams(runContext))
-                                .map(params -> context.toBuilder()
-                                        .guardrailRequestParams(params)
-                                        .build()))
-                        .orElse(context))
-                .orElse(toolServiceContext);
-    }
+    private final class TokenStreamRun implements ToolLoopObserver {
+        private final InvocationContext invocation;
+        private final TokenStreamCancellation run;
+        private final ToolLoopConfig config;
+        private final StreamingToolLoopAdapter adapter;
+        private final TokenStreamDelivery delivery;
 
-    private GuardrailRequestParams guardrailParams(InvocationContext runContext) {
-        if (commonGuardrailParams == null || runContext == invocationContext) {
-            return commonGuardrailParams;
+        @SuppressWarnings("removal")
+        private TokenStreamRun(InvocationContext invocation, TokenStreamCancellation run, ToolLoopConfig config) {
+            this.invocation = invocation;
+            this.run = run;
+            this.config = config;
+            this.delivery = new TokenStreamDelivery(parameters.completeResponseProcessingExecutor(), invocation);
+            this.adapter = StreamingToolLoopAdapter.prepareForTokenStream(
+                    parameters,
+                    messages,
+                    invocation,
+                    config,
+                    new StreamingToolLoopAdapter.RunInputs(this::invokeModel, this, run.signal()),
+                    delivery);
         }
-        return commonGuardrailParams.toBuilder().invocationContext(runContext).build();
+
+        private void runToolLoop() {
+            delivery.receive(() -> adapter.runToolLoop()
+                    .whenComplete(this::deliverOutcome));
+        }
+
+        private void deliverOutcome(ToolLoopResult result, Throwable failure) {
+            if (delivery.hasFatalProcessorFailure()) {
+                run.end();
+            } else if (!run.isCancelled()) {
+                Runnable notify = () -> CurrentInvocation.runWithout(() -> {
+                    if (failure != null) {
+                        reportFailure(failure);
+                    } else {
+                        deliverUnlessCanceled(() -> deliverResult(result));
+                    }
+                });
+                try {
+                    delivery.deliverOutcome(failure, notify);
+                } catch (VirtualMachineError fatal) {
+                    // Direct delivery here is inside whenComplete. Its dependent future has no observer.
+                    run.end();
+                    logCapturedFatalError(fatal);
+                } catch (Throwable schedulingFailure) {
+                    reportFailure((failure != null) ? failure : schedulingFailure);
+                }
+            }
+        }
+
+        private void deliverUnlessCanceled(Runnable action) {
+            if (!run.isCancelled()) {
+                try {
+                    action.run();
+                } catch (VirtualMachineError fatal) {
+                    throw fatal;
+                } catch (Throwable error) {
+                    reportFailure(error);
+                }
+            }
+        }
+
+        private CompletableFuture<ChatResponse> invokeModel(ToolLoopModelRequest model) {
+            var current = new AiServiceStreamingResponseHandler(
+                    model,
+                    run,
+                    delivery,
+                    adapter.hasOutputGuardrails(),
+                    new AiServiceStreamingResponseHandler.Callbacks(
+                            partialResponseHandler,
+                            partialResponseWithContextHandler,
+                            partialThinkingHandler,
+                            partialThinkingWithContextHandler,
+                            partialToolCallHandler,
+                            partialToolCallWithContextHandler,
+                            rawEventHandler));
+            delivery.startModelCall(current::stopModelCall);
+            adapter.startModelCall(
+                    model,
+                    current.response(),
+                    () -> streamingChatModel().chat(model.chatRequest(), HandlerWithoutInvocation.wrap(current)),
+                    current::onError);
+            return current.response();
+        }
+
+        @Override
+        public void onIntermediateResponse(ChatResponse response) {
+            if (intermediateResponseHandler != null) {
+                CurrentInvocation.runWithout(() -> intermediateResponseHandler.accept(response));
+            }
+        }
+
+        @Override
+        public void onBeforeToolExecution(BeforeToolExecution execution) {
+            if (beforeToolExecutionHandler != null) {
+                CurrentInvocation.runWithout(() -> beforeToolExecutionHandler.accept(execution));
+            }
+        }
+
+        @Override
+        public void onToolExecuted(ToolExecution execution) {
+            if (toolExecutionHandler != null) {
+                CurrentInvocation.runWithout(() -> toolExecutionHandler.accept(execution));
+            }
+        }
+
+        private void deliverResult(ToolLoopResult result) {
+            if ((result instanceof ToolLoopResult.Completed completed)
+                    && (completeResponseHandler != null) && adapter.hasOutputValidation()) {
+                var request = adapter.buildOutputGuardrailRequest(
+                        completed, streamingChatModel(), this::startRepromptModel);
+                if (adapter.usesAsyncTokenStreamReprompts()) {
+                    validateAndDeliverResponse(completed, request);
+                } else {
+                    ChatResponse response = context.guardrailService().executeGuardrails(methodKey, request);
+                    deliverTerminalResponse(result, response);
+                }
+            } else {
+                deliverTerminalResponse(result, StreamingToolLoopAdapter.terminalResponse(result));
+            }
+        }
+
+        private void validateAndDeliverResponse(ToolLoopResult.Completed completed, OutputGuardrailRequest request) {
+            // Validate the result type inside the error boundary. A typed whenComplete callback
+            // would cast before its body and lose a custom guardrail's incompatible result.
+            var service = context.guardrailService();
+            CompletableFuture<?> validation = failOnThrow(
+                    service,
+                    "executeGuardrailsWithAsyncReprompts(Object, OutputGuardrailRequest)",
+                    () -> service.executeGuardrailsWithAsyncReprompts(methodKey, request));
+            if (!validation.isDone()) {
+                propagateCancellation(run.signal(), validation);
+            }
+            validation.whenComplete((answer, failure) -> {
+                try {
+                    delivery.afterRegistration(() -> CurrentInvocation.runWithout(
+                            () -> finishValidation(completed, answer, failure)));
+                } catch (VirtualMachineError fatal) {
+                    logCapturedFatalError(fatal);
+                }
+            });
+        }
+
+        private void finishValidation(ToolLoopResult.Completed result, Object answer, Throwable failure) {
+            if (failure != null) {
+                reportFailure(failure);
+            } else {
+                deliverUnlessCanceled(() ->
+                        deliverTerminalResponse(result, (ChatResponse) ensureNotNull(answer, "guardrail response")));
+            }
+        }
+
+        private void deliverTerminalResponse(ToolLoopResult result, ChatResponse response) {
+            if ((result instanceof ToolLoopResult.Completed)
+                    && (completeResponseHandler != null) && adapter.hasOutputGuardrails()) {
+                delivery.deliverBufferedResponses();
+            }
+            if (run.end()) {
+                TerminalEvents.fireCompleted(config.eventListenerRegistrar(), invocation, response);
+                if (result instanceof ToolLoopResult.Suspended suspended) {
+                    toolApprovalRequestedHandler.accept(suspended.toolApprovalRequest());
+                } else if (completeResponseHandler != null) {
+                    completeResponseHandler.accept(response);
+                }
+            }
+        }
+
+        private void startRepromptModel(ChatRequest input, CompletableFuture<ChatResponse> response) {
+            var handler = new StreamingChatResponseHandler() {
+                @Override
+                public void onCompleteResponse(ChatResponse answer) {
+                    response.complete(answer);
+                }
+
+                @Override
+                public void onError(Throwable failure) {
+                    response.completeExceptionally(failure);
+                }
+            };
+            streamingChatModel().chat(input, HandlerWithoutInvocation.wrap(handler));
+        }
+
+        private void reportFailure(Throwable failure) {
+            delivery.stopPendingModelCall();
+            if (run.end()) {
+                try {
+                    TerminalEvents.fireError(config.eventListenerRegistrar(), invocation, failure);
+                } catch (VirtualMachineError fatal) {
+                    throw fatal;
+                } catch (Throwable listenerFailure) {
+                    LOG.error("Failed to fire the error event", listenerFailure);
+                }
+            }
+            if (!run.isCancelled()) {
+                if (errorHandler != null) {
+                    AiServiceStreamingResponseHandler.notifyError(errorHandler, failure, run);
+                } else if (!delivery.hasModelCall() && (toolApprovalResponse == null)) {
+                    // A preparation failure still escapes start() when the application ignores model errors.
+                    if (!run.keepErrorHandlerFailure(failure)) {
+                        LOG.warn("Ignored error", failure);
+                    }
+                } else {
+                    LOG.warn("Ignored error", failure);
+                }
+            }
+        }
     }
 
     private InvocationContext newRunContext() {
@@ -498,7 +592,7 @@ public class AiServiceTokenStream implements TokenStream {
                 .build());
     }
 
-    private void validateConfiguration() {
+    private void validateConfiguration(ToolLoopConfig config) {
         if (onToolApprovalRequestedInvoked > 1) {
             throw new IllegalConfigurationException(
                     "onToolApprovalRequested can be invoked on TokenStream at most 1 time");
@@ -506,7 +600,7 @@ public class AiServiceTokenStream implements TokenStream {
         if (onCancelledInvoked > 1) {
             throw new IllegalConfigurationException("onCancelled can be invoked on TokenStream at most 1 time");
         }
-        if (toolApprovalRequestedHandler == null && context.toolService.isToolApprovalEnabled()) {
+        if ((toolApprovalRequestedHandler == null) && config.isToolApprovalEnabled()) {
             throw new IllegalConfigurationException("The AI Service has a tool call policy or a tool that requires"
                     + " approval, so the invocation can suspend: set onToolApprovalRequested on the TokenStream");
         }
@@ -545,15 +639,5 @@ public class AiServiceTokenStream implements TokenStream {
             throw new IllegalConfigurationException(
                     "One of [onError, ignoreErrors] " + "must be invoked on TokenStream exactly 1 time");
         }
-    }
-
-    private ChatMemory initTemporaryMemory(AiServiceContext context, List<ChatMessage> messagesToSend) {
-        var chatMemory = MessageWindowChatMemory.withMaxMessages(Integer.MAX_VALUE);
-
-        if (!context.hasChatMemory()) {
-            chatMemory.add(messagesToSend);
-        }
-
-        return chatMemory;
     }
 }

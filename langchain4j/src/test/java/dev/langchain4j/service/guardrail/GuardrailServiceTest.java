@@ -51,6 +51,35 @@ class GuardrailServiceTest {
     }
 
     @Test
+    void async_reprompts_preserve_an_existing_service_override() {
+        var service = mock(GuardrailService.class, CALLS_REAL_METHODS);
+        doReturn("custom response")
+                .when(service)
+                .executeGuardrails("method", outputRequest);
+
+        CompletableFuture<String> response = service.executeGuardrailsWithAsyncReprompts("method", outputRequest);
+
+        assertThat(response)
+                .succeedsWithin(Duration.ofSeconds(1))
+                .isEqualTo("custom response");
+    }
+
+    @Test
+    void async_reprompts_report_a_synchronous_service_failure_through_the_future() {
+        var service = mock(GuardrailService.class, CALLS_REAL_METHODS);
+        var failure = new IllegalStateException("custom validation failed");
+        doThrow(failure)
+                .when(service)
+                .executeOutputGuardrails("method", outputRequest);
+
+        assertThat(service.executeGuardrailsWithAsyncReprompts("method", outputRequest))
+                .failsWithin(Duration.ofSeconds(1))
+                .withThrowableOfType(ExecutionException.class)
+                .havingCause()
+                .isSameAs(failure);
+    }
+
+    @Test
     void executeGuardrailsAsync_of_output_should_return_a_failed_future_when_the_output_guardrails_throw() {
         GuardrailService service = mock(GuardrailService.class, CALLS_REAL_METHODS);
         IllegalStateException failure = new IllegalStateException("cannot run the output guardrails");

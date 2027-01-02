@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.guardrail.config.OutputGuardrailsConfig;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
@@ -16,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 class OutputGuardrailExecutorChatRequestTest {
@@ -62,11 +64,15 @@ class OutputGuardrailExecutorChatRequestTest {
     }
 
     static OutputGuardrailRequest request() {
+        return request(new CustomExecutor());
+    }
+
+    private static OutputGuardrailRequest request(ChatExecutor executor) {
         return OutputGuardrailRequest.builder()
                 .responseFromLLM(ChatResponse.builder()
                         .aiMessage(AiMessage.from("BAD answer"))
                         .build())
-                .chatExecutor(new CustomExecutor())
+                .chatExecutor(executor)
                 .requestParams(GuardrailRequestParams.builder()
                         .userMessageTemplate("")
                         .variables(Map.of())
@@ -101,6 +107,120 @@ class OutputGuardrailExecutorChatRequestTest {
                 .get(10, SECONDS);
 
         assertThat(guardrail.chatRequests).isEqualTo(Arrays.asList(FIRST_REQUEST, null));
+    }
+
+    @Test
+    void synchronous_validation_resumes_only_after_the_async_reprompt_finishes() {
+        var pending = new CompletableFuture<ChatResponse>();
+        var executor = new CustomExecutor() {
+            @Override
+            public CompletableFuture<ChatResponse> executeAsync(List<ChatMessage> messages) {
+                assertThat(messages).containsExactly(UserMessage.from("Answer better"));
+                return pending;
+            }
+        };
+        var guardrail = new RecordingGuardrail() {
+            @Override
+            public CompletableFuture<OutputGuardrailResult> validateAsync(OutputGuardrailRequest request) {
+                throw new AssertionError("TokenStream must call validate");
+            }
+        };
+        var input = request(executor);
+        var result = OutputGuardrailExecutor.builder()
+                .guardrails(guardrail)
+                .build()
+                .executeWithAsyncReprompts(input);
+
+        assertThat(result).isNotDone();
+        assertThat(guardrail.chatRequests).containsExactly(FIRST_REQUEST);
+        pending.complete(GOOD);
+
+        assertThat(result)
+                .succeedsWithin(Duration.ofSeconds(1))
+                .satisfies(validated -> assertThat(validated.<ChatResponse>response(input))
+                        .returns(GOOD.aiMessage(), ChatResponse::aiMessage));
+        assertThat(guardrail.chatRequests).containsExactly(FIRST_REQUEST, null);
+    }
+
+    @Test
+    void canceling_validation_cancels_the_pending_reprompt_and_skips_revalidation() {
+        var pending = new CompletableFuture<ChatResponse>();
+        var executor = new CustomExecutor() {
+            @Override
+            public CompletableFuture<ChatResponse> executeAsync(List<ChatMessage> messages) {
+                return pending;
+            }
+        };
+        var guardrail = new RecordingGuardrail();
+        var validation = OutputGuardrailExecutor.builder()
+                .guardrails(guardrail)
+                .build()
+                .executeWithAsyncReprompts(request(executor));
+
+        validation.cancel(false);
+
+        assertThat(pending).isCancelled();
+        assertThat(pending.complete(GOOD)).isFalse();
+        assertThat(guardrail.chatRequests).containsExactly(FIRST_REQUEST);
+    }
+
+    @Test
+    void canceling_during_revalidation_prevents_another_model_call() {
+        var pending = new CompletableFuture<ChatResponse>();
+        var executor = new CustomExecutor() {
+            private int modelCalls;
+
+            @Override
+            public CompletableFuture<ChatResponse> executeAsync(List<ChatMessage> messages) {
+                modelCalls++;
+                return pending;
+            }
+        };
+        var guardrail = new OutputGuardrail() {
+            private CompletableFuture<OutputGuardrailResult> validation;
+
+            @Override
+            public OutputGuardrailResult validate(OutputGuardrailRequest request) {
+                if (validation != null) {
+                    validation.cancel(false);
+                }
+                return reprompt("bad", "Answer better");
+            }
+        };
+        var config = OutputGuardrailsConfig.builder()
+                // Leave one more attempt available when the guardrail cancels during the second validation.
+                .maxRetries(3)
+                .build();
+        guardrail.validation = OutputGuardrailExecutor.builder()
+                .config(config)
+                .guardrails(guardrail)
+                .build()
+                .executeWithAsyncReprompts(request(executor));
+
+        pending.complete(GOOD);
+
+        assertThat(guardrail.validation).isCancelled();
+        assertThat(executor.modelCalls).isOne();
+    }
+
+    @Test
+    void an_already_failed_reprompt_reports_the_original_failure() {
+        var failure = new IllegalStateException("model failed");
+        var executor = new CustomExecutor() {
+            @Override
+            public CompletableFuture<ChatResponse> executeAsync(List<ChatMessage> messages) {
+                return CompletableFuture.failedFuture(failure);
+            }
+        };
+        var reported = new AtomicReference<Throwable>();
+
+        OutputGuardrailExecutor.builder()
+                .guardrails(new RecordingGuardrail())
+                .build()
+                .executeWithAsyncReprompts(request(executor))
+                .whenComplete((result, error) -> reported.set(error));
+
+        assertThat(reported).hasValue(failure);
     }
 
     @Test

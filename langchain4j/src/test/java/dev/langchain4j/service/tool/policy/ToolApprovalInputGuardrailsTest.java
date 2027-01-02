@@ -163,6 +163,9 @@ class ToolApprovalInputGuardrailsTest {
 
         assertThat(service.resume(suspended.approveAll()).answer()).isEqualTo("Done.");
 
+        assertThat(service.memory())
+                .filteredOn(message -> (message instanceof AiMessage ai) && ai.hasToolExecutionRequests())
+                .hasSize(1);
         assertThat(log).filteredOn(entry -> entry.startsWith("guardrail")).hasSize(2);
         assertThat(log.subList(4, log.size())).containsExactlyInAnyOrder("tool balance", "tool transfer Bob 5");
     }

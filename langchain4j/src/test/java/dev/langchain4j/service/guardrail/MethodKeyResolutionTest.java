@@ -18,11 +18,13 @@ import dev.langchain4j.guardrail.OutputGuardrailException;
 import dev.langchain4j.guardrail.OutputGuardrailExecutor;
 import dev.langchain4j.guardrail.OutputGuardrailRequest;
 import dev.langchain4j.guardrail.OutputGuardrailResult;
+import dev.langchain4j.guardrail.config.OutputGuardrailsConfig;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.service.AiServiceContext;
 import dev.langchain4j.service.AiServiceStreamingEvent;
 import dev.langchain4j.service.AiServices;
+import dev.langchain4j.service.TokenStream;
 import dev.langchain4j.test.mock.MockStreamingChatModel;
 import java.lang.reflect.Method;
 import java.time.Duration;
@@ -30,11 +32,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * A framework whose method keys are not {@link Method}s (here, plain strings) tells the service how to translate the
@@ -46,6 +51,10 @@ class MethodKeyResolutionTest {
         String chat(String message);
 
         String other(String message);
+    }
+
+    interface StreamingAiService {
+        TokenStream chat(String message);
     }
 
     interface ReactiveAiService {
@@ -161,6 +170,130 @@ class MethodKeyResolutionTest {
                 .withThrowableThat()
                 .havingRootCause()
                 .isInstanceOf(OutputGuardrailException.class);
+    }
+
+    @Test
+    void async_reprompts_preserve_output_validation_overridden_by_a_custom_service() {
+        var service = new AbstractGuardrailService(MyAiService.class, Map.of(), Map.of()) {
+            @Override
+            public <MethodKey> OutputGuardrailResult executeOutputGuardrails(
+                    MethodKey method, OutputGuardrailRequest request) {
+                return OutputGuardrailResult.successWithResult("custom service");
+            }
+        };
+
+        CompletableFuture<String> response = service.executeGuardrailsWithAsyncReprompts("chat", OUTPUT_REQUEST);
+
+        assertThat(response)
+                .succeedsWithin(Duration.ofSeconds(5))
+                .isEqualTo("custom service");
+    }
+
+    @Test
+    void async_reprompts_translate_the_method_key_and_preserve_the_custom_executor_override() throws Exception {
+        var calls = new AtomicInteger();
+        var config = OutputGuardrailsConfig.builder()
+                .build();
+        var custom = new OutputGuardrailExecutor(config, List.of(REJECTING_OUTPUT)) {
+            @Override
+            public OutputGuardrailResult execute(OutputGuardrailRequest request) {
+                calls.incrementAndGet();
+                return OutputGuardrailResult.successWithResult("custom executor");
+            }
+        };
+        var service = new DefaultGuardrailService(
+                MyAiService.class, Map.of(), Map.of("chat", custom), method -> Optional.of(method.getName()));
+
+        CompletableFuture<String> response =
+                service.executeGuardrailsWithAsyncReprompts(method("chat"), OUTPUT_REQUEST);
+        CompletableFuture<ChatResponse> other =
+                service.executeGuardrailsWithAsyncReprompts(method("other"), OUTPUT_REQUEST);
+
+        assertThat(response)
+                .succeedsWithin(Duration.ofSeconds(5))
+                .isEqualTo("custom executor");
+        assertThat(other)
+                .succeedsWithin(Duration.ofSeconds(5))
+                .isEqualTo(RESPONSE);
+        assertThat(calls).hasValue(1);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void token_stream_preserves_an_explicit_completion_exception_from_a_custom_override(boolean customService) {
+        var failure = new CompletionException(new IllegalArgumentException("custom failure"));
+        var guardrails = failingGuardrails(customService, failure);
+        var context = new AiServiceContext(StreamingAiService.class) {
+            @Override
+            public GuardrailService guardrailService() {
+                return guardrails;
+            }
+        };
+        var service = AiServices.<StreamingAiService>builder(context)
+                .streamingChatModel(MockStreamingChatModel.thatResponds("draft"))
+                .executeToolsConcurrently(Runnable::run)
+                .build();
+        var error = new CompletableFuture<Throwable>();
+
+        service.chat("hi")
+                .onCompleteResponse(answer -> error.complete(new AssertionError("Unexpected answer")))
+                .onError(error::complete)
+                .start();
+
+        assertThat(error)
+                .succeedsWithin(Duration.ofSeconds(5))
+                .isSameAs(failure);
+    }
+
+    private static GuardrailService failingGuardrails(boolean customService, RuntimeException failure) {
+        if (customService) {
+            return new AbstractGuardrailService(StreamingAiService.class, Map.of(), Map.of()) {
+                @Override
+                public <MethodKey> boolean hasOutputGuardrails(MethodKey method) {
+                    return true;
+                }
+
+                @Override
+                public <MethodKey, T> T executeGuardrails(MethodKey method, OutputGuardrailRequest request) {
+                    throw failure;
+                }
+            };
+        } else {
+            var config = OutputGuardrailsConfig.builder()
+                    .build();
+            var executor = new OutputGuardrailExecutor(config, List.of(REJECTING_OUTPUT)) {
+                @Override
+                public OutputGuardrailResult execute(OutputGuardrailRequest request) {
+                    throw failure;
+                }
+            };
+            return new DefaultGuardrailService(
+                    StreamingAiService.class,
+                    Map.of(),
+                    Map.of("chat", executor),
+                    method -> Optional.of(method.getName()));
+        }
+    }
+
+    @Test
+    void a_custom_executor_can_opt_into_async_reprompts_and_receive_cancellation() {
+        var pending = new CompletableFuture<OutputGuardrailResult>();
+        var config = OutputGuardrailsConfig.builder()
+                .build();
+        var custom = new OutputGuardrailExecutor(config, List.of(REJECTING_OUTPUT)) {
+            @Override
+            public CompletableFuture<OutputGuardrailResult> executeWithAsyncReprompts(OutputGuardrailRequest request) {
+                return pending;
+            }
+        };
+        var service = new DefaultGuardrailService(
+                MyAiService.class, Map.of(), Map.of("chat", custom), method -> Optional.empty());
+
+        var response = service.executeGuardrailsWithAsyncReprompts("chat", OUTPUT_REQUEST);
+
+        assertThat(response).isNotDone();
+        response.cancel(false);
+        assertThat(pending).isCancelled();
     }
 
     @Test

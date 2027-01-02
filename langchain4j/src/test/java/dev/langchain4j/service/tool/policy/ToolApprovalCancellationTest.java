@@ -13,10 +13,15 @@ import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.invocation.InvocationParameters;
+import dev.langchain4j.observability.api.listener.AiServiceCancelledListener;
+import dev.langchain4j.observability.api.listener.AiServiceCompletedListener;
+import dev.langchain4j.observability.api.listener.AiServiceErrorListener;
+import dev.langchain4j.observability.api.listener.AiServiceStartedListener;
 import dev.langchain4j.observability.api.listener.ToolCallDecidedListener;
 import dev.langchain4j.service.AiServiceStreamingEvent;
 import dev.langchain4j.service.AiServiceStreamingEvent.ToolApprovalRequestedEvent;
 import dev.langchain4j.service.AiServices;
+import dev.langchain4j.service.tool.policy.ToolApprovalChatMemoryReadTest.ChatMemoryWithReplaceableRead;
 import dev.langchain4j.service.tool.policy.ToolApprovalHarness.AsyncAssistant;
 import dev.langchain4j.service.tool.policy.ToolApprovalHarness.End;
 import dev.langchain4j.service.tool.policy.ToolApprovalHarness.ReactiveAssistant;
@@ -126,6 +131,7 @@ class ToolApprovalCancellationTest {
         }
     }
 
+    private final List<String> lifecycle = new CopyOnWriteArrayList<>();
     final HoldingStore store = new HoldingStore();
 
     <T> T assistant(Class<T> type, Object model, ToolCallPolicy policy) {
@@ -140,6 +146,10 @@ class ToolApprovalCancellationTest {
                         .maxMessages(100)
                         .chatMemoryStore(store)
                         .build())
+                .registerListener((AiServiceStartedListener) event -> lifecycle.add("started"))
+                .registerListener((AiServiceCompletedListener) event -> lifecycle.add("completed"))
+                .registerListener((AiServiceCancelledListener) event -> lifecycle.add("canceled"))
+                .registerListener((AiServiceErrorListener) event -> lifecycle.add("error"))
                 .tools(bank)
                 .toolCallPolicy(policy)
                 .build();
@@ -211,11 +221,13 @@ class ToolApprovalCancellationTest {
         CompletableFuture<Result<String>> resume = assistant.resume("default", approval, new InvocationParameters());
         assertThat(bank.transferStarted.await(TIMEOUT.toMillis(), MILLISECONDS)).isTrue();
         resume.cancel(true);
+        resume.cancel(true);
         bank.transferMayEnd.countDown();
         assertThat(bank.transferEnded.await(TIMEOUT.toMillis(), MILLISECONDS)).isTrue();
 
         assertThat(resume).isCancelled();
         assertTheCallGetsAResult();
+        assertThat(lifecycle).containsExactly("started", "completed", "started", "canceled");
         assertThat(model.requests()).hasSize(1);
 
         // the approved call ran once: a second resume with the same answer finds nothing to resume
@@ -241,13 +253,16 @@ class ToolApprovalCancellationTest {
                 .approveAll();
 
         AtomicReference<Flow.Subscription> subscription = new AtomicReference<>();
-        lastEvent(assistant.resume("default", approval, new InvocationParameters()), subscription);
+        var delivery = lastEvent(assistant.resume("default", approval, new InvocationParameters()), subscription);
         assertThat(bank.transferStarted.await(TIMEOUT.toMillis(), MILLISECONDS)).isTrue();
+        subscription.get().cancel();
         subscription.get().cancel();
         bank.transferMayEnd.countDown();
         assertThat(bank.transferEnded.await(TIMEOUT.toMillis(), MILLISECONDS)).isTrue();
 
         assertTheCallGetsAResult();
+        assertThat(delivery).isNotDone();
+        assertThat(lifecycle).containsExactly("started", "completed", "started", "canceled");
         assertThat(model.requests()).hasSize(1);
 
         // the approved call ran once: a second resume with the same answer finds nothing to resume
@@ -262,6 +277,50 @@ class ToolApprovalCancellationTest {
     }
 
     @Test
+    void canceling_an_async_resume_during_the_pre_check_leaves_the_read_and_suspension_available() throws Exception {
+        var memory = new ChatMemoryWithReplaceableRead();
+        var model = MockChatModel.thatResponds(
+                AiMessage.from(toolCall("transfer", Map.of("to", "Bob"))), AiMessage.from("Done."));
+        var assistant = AiServices.builder(AsyncAssistant.class)
+                .chatModel(model)
+                .chatMemoryProvider(id -> memory)
+                .registerListener((AiServiceStartedListener) event -> lifecycle.add("started"))
+                .registerListener((AiServiceCompletedListener) event -> lifecycle.add("completed"))
+                .registerListener((AiServiceCancelledListener) event -> lifecycle.add("canceled"))
+                .registerListener((AiServiceErrorListener) event -> lifecycle.add("error"))
+                .tools(bank)
+                .build();
+        var approval = assistant.chat("default", "Pay Bob", new InvocationParameters())
+                .get(TIMEOUT.toMillis(), MILLISECONDS)
+                .toolApprovalRequest()
+                .approveAll();
+        var suspended = memory.messages();
+        var sharedRead = new CompletableFuture<List<ChatMessage>>();
+        var readStarted = new CompletableFuture<Void>();
+        memory.asyncRead = () -> {
+            readStarted.complete(null);
+            return sharedRead;
+        };
+
+        var resume = assistant.resume("default", approval, new InvocationParameters());
+        assertThat(readStarted).succeedsWithin(TIMEOUT);
+        // The pre-check must leave the claim available even before cancellation.
+        ToolRoundDecider.whileClaimed(approval, () -> resume.cancel(true));
+
+        assertThat(resume).isCancelled();
+        assertThat(sharedRead).isNotDone();
+        assertThat(lifecycle).containsExactly("started", "completed");
+        assertThat(bank.calls).isEmpty();
+        memory.asyncRead = memory.delegate::messagesAsync;
+        bank.transferMayEnd.countDown();
+        var retry = ToolApprovalHarness.async(() -> assistant.resume("default", approval, new InvocationParameters()));
+        assertThat(retry.answer()).isEqualTo("Done.");
+        sharedRead.complete(suspended);
+        assertThat(bank.calls).containsExactly("transfer Bob");
+        assertThat(model.requests()).hasSize(2);
+    }
+
+    @Test
     void an_async_resume_cancelled_while_it_holds_the_suspension_lets_a_later_resume_run_the_calls() throws Exception {
         MockChatModel model = MockChatModel.thatResponds(
                 AiMessage.from(toolCall("transfer", Map.of("to", "Bob"))), AiMessage.from("Done."));
@@ -271,7 +330,8 @@ class ToolApprovalCancellationTest {
                 .toolApprovalRequest()
                 .approveAll();
         bank.transferMayEnd.countDown();
-        CompletableFuture<Void> release = store.holdRead(0);
+        // The first read rejects stale approvals. The runner holds the claim during the second read.
+        CompletableFuture<Void> release = store.holdRead(1);
 
         CompletableFuture<Result<String>> resume = assistant.resume("default", approval, new InvocationParameters());
         assertThat(store.readHeld.await(TIMEOUT.toMillis(), MILLISECONDS)).isTrue();
@@ -290,6 +350,32 @@ class ToolApprovalCancellationTest {
         End later = ToolApprovalHarness.async(() -> assistant.resume("default", approval, new InvocationParameters()));
         assertThat(later.answer()).isEqualTo("Done.");
         assertThat(bank.calls).containsExactly("transfer Bob");
+    }
+
+    @Test
+    void canceling_before_the_publisher_resume_starts_skips_events_and_a_late_cancel_after_completion_is_ignored()
+            throws Exception {
+        var model = MockStreamingChatModel.thatResponds(
+                AiMessage.from(toolCall("transfer", Map.of("to", "Bob"))), AiMessage.from("Done."));
+        var assistant = assistant(ReactiveAssistant.class, model, null);
+        var approval = lastEvent(assistant.chat("default", "Pay Bob", new InvocationParameters()), null)
+                .get(TIMEOUT.toMillis(), MILLISECONDS)
+                .toolApprovalRequest()
+                .approveAll();
+        var release = store.holdRead(0);
+        var subscription = new AtomicReference<Flow.Subscription>();
+        var canceled = lastEvent(assistant.resume("default", approval, new InvocationParameters()), subscription);
+        assertThat(store.readHeld.await(TIMEOUT.toMillis(), MILLISECONDS)).isTrue();
+        subscription.get().cancel();
+        release.complete(null);
+        assertThat(lifecycle).containsExactly("started", "completed");
+        assertThat(canceled).isNotDone();
+        assertThat(bank.calls).isEmpty();
+        bank.transferMayEnd.countDown();
+        var retry = collectLastEvent(assistant.resume("default", approval, new InvocationParameters()), subscription);
+        assertThat(retry).succeedsWithin(TIMEOUT);
+        subscription.get().cancel();
+        assertThat(lifecycle).containsExactly("started", "completed", "started", "completed");
     }
 
     @Test
@@ -423,6 +509,7 @@ class ToolApprovalCancellationTest {
 
         resume.start();
 
+        assertTheCallGetsAResult();
         assertThat(bank.calls).isEmpty();
         assertThat(callbacks).isEmpty();
         assertThat(model.requests()).hasSize(1);
@@ -452,7 +539,12 @@ class ToolApprovalCancellationTest {
      */
     private static CompletableFuture<ToolApprovalRequestedEvent> lastEvent(
             Flow.Publisher<AiServiceStreamingEvent> publisher, AtomicReference<Flow.Subscription> subscription) {
-        CompletableFuture<ToolApprovalRequestedEvent> end = new CompletableFuture<>();
+        return collectLastEvent(publisher, subscription).thenApply(ToolApprovalRequestedEvent.class::cast);
+    }
+
+    private static CompletableFuture<AiServiceStreamingEvent> collectLastEvent(
+            Flow.Publisher<AiServiceStreamingEvent> publisher, AtomicReference<Flow.Subscription> subscription) {
+        var end = new CompletableFuture<AiServiceStreamingEvent>();
         publisher.subscribe(new Flow.Subscriber<>() {
 
             private AiServiceStreamingEvent last;
@@ -477,11 +569,7 @@ class ToolApprovalCancellationTest {
 
             @Override
             public void onComplete() {
-                if (last instanceof ToolApprovalRequestedEvent suspended) {
-                    end.complete(suspended);
-                } else {
-                    end.completeExceptionally(new IllegalStateException("not suspended: " + last));
-                }
+                end.complete(last);
             }
         });
         return end;

@@ -1,13 +1,17 @@
 package dev.langchain4j.service.tool;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import dev.langchain4j.agent.tool.CompensateFor;
+import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.model.chat.response.ChatResponse;
@@ -44,6 +48,121 @@ class FrameworkToolContextCompensationTest {
         calls.add("withdraw");
         throw new IllegalStateException("insufficient funds");
     };
+
+    private class Bank {
+        @Tool
+        String credit() {
+            calls.add("credit");
+            return "credited";
+        }
+
+        @CompensateFor("credit")
+        void undoCredit(ToolExecution execution) {
+            calls.add("annotated undo of %s".formatted(execution.result()));
+        }
+
+        @Tool
+        String withdraw() {
+            calls.add("withdraw");
+            throw new IllegalStateException("insufficient funds");
+        }
+    }
+
+    @Test
+    void a_framework_context_without_descriptors_rolls_back_with_the_registered_annotation() {
+        var context = aiServiceContext();
+        var service = context.toolService;
+        service.tools(List.<Object>of(new Bank()));
+        var tools = ToolServiceContext.builder()
+                .availableTools(service.toolSpecifications())
+                .effectiveTools(service.toolSpecifications())
+                .toolExecutors(service.toolExecutors())
+                .build();
+
+        runLoop(context, tools, call("1", "credit"), call("2", "withdraw"));
+
+        assertThat(calls).containsExactly("credit", "withdraw", "annotated undo of credited");
+    }
+
+    @Test
+    void a_framework_action_cannot_replace_the_registered_annotation_in_the_compensation_callback() {
+        var context = aiServiceContext();
+        var service = context.toolService;
+        service.tools(List.<Object>of(new Bank()));
+        var user = UserMessage.from("transfer");
+        var invocation = InvocationContext.builder()
+                .userMessage(user)
+                .build();
+        var prepared = service.createContext(invocation, user, List.of(user));
+        var frameworkCredit = prepared.tools()
+                .get("credit")
+                .toBuilder()
+                .compensatingAction(ToolCompensatingAction.from(execution -> calls.add("programmatic undo")))
+                .build();
+        var tools = prepared.toBuilder()
+                .tools(Map.of("credit", frameworkCredit, "withdraw", prepared.tools().get("withdraw")))
+                .build();
+        var compensations = new ArrayList<Runnable>();
+        service.onCompensableToolExecution((execution, action) -> compensations.add(() -> action.accept(execution)));
+
+        runLoop(context, tools, call("1", "credit"));
+
+        assertThat(compensations)
+                .singleElement()
+                .satisfies(Runnable::run);
+        assertThat(calls).containsExactly("credit", "annotated undo of credited");
+    }
+
+    @Test
+    void registered_annotations_leave_an_empty_framework_context_unchanged() {
+        var context = aiServiceContext();
+        context.toolService.tools(List.<Object>of(new Bank()));
+        context.toolService.hallucinatedToolNameStrategy(
+                request -> ToolExecutionResultMessage.from(request, "unavailable"));
+
+        var result = runLoop(context, ToolServiceContext.Empty.INSTANCE, call("1", "credit"));
+
+        assertThat(result.toolServiceContext()).isSameAs(ToolServiceContext.Empty.INSTANCE);
+        assertThat(calls).isEmpty();
+    }
+
+    @Test
+    void a_successful_unknown_tool_response_does_not_register_undo_for_an_absent_executor() {
+        var context = aiServiceContext();
+        var service = context.toolService;
+        service.tools(List.<Object>of(new Bank()));
+        service.hallucinatedToolNameStrategy(request -> ToolExecutionResultMessage.from(request, "unavailable"));
+        service.onCompensableToolExecution((execution, action) -> calls.add("registered undo"));
+        var tools = ToolServiceContext.builder()
+                .availableTools(List.of(WITHDRAW))
+                .effectiveTools(List.of(WITHDRAW))
+                .toolExecutors(Map.of("withdraw", withdraw))
+                .build();
+
+        runLoop(context, tools, call("1", "credit"));
+
+        assertThat(resultTextsOfNextRequest(context)).containsExactly("unavailable");
+        assertThat(calls).isEmpty();
+    }
+
+    @Test
+    void a_registered_annotation_does_not_exempt_a_framework_executor_from_approval_checks() {
+        var context = aiServiceContext();
+        var service = context.toolService;
+        service.tools(List.<Object>of(new Bank()));
+        service.toolApprovalEnabled(true);
+        var tools = ToolServiceContext.builder()
+                .methodKey("chat")
+                .availableTools(List.of(CREDIT))
+                .effectiveTools(List.of(CREDIT))
+                .toolExecutors(Map.of("credit", service.toolExecutors().get("credit")))
+                .build();
+
+        assertThatThrownBy(() -> runLoop(context, tools, call("1", "credit")))
+                .isInstanceOf(UnsupportedFeatureException.class)
+                .hasMessageContaining("executor but no AiServiceTool");
+        assertThat(calls).isEmpty();
+    }
 
     @Test
     void each_framework_built_context_should_roll_back_with_the_compensating_action_of_its_own_tool() {

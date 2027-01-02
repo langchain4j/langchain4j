@@ -5,6 +5,7 @@ import static dev.langchain4j.internal.ValidationUtils.ensureConsistentSizes;
 import static dev.langchain4j.internal.ValidationUtils.ensureEq;
 import static dev.langchain4j.internal.ValidationUtils.ensureGreaterThanZero;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNegative;
+import static dev.langchain4j.internal.ValidationUtils.ensureNotNullAndNoNullElements;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -106,6 +107,39 @@ class ValidationUtilsTest implements WithAssertions {
         list.add(1, null);
         assertThatExceptionOfType(IllegalArgumentException.class)
                 .isThrownBy(() -> ValidationUtils.ensureNoNullElements(list, "guardrails"))
+                .withMessage("guardrails[1] cannot be null");
+    }
+
+    @Test
+    void ensure_not_null_and_no_null_elements_returns_the_original_collection() {
+        var list = List.of("a", "b");
+
+        assertThat(ensureNotNullAndNoNullElements(list, "guardrails"))
+                .isSameAs(list);
+    }
+
+    @Test
+    void ensure_not_null_and_no_null_elements_accepts_an_empty_collection() {
+        var empty = List.of();
+
+        assertThat(ensureNotNullAndNoNullElements(empty, "guardrails"))
+                .isSameAs(empty);
+    }
+
+    @Test
+    void ensure_not_null_and_no_null_elements_rejects_a_null_collection() {
+        assertThatExceptionOfType(IllegalArgumentException.class)
+                .isThrownBy(() -> ensureNotNullAndNoNullElements(null, "guardrails"))
+                .withMessage("guardrails cannot be null");
+    }
+
+    @Test
+    void ensure_not_null_and_no_null_elements_reports_the_null_element_index() {
+        var list = new ArrayList<>(List.of("a", "b"));
+        list.add(1, null);
+
+        assertThatExceptionOfType(IllegalArgumentException.class)
+                .isThrownBy(() -> ensureNotNullAndNoNullElements(list, "guardrails"))
                 .withMessage("guardrails[1] cannot be null");
     }
 

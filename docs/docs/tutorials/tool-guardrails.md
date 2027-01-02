@@ -1089,6 +1089,7 @@ futures of the tool guardrails that are still running are canceled: those of the
 the tool does not start, and those of the output guardrails once the tool has finished. A running tool is not
 interrupted. The rollback of a tool that ran successfully does not wait for its output guardrails, and its
 compensating action receives the result of the tool as it ran.
+If you cancel while a blocking input guardrail is running, the tool does not start even if validation succeeds.
 
 ## Unit Testing Tool Guardrails
 

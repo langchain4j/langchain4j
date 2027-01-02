@@ -1,35 +1,52 @@
 package dev.langchain4j.service;
 
 import static dev.langchain4j.service.StreamingTestModels.streamingOnCallingThread;
+import static dev.langchain4j.test.mock.MockChatModel.toolCall;
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.guardrail.InputGuardrail;
 import dev.langchain4j.guardrail.InputGuardrailException;
 import dev.langchain4j.guardrail.InputGuardrailResult;
 import dev.langchain4j.internal.CurrentInvocation;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
+import dev.langchain4j.model.chat.StreamingChatModel;
+import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import dev.langchain4j.observability.api.event.AiServiceCancelledEvent;
 import dev.langchain4j.observability.api.event.AiServiceErrorEvent;
 import dev.langchain4j.observability.api.listener.AiServiceCancelledListener;
 import dev.langchain4j.observability.api.listener.AiServiceErrorListener;
 import dev.langchain4j.test.mock.MockStreamingChatModel;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.Isolated;
 
 /**
  * A failure that happens when a {@link TokenStream} method of an AI Service is called, before the stream starts, is
  * passed to {@link TokenStream#onError} when the stream is started: the method call does not throw it.
  */
+// Swaps System.err to read the log, which is process-wide. @Isolated already runs the class alone.
+@Isolated
 class AiServiceTokenStreamEarlyFailuresTest {
 
     interface Assistant {
@@ -60,6 +77,8 @@ class AiServiceTokenStreamEarlyFailuresTest {
         }
     }
 
+    private final IllegalArgumentException modelFailure = new IllegalArgumentException("direct model failure");
+    private final AtomicInteger responses = new AtomicInteger();
     private final MockStreamingChatModel model = MockStreamingChatModel.thatResponds("unused");
     private final List<Throwable> errors = new CopyOnWriteArrayList<>();
     private final List<AiServiceErrorEvent> errorEvents = new CopyOnWriteArrayList<>();
@@ -214,6 +233,141 @@ class AiServiceTokenStreamEarlyFailuresTest {
         assertThatThrownBy(tokenStream::start).hasMessage("the error handler failed");
         assertThat(errors).singleElement().isInstanceOf(InputGuardrailException.class);
         assertThat(model.requests()).isEmpty();
+    }
+
+    @Test
+    void start_rethrows_the_error_handler_failure_for_an_inline_tool_loop_failure() {
+        var failure = new IllegalStateException("error handler failed");
+        var assistant = AiServices.builder(Assistant.class)
+                .streamingChatModel(streamingOnCallingThread(MockStreamingChatModel.thatCallsTool("missing", Map.of())))
+                .build();
+        var stream = assistant.chat("Call a tool")
+                .onError(error -> {
+                    errors.add(error);
+                    throw failure;
+                });
+
+        assertThatThrownBy(stream::start).isSameAs(failure);
+        assertThat(errors)
+                .singleElement()
+                .satisfies(error -> assertThat(error)
+                        .isExactlyInstanceOf(RuntimeException.class)
+                        .hasMessageContaining("missing"));
+    }
+
+    @Test
+    void a_late_tool_loop_failure_logs_the_error_handler_failure_without_throwing_it_to_the_model() throws Exception {
+        var controlledModel = new AiServiceTokenStreamTest.HandDrivenStreamingChatModel();
+        var assistant = AiServices.builder(Assistant.class)
+                .streamingChatModel(controlledModel)
+                .build();
+        assistant.chat("Call a tool")
+                .onError(error -> {
+                    errors.add(error);
+                    throw new IllegalStateException("error handler failed");
+                })
+                .start();
+        var handler = controlledModel.nextCall();
+        var response = ChatResponse.builder()
+                .aiMessage(AiMessage.from(toolCall("missing", Map.of())))
+                .build();
+
+        var log = captureErrorLog(() -> CompletableFuture.runAsync(() -> handler.onCompleteResponse(response))
+                .orTimeout(5, SECONDS)
+                .join());
+        assertThat(log)
+                .contains("ERROR", "error handler failed")
+                .containsOnlyOnce("...the following error happened");
+        assertThat(errors)
+                .singleElement()
+                .satisfies(error -> assertThat(error)
+                        .isExactlyInstanceOf(RuntimeException.class)
+                        .hasMessageContaining("missing"));
+    }
+
+    @Test
+    void ignore_errors_logs_a_direct_model_failure_once_without_delivering_a_response() {
+        var stream = streamThrowingDirectly().ignoreErrors();
+
+        var log = captureErrorLog(stream::start);
+
+        assertThat(log)
+                .contains("WARN", "direct model failure")
+                .containsOnlyOnce("Ignored error");
+        assertThat(responses).hasValue(0);
+    }
+
+    @Test
+    void start_delivers_a_direct_model_failure_to_the_error_handler_once() {
+        var stream = streamThrowingDirectly().onError(errors::add);
+
+        assertThatCode(stream::start).doesNotThrowAnyException();
+        assertThat(errors)
+                .singleElement()
+                .isSameAs(modelFailure);
+        assertThat(responses).hasValue(0);
+    }
+
+    @Test
+    void start_rethrows_the_error_handler_failure_after_a_direct_model_failure() {
+        var handlerFailure = new IllegalStateException("handler failure");
+        var stream = streamThrowingDirectly().onError(error -> {
+            errors.add(error);
+            throw handlerFailure;
+        });
+
+        assertThatThrownBy(stream::start).isSameAs(handlerFailure);
+        assertThat(errors)
+                .singleElement()
+                .isSameAs(modelFailure);
+        assertThat(responses).hasValue(0);
+    }
+
+    @Test
+    void a_model_completion_exception_reaches_the_listener_and_callback_unchanged() throws Exception {
+        var failure = new CompletionException(modelFailure);
+        var controlled = new AiServiceTokenStreamTest.HandDrivenStreamingChatModel();
+        AiServices.builder(Assistant.class)
+                .streamingChatModel(controlled)
+                .registerListener((AiServiceErrorListener) errorEvents::add)
+                .build()
+                .chat("Hello")
+                .onError(errors::add)
+                .start();
+
+        controlled.nextCall().onError(failure);
+
+        assertThat(errors)
+                .singleElement()
+                .isSameAs(failure);
+        assertThat(errorEvents)
+                .singleElement()
+                .satisfies(event -> assertThat(event.error()).isSameAs(failure));
+    }
+
+    @Test
+    void a_fatal_error_handler_failure_propagates_to_the_delivering_thread() throws Exception {
+        var fatal = new StackOverflowError("simulated");
+        // Expose the adapter directly, outside the default chat() method's handler guard.
+        var controlled = new AiServiceTokenStreamTest.HandDrivenStreamingChatModel() {
+            @Override
+            public void chat(ChatRequest request, StreamingChatResponseHandler handler) {
+                doChat(request, handler);
+            }
+        };
+        AiServices.builder(Assistant.class)
+                .streamingChatModel(controlled)
+                .build()
+                .chat("Hello")
+                .onError(error -> {
+                    errors.add(error);
+                    throw fatal;
+                })
+                .start();
+        var handler = controlled.nextCall();
+
+        assertThatThrownBy(() -> handler.onError(modelFailure)).isSameAs(fatal);
+        assertThat(errors).containsExactly(modelFailure);
     }
 
     @Test
@@ -398,7 +552,34 @@ class AiServiceTokenStreamEarlyFailuresTest {
     }
 
     @SuppressWarnings("unchecked")
-    private static <E extends Throwable> RuntimeException sneakyThrow(Throwable throwable) throws E {
+    static <E extends Throwable> RuntimeException sneakyThrow(Throwable throwable) throws E {
         throw (E) throwable; // like a checked exception thrown from Kotlin, which does not declare it
+    }
+
+    private TokenStream streamThrowingDirectly() {
+        var throwingModel = new StreamingChatModel() {
+            @Override
+            public void chat(ChatRequest request, StreamingChatResponseHandler handler) {
+                throw modelFailure;
+            }
+        };
+        return AiServices.builder(Assistant.class)
+                .streamingChatModel(throwingModel)
+                .build()
+                .chat("Hello")
+                .onPartialResponse(partial -> responses.incrementAndGet())
+                .onCompleteResponse(response -> responses.incrementAndGet());
+    }
+
+    static String captureErrorLog(Runnable action) {
+        var original = System.err;
+        var captured = new ByteArrayOutputStream();
+        try (var output = new PrintStream(captured, true, StandardCharsets.UTF_8)) {
+            System.setErr(output);
+            action.run();
+        } finally {
+            System.setErr(original);
+        }
+        return captured.toString(StandardCharsets.UTF_8);
     }
 }

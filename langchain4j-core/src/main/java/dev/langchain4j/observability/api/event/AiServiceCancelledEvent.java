@@ -12,7 +12,11 @@ import dev.langchain4j.observability.event.DefaultAiServiceCancelledEvent;
  * that receives a context, such as {@code onPartialResponseWithContext}. It means that cancellation was requested: the
  * model provider or a tool may still finish work that was already running. A cancelled invocation fires neither
  * {@link AiServiceCompletedEvent} nor {@link AiServiceErrorEvent}. Events of work that was already running when the
- * invocation was cancelled (for example a {@link ToolExecutedEvent}) can still arrive after this event.
+ * invocation was canceled (for example a {@link ToolExecutedEvent}) can still arrive after this event.
+ * <p>
+ * When a future or publisher resumes a tool approval, cancellation fires this event only if the resume
+ * has fired {@link AiServiceStartedEvent} and no terminal event has won the race. Cancellation during
+ * the preliminary suspension check fires neither event.
  *
  * @since 1.23.0
  */

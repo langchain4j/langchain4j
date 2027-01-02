@@ -2,6 +2,7 @@ package dev.langchain4j.service;
 
 import dev.langchain4j.exception.UnsupportedFeatureException;
 import dev.langchain4j.model.chat.response.StreamingHandle;
+import java.util.concurrent.CompletableFuture;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -20,38 +21,39 @@ final class TokenStreamCancellation {
     // Written under the monitor of lock.
     private volatile boolean cancelled;
     private boolean ended;
-    private @Nullable AiServiceStreamingResponseHandler roundInProgress;
+    private @Nullable Runnable cancellationHandler;
+    private final CompletableFuture<Void> signal = new CompletableFuture<>();
     private @Nullable StreamingHandle modelHandle;
     // The thread that runs start(), until start() returns.
     private @Nullable Thread startingThread;
     private @Nullable Throwable errorHandlerFailure;
 
-    /**
-     * Cancels the run, once: cancels the model call in progress, when the model gave a handle for it, then lets the
-     * round in progress settle (see {@link AiServiceStreamingResponseHandler#cancelRound()}), which ends the run.
-     * Before the first round there is nothing to settle: the run is only marked, and {@link TokenStream#start()} ends
-     * it instead of starting it. Does nothing when the run has ended: it completed, it failed (also when
-     * {@link TokenStream#start()} threw), or it was cancelled already.
-     */
+    CompletableFuture<Void> signal() {
+        return signal;
+    }
+
     void cancel() {
-        AiServiceStreamingResponseHandler round;
+        Runnable notify;
         StreamingHandle handle;
         synchronized (lock) {
             if (ended || cancelled) {
                 return;
             }
             cancelled = true;
-            round = roundInProgress;
+            notify = cancellationHandler;
             handle = modelHandle;
-            ended = (round != null);
+            ended = notify != null;
+            cancellationHandler = null;
+            modelHandle = null;
         }
         try {
+            signal.cancel(true);
             if (handle != null) {
                 cancelModelCall(handle);
             }
         } finally {
-            if (round != null) {
-                round.cancelRound();
+            if (notify != null) {
+                notify.run();
             }
         }
     }
@@ -75,10 +77,12 @@ final class TokenStreamCancellation {
             ended = true;
             // nothing is cancelled once the run has ended: the round and the model call are not kept from the garbage
             // collector by a TokenStream that the application keeps
-            roundInProgress = null;
+            cancellationHandler = null;
             modelHandle = null;
-            return true;
         }
+        // Release runner continuations even when the caller retains a completed stream.
+        signal.complete(null);
+        return true;
     }
 
     /**
@@ -139,18 +143,12 @@ final class TokenStreamCancellation {
         throw new RuntimeException(failure);
     }
 
-    /**
-     * Makes {@code round} the round in progress, which is the one a cancellation settles, before its model is called.
-     *
-     * @return {@code false} when the run was cancelled: the round does not start
-     */
-    boolean startRound(AiServiceStreamingResponseHandler round) {
+    boolean registerCancellationHandler(Runnable handler) {
         synchronized (lock) {
             if (cancelled) {
                 return false;
             }
-            roundInProgress = round;
-            modelHandle = null; // also when a model streamed something more after its complete response
+            cancellationHandler = handler;
             return true;
         }
     }
@@ -174,14 +172,12 @@ final class TokenStreamCancellation {
      */
     boolean keepModelHandle(StreamingHandle handle) {
         synchronized (lock) {
-            if (!cancelled) {
+            if (!cancelled && !ended) {
                 modelHandle = handle;
                 return true;
             }
         }
-        if (!handle.isCancelled()) {
-            cancelModelCall(handle);
-        }
+        cancelModelCall(handle);
         return false;
     }
 
@@ -189,11 +185,26 @@ final class TokenStreamCancellation {
      * Cancels the model call of {@code handle}. A model that cannot cancel its call goes on streaming, and nothing of
      * it is delivered any more: the run is cancelled all the same.
      */
-    private static void cancelModelCall(StreamingHandle handle) {
+    static void cancelModelCall(StreamingHandle handle) {
         try {
-            handle.cancel();
+            if (!handle.isCancelled()) {
+                handle.cancel();
+            }
         } catch (UnsupportedFeatureException e) {
             LOG.debug("The model call goes on: its model cannot cancel it", e);
+        } catch (RuntimeException failure) {
+            LOG.warn("Failed to cancel the model call", failure);
+        }
+    }
+
+    void stopModelCall() {
+        StreamingHandle handle;
+        synchronized (lock) {
+            handle = modelHandle;
+            modelHandle = null;
+        }
+        if (handle != null) {
+            cancelModelCall(handle);
         }
     }
 }

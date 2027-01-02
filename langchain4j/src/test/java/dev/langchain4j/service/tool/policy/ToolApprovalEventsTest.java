@@ -104,6 +104,29 @@ class ToolApprovalEventsTest {
     }
 
     @ParameterizedTest
+    @EnumSource(value = Mode.class, names = {"BLOCKING", "ASYNC"})
+    void a_resume_that_fails_its_claim_reports_the_start_before_the_error(Mode mode) {
+        var model = model(mode, AiMessage.from(toolCall("transfer", Map.of("to", "Bob"))));
+        var events = new CopyOnWriteArrayList<String>();
+        var service = ToolApprovalHarness.service(mode, model, services -> services.tools(bank)
+                .registerListeners(
+                        (AiServiceStartedListener) event -> events.add("started"),
+                        (AiServiceErrorListener) event -> events.add("error")));
+        var response = service.chat("Pay Bob")
+                .suspension()
+                .approveAll();
+        events.clear();
+
+        var attempt = ToolRoundDecider.whileClaimed(response, () -> service.resume(response));
+
+        assertThat(attempt.failure())
+                .isInstanceOf(ToolApprovalStateException.class)
+                .hasMessageContaining("Another resume");
+        assertThat(events).containsExactly("started", "error");
+        assertThat(bank.calls).isEmpty();
+    }
+
+    @ParameterizedTest
     @EnumSource(Mode.class)
     void each_outcome_is_reported_with_its_texts_and_only_the_calls_that_ran_are_reported_as_executed(Mode mode) {
         Model model = model(

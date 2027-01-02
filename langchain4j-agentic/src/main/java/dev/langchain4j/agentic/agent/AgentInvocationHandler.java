@@ -117,7 +117,7 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent,
     private void suspendWhenAToolReadsAPendingResponse() {
         ToolExecutionErrorHandler errorHandler = context.toolService.executionErrorHandler();
         ToolExecutionErrorHandler asyncErrorHandler = context.toolService.asyncExecutionErrorHandler();
-        context.toolService.executionErrorHandler((error, errorContext) -> {
+        ToolExecutionErrorHandler suspendingErrorHandler = (error, errorContext) -> {
             try {
                 AgentUtil.rethrowSuspension(error);
             } catch (AgenticSystemSuspendedException suspension) {
@@ -129,7 +129,14 @@ public class AgentInvocationHandler implements InvocationHandler, InternalAgent,
             Type returnType = errorContext.invocationContext().methodReturnType();
             return (returnsAFutureOrAPublisher(returnType) ? asyncErrorHandler : errorHandler)
                     .handle(error, errorContext);
-        });
+        };
+        context.toolService.executionErrorHandler(suspendingErrorHandler);
+        // building the AI service captured its error handlers in the configuration of the tool loop
+        if (context.toolLoopConfig != null) {
+            context.toolLoopConfig = context.toolLoopConfig.toBuilder()
+                    .executionErrorHandler(suspendingErrorHandler)
+                    .build();
+        }
     }
 
     private static boolean returnsAFutureOrAPublisher(Type returnType) {

@@ -94,20 +94,17 @@ class ToolExecutionRoundAsyncFailuresTest {
     }
 
     @Test
-    void compensate_collected_round_async_fails_its_future_for_a_null_round() {
+    void compensate_if_needed_async_fails_its_future_for_a_null_round() {
         var toolService = new ToolService();
         toolService.compensateOnToolErrors(true);
 
-        assertThat(toolService.compensateCollectedRoundAsync(
+        assertThat(toolService.compensateIfNeededAsync(
                         null,
-                        List.of(),
+                        new ToolService.ToolResultsOutcome(true, List.of(), List.of()),
                         toolService.newCompensableExecutionsAccumulator(),
-                        true,
                         null,
                         List.of(),
                         INVOCATION,
-                        null,
-                        null,
                         null))
                 .failsWithin(Duration.ofSeconds(5))
                 .withThrowableThat()

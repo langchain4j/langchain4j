@@ -126,6 +126,10 @@ public abstract class AbstractGuardrailService implements GuardrailService {
         return this.outputGuardrails.executeAsync(method, request);
     }
 
+    Optional<OutputGuardrailExecutor> outputGuardrailExecutor(Object method) {
+        return outputGuardrails.executor(method);
+    }
+
     @Override
     public <MethodKey> boolean hasInputGuardrails(MethodKey method) {
         return this.inputGuardrails.hasGuardrails(method);
