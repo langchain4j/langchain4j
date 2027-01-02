@@ -33,7 +33,6 @@ import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.IllegalConfigurationException;
 import dev.langchain4j.service.ParameterNameResolver;
 import dev.langchain4j.service.memory.ChatMemoryAccess;
-import java.io.File;
 import java.lang.reflect.Field;
 import java.lang.reflect.GenericArrayType;
 import java.lang.reflect.Modifier;
@@ -41,28 +40,14 @@ import java.lang.reflect.Parameter;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.RecordComponent;
 import java.lang.reflect.Type;
-import java.net.URI;
-import java.net.URL;
-import java.nio.file.Path;
-import java.time.ZoneId;
-import java.time.temporal.TemporalAccessor;
-import java.time.temporal.TemporalAmount;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Currency;
-import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
-import java.util.OptionalDouble;
-import java.util.OptionalInt;
-import java.util.OptionalLong;
 import java.util.Set;
-import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
@@ -373,10 +358,7 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
             return typeDescription(clazz.getComponentType(), visiting) + "[]";
         }
 
-        if (isSimpleType(clazz)
-                || clazz == Object.class
-                || Collection.class.isAssignableFrom(clazz)
-                || Map.class.isAssignableFrom(clazz)) {
+        if (isSimpleType(clazz) || Collection.class.isAssignableFrom(clazz) || Map.class.isAssignableFrom(clazz)) {
             return clazz.getSimpleName();
         }
 
@@ -384,28 +366,7 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
     }
 
     private static boolean isSimpleType(Class<?> type) {
-        return type.isPrimitive()
-                || type.isEnum()
-                || CharSequence.class.isAssignableFrom(type)
-                || type == Boolean.class
-                || type == Character.class
-                || Number.class.isAssignableFrom(type)
-                || TemporalAccessor.class.isAssignableFrom(type)
-                || TemporalAmount.class.isAssignableFrom(type)
-                || ZoneId.class.isAssignableFrom(type)
-                || Date.class.isAssignableFrom(type)
-                || type == UUID.class
-                || type == URI.class
-                || type == URL.class
-                || type == Locale.class
-                || type == Currency.class
-                || type == File.class
-                || Path.class.isAssignableFrom(type)
-                || type == Class.class
-                || type == Optional.class
-                || type == OptionalInt.class
-                || type == OptionalLong.class
-                || type == OptionalDouble.class;
+        return type.isPrimitive() || type.isEnum() || type.getName().startsWith("java.");
     }
 
     private static String objectDescription(Class<?> type, Set<Class<?>> visiting) {
@@ -474,7 +435,8 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
         }
         collectFields(type.getSuperclass(), fields);
         for (Field field : type.getDeclaredFields()) {
-            if (Modifier.isStatic(field.getModifiers()) || field.isSynthetic()) {
+            int modifiers = field.getModifiers();
+            if (Modifier.isStatic(modifiers) || Modifier.isTransient(modifiers) || field.isSynthetic()) {
                 continue;
             }
             fields.removeIf(inherited -> inherited.getName().equals(field.getName()));
@@ -663,7 +625,9 @@ public class SupervisorPlanner implements Planner, ChatMemoryAccessProvider {
                 // as for the other agents: the planner agent was asked, and its answer is what the supervisor goes on
                 // with
                 LOG.error(
-                        "Failed to record the chat memory of the supervisor '{}' in its AgenticScope", supervisorName, e);
+                        "Failed to record the chat memory of the supervisor '{}' in its AgenticScope",
+                        supervisorName,
+                        e);
             }
         }
     }

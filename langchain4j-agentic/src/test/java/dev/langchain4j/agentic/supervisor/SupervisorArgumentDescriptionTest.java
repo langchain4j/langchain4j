@@ -12,6 +12,8 @@ import dev.langchain4j.service.V;
 import java.io.File;
 import java.io.Serializable;
 import java.lang.reflect.Type;
+import java.math.BigDecimal;
+import java.net.InetAddress;
 import java.net.URI;
 import java.net.URL;
 import java.nio.file.Path;
@@ -19,13 +21,18 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.Currency;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.TimeZone;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -210,6 +217,51 @@ class SupervisorArgumentDescriptionTest {
         }
     }
 
+    enum Priority {
+        LOW,
+        HIGH
+    }
+
+    static class CustomStringList extends ArrayList<String> {}
+
+    static class CustomMap extends HashMap<String, Integer> {}
+
+    static class CustomGenericList<T> extends ArrayList<T> {}
+
+    static class CustomGenericMap<K, V> extends HashMap<K, V> {}
+
+    static class TransientHolder {
+
+        private final String name;
+        private transient String cachedSummary;
+        private transient TransientHolder selfRef;
+
+        TransientHolder(String name) {
+            this.name = name;
+        }
+    }
+
+    static class TransientBase {
+
+        private final String id;
+        private transient String secret;
+
+        TransientBase(String id) {
+            this.id = id;
+        }
+    }
+
+    static class TransientChild extends TransientBase {
+
+        private final int version;
+        private transient Object runtimeCache;
+
+        TransientChild(String id, int version) {
+            super(id);
+            this.version = version;
+        }
+    }
+
     record AnnotatedPoint(@V("custom_x") int x, int y) {
 
         AnnotatedPoint(int x) {
@@ -218,7 +270,14 @@ class SupervisorArgumentDescriptionTest {
     }
 
     @SuppressWarnings("unused")
-    private static void optionalSignatures(Optional<String> text, Optional<LocalDate> date) {}
+    private static void genericSignatures(
+            Optional<String> text,
+            Optional<LocalDate> date,
+            CompletableFuture<String> future,
+            Class<String> type,
+            Optional<String>[] notes,
+            CustomGenericList<String> genericItems,
+            CustomGenericMap<String, Integer> genericCounts) {}
 
     interface ComplexArgSubAgent {
 
@@ -227,6 +286,7 @@ class SupervisorArgumentDescriptionTest {
                 @V("startDate") LocalDate startDate,
                 @V("note") Optional<String> note,
                 @V("doc") SelfConst doc,
+                @V("holder") TransientHolder holder,
                 @V("node") TreeNode node);
     }
 
@@ -255,7 +315,7 @@ class SupervisorArgumentDescriptionTest {
     }
 
     @Test
-    void should_describe_jdk_value_and_optional_types_without_recursing() throws NoSuchMethodException {
+    void should_describe_java_package_and_simple_types_without_recursing() throws NoSuchMethodException {
         assertThat(SupervisorPlanner.argumentDescription(LocalDate.class, "date"))
                 .isEqualTo("date: LocalDate");
         assertThat(SupervisorPlanner.argumentDescription(Instant.class, "at")).isEqualTo("at: Instant");
@@ -277,24 +337,63 @@ class SupervisorArgumentDescriptionTest {
         assertThat(SupervisorPlanner.argumentDescription(Optional.class, "opt")).isEqualTo("opt: Optional");
         assertThat(SupervisorPlanner.argumentDescription(OptionalInt.class, "optInt"))
                 .isEqualTo("optInt: OptionalInt");
+        assertThat(SupervisorPlanner.argumentDescription(Pattern.class, "pattern"))
+                .isEqualTo("pattern: Pattern");
+        assertThat(SupervisorPlanner.argumentDescription(InetAddress.class, "host"))
+                .isEqualTo("host: InetAddress");
+        assertThat(SupervisorPlanner.argumentDescription(TimeZone.class, "tz")).isEqualTo("tz: TimeZone");
+        assertThat(SupervisorPlanner.argumentDescription(BigDecimal.class, "amount"))
+                .isEqualTo("amount: BigDecimal");
+        assertThat(SupervisorPlanner.argumentDescription(Object.class, "anything"))
+                .isEqualTo("anything: Object");
+        assertThat(SupervisorPlanner.argumentDescription(LocalDate[].class, "dates"))
+                .isEqualTo("dates: LocalDate[]");
+        assertThat(SupervisorPlanner.argumentDescription(Priority.class, "priority"))
+                .isEqualTo("priority: Priority");
+        assertThat(SupervisorPlanner.argumentDescription(CustomStringList.class, "items"))
+                .isEqualTo("items: CustomStringList");
+        assertThat(SupervisorPlanner.argumentDescription(CustomMap.class, "counts"))
+                .isEqualTo("counts: CustomMap");
 
         Type[] genericTypes = SupervisorArgumentDescriptionTest.class
-                .getDeclaredMethod("optionalSignatures", Optional.class, Optional.class)
+                .getDeclaredMethod(
+                        "genericSignatures",
+                        Optional.class,
+                        Optional.class,
+                        CompletableFuture.class,
+                        Class.class,
+                        Optional[].class,
+                        CustomGenericList.class,
+                        CustomGenericMap.class)
                 .getGenericParameterTypes();
         assertThat(SupervisorPlanner.argumentDescription(genericTypes[0], "text"))
                 .isEqualTo("text: Optional<String>");
         assertThat(SupervisorPlanner.argumentDescription(genericTypes[1], "date"))
                 .isEqualTo("date: Optional<LocalDate>");
+        assertThat(SupervisorPlanner.argumentDescription(genericTypes[2], "future"))
+                .isEqualTo("future: CompletableFuture<String>");
+        assertThat(SupervisorPlanner.argumentDescription(genericTypes[3], "type"))
+                .isEqualTo("type: Class<String>");
+        assertThat(SupervisorPlanner.argumentDescription(genericTypes[4], "notes"))
+                .isEqualTo("notes: Optional<String>[]");
+        assertThat(SupervisorPlanner.argumentDescription(genericTypes[5], "genericItems"))
+                .isEqualTo("genericItems: CustomGenericList<String>");
+        assertThat(SupervisorPlanner.argumentDescription(genericTypes[6], "genericCounts"))
+                .isEqualTo("genericCounts: CustomGenericMap<String, Integer>");
     }
 
     @Test
-    void should_exclude_static_and_synthetic_fields() {
+    void should_exclude_static_transient_and_synthetic_fields() {
         assertThat(SupervisorPlanner.argumentDescription(SelfConst.class, "doc"))
                 .isEqualTo("doc: {name: String}");
         assertThat(SupervisorPlanner.argumentDescription(StaticShadowingSub.class, "sub"))
                 .isEqualTo("sub: {title: String, active: boolean}");
         assertThat(SupervisorPlanner.argumentDescription(NonStaticInner.class, "inner"))
                 .isEqualTo("inner: {label: String}");
+        assertThat(SupervisorPlanner.argumentDescription(TransientHolder.class, "holder"))
+                .isEqualTo("holder: {name: String}");
+        assertThat(SupervisorPlanner.argumentDescription(TransientChild.class, "child"))
+                .isEqualTo("child: {id: String, version: int}");
     }
 
     @Test
@@ -341,8 +440,11 @@ class SupervisorArgumentDescriptionTest {
         assertThat(card).contains("startDate: LocalDate");
         assertThat(card).contains("note: Optional<String>");
         assertThat(card).contains("doc: {name: String}");
+        assertThat(card).contains("holder: {name: String}");
         assertThat(card).contains("node: {label: String, parent: TreeNode}");
         assertThat(card).doesNotContain("serialVersionUID");
         assertThat(card).doesNotContain("DEFAULT");
+        assertThat(card).doesNotContain("cachedSummary");
+        assertThat(card).doesNotContain("selfRef");
     }
 }
