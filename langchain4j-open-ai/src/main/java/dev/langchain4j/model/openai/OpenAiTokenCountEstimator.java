@@ -31,7 +31,7 @@ import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
  */
 public class OpenAiTokenCountEstimator implements TokenCountEstimator {
 
-    private static final EncodingRegistry ENCODING_REGISTRY = Encodings.newDefaultEncodingRegistry();
+    private static final EncodingRegistry ENCODING_REGISTRY = Encodings.newLazyEncodingRegistry();
 
     private final String modelName;
     private final Encoding encoding;
