@@ -495,6 +495,10 @@ your method.
 | Primitive / boxed primitive  | type-specific conversion | `"10"`, `"3.14"`, `"true"`               |
 | `enum`                       | enum constant name       | `defaultValue = "EUR"`                   |
 | `UUID`                       | `UUID.fromString`        | `"550e8400-e29b-41d4-a716-446655440000"` |
+| `URI`, `URL`                 | `URI.create`             | `"https://example.com/docs"`             |
+| `Locale`                     | BCP 47 language tag      | `"en-US"`                                |
+| `Currency`                   | ISO 4217 currency code   | `"EUR"`                                  |
+| `Path`                       | `Path.of`                | `"reports/summary.txt"`                  |
 | `BigDecimal`, `BigInteger`   | numeric literal          | `"1.5"`, `"100"`                         |
 | `List<T>` / `Set<T>` / array | JSON array               | `"[\"a\",\"b\"]"`, `"[1,2,3]"`           |
 | `Map<K,V>`                   | JSON object              | `"{\"a\":1,\"b\":2}"`                    |

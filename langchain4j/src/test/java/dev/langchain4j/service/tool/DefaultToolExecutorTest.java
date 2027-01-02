@@ -20,10 +20,15 @@ import dev.langchain4j.invocation.InvocationContext;
 import java.lang.reflect.Method;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.net.URI;
+import java.net.URL;
+import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Currency;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -530,6 +535,138 @@ class DefaultToolExecutorTest implements WithAssertions {
                 assertThat(toolExecutor.execute(request, "DEFAULT")).isEqualTo("3");
             }
         }
+    }
+
+    private static class LinkTool {
+
+        @Tool
+        public String uri(URI arg0) {
+            return arg0.getHost() + " " + arg0.getPath();
+        }
+
+        @Tool
+        public String url(URL arg0) {
+            return arg0.getProtocol() + " " + arg0.getHost();
+        }
+
+        @Tool
+        public String uriWithDefault(@P(value = "link", defaultValue = "https://example.com/home") URI arg0) {
+            return arg0.toString();
+        }
+    }
+
+    @Test
+    void should_execute_tool_with_uri_argument() throws NoSuchMethodException {
+        assertThat(executeLinkTool("uri", URI.class, "{\"arg0\": \"https://example.com/docs\"}"))
+                .isEqualTo("example.com /docs");
+    }
+
+    @Test
+    void should_execute_tool_with_url_argument() throws NoSuchMethodException {
+        assertThat(executeLinkTool("url", URL.class, "{\"arg0\": \"https://example.com/docs\"}"))
+                .isEqualTo("https example.com");
+    }
+
+    @Test
+    void should_use_default_value_for_missing_uri_argument() throws NoSuchMethodException {
+        assertThat(executeLinkTool("uriWithDefault", URI.class, "{}")).isEqualTo("https://example.com/home");
+    }
+
+    private static String executeLinkTool(String name, Class<?> parameterType, String arguments)
+            throws NoSuchMethodException {
+        ToolExecutionRequest request = ToolExecutionRequest.builder()
+                .id("1")
+                .name(name)
+                .arguments(arguments)
+                .build();
+
+        DefaultToolExecutor executor =
+                new DefaultToolExecutor(new LinkTool(), LinkTool.class.getDeclaredMethod(name, parameterType));
+
+        return executor.execute(request, "DEFAULT");
+    }
+
+    private static class TextValueTool {
+
+        @Tool
+        public String locale(Locale arg0) {
+            return arg0.getLanguage() + " " + arg0.getCountry();
+        }
+
+        @Tool
+        public String currency(Currency arg0) {
+            return arg0.getCurrencyCode() + " " + arg0.getDefaultFractionDigits();
+        }
+
+        @Tool
+        public String path(Path arg0) {
+            return String.valueOf(arg0.getFileName());
+        }
+
+        @Tool
+        public String localeWithDefault(@P(value = "locale", defaultValue = "fr-CA") Locale arg0) {
+            return arg0.toLanguageTag();
+        }
+
+        @Tool
+        public String currencyWithDefault(@P(value = "currency", defaultValue = "JPY") Currency arg0) {
+            return arg0.getCurrencyCode();
+        }
+
+        @Tool
+        public String pathWithDefault(@P(value = "path", defaultValue = "reports/summary.txt") Path arg0) {
+            return String.valueOf(arg0.getFileName());
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"en-US", "en_US"})
+    void should_execute_tool_with_locale_argument(String tag) throws NoSuchMethodException {
+        assertThat(executeTextValueTool("locale", Locale.class, "{\"arg0\": \"" + tag + "\"}"))
+                .isEqualTo("en US");
+    }
+
+    @Test
+    void should_execute_tool_with_currency_argument() throws NoSuchMethodException {
+        assertThat(executeTextValueTool("currency", Currency.class, "{\"arg0\": \"EUR\"}"))
+                .isEqualTo("EUR 2");
+    }
+
+    @Test
+    void should_execute_tool_with_path_argument() throws NoSuchMethodException {
+        assertThat(executeTextValueTool("path", Path.class, "{\"arg0\": \"reports/2026/summary.pdf\"}"))
+                .isEqualTo("summary.pdf");
+    }
+
+    @Test
+    void should_use_default_values_for_missing_locale_currency_and_path_arguments() throws NoSuchMethodException {
+        assertThat(executeTextValueTool("localeWithDefault", Locale.class, "{}"))
+                .isEqualTo("fr-CA");
+        assertThat(executeTextValueTool("currencyWithDefault", Currency.class, "{}"))
+                .isEqualTo("JPY");
+        assertThat(executeTextValueTool("pathWithDefault", Path.class, "{}")).isEqualTo("summary.txt");
+    }
+
+    @Test
+    void should_reject_invalid_locale_and_currency_arguments() {
+        assertThatExceptionOfType(IllegalArgumentException.class)
+                .isThrownBy(() -> coerceArgument("not a tag", "arg", Locale.class, null));
+        assertThatExceptionOfType(IllegalArgumentException.class)
+                .isThrownBy(() -> coerceArgument("XYZ", "arg", Currency.class, null));
+    }
+
+    private static String executeTextValueTool(String name, Class<?> parameterType, String arguments)
+            throws NoSuchMethodException {
+        ToolExecutionRequest request = ToolExecutionRequest.builder()
+                .id("1")
+                .name(name)
+                .arguments(arguments)
+                .build();
+
+        DefaultToolExecutor executor = new DefaultToolExecutor(
+                new TextValueTool(), TextValueTool.class.getDeclaredMethod(name, parameterType));
+
+        return executor.execute(request, "DEFAULT");
     }
 
     private static class CustomNamedTool {

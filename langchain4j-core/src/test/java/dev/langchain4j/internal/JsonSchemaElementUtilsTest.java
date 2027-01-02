@@ -18,16 +18,26 @@ import dev.langchain4j.model.chat.request.json.JsonReferenceSchema;
 import dev.langchain4j.model.chat.request.json.JsonSchemaElement;
 import dev.langchain4j.model.chat.request.json.JsonStringSchema;
 import dev.langchain4j.model.output.structured.Description;
+import java.net.URI;
+import java.net.URL;
+import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Currency;
 import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class JsonSchemaElementUtilsTest {
 
@@ -116,6 +126,92 @@ class JsonSchemaElementUtilsTest {
                 .isEqualTo(JsonObjectSchema.builder()
                         .addStringProperty("uuid", "String in a UUID format")
                         .required("uuid")
+                        .build());
+    }
+
+    @ParameterizedTest
+    @ValueSource(classes = {URI.class, URL.class})
+    void should_describe_uri_and_url_as_string(Class<?> clazz) {
+
+        // when
+        JsonSchemaElement jsonSchemaElement = jsonSchemaElementFrom(clazz, null, null, true, new LinkedHashMap<>());
+
+        // then
+        assertThat(jsonSchemaElement)
+                .isEqualTo(JsonStringSchema.builder()
+                        .description("String in a URI format")
+                        .build());
+    }
+
+    static class MyClassWithUri {
+
+        URI uri;
+
+        @Description("My URL")
+        URL url;
+    }
+
+    @Test
+    void should_describe_uri_and_url_fields_as_string() {
+
+        // when
+        JsonSchemaElement jsonSchemaElement =
+                jsonSchemaElementFrom(MyClassWithUri.class, null, null, true, new LinkedHashMap<>());
+
+        // then
+        assertThat(jsonSchemaElement)
+                .isEqualTo(JsonObjectSchema.builder()
+                        .addStringProperty("uri", "String in a URI format")
+                        .addStringProperty("url", "My URL")
+                        .required("uri", "url")
+                        .build());
+    }
+
+    @ParameterizedTest
+    @MethodSource
+    void should_describe_locale_currency_and_path_as_string(Class<?> clazz, String expectedDescription) {
+
+        // when
+        JsonSchemaElement jsonSchemaElement = jsonSchemaElementFrom(clazz, null, null, true, new LinkedHashMap<>());
+
+        // then
+        assertThat(jsonSchemaElement)
+                .isEqualTo(JsonStringSchema.builder()
+                        .description(expectedDescription)
+                        .build());
+    }
+
+    static Stream<Arguments> should_describe_locale_currency_and_path_as_string() {
+        return Stream.of(
+                Arguments.of(Locale.class, "String in a BCP 47 language tag format, for example en-US"),
+                Arguments.of(Currency.class, "String in an ISO 4217 currency code format, for example EUR"),
+                Arguments.of(Path.class, "String in a file system path format"));
+    }
+
+    static class MyClassWithLocaleCurrencyAndPath {
+
+        Locale locale;
+
+        @Description("My currency")
+        Currency currency;
+
+        Path path;
+    }
+
+    @Test
+    void should_describe_locale_currency_and_path_fields_as_string() {
+
+        // when
+        JsonSchemaElement jsonSchemaElement =
+                jsonSchemaElementFrom(MyClassWithLocaleCurrencyAndPath.class, null, null, true, new LinkedHashMap<>());
+
+        // then
+        assertThat(jsonSchemaElement)
+                .isEqualTo(JsonObjectSchema.builder()
+                        .addStringProperty("locale", "String in a BCP 47 language tag format, for example en-US")
+                        .addStringProperty("currency", "My currency")
+                        .addStringProperty("path", "String in a file system path format")
+                        .required("locale", "currency", "path")
                         .build());
     }
 

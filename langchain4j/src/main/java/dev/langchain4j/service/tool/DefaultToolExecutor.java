@@ -34,7 +34,13 @@ import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.net.MalformedURLException;
+import java.net.URI;
+import java.net.URL;
+import java.nio.file.Path;
 import java.util.Collection;
+import java.util.Currency;
+import java.util.IllformedLocaleException;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -444,7 +450,14 @@ public class DefaultToolExecutor implements ToolExecutor {
 
     static Object parseDefaultValue(
             String defaultValue, String parameterName, Class<?> parameterClass, Type parameterType) {
-        if (parameterClass == String.class || parameterClass.isEnum() || parameterClass == UUID.class) {
+        if (parameterClass == String.class
+                || parameterClass.isEnum()
+                || parameterClass == UUID.class
+                || parameterClass == URI.class
+                || parameterClass == URL.class
+                || parameterClass == Locale.class
+                || parameterClass == Currency.class
+                || parameterClass == Path.class) {
             return coerceArgument(defaultValue, parameterName, parameterClass, parameterType);
         }
         Object jsonParsed;
@@ -542,6 +555,36 @@ public class DefaultToolExecutor implements ToolExecutor {
 
         if (parameterClass == UUID.class) {
             return UUID.fromString(argument.toString());
+        }
+
+        if (parameterClass == URI.class) {
+            return URI.create(argument.toString());
+        }
+
+        if (parameterClass == URL.class) {
+            try {
+                return URI.create(argument.toString()).toURL();
+            } catch (MalformedURLException e) {
+                throw new IllegalArgumentException(e.getMessage(), e);
+            }
+        }
+
+        if (parameterClass == Locale.class) {
+            try {
+                return new Locale.Builder()
+                        .setLanguageTag(argument.toString().replace('_', '-'))
+                        .build();
+            } catch (IllformedLocaleException e) {
+                throw new IllegalArgumentException(e.getMessage(), e);
+            }
+        }
+
+        if (parameterClass == Currency.class) {
+            return Currency.getInstance(argument.toString());
+        }
+
+        if (parameterClass == Path.class) {
+            return Path.of(argument.toString());
         }
 
         if (argument instanceof String) {
