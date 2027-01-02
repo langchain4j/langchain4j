@@ -11,7 +11,7 @@ results over time.
 
 ## Testing or evaluation?
 
-Testing and evaluation answer different questions. [Testing](/tutorials/testing) checks that your code works.
+Testing and evaluation answer different questions. [Testing](testing.md) checks that your code works.
 Evaluation measures how good the answers are.
 
 | | Testing | Evaluation |
@@ -37,7 +37,7 @@ look at how often its answers are good:
   more times.
 - **Small differences are usually chance.** With few runs, a small difference between two pass rates says little. Run
   more times before you decide that a new model version, prompt or retrieval setup is better or worse.
-- **Keep the runs independent.** An AI Service with [chat memory](/tutorials/chat-memory) must start a new
+- **Keep the runs independent.** An AI Service with [chat memory](chat-memory.md) must start a new
   conversation in each run, for example with a new memory id.
 - **Check the judge first.** When a model judges the answers, run it on a few answers that you labelled yourself,
   including bad ones, and see whether it agrees with you.
@@ -48,7 +48,7 @@ In a Quarkus application, Quarkus LangChain4j has its own evaluation support, wh
 and reports the pass rates with a confidence interval: see
 [Testing AI-Infused Applications](https://docs.quarkiverse.io/quarkus-langchain4j/dev/testing.html).
 
-The [judges](/tutorials/testing#judging-answers-with-a-model) of the `langchain4j-test` module check an answer against
+The [judges](testing.md#judging-answers-with-a-model) of the `langchain4j-test` module check an answer against
 criteria written in natural language.
 [`Judge.evaluate(...)`](https://docs.langchain4j.dev/apidocs/dev/langchain4j/test/judge/Judge.html) returns their
 verdicts as values (`JudgeResponse.verdicts()`) instead of failing, so you can also use them to score answers. Judging

@@ -5,7 +5,6 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Type;
 import java.util.List;
 import java.util.Objects;
-import dev.langchain4j.agentic.agent.AgentInvocationException;
 import dev.langchain4j.agentic.agent.MissingArgumentException;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.planner.AgentArgument;
@@ -13,7 +12,6 @@ import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.AgenticSystemTopology;
 import dev.langchain4j.agentic.planner.Planner;
 import dev.langchain4j.agentic.scope.AgenticScope;
-import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 
 public abstract class AbstractAgentInvoker implements AgentInvoker, InternalAgent {
     protected final Method method;
@@ -87,16 +85,6 @@ public abstract class AbstractAgentInvoker implements AgentInvoker, InternalAgen
     @Override
     public AgentInvocationArguments toInvocationArguments(AgenticScope agenticScope) throws MissingArgumentException {
         return AgentUtil.agentInvocationArguments(agenticScope, arguments());
-    }
-
-    @Override
-    public Object invoke(
-            final DefaultAgenticScope agenticScope,
-            final Object agent,
-            final AgentInvocationArguments args,
-            final boolean compensated)
-            throws AgentInvocationException {
-        return AgentInvoker.super.invoke(agenticScope, agent, args, compensated);
     }
 
     @Override

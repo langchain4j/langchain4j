@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -242,6 +243,31 @@ class ToolExecutionResultMessageTest implements WithAssertions {
                 .build())
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Either text or contents must be provided");
+    }
+
+    @Test
+    void builder_should_treat_empty_contents_as_not_set() {
+        assertThatThrownBy(() -> ToolExecutionResultMessage.builder().contents(List.of()).build())
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Either text or contents must be provided");
+        assertThatThrownBy(() -> ToolExecutionResultMessage.builder().contents().build())
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Either text or contents must be provided");
+        assertThat(ToolExecutionResultMessage.builder().text("text").contents(List.of()).build().text())
+                .isEqualTo("text");
+    }
+
+    @Test
+    void contents_should_be_an_unmodifiable_copy() {
+        List<Content> source = new ArrayList<>(List.of(TextContent.from("one")));
+        ToolExecutionResultMessage message =
+                ToolExecutionResultMessage.builder().contents(source).build();
+
+        source.add(TextContent.from("two"));
+
+        assertThat(message.contents()).containsExactly(TextContent.from("one"));
+        assertThatThrownBy(() -> message.contents().add(TextContent.from("two")))
+                .isInstanceOf(UnsupportedOperationException.class);
     }
 
     @Test

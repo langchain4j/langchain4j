@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.assertj.core.api.WithAssertions;
 import org.junit.jupiter.api.Test;
@@ -224,5 +225,21 @@ class UserMessageTest implements WithAssertions {
         List<ChatMessage> result = UserMessage.replaceLast(messages, UserMessage.from("replacement"));
 
         assertThat(result).isSameAs(messages);
+    }
+
+    @Test
+    void should_return_attribute_by_key() {
+        UserMessage message = UserMessage.builder().addContent(TextContent.from("text"))
+                .attributes(Map.of("number", 5))
+                .build();
+
+        assertThat(message.attribute("number", Integer.class)).isEqualTo(5);
+        int primitive = message.attribute("number", int.class);
+        assertThat(primitive).isEqualTo(5);
+        assertThat(message.attribute("missing", String.class)).isNull();
+        assertThatThrownBy(() -> {
+                    Long wrongType = message.attribute("number", Long.class);
+                })
+                .isInstanceOf(ClassCastException.class);
     }
 }

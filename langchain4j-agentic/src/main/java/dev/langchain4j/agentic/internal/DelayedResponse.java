@@ -18,6 +18,14 @@ public interface DelayedResponse<T> {
     }
 
     /**
+     * @return whether this response is one that suspends the agentic system until somebody completes it, like the
+     *         answer that a human has still to give, instead of being waited for
+     */
+    default boolean suspendsTheSystem() {
+        return false;
+    }
+
+    /**
      * Blocks on {@code future} and, on failure, rethrows the original cause instead of the
      * {@link CompletionException} that {@link CompletableFuture#join()} wraps it in, so an
      * asynchronous agent failure surfaces the same exception type as the synchronous path (an

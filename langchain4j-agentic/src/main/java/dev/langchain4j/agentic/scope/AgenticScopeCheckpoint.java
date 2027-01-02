@@ -225,12 +225,24 @@ public final class AgenticScopeCheckpoint {
         CALL_FAILED,
         /** An asynchronous or streaming agent completed after the call of the root agent that started it ended. */
         ASYNC_COMPLETED,
+        /**
+         * A response that the scope was waiting for was completed with
+         * {@link AgenticScope#completePendingResponse(String, Object)}, like the answer of a human-in-the-loop step:
+         * the checkpoint holds the answer in the place of the pending response.
+         */
+        RESPONSE_COMPLETED,
         /** The checkpoint was asked for with {@link AgenticScope#checkpoint(String)}. */
         NAMED,
         /** The scope was rolled back to another of its checkpoints, which is the {@link #source()}. */
         ROLLED_BACK,
         /** The scope was created as a fork of a checkpoint of another scope, which is the {@link #source()}. */
-        FORKED
+        FORKED,
+        /**
+         * A call of the root agent started: the checkpoint holds the inputs of the call, and nothing of its agents
+         * yet. A call that goes on with one in progress, instead of starting, has none. It is the last of the
+         * constants because it was added after the others were released, and not for what it means.
+         */
+        CALL_STARTED
     }
 
     /**

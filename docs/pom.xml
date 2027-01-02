@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>dev.langchain4j</groupId>
+        <artifactId>langchain4j-parent</artifactId>
+        <version>1.27.0-beta37-SNAPSHOT</version>
+        <relativePath>../langchain4j-parent/pom.xml</relativePath>
+    </parent>
+
+    <artifactId>langchain4j-docs-parent</artifactId>
+    <packaging>pom</packaging>
+    <name>LangChain4j :: Docs</name>
+    <description>Parent POM of the code snippets of the documentation. The snippets are compiled to keep the documentation
+        correct, and are never published.</description>
+
+    <modules>
+        <module>snippets/core</module>
+        <module>tools/reference-generator</module>
+    </modules>
+
+    <properties>
+        <maven.compiler.release>17</maven.compiler.release>
+        <!-- These modules only check that the snippets compile: no install, deploy, Javadoc, sources or API check.
+             The two guards in <build> stop any publishing that still runs. -->
+        <maven.install.skip>true</maven.install.skip>
+        <maven.deploy.skip>true</maven.deploy.skip>
+        <maven.javadoc.skip>true</maven.javadoc.skip>
+        <maven.source.skip>true</maven.source.skip>
+        <revapi.skip>true</revapi.skip>
+    </properties>
+
+    <build>
+        <plugins>
+            <plugin>
+                <!-- First guard: the plugin publishes nothing. maven.deploy.skip does not stop it. -->
+                <groupId>org.sonatype.central</groupId>
+                <artifactId>central-publishing-maven-plugin</artifactId>
+                <configuration>
+                    <skipPublishing>true</skipPublishing>
+                </configuration>
+            </plugin>
+
+            <plugin>
+                <!-- Second guard: the build fails before the deploy phase, where the publishing plugin uploads. -->
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-enforcer-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>never-publish-docs</id>
+                        <phase>install</phase>
+                        <goals>
+                            <goal>enforce</goal>
+                        </goals>
+                        <configuration>
+                            <rules>
+                                <alwaysFail>
+                                    <message>The docs modules are only compiled to check the documentation. They must never be installed, deployed or published.</message>
+                                </alwaysFail>
+                            </rules>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+</project>

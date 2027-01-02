@@ -1,6 +1,5 @@
 package dev.langchain4j.model.catalog;
 
-import dev.langchain4j.Experimental;
 import dev.langchain4j.model.audio.AudioTranscriptionModel;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
@@ -14,7 +13,6 @@ import dev.langchain4j.model.scoring.ScoringModel;
  *
  * @since 1.10.0
  */
-@Experimental
 public enum ModelType {
 
     /**

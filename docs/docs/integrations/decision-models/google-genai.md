@@ -9,12 +9,12 @@ sidebar_position: 5
 
 The Gemini Decisions API (`POST /v1beta/decisions`) evaluates yes/no, choice and scale questions against a shared
 text, structured, media or conversation input in a single call, returning calibrated probabilities.
-`GoogleGenAiDecisionModel` in `langchain4j-google-genai` implements the [`DecisionModel`](/tutorials/decision-models)
+`GoogleGenAiDecisionModel` in `langchain4j-google-genai` implements the [`DecisionModel`](../../tutorials/decision-models.md)
 API using the official Google Gen AI Java SDK (`com.google.genai:google-genai`). The Gemini Decisions API is available
 on the Gemini Developer API only, not on Vertex AI.
 
 The same API is also available as `GoogleAiGeminiDecisionModel` in `langchain4j-google-ai-gemini` (see
-[Google AI Gemini](/integrations/decision-models/google-ai-gemini)). `GoogleGenAiDecisionModel` uses Google's official
+[Google AI Gemini](google-ai-gemini.md)). `GoogleGenAiDecisionModel` uses Google's official
 Gen AI SDK, for example with your own SDK `Client`. `GoogleAiGeminiDecisionModel` uses LangChain4j's own HTTP client,
 which can be customized, and needs no other dependency. Use the module you already use for Gemini.
 
@@ -28,7 +28,7 @@ This integration is experimental and may change in future releases.
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-google-genai</artifactId>
-    <version>1.25.0-beta35</version>
+    <version>1.26.0-beta36</version>
 </dependency>
 ```
 
@@ -102,7 +102,7 @@ its path, for example with `AudioContent.from(Path.of("call.mp3"), "audio/mp3")`
 
 A large file, such as a video, can take a while to be processed after the upload: wait until it is active before
 using it. Its state is in the metadata returned by `GoogleGenAiFiles.getMetadata(...)` (see
-[File API](/integrations/language-models/google-genai#file-api)).
+[File API](../language-models/google-genai.md#file-api)).
 
 The MIME type is taken from the content, or guessed from the file extension of the URL when not set (`PdfFile` defaults
 to `application/pdf`). Set the MIME type explicitly when the URL has no file extension, such as Files API URIs.
@@ -118,7 +118,7 @@ and rejects requests that exceed them with an `InvalidRequestException` carrying
 ### Conversations
 
 A conversation (a list of `ChatMessage`s set with `inputMessages(...)`) is sent as a
-[JSON transcript](/tutorials/decision-models#conversations), followed by the images, audio, video and PDF files of the
+[JSON transcript](../../tutorials/decision-models.md#conversations), followed by the images, audio, video and PDF files of the
 conversation. The transcript refers to each media item by its kind and 1-based position among items of that kind (such
 as `[image 1]`, `[audio 1]`, `[video 1]`, or `[pdf 1]`), and each item is sent right after a text block with that
 marker (`[audio 1]:`).
@@ -153,7 +153,7 @@ mapped back to its original name.
 Gemini can block the whole input when it violates safety or content policies. When that happens, no question is
 answered: the answer to every question is a `RefusalAnswer`, `response.isRefused(name)` returns `true`, and reading an
 answer (for example with `response.yesNo(name)`) throws a `ContentFilteredException`
-(see [Refusals](/tutorials/decision-models#refusals)).
+(see [Refusals](../../tutorials/decision-models.md#refusals)).
 
 The metadata of every response is a `GoogleGenAiDecisionResponseMetadata`, which exposes the block reason and message
 when the input was blocked:

@@ -1,5 +1,6 @@
 package dev.langchain4j.agentic.patterns.bdi;
 
+import static dev.langchain4j.agentic.internal.AgentUtil.intState;
 import static dev.langchain4j.agentic.internal.AgentUtil.hasSuspendedResponses;
 
 import dev.langchain4j.agentic.planner.Action;
@@ -218,10 +219,7 @@ public class BDIPlanner implements Planner {
      */
     @Override
     public void restoreExecutionState(Map<String, Object> state) {
-        Object savedCounter = state.get(INVOCATION_COUNTER_KEY);
-        if (savedCounter instanceof Number n) {
-            this.invocationCounter = n.intValue();
-        }
+        this.invocationCounter = intState(state, INVOCATION_COUNTER_KEY, invocationCounter);
         if (state.get(DESIRE_PROGRESS_KEY) instanceof Map<?, ?> progress) {
             progress.forEach((desire, cursor) -> {
                 if (cursor instanceof Number n) {

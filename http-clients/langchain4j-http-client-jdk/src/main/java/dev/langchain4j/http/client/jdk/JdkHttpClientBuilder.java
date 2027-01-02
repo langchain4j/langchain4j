@@ -61,8 +61,9 @@ public class JdkHttpClientBuilder implements HttpClientBuilder {
 
     /**
      * @return whether redirects are followed, or {@code null} if {@link #followRedirects(boolean)} was not called
-     *         and the client keeps its own default
-     * @since 1.26.0
+     *         (redirects are then not followed, except by a passed-in builder of the underlying library,
+     *         which keeps its own redirect setting)
+     * @since 1.25.1
      */
     public Boolean followRedirects() {
         return followRedirects;

@@ -211,7 +211,7 @@ class ConcurrentResumeTest {
             @Override
             public boolean save(AgenticScopeKey key, DefaultAgenticScope scope) {
                 saved.put(key, AgenticScopeSerializer.toJson(scope));
-                return false;
+                return true;
             }
         };
         AgenticScopeRegistry registry = new AgenticScopeRegistry("agent", store);
@@ -221,6 +221,39 @@ class ConcurrentResumeTest {
         assertThat(scope.version()).isZero();
         assertThat(registry.getInMemory("id")).isSameAs(scope);
         assertThat(saved.get(new AgenticScopeKey("agent", "id"))).doesNotContain("version");
+    }
+
+    /**
+     * A store that does not check versions tells with false that it did not save the scope. That is a failure of the
+     * save, like an exception of the store, and no conflict with another instance: the scope stays in memory.
+     */
+    @Test
+    void a_store_not_checking_versions_that_does_not_save_fails_the_save() {
+        AtomicBoolean down = new AtomicBoolean();
+        AgenticScopeStore store = new VersionedStore() {
+            @Override
+            public boolean checksVersion() {
+                return false;
+            }
+
+            @Override
+            public boolean save(AgenticScopeKey key, DefaultAgenticScope scope) {
+                return !down.get() && super.save(key, scope);
+            }
+        };
+        AgenticScopeRegistry registry = new AgenticScopeRegistry("agent", store);
+        DefaultAgenticScope scope = registry.create("id");
+        down.set(true);
+
+        assertThatThrownBy(() -> save(scope))
+                .isInstanceOf(IllegalStateException.class)
+                .isNotInstanceOf(AgenticScopeConflictException.class)
+                .hasMessageContaining("AgenticScope 'id' of agent 'agent' was not saved")
+                .hasMessageContaining("returned false");
+        assertThat(registry.getInMemory("id")).isSameAs(scope);
+
+        down.set(false);
+        save(scope);
     }
 
     @Test

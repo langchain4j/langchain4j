@@ -7,15 +7,16 @@ import dev.langchain4j.data.message.Content;
 import java.util.Locale;
 
 /**
- * A holder for one of ['McpTextContent', 'McpImageContent', 'McpEmbeddedResource'] objects from the MCP protocol schema.
+ * A holder for one of ['McpTextContent', 'McpImageContent', 'McpAudioContent', 'McpEmbeddedResource'] objects from the MCP protocol schema.
  */
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
 @JsonSubTypes({
     @JsonSubTypes.Type(value = McpTextContent.class, name = "text"),
     @JsonSubTypes.Type(value = McpEmbeddedResource.class, name = "resource"),
-    @JsonSubTypes.Type(value = McpImageContent.class, name = "image")
+    @JsonSubTypes.Type(value = McpImageContent.class, name = "image"),
+    @JsonSubTypes.Type(value = McpAudioContent.class, name = "audio")
 })
-public sealed interface McpPromptContent permits McpTextContent, McpEmbeddedResource, McpImageContent {
+public sealed interface McpPromptContent permits McpTextContent, McpEmbeddedResource, McpImageContent, McpAudioContent {
 
     @JsonProperty("type")
     default String getType() {
@@ -29,6 +30,7 @@ public sealed interface McpPromptContent permits McpTextContent, McpEmbeddedReso
     enum Type {
         TEXT,
         RESOURCE,
-        IMAGE
+        IMAGE,
+        AUDIO
     }
 }

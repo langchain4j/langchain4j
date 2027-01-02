@@ -77,7 +77,7 @@ public record PendingAsyncInvocation(
                 persistable.put(name, value);
             }
         });
-        return new PendingAsyncInvocation(id, targetAgentId, agentId, agentName, outputKey, persistable, compensated, order);
+        return withArguments(persistable);
     }
 
     /**
@@ -89,7 +89,7 @@ public record PendingAsyncInvocation(
         }
         Map<String, Object> converted = new LinkedHashMap<>();
         arguments.forEach((name, value) -> converted.put(name, converter.apply(value)));
-        return new PendingAsyncInvocation(id, targetAgentId, agentId, agentName, outputKey, converted, compensated, order);
+        return withArguments(converted);
     }
 
     /**
@@ -102,6 +102,10 @@ public record PendingAsyncInvocation(
         }
         Map<String, Object> replaced = new LinkedHashMap<>(arguments);
         memoryIdKeys.forEach(key -> replaced.computeIfPresent(key, (name, value) -> memoryId));
-        return new PendingAsyncInvocation(id, targetAgentId, agentId, agentName, outputKey, replaced, compensated, order);
+        return withArguments(replaced);
+    }
+
+    private PendingAsyncInvocation withArguments(Map<String, Object> arguments) {
+        return new PendingAsyncInvocation(id, targetAgentId, agentId, agentName, outputKey, arguments, compensated, order);
     }
 }

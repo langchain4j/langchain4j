@@ -87,8 +87,10 @@ class ForkWhatIfIT {
         Map<String, String> stories = new ConcurrentHashMap<>();
         CompletableFuture.allOf(styles.stream()
                         .map(style -> CompletableFuture.runAsync(() -> {
-                            origin.fork(afterTheDraft.id(), style);
-                            stories.put(style, storyWriter.write(style, "dragons and wizards", "young adults", style));
+                            // resumed from the scope, with the style written to it in place of an argument
+                            AgenticScope fork = origin.fork(afterTheDraft.id(), style);
+                            fork.writeState("style", style);
+                            stories.put(style, fork.resume(String.class));
                         }))
                         .toArray(CompletableFuture[]::new))
                 .join();

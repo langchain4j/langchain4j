@@ -56,6 +56,7 @@ import dev.langchain4j.store.embedding.EmbeddingSearchRequest;
 import dev.langchain4j.store.embedding.EmbeddingSearchResult;
 import dev.langchain4j.store.embedding.EmbeddingStore;
 import dev.langchain4j.store.embedding.filter.Filter;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -67,9 +68,23 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
 
+import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.Utils.isNullOrEmpty;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 
+/**
+ * Implementation of {@link EmbeddingStore} using <a href="https://www.alibabacloud.com/product/table-store">Tablestore</a>.
+ * <p>
+ * Create it with {@link #builder()}, then call {@link #init()} once to create the table and the search index
+ * if they do not exist yet:
+ * <pre>{@code
+ * TablestoreEmbeddingStore embeddingStore = TablestoreEmbeddingStore.builder()
+ *         .client(syncClient)
+ *         .dimension(384)
+ *         .build();
+ * embeddingStore.init();
+ * }</pre>
+ */
 public class TablestoreEmbeddingStore implements EmbeddingStore<TextSegment> {
     private final Logger log = LoggerFactory.getLogger(getClass());
     private final SyncClient client;
@@ -121,6 +136,29 @@ public class TablestoreEmbeddingStore implements EmbeddingStore<TextSegment> {
             tmpMetaList.add(fieldSchema);
         }
         this.metadataSchemaList = Collections.unmodifiableList(tmpMetaList);
+    }
+
+    private TablestoreEmbeddingStore(Builder builder) {
+        this(
+                builder.client,
+                getOrDefault(builder.tableName, DEFAULT_TABLE_NAME),
+                getOrDefault(builder.searchIndexName, DEFAULT_INDEX_NAME),
+                getOrDefault(builder.pkName, DEFAULT_TABLE_PK_NAME),
+                getOrDefault(builder.textField, DEFAULT_TEXT_FIELD_NAME),
+                getOrDefault(builder.embeddingField, DEFAULT_VECTOR_FIELD_NAME),
+                ValidationUtils.ensureGreaterThanZero(ValidationUtils.ensureNotNull(builder.dimension, "dimension"), "dimension"),
+                getOrDefault(builder.vectorMetricType, DEFAULT_VECTOR_METRIC_TYPE),
+                getOrDefault(builder.metadataSchemaList, Collections.emptyList()));
+    }
+
+    /**
+     * Creates a builder for a {@link TablestoreEmbeddingStore}.
+     * {@link Builder#client(SyncClient)} and {@link Builder#dimension(Integer)} are required.
+     *
+     * @return a new builder
+     */
+    public static Builder builder() {
+        return new Builder();
     }
 
     public void init() {
@@ -517,4 +555,146 @@ public class TablestoreEmbeddingStore implements EmbeddingStore<TextSegment> {
         return metadata;
     }
 
+    /**
+     * Builds a {@link TablestoreEmbeddingStore}. Create it with {@link TablestoreEmbeddingStore#builder()}.
+     */
+    public static class Builder {
+
+        private SyncClient client;
+        private String tableName;
+        private String searchIndexName;
+        private String pkName;
+        private String textField;
+        private String embeddingField;
+        private Integer dimension;
+        private VectorMetricType vectorMetricType;
+        private List<FieldSchema> metadataSchemaList;
+
+        /**
+         * Sets the Tablestore client. Required.
+         *
+         * @param client the client
+         * @return this builder
+         */
+        public Builder client(SyncClient client) {
+            this.client = client;
+            return this;
+        }
+
+        /**
+         * Sets the number of dimensions of the embeddings, for example 384 for {@code all-MiniLM-L6-v2}.
+         * It must match the embedding model you use. Required.
+         * <p>
+         * It takes effect when {@link TablestoreEmbeddingStore#init()} creates the search index.
+         * An existing search index keeps its settings.
+         *
+         * @param dimension the number of dimensions
+         * @return this builder
+         */
+        public Builder dimension(Integer dimension) {
+            this.dimension = dimension;
+            return this;
+        }
+
+        /**
+         * Sets the name of the table that stores the embeddings.
+         * Default: {@code langchain4j_embedding_store_ots_v1}.
+         *
+         * @param tableName the table name, or {@code null} for the default
+         * @return this builder
+         */
+        public Builder tableName(@Nullable String tableName) {
+            this.tableName = tableName;
+            return this;
+        }
+
+        /**
+         * Sets the name of the search index used for the similarity search.
+         * {@link TablestoreEmbeddingStore#init()} creates the index if it does not exist yet.
+         * Default: {@code langchain4j_embedding_ots_index_v1}.
+         *
+         * @param searchIndexName the search index name, or {@code null} for the default
+         * @return this builder
+         */
+        public Builder searchIndexName(@Nullable String searchIndexName) {
+            this.searchIndexName = searchIndexName;
+            return this;
+        }
+
+        /**
+         * Sets the name of the primary key column, which holds the ID of each embedding. Default: {@code id}.
+         *
+         * @param pkName the primary key column name, or {@code null} for the default
+         * @return this builder
+         */
+        public Builder pkName(@Nullable String pkName) {
+            this.pkName = pkName;
+            return this;
+        }
+
+        /**
+         * Sets the name of the column that holds the text of each text segment. Default: {@code default_content}.
+         *
+         * @param textField the column name, or {@code null} for the default
+         * @return this builder
+         */
+        public Builder textField(@Nullable String textField) {
+            this.textField = textField;
+            return this;
+        }
+
+        /**
+         * Sets the name of the column that holds the embedding vector. Default: {@code default_embedding}.
+         *
+         * @param embeddingField the column name, or {@code null} for the default
+         * @return this builder
+         */
+        public Builder embeddingField(@Nullable String embeddingField) {
+            this.embeddingField = embeddingField;
+            return this;
+        }
+
+        /**
+         * Sets how the similarity of two vectors is measured. Default: {@link VectorMetricType#COSINE}.
+         * <p>
+         * It takes effect when {@link TablestoreEmbeddingStore#init()} creates the search index.
+         * An existing search index keeps its settings.
+         *
+         * @param vectorMetricType the metric, or {@code null} for the default
+         * @return this builder
+         */
+        public Builder vectorMetricType(@Nullable VectorMetricType vectorMetricType) {
+            this.vectorMetricType = vectorMetricType;
+            return this;
+        }
+
+        /**
+         * Sets the metadata fields that the search index includes, so that searches can filter by them.
+         * Their names must differ from {@code textField} and {@code embeddingField}.
+         * Default: no metadata fields are indexed.
+         * <p>
+         * All metadata entries of a text segment are stored, whether they are listed here or not.
+         * The list takes effect when {@link TablestoreEmbeddingStore#init()} creates the search index.
+         * An existing search index keeps its settings.
+         *
+         * @param metadataSchemaList the metadata fields, or {@code null} for the default
+         * @return this builder
+         */
+        public Builder metadataSchemaList(@Nullable List<FieldSchema> metadataSchemaList) {
+            this.metadataSchemaList = metadataSchemaList;
+            return this;
+        }
+
+        /**
+         * Creates the embedding store. Call {@link TablestoreEmbeddingStore#init()} on it before the first use.
+         *
+         * @return the embedding store
+         * @throws IllegalArgumentException if {@code client} or {@code dimension} is missing, a name is blank,
+         *                                  {@code dimension} is not positive, or a metadata field has the name
+         *                                  of {@code textField} or {@code embeddingField}
+         */
+        public TablestoreEmbeddingStore build() {
+            return new TablestoreEmbeddingStore(this);
+        }
+    }
 }

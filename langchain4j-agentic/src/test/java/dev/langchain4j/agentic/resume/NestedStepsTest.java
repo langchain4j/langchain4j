@@ -133,14 +133,15 @@ class NestedStepsTest {
         RecordingLatestOnlyStore store = new RecordingLatestOnlyStore();
         assertThat(sequenceWithANestedLoop(store).run(MEMORY_ID, "in")).isEqualTo("a=1 b=2 c=2");
 
-        // when the scope was created, after the first agent, after the whole loop, and when the call ended
-        assertThat(store.savedScopes).hasSize(4);
+        // when the scope was created, when the call started, after the first agent, after the whole loop, and when
+        // the call ended
+        assertThat(store.savedScopes).hasSize(5);
         assertThat(store.savedScopes).noneMatch(scope -> plannerStates(scope) == 2);
 
         // resumed from the copy saved after the first agent, it runs the loop from its start
         JsonInMemoryAgenticScopeStore afterTheFirstAgent = new JsonInMemoryAgenticScopeStore();
         afterTheFirstAgent.save(
-                store.getAllKeys().iterator().next(), AgenticScopeSerializer.fromJson(store.savedScopes.get(1)));
+                store.getAllKeys().iterator().next(), AgenticScopeSerializer.fromJson(store.savedScopes.get(2)));
         invoked.clear();
         assertThat(sequenceWithANestedLoop(afterTheFirstAgent).run(MEMORY_ID, "in"))
                 .isEqualTo("a=1 b=2 c=2");

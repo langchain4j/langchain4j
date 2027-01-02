@@ -75,14 +75,14 @@ To get started, add the following dependencies to your project's `pom.xml`:
 <dependency>
   <groupId>dev.langchain4j</groupId>
   <artifactId>langchain4j-vertex-ai-anthropic</artifactId>
-  <version>1.25.0-beta35</version>
+  <version>1.26.0-beta36</version>
 </dependency>
 ```
 
 or project's `build.gradle`:
 
 ```groovy
-implementation 'dev.langchain4j:langchain4j-vertex-ai-anthropic:1.25.0-beta35'
+implementation 'dev.langchain4j:langchain4j-vertex-ai-anthropic:1.26.0-beta36'
 ```
 
 ### Try out an example code

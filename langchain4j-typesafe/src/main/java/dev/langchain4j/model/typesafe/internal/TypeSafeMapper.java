@@ -228,6 +228,20 @@ public final class TypeSafeMapper {
         return levels;
     }
 
+    public static DecisionResponse toDecisionResponse(SuccessfulHttpResponse httpResponse, DecisionRequest request) {
+        TypeSafeResponse response;
+        try {
+            response = TypeSafeClient.parse(httpResponse);
+        } catch (RuntimeException e) {
+            throw new InvalidDecisionResponseException(
+                    "The response of the TypeSafe Decisions API cannot be read: " + e.getMessage(), e);
+        }
+        if (response == null) {
+            throw new InvalidDecisionResponseException("The response of the TypeSafe Decisions API is empty");
+        }
+        return toDecisionResponse(response, request);
+    }
+
     public static DecisionResponse toDecisionResponse(TypeSafeResponse response, DecisionRequest request) {
         try {
             return mapDecisionResponse(response, request);

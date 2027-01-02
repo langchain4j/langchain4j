@@ -14,6 +14,7 @@ import io.stargate.sdk.data.domain.JsonDocumentResult;
 import io.stargate.sdk.data.domain.odm.Document;
 import io.stargate.sdk.data.domain.query.Filter;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -21,11 +22,20 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
+import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.Utils.randomUUID;
 import static dev.langchain4j.internal.Utils.toStringValueMap;
+import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 /**
  * Implementation of {@link EmbeddingStore} using AstraDB.
+ * <p>
+ * Create it with {@link #builder()}:
+ * <pre>{@code
+ * AstraDbEmbeddingStore embeddingStore = AstraDbEmbeddingStore.builder()
+ *         .astraDBCollection(astraDBCollection)
+ *         .build();
+ * }</pre>
  *
  * @see EmbeddingStore
  */
@@ -40,6 +50,10 @@ public class AstraDbEmbeddingStore implements EmbeddingStore<TextSegment> {
      * Metadata used for similarity.
      */
     public static final String KEY_SIMILARITY = "$similarity";
+
+    private static final int DEFAULT_ITEMS_PER_CHUNK = 20;
+
+    private static final int DEFAULT_CONCURRENT_THREADS = 8;
 
     /**
      * Client to work with an Astra Collection
@@ -62,7 +76,7 @@ public class AstraDbEmbeddingStore implements EmbeddingStore<TextSegment> {
      * @param client astra db collection client
      */
     public AstraDbEmbeddingStore(@NonNull AstraDBCollection client) {
-        this(client, 20, 8);
+        this(client, DEFAULT_ITEMS_PER_CHUNK, DEFAULT_CONCURRENT_THREADS);
     }
 
     /**
@@ -82,6 +96,23 @@ public class AstraDbEmbeddingStore implements EmbeddingStore<TextSegment> {
         this.astraDBCollection = client;
         this.itemsPerChunk = itemsPerChunk;
         this.concurrentThreads = concurrentThreads;
+    }
+
+    private AstraDbEmbeddingStore(Builder builder) {
+        this(
+                ensureNotNull(builder.astraDBCollection, "astraDBCollection"),
+                getOrDefault(builder.itemsPerChunk, DEFAULT_ITEMS_PER_CHUNK),
+                getOrDefault(builder.concurrentThreads, DEFAULT_CONCURRENT_THREADS));
+    }
+
+    /**
+     * Creates a builder for an {@link AstraDbEmbeddingStore}.
+     * {@link Builder#astraDBCollection(AstraDBCollection)} is required.
+     *
+     * @return a new builder
+     */
+    public static Builder builder() {
+        return new Builder();
     }
 
     /**
@@ -240,5 +271,63 @@ public class AstraDbEmbeddingStore implements EmbeddingStore<TextSegment> {
 
     public int concurrentThreads() {
         return this.concurrentThreads;
+    }
+
+    /**
+     * Builder for {@link AstraDbEmbeddingStore}. Create it with {@link AstraDbEmbeddingStore#builder()}.
+     * Only {@link #astraDBCollection(AstraDBCollection)} is required; every other value has a default.
+     */
+    public static class Builder {
+
+        private AstraDBCollection astraDBCollection;
+        private Integer itemsPerChunk;
+        private Integer concurrentThreads;
+
+        /**
+         * Sets the client of the Astra DB collection that stores the embeddings. The collection must already exist.
+         * Required.
+         *
+         * @param astraDBCollection the collection client
+         * @return this builder
+         */
+        public Builder astraDBCollection(AstraDBCollection astraDBCollection) {
+            this.astraDBCollection = astraDBCollection;
+            return this;
+        }
+
+        /**
+         * Sets how many embeddings are sent in one request when several are added at once.
+         * Must be between 1 and 20. Default: 20.
+         *
+         * @param itemsPerChunk the number of embeddings per request, or {@code null} for the default
+         * @return this builder
+         */
+        public Builder itemsPerChunk(@Nullable Integer itemsPerChunk) {
+            this.itemsPerChunk = itemsPerChunk;
+            return this;
+        }
+
+        /**
+         * Sets how many threads send these requests in parallel when several embeddings are added at once.
+         * Must be at least 1. Default: 8.
+         *
+         * @param concurrentThreads the number of threads, or {@code null} for the default
+         * @return this builder
+         */
+        public Builder concurrentThreads(@Nullable Integer concurrentThreads) {
+            this.concurrentThreads = concurrentThreads;
+            return this;
+        }
+
+        /**
+         * Creates the embedding store.
+         *
+         * @return the embedding store
+         * @throws IllegalArgumentException if the collection is missing, if {@code itemsPerChunk} is not between
+         *                                  1 and 20, or if {@code concurrentThreads} is less than 1
+         */
+        public AstraDbEmbeddingStore build() {
+            return new AstraDbEmbeddingStore(this);
+        }
     }
 }

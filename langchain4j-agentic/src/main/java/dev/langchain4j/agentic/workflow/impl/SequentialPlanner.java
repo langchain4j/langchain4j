@@ -1,5 +1,7 @@
 package dev.langchain4j.agentic.workflow.impl;
 
+import static dev.langchain4j.agentic.internal.AgentUtil.intState;
+
 import dev.langchain4j.agentic.planner.Action;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.AgenticSystemTopology;
@@ -44,9 +46,6 @@ public class SequentialPlanner implements Planner {
 
     @Override
     public void restoreExecutionState(Map<String, Object> state) {
-        Object savedCursor = state.get("cursor");
-        if (savedCursor instanceof Number n) {
-            this.agentCursor = n.intValue();
-        }
+        this.agentCursor = intState(state, "cursor", agentCursor);
     }
 }

@@ -7,6 +7,9 @@ on:
     paths:
       - 'docs/**'
       - '.github/workflows/docs.yaml'
+  # The reference tables and the API docs come from the Java sources, which change without a docs/** push
+  schedule:
+    - cron: '17 3 * * *'
   repository_dispatch:
     types: [ trigger-docs-build-and-deploy ]
   workflow_dispatch:
@@ -46,6 +49,13 @@ jobs:
 
       - name: Generate Javadoc
         run: mvn -B -DskipTests -DembeddingsSkipDownload -T8C test-compile javadoc:aggregate
+
+      - name: Generate the reference data
+        # The builder options and capabilities that the reference blocks of the pages show (docs/tools/reference-generator).
+        # -am also builds the modules the generator's build needs, so a new version works before its first snapshot.
+        run: |
+          mvn -B -q -Pdocs -pl docs/tools/reference-generator -am compile
+          java -cp docs/tools/reference-generator/target/classes dev.langchain4j.docs.reference.ReferenceGenerator --repository . --output docs/.generated/reference --overrides docs/reference
 
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7

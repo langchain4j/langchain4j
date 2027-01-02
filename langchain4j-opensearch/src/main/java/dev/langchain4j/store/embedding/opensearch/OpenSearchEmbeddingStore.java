@@ -91,6 +91,9 @@ public class OpenSearchEmbeddingStore implements EmbeddingStore<TextSegment> {
 
         OpenSearchTransport transport = ApacheHttpClient5TransportBuilder.builder(openSearchHost)
                 .setMapper(new JacksonJsonpMapper())
+                .setRequestConfigCallback(requestConfig ->
+                        // opensearch-java decompresses gzip responses itself; httpclient5 5.6+ would do it a second time
+                        requestConfig.setContentCompressionEnabled(false))
                 .setHttpClientConfigCallback(httpClientBuilder -> {
                     if (!isNullOrBlank(apiKey)) {
                         httpClientBuilder.setDefaultHeaders(

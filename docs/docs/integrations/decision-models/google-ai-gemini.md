@@ -9,10 +9,10 @@ sidebar_position: 4
 The Gemini Decisions API (`POST /v1beta/decisions` of the Gemini Developer API) answers yes/no, choice and scale
 questions about a text, structured, media or conversation input, with probabilities. Media can be images, audio,
 video and PDF files. `GoogleAiGeminiDecisionModel` in `langchain4j-google-ai-gemini` implements the
-[`DecisionModel`](/tutorials/decision-models) API on top of it.
+[`DecisionModel`](../../tutorials/decision-models.md) API on top of it.
 
 The same API is also available as `GoogleGenAiDecisionModel` in `langchain4j-google-genai` (see
-[Google Gen AI](/integrations/decision-models/google-genai)). `GoogleAiGeminiDecisionModel` uses LangChain4j's own HTTP
+[Google Gen AI](google-genai.md)). `GoogleAiGeminiDecisionModel` uses LangChain4j's own HTTP
 client, which can be customized, and needs no other dependency. `GoogleGenAiDecisionModel` uses Google's official Gen
 AI SDK, for example with your own SDK `Client`. Use the module you already use for Gemini.
 
@@ -26,7 +26,7 @@ This integration is experimental and may change in future releases.
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-google-ai-gemini</artifactId>
-    <version>1.25.0</version>
+    <version>1.26.0</version>
 </dependency>
 ```
 
@@ -101,7 +101,7 @@ Images, audio, video and PDF files can be given as:
 - base64 data (or binary data on `Audio`), as above;
 - a base64 `data:` URL, such as `data:image/png;base64,...`;
 - a URL that Gemini reads itself: a publicly accessible `https` URL, or the URI of a file uploaded with the
-  [Gemini Files API](/integrations/language-models/google-ai-gemini#gemini-files-api). LangChain4j does not download
+  [Gemini Files API](../language-models/google-ai-gemini.md#gemini-files-api). LangChain4j does not download
   URLs or read local files: URLs are sent to Gemini as they are.
 
 YouTube URLs, `gs://` URIs and local `file:` URIs are not accepted. Upload such a file with the Files API, or give it
@@ -128,7 +128,7 @@ DecisionRequest request = DecisionRequest.builder()
 ```
 
 A large file, such as a video, can take a while to be processed after the upload: wait until it is active (see
-[File States](/integrations/language-models/google-ai-gemini#file-states)) before using it.
+[File States](../language-models/google-ai-gemini.md#file-states)) before using it.
 
 The MIME type of each content is the one set on it. When it is not set, it is taken from a `data:` URL, or guessed
 from the file extension of any other URL, and a PDF file without a MIME type is sent as `application/pdf`. Set the
@@ -147,7 +147,7 @@ and rejects a request that exceeds them with an `InvalidRequestException` that h
 ### Conversations
 
 A conversation (a list of `ChatMessage`s set with `inputMessages(...)`) is sent as a
-[transcript in JSON](/tutorials/decision-models#conversations), followed by the images, audio, video and PDF files of
+[transcript in JSON](../../tutorials/decision-models.md#conversations), followed by the images, audio, video and PDF files of
 the conversation. The transcript refers to each of them by its kind and its position among the contents of that kind,
 for example `[image 1]`, `[audio 1]` or `[pdf 2]`, and each one is sent right after a text block with that marker
 (`[audio 1]:`). The Gemini Decisions API takes no conversation turns, so this is how it sees who said what.
@@ -182,7 +182,7 @@ is returned under its name.
 Gemini can block the whole input, for example because it goes against its safety policies. Then no question is
 answered: the answer to every question is a refusal, `response.isRefused(name)` returns `true`, and reading the
 answer, for example with `response.yesNo(name)`, throws a `ContentFilteredException`
-(see [Refusals](/tutorials/decision-models#refusals)). Such a response has token usage only when Gemini reports it.
+(see [Refusals](../../tutorials/decision-models.md#refusals)). Such a response has token usage only when Gemini reports it.
 
 The metadata of every response is a `GoogleAiGeminiDecisionResponseMetadata`. When the input was blocked, it says why:
 

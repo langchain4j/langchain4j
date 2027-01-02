@@ -58,6 +58,7 @@ import org.slf4j.LoggerFactory;
 public class StreamableHttpMcpTransport implements McpTransport {
     private static final Logger LOG = LoggerFactory.getLogger(StreamableHttpMcpTransport.class);
     private static final long DEFAULT_SUBSIDIARY_RETRY_MS = 5000;
+    private static final long MIN_SUBSIDIARY_RETRY_MS = 100;
     private static final int DEFAULT_MAX_MESSAGE_SIZE = 20 * 1024 * 1024;
     private static final int SSE_DATA_FIELD_NAME_LENGTH = "data:".length();
     private static final String HTTP_CLIENT_FACTORY_PROPERTY = "langchain4j.http.clientBuilderFactory";
@@ -844,10 +845,15 @@ public class StreamableHttpMcpTransport implements McpTransport {
             } else if (opened != null && line.startsWith("id:")) {
                 subsidiaryLastEventId.set(line.substring(3).trim());
             } else if (opened != null && line.startsWith("retry:")) {
-                try {
-                    subsidiaryRetryMs.set(Long.parseLong(line.substring(6).trim()));
-                } catch (NumberFormatException e) {
-                    trafficLog.warn("Failed to parse SSE retry value: " + line, e);
+                String value = line.substring(6).trim();
+                if (!value.isEmpty() && value.chars().allMatch(ch -> ch >= '0' && ch <= '9')) {
+                    try {
+                        subsidiaryRetryMs.set(Math.max(Long.parseLong(value), MIN_SUBSIDIARY_RETRY_MS));
+                    } catch (NumberFormatException e) {
+                        trafficLog.warn("Failed to parse SSE retry value: " + line, e);
+                    }
+                } else {
+                    trafficLog.warn("Ignoring invalid SSE retry value: " + line);
                 }
             }
         }
@@ -1072,9 +1078,10 @@ public class StreamableHttpMcpTransport implements McpTransport {
          * The transport does not override the backend's read timeout, and MCP responses and SSE streams
          * can stay idle for a long time. Some backends have a short default read timeout (10 seconds for OkHttp),
          * so disable or raise it. The transport does not change the redirect setting of the supplied builder.
-         * Some backends follow redirects by default (OkHttp, Apache), which can send custom headers and the request
-         * body to another host; turn redirects off on the builder unless the server needs them, for example with
-         * {@link HttpClientBuilder#followRedirects(boolean) followRedirects(false)}.
+         * Following redirects can send custom headers and the request body to another host.
+         * The JDK, OkHttp and Apache builders of LangChain4j follow redirects only after
+         * {@link HttpClientBuilder#followRedirects(boolean) followRedirects(true)}, or when they get a builder
+         * of the underlying library that follows redirects.
          *
          * @param httpClientBuilder the HTTP client builder
          * @return this builder
