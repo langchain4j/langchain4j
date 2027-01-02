@@ -11,7 +11,7 @@ import java.util.concurrent.Executor;
 /**
  * The prepared model request and the channel for announcing calls as they arrive.
  *
- * @since 1.26.0
+ * @since 1.27.0
  */
 @Experimental
 public sealed interface ToolLoopModelRequest permits DefaultToolLoopModelRequest {
@@ -19,7 +19,7 @@ public sealed interface ToolLoopModelRequest permits DefaultToolLoopModelRequest
     /**
      * Returns the request to send to the model after tool selection and transformation.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     ChatRequest chatRequest();
 
@@ -39,14 +39,14 @@ public sealed interface ToolLoopModelRequest permits DefaultToolLoopModelRequest
      * @throws IllegalArgumentException if {@code position} is negative or {@code call} is {@code null}
      * @throws IllegalStateException if the invoker's response future has already completed
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     void announce(int position, ToolExecutionRequest call);
 
     /**
      * Creates a builder for a new {@link ToolLoopModelRequest}.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     static Builder builder() {
         return new Builder();
@@ -55,7 +55,7 @@ public sealed interface ToolLoopModelRequest permits DefaultToolLoopModelRequest
     /**
      * Creates an independent builder initialized with these values.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     default Builder toBuilder() {
         return new Builder(this);
@@ -64,7 +64,7 @@ public sealed interface ToolLoopModelRequest permits DefaultToolLoopModelRequest
     /**
      * Builds a {@link ToolLoopModelRequest}.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Experimental
     final class Builder {
@@ -85,7 +85,7 @@ public sealed interface ToolLoopModelRequest permits DefaultToolLoopModelRequest
         /**
          * Sets the request to send to the model after tool selection and transformation.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder chatRequest(ChatRequest chatRequest) {
             this.chatRequest = chatRequest;
@@ -96,7 +96,7 @@ public sealed interface ToolLoopModelRequest permits DefaultToolLoopModelRequest
          * Sets the announcer for complete tool calls. The default ignores announcements.
          * Use {@link ToolCallAnnouncer#from} to adapt an existing callback.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder onAnnouncement(ToolCallAnnouncer onAnnouncement) {
             this.onAnnouncement = onAnnouncement;
@@ -108,7 +108,7 @@ public sealed interface ToolLoopModelRequest permits DefaultToolLoopModelRequest
          *
          * @throws IllegalArgumentException if a required input is missing or invalid
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public ToolLoopModelRequest build() {
             return new DefaultToolLoopModelRequest(this);

@@ -26,7 +26,7 @@ import org.jspecify.annotations.Nullable;
  * The profile is independent of how the invoker delivers model responses. Dependencies
  * must implement the selected methods, including the asynchronous methods when selected.
  *
- * @since 1.26.0
+ * @since 1.27.0
  */
 @Experimental
 public sealed interface ToolLoopExecutionProfile permits ToolLoopOperations {
@@ -36,7 +36,7 @@ public sealed interface ToolLoopExecutionProfile permits ToolLoopOperations {
      * {@code execute} and {@code validate} for blocking invocations.
      * Eager starts require a configured tool executor.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     static ToolLoopExecutionProfile sync() {
         return SyncProfile.INSTANCE;
@@ -49,7 +49,7 @@ public sealed interface ToolLoopExecutionProfile permits ToolLoopOperations {
      * starts, are dispatched to the configured or default tool executor. Supply an executor that
      * runs tasks off the model response thread.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     static ToolLoopExecutionProfile async() {
         return AsyncProfile.INSTANCE;
@@ -62,7 +62,7 @@ public sealed interface ToolLoopExecutionProfile permits ToolLoopOperations {
      * triggers a decision, and {@code validate} otherwise.
      * Output guardrails always use {@code validate}. Eager starts require a configured tool executor.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     static ToolLoopExecutionProfile asyncDecisionsOnly() {
         return AsyncDecisionsOnlyProfile.INSTANCE;

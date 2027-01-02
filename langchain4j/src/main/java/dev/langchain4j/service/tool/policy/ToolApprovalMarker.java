@@ -240,7 +240,7 @@ public final class ToolApprovalMarker {
      * results already stored for it.
      * This method never throws. Any failure, including an {@link Error}, fails the returned future.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Internal
     public static CompletableFuture<Void> storeMissingResultsWithoutThrowing(
@@ -297,7 +297,7 @@ public final class ToolApprovalMarker {
      * The results to store for the calls of {@code resumedReply} that have none, when {@code messages} end with that
      * LLM response and its results. Returns an empty list otherwise.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Internal
     public static List<ChatMessage> missingResults(List<ChatMessage> messages, AiMessage resumedReply) {

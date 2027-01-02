@@ -48,7 +48,7 @@ public class ToolSearchService {
     /**
      * Returns the strategy this service uses to select and search tools.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     public ToolSearchStrategy strategy() {
         return strategy;

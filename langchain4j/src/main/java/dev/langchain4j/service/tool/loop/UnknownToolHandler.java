@@ -10,7 +10,7 @@ import java.util.function.Function;
 /**
  * Handles a call to a tool whose name the runner does not recognize.
  *
- * @since 1.26.0
+ * @since 1.27.0
  */
 @Experimental
 @FunctionalInterface
@@ -21,7 +21,7 @@ public interface UnknownToolHandler {
      *
      * @param request the call to the unknown tool
      * @return the tool result to send back to the model
-     * @since 1.26.0
+     * @since 1.27.0
      */
     ToolExecutionResultMessage handle(ToolExecutionRequest request);
 
@@ -31,7 +31,7 @@ public interface UnknownToolHandler {
      * @param handler the function that handles unknown tool calls
      * @return a handler that delegates to the function
      * @throws IllegalArgumentException if the function is {@code null}
-     * @since 1.26.0
+     * @since 1.27.0
      */
     static UnknownToolHandler from(Function<ToolExecutionRequest, ToolExecutionResultMessage> handler) {
         return ensureNotNull(handler, "handler")::apply;

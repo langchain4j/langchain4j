@@ -7,7 +7,7 @@ import java.util.concurrent.CompletableFuture;
 /**
  * Makes one model call on behalf of the runner.
  *
- * @since 1.26.0
+ * @since 1.27.0
  */
 @Experimental
 @FunctionalInterface
@@ -25,7 +25,7 @@ public interface ToolLoopModelInvoker {
      * {@link ToolLoopRunner#run} completes first, for example after a gatekeeper fails on
      * an announced call. The runner then ignores this future's outcome.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     CompletableFuture<ChatResponse> invoke(ToolLoopModelRequest request);
 }

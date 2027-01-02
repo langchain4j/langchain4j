@@ -11,7 +11,7 @@ import org.jspecify.annotations.Nullable;
  * The outcome of attempting to undo a successful tool execution.
  * If compensation failed, the tool's effects may still be in place.
  *
- * @since 1.26.0
+ * @since 1.27.0
  */
 @Experimental
 public sealed interface CompensatedToolExecution permits DefaultCompensatedToolExecution {
@@ -21,28 +21,28 @@ public sealed interface CompensatedToolExecution permits DefaultCompensatedToolE
      * the result is a message explaining that the tool ran and validation did not finish.
      * The compensating action still receives the original output.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     ToolExecution toolExecution();
 
     /**
      * Returns the reason for compensating this execution.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     CompensationReason reason();
 
     /**
      * Returns the error from the compensating action, empty on success.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     Optional<Throwable> compensationError();
 
     /**
      * Creates a builder for a new {@link CompensatedToolExecution}.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     static Builder builder() {
         return new Builder();
@@ -51,7 +51,7 @@ public sealed interface CompensatedToolExecution permits DefaultCompensatedToolE
     /**
      * Creates an independent builder initialized with these values.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     default Builder toBuilder() {
         return new Builder(this);
@@ -60,7 +60,7 @@ public sealed interface CompensatedToolExecution permits DefaultCompensatedToolE
     /**
      * Builds a {@link CompensatedToolExecution}.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Experimental
     final class Builder {
@@ -80,7 +80,7 @@ public sealed interface CompensatedToolExecution permits DefaultCompensatedToolE
         /**
          * Sets the execution before compensation.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder toolExecution(ToolExecution toolExecution) {
             this.toolExecution = toolExecution;
@@ -90,7 +90,7 @@ public sealed interface CompensatedToolExecution permits DefaultCompensatedToolE
         /**
          * Sets the reason for compensating this execution.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder reason(CompensationReason reason) {
             this.reason = reason;
@@ -100,7 +100,7 @@ public sealed interface CompensatedToolExecution permits DefaultCompensatedToolE
         /**
          * Sets the failure of the compensating action, or {@code null} for success.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder compensationError(@Nullable Throwable compensationError) {
             this.compensationError = compensationError;
@@ -112,7 +112,7 @@ public sealed interface CompensatedToolExecution permits DefaultCompensatedToolE
          *
          * @throws IllegalArgumentException if a required input is missing or invalid
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public CompensatedToolExecution build() {
             return new DefaultCompensatedToolExecution(this);

@@ -16,7 +16,7 @@ import dev.langchain4j.service.tool.ToolExecution;
  * Tools can run concurrently on executor threads, so {@link #onBeforeToolExecution} and {@link #onToolExecuted}
  * can be called from several threads at once. Make the observer thread-safe.
  *
- * @since 1.26.0
+ * @since 1.27.0
  */
 @Experimental
 public interface ToolLoopObserver {
@@ -24,14 +24,14 @@ public interface ToolLoopObserver {
     /**
      * Called just before a tool runs.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     default void onBeforeToolExecution(BeforeToolExecution execution) {}
 
     /**
      * Called after a tool runs.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     default void onToolExecuted(ToolExecution execution) {}
 
@@ -53,7 +53,7 @@ public interface ToolLoopObserver {
      * Resuming a suspended round does not report its response a second time.
      * The runner does not call it once the invocation was canceled.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     default void onIntermediateResponse(ChatResponse response) {}
 
@@ -70,7 +70,7 @@ public interface ToolLoopObserver {
      * the original error if the invocation is already failing. Otherwise it stores the round's
      * results and fails with the first callback failure, suppressing any others.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     default void onToolCompensated(CompensatedToolExecution execution) {}
 }

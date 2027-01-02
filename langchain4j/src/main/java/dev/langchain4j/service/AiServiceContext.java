@@ -58,7 +58,7 @@ public class AiServiceContext {
      * streaming guardrails prepare the initial tools only on a reprompt if the decorator bypassed
      * {@link ToolLoopRunner#run}.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     public ToolLoopRunner toolLoopRunner = ToolLoopRunner.instance();
 
@@ -83,7 +83,7 @@ public class AiServiceContext {
      * calls and deprecated loop methods build a configuration per invocation.
      * This supports frameworks that call them without calling {@code build()}.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     public ToolLoopConfig toolLoopConfig;
 

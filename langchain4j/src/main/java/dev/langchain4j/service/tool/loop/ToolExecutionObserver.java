@@ -12,7 +12,7 @@ import dev.langchain4j.service.tool.ToolExecution;
  * The service receives each notification before the corresponding {@link ToolLoopObserver}
  * callback for the invocation. Calls may arrive concurrently.
  *
- * @since 1.26.0
+ * @since 1.27.0
  */
 @Experimental
 public interface ToolExecutionObserver {
@@ -20,14 +20,14 @@ public interface ToolExecutionObserver {
     /**
      * Called just before a tool runs.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     default void onBeforeToolExecution(BeforeToolExecution execution) {}
 
     /**
      * Called after a tool runs.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     default void onToolExecuted(ToolExecution execution) {}
 
@@ -42,7 +42,7 @@ public interface ToolExecutionObserver {
      * A nonfatal exception from this callback does not interrupt rollback or result storage.
      * The runner suppresses it on an existing failure or reports it after settlement.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     default void onToolExecutionError(InvocationContext context) {}
 
@@ -56,7 +56,7 @@ public interface ToolExecutionObserver {
      * and wait for the returned future to complete before undoing the next execution.
      * {@link ToolLoopObserver#onToolCompensated} reports the outcome of a rollback by the runner.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     default void onCompensableToolExecution(ToolExecution execution, ToolCompensatingAction action) {}
 }

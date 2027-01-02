@@ -9,7 +9,7 @@ import java.util.function.BiFunction;
 /**
  * Transforms each request the tool loop sends to the model, including the first request.
  *
- * @since 1.26.0
+ * @since 1.27.0
  */
 @Experimental
 @FunctionalInterface
@@ -21,7 +21,7 @@ public interface ChatRequestTransformer {
      * @param request the prepared model request
      * @param memoryId the chat memory ID of the invocation
      * @return the request to send to the model
-     * @since 1.26.0
+     * @since 1.27.0
      */
     ChatRequest transform(ChatRequest request, Object memoryId);
 
@@ -31,7 +31,7 @@ public interface ChatRequestTransformer {
      * @param transformer the function that receives the request and memory ID
      * @return a transformer that delegates to the function
      * @throws IllegalArgumentException if the function is {@code null}
-     * @since 1.26.0
+     * @since 1.27.0
      */
     static ChatRequestTransformer from(BiFunction<ChatRequest, Object, ChatRequest> transformer) {
         return ensureNotNull(transformer, "transformer")::apply;

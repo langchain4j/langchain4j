@@ -285,7 +285,7 @@ public interface ChatExecutor {
          *
          * @param invoker submits the prepared request and returns its complete response
          * @return the configured chat executor
-         * @since 1.26.0
+         * @since 1.27.0
          */
         @Internal
         public ChatExecutor buildWithAsyncInvoker(Function<ChatRequest, CompletableFuture<ChatResponse>> invoker) {

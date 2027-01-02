@@ -184,7 +184,7 @@ public interface TokenStream {
      *
      * <p>
      * Calling {@link #cancel()} (or {@link StreamingHandle#cancel()}) from this handler prevents the tool from
-     * starting, as {@link #cancel()} starts no further tool. Before 1.26.0 the tool still ran after the handler cancelled.
+     * starting, as {@link #cancel()} starts no further tool. Before 1.27.0 the tool still ran after the handler cancelled.
      *
      * @param beforeToolExecutionHandler lambda that consumes {@link BeforeToolExecution}
      * @return token stream instance used to configure or start stream processing

@@ -170,7 +170,7 @@ public class ValidationUtils {
      * @param <T> The type of the collection.
      * @return The original collection.
      * @throws IllegalArgumentException if the collection or any of its elements is null.
-     * @since 1.26.0
+     * @since 1.27.0
      */
     public static <T extends Collection<?>> T ensureNotNullAndNoNullElements(@Nullable T collection, String name) {
         return ensureNotNull(ensureNoNullElements(collection, name), name);

@@ -347,7 +347,7 @@ public final class ToolExecutionRound {
      * Starts an asynchronous runner call. Cancellation releases the queued dispatch even if the executor
      * never runs it. Once dispatch wins, the runner waits for the tool to finish.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Internal
     public CompletableFuture<ToolExecutionResult> startToolWithCancelableDispatch(
@@ -424,7 +424,7 @@ public final class ToolExecutionRound {
      * Matches settled executions and unstarted calls to the final response in provider order.
      * An empty request list keeps the original requests when the response is missing or invalid.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Internal
     public Outcome settleFailedCalls(
@@ -462,7 +462,7 @@ public final class ToolExecutionRound {
     /**
      * Reports the correlated calls, rolls back and answers stored requests before propagating the error.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Internal
     public void failSettledRound(
@@ -480,7 +480,7 @@ public final class ToolExecutionRound {
     /**
      * Asynchronous counterpart of {@link #failSettledRound}. Completes after rollback and memory writes.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Internal
     public CompletableFuture<Void> failSettledRoundAsync(
@@ -1172,7 +1172,7 @@ public final class ToolExecutionRound {
      * {@link CancellationException} keeps its error. If cancellation interrupted output validation,
      * only the compensating action receives the original tool output.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Internal
     public Outcome buildStoredCallsOutcomeAfterCancellation(
@@ -1187,7 +1187,7 @@ public final class ToolExecutionRound {
      * Returns the settled eager calls when cancellation preceded the complete model response.
      * Compensation notifications use the same safe results as for a stored response.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Internal
     public Outcome buildEagerCallsOutcomeAfterCancellation() {

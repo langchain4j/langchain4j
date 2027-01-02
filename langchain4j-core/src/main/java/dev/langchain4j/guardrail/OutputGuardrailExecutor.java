@@ -88,7 +88,7 @@ public non-sealed class OutputGuardrailExecutor
      * The built-in builder allows a retry to finish asynchronously. Existing subclasses retain their
      * {@link #execute(OutputGuardrailRequest)} behavior unless they override this method.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Internal
     public CompletableFuture<OutputGuardrailResult> executeWithAsyncReprompts(OutputGuardrailRequest request) {

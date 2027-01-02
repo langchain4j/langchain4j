@@ -31,7 +31,7 @@ import org.jspecify.annotations.Nullable;
  * A result from the shared runner and its {@code toBuilder()} copies can supply tools to a reprompt.
  * Results built from scratch for tests or custom runners have no reusable tool state.
  *
- * @since 1.26.0
+ * @since 1.27.0
  */
 @Experimental
 public interface ToolLoopResult {
@@ -39,28 +39,28 @@ public interface ToolLoopResult {
     /**
      * Returns the responses before the ending, excluding the final or suspended response.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     List<ChatResponse> intermediateResponses();
 
     /**
      * Returns the executions across all rounds in call order.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     List<ToolExecution> toolExecutions();
 
     /**
      * Returns the total reported token usage, empty if the model reported none.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     Optional<TokenUsage> aggregateTokenUsage();
 
     /**
      * Returns the last request sent by the runner, empty if it made no model call.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     Optional<ChatRequest> lastChatRequest();
 
@@ -68,7 +68,7 @@ public interface ToolLoopResult {
      * Returns the behavior of the named tool at the end of the run, including dynamically
      * added tools. Defaults to {@link ReturnBehavior#TO_LLM}.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     ReturnBehavior returnBehavior(String toolName);
 
@@ -81,7 +81,7 @@ public interface ToolLoopResult {
     /**
      * The model supplied the final answer.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Experimental
     sealed interface Completed extends ToolLoopResult permits DefaultCompleted {
@@ -89,21 +89,21 @@ public interface ToolLoopResult {
         /**
          * Returns the final answer with the usage of its own model call.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         ChatResponse finalResponse();
 
         /**
          * Returns the conversation at the end of the run, empty when chat memory holds it.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         List<ChatMessage> messages();
 
         /**
          * Returns the final answer with the aggregate token usage of the run.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         default ChatResponse aggregateResponse() {
             return withAggregateTokenUsage(finalResponse(), aggregateTokenUsage());
@@ -112,7 +112,7 @@ public interface ToolLoopResult {
         /**
          * Creates a builder for this ending.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         static Builder builder() {
             return new Builder();
@@ -121,7 +121,7 @@ public interface ToolLoopResult {
         /**
          * Copies the result into a builder, including any tool state supplied by the runner.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         default Builder toBuilder() {
             return new Builder(this);
@@ -130,7 +130,7 @@ public interface ToolLoopResult {
         /**
          * Builds a {@link Completed} result.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         @Experimental
         final class Builder {
@@ -164,7 +164,7 @@ public interface ToolLoopResult {
             /**
              * Sets the responses before the response that ended the run.
              *
-             * @since 1.26.0
+             * @since 1.27.0
              */
             public Builder intermediateResponses(List<ChatResponse> intermediateResponses) {
                 this.intermediateResponses = intermediateResponses;
@@ -174,7 +174,7 @@ public interface ToolLoopResult {
             /**
              * Sets the executions across all rounds in call order.
              *
-             * @since 1.26.0
+             * @since 1.27.0
              */
             public Builder toolExecutions(List<ToolExecution> toolExecutions) {
                 this.toolExecutions = toolExecutions;
@@ -186,7 +186,7 @@ public interface ToolLoopResult {
              * A builder that copies a result sets it only if the result's value was set here. Otherwise it sums
              * the usage of the responses it ends up with.
              *
-             * @since 1.26.0
+             * @since 1.27.0
              */
             public Builder aggregateTokenUsage(@Nullable TokenUsage aggregateTokenUsage) {
                 this.aggregateTokenUsage = aggregateTokenUsage;
@@ -196,7 +196,7 @@ public interface ToolLoopResult {
             /**
              * Sets the last request made by the runner, if any.
              *
-             * @since 1.26.0
+             * @since 1.27.0
              */
             public Builder lastChatRequest(@Nullable ChatRequest lastChatRequest) {
                 this.lastChatRequest = lastChatRequest;
@@ -206,7 +206,7 @@ public interface ToolLoopResult {
             /**
              * Sets the return behaviors by tool name at the end of the run.
              *
-             * @since 1.26.0
+             * @since 1.27.0
              */
             public Builder returnBehaviors(Map<String, ReturnBehavior> returnBehaviors) {
                 this.returnBehaviors = returnBehaviors;
@@ -216,7 +216,7 @@ public interface ToolLoopResult {
             /**
              * Sets the final answer with the usage of its own model call.
              *
-             * @since 1.26.0
+             * @since 1.27.0
              */
             public Builder finalResponse(ChatResponse finalResponse) {
                 this.finalResponse = finalResponse;
@@ -226,7 +226,7 @@ public interface ToolLoopResult {
             /**
              * Sets the conversation at the end of the run, empty when chat memory holds it.
              *
-             * @since 1.26.0
+             * @since 1.27.0
              */
             public Builder messages(List<ChatMessage> messages) {
                 this.messages = messages;
@@ -239,7 +239,7 @@ public interface ToolLoopResult {
              *
              * @throws IllegalArgumentException if a required input is missing or invalid
              *
-             * @since 1.26.0
+             * @since 1.27.0
              */
             public Completed build() {
                 return new DefaultCompleted(this, Optional.ofNullable(toolLoopContexts));
@@ -254,7 +254,7 @@ public interface ToolLoopResult {
     /**
      * Tool results can be returned directly without another model call.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Experimental
     sealed interface ReturnedImmediately extends ToolLoopResult permits DefaultReturnedImmediately {
@@ -262,21 +262,21 @@ public interface ToolLoopResult {
         /**
          * Returns the response that requested the tools whose results are returned.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         ChatResponse finalResponse();
 
         /**
          * Returns the executions of the round that triggered immediate return.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         List<ToolExecution> lastRoundToolExecutions();
 
         /**
          * Returns the response that requested the last round of tools with the aggregate token usage of the run.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         default ChatResponse aggregateResponse() {
             return withAggregateTokenUsage(finalResponse(), aggregateTokenUsage());
@@ -285,7 +285,7 @@ public interface ToolLoopResult {
         /**
          * Creates a builder for this ending.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         static Builder builder() {
             return new Builder();
@@ -294,7 +294,7 @@ public interface ToolLoopResult {
         /**
          * Copies the result into a builder, including any tool state supplied by the runner.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         default Builder toBuilder() {
             return new Builder(this);
@@ -303,7 +303,7 @@ public interface ToolLoopResult {
         /**
          * Builds a {@link ReturnedImmediately} result.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         @Experimental
         final class Builder {
@@ -337,7 +337,7 @@ public interface ToolLoopResult {
             /**
              * Sets the responses before the response that ended the run.
              *
-             * @since 1.26.0
+             * @since 1.27.0
              */
             public Builder intermediateResponses(List<ChatResponse> intermediateResponses) {
                 this.intermediateResponses = intermediateResponses;
@@ -347,7 +347,7 @@ public interface ToolLoopResult {
             /**
              * Sets the executions across all rounds in call order.
              *
-             * @since 1.26.0
+             * @since 1.27.0
              */
             public Builder toolExecutions(List<ToolExecution> toolExecutions) {
                 this.toolExecutions = toolExecutions;
@@ -359,7 +359,7 @@ public interface ToolLoopResult {
              * A builder that copies a result sets it only if the result's value was set here. Otherwise it sums
              * the usage of the responses it ends up with.
              *
-             * @since 1.26.0
+             * @since 1.27.0
              */
             public Builder aggregateTokenUsage(@Nullable TokenUsage aggregateTokenUsage) {
                 this.aggregateTokenUsage = aggregateTokenUsage;
@@ -369,7 +369,7 @@ public interface ToolLoopResult {
             /**
              * Sets the last request made by the runner, if any.
              *
-             * @since 1.26.0
+             * @since 1.27.0
              */
             public Builder lastChatRequest(@Nullable ChatRequest lastChatRequest) {
                 this.lastChatRequest = lastChatRequest;
@@ -379,7 +379,7 @@ public interface ToolLoopResult {
             /**
              * Sets the return behaviors by tool name at the end of the run.
              *
-             * @since 1.26.0
+             * @since 1.27.0
              */
             public Builder returnBehaviors(Map<String, ReturnBehavior> returnBehaviors) {
                 this.returnBehaviors = returnBehaviors;
@@ -389,7 +389,7 @@ public interface ToolLoopResult {
             /**
              * Sets the response that requested the tools whose results are returned.
              *
-             * @since 1.26.0
+             * @since 1.27.0
              */
             public Builder finalResponse(ChatResponse finalResponse) {
                 this.finalResponse = finalResponse;
@@ -399,7 +399,7 @@ public interface ToolLoopResult {
             /**
              * Sets the executions of the round that triggered immediate return.
              *
-             * @since 1.26.0
+             * @since 1.27.0
              */
             public Builder lastRoundToolExecutions(List<ToolExecution> lastRoundToolExecutions) {
                 this.lastRoundToolExecutions = lastRoundToolExecutions;
@@ -412,7 +412,7 @@ public interface ToolLoopResult {
              *
              * @throws IllegalArgumentException if a required input is missing or invalid
              *
-             * @since 1.26.0
+             * @since 1.27.0
              */
             public ReturnedImmediately build() {
                 return new DefaultReturnedImmediately(this, Optional.ofNullable(toolLoopContexts));
@@ -427,7 +427,7 @@ public interface ToolLoopResult {
     /**
      * The invocation awaits approval. No tool in the suspended round has run.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Experimental
     sealed interface Suspended extends ToolLoopResult permits DefaultSuspended {
@@ -435,28 +435,28 @@ public interface ToolLoopResult {
         /**
          * Returns the model response containing the suspended calls.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         ChatResponse suspendedResponse();
 
         /**
          * Returns the approval request for this round.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         ToolApprovalRequest toolApprovalRequest();
 
         /**
          * Returns the conversation at the end of the run, empty when chat memory holds it.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         List<ChatMessage> messages();
 
         /**
          * Creates a builder for this ending.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         static Builder builder() {
             return new Builder();
@@ -465,7 +465,7 @@ public interface ToolLoopResult {
         /**
          * Copies the result into a builder, including any tool state supplied by the runner.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         default Builder toBuilder() {
             return new Builder(this);
@@ -474,7 +474,7 @@ public interface ToolLoopResult {
         /**
          * Builds a {@link Suspended} result.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         @Experimental
         final class Builder {
@@ -510,7 +510,7 @@ public interface ToolLoopResult {
             /**
              * Sets the responses before the response that ended the run.
              *
-             * @since 1.26.0
+             * @since 1.27.0
              */
             public Builder intermediateResponses(List<ChatResponse> intermediateResponses) {
                 this.intermediateResponses = intermediateResponses;
@@ -520,7 +520,7 @@ public interface ToolLoopResult {
             /**
              * Sets the executions across all rounds in call order.
              *
-             * @since 1.26.0
+             * @since 1.27.0
              */
             public Builder toolExecutions(List<ToolExecution> toolExecutions) {
                 this.toolExecutions = toolExecutions;
@@ -532,7 +532,7 @@ public interface ToolLoopResult {
              * A builder that copies a result sets it only if the result's value was set here. Otherwise it sums
              * the usage of the responses it ends up with.
              *
-             * @since 1.26.0
+             * @since 1.27.0
              */
             public Builder aggregateTokenUsage(@Nullable TokenUsage aggregateTokenUsage) {
                 this.aggregateTokenUsage = aggregateTokenUsage;
@@ -542,7 +542,7 @@ public interface ToolLoopResult {
             /**
              * Sets the last request made by the runner, if any.
              *
-             * @since 1.26.0
+             * @since 1.27.0
              */
             public Builder lastChatRequest(@Nullable ChatRequest lastChatRequest) {
                 this.lastChatRequest = lastChatRequest;
@@ -552,7 +552,7 @@ public interface ToolLoopResult {
             /**
              * Sets the return behaviors by tool name at the end of the run.
              *
-             * @since 1.26.0
+             * @since 1.27.0
              */
             public Builder returnBehaviors(Map<String, ReturnBehavior> returnBehaviors) {
                 this.returnBehaviors = returnBehaviors;
@@ -562,7 +562,7 @@ public interface ToolLoopResult {
             /**
              * Sets the model response containing the suspended calls.
              *
-             * @since 1.26.0
+             * @since 1.27.0
              */
             public Builder suspendedResponse(ChatResponse suspendedResponse) {
                 this.suspendedResponse = suspendedResponse;
@@ -572,7 +572,7 @@ public interface ToolLoopResult {
             /**
              * Sets the approval request for this round.
              *
-             * @since 1.26.0
+             * @since 1.27.0
              */
             public Builder toolApprovalRequest(ToolApprovalRequest toolApprovalRequest) {
                 this.toolApprovalRequest = toolApprovalRequest;
@@ -582,7 +582,7 @@ public interface ToolLoopResult {
             /**
              * Sets the conversation at the end of the run, empty when chat memory holds it.
              *
-             * @since 1.26.0
+             * @since 1.27.0
              */
             public Builder messages(List<ChatMessage> messages) {
                 this.messages = messages;
@@ -595,7 +595,7 @@ public interface ToolLoopResult {
              *
              * @throws IllegalArgumentException if a required input is missing or invalid
              *
-             * @since 1.26.0
+             * @since 1.27.0
              */
             public Suspended build() {
                 return new DefaultSuspended(this, Optional.ofNullable(toolLoopContexts));

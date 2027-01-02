@@ -26,7 +26,7 @@ import dev.langchain4j.Experimental;
  * {@link ToolCallResponseVerdict#fail} and can add suppressed exceptions to it. Create a new
  * exception for each failure.
  *
- * @since 1.26.0
+ * @since 1.27.0
  */
 @Experimental
 public interface ToolRoundGatekeeper {
@@ -42,7 +42,7 @@ public interface ToolRoundGatekeeper {
      * A {@link VirtualMachineError} always propagates to the announcing thread.
      * The default disables eager starts. Override this method to allow them.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     default AnnouncedToolCallVerdict decideOnAnnouncedCall(AnnouncedToolCall call) {
         return AnnouncedToolCallVerdict.waitForResponse();
@@ -51,7 +51,7 @@ public interface ToolRoundGatekeeper {
     /**
      * Checks a complete response that requests tools. The default allows the round to proceed.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     default ToolCallResponseVerdict decideOnResponse(ToolCallResponse response) {
         return ToolCallResponseVerdict.proceed();

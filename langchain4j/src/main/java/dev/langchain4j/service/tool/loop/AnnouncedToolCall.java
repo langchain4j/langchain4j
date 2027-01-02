@@ -11,7 +11,7 @@ import dev.langchain4j.invocation.InvocationContext;
 /**
  * One complete tool call announced while the model is still streaming its response.
  *
- * @since 1.26.0
+ * @since 1.27.0
  */
 @Experimental
 public sealed interface AnnouncedToolCall permits DefaultAnnouncedToolCall {
@@ -19,35 +19,35 @@ public sealed interface AnnouncedToolCall permits DefaultAnnouncedToolCall {
     /**
      * Returns the zero-based position among the calls of this response.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     int position();
 
     /**
      * Returns the announced tool call.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     ToolExecutionRequest request();
 
     /**
      * Returns the one-based tool round within this run.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     int round();
 
     /**
      * Returns the context of this invocation.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     InvocationContext invocationContext();
 
     /**
      * Creates a builder for a new {@link AnnouncedToolCall}.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     static Builder builder() {
         return new Builder();
@@ -56,7 +56,7 @@ public sealed interface AnnouncedToolCall permits DefaultAnnouncedToolCall {
     /**
      * Creates an independent builder initialized with these values.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     default Builder toBuilder() {
         return new Builder(this);
@@ -65,7 +65,7 @@ public sealed interface AnnouncedToolCall permits DefaultAnnouncedToolCall {
     /**
      * Builds a {@link AnnouncedToolCall}.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Experimental
     final class Builder {
@@ -87,7 +87,7 @@ public sealed interface AnnouncedToolCall permits DefaultAnnouncedToolCall {
         /**
          * Sets the zero-based position among the calls of this response.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder position(int position) {
             this.position = position;
@@ -97,7 +97,7 @@ public sealed interface AnnouncedToolCall permits DefaultAnnouncedToolCall {
         /**
          * Sets the announced tool call.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder request(ToolExecutionRequest request) {
             this.request = request;
@@ -107,7 +107,7 @@ public sealed interface AnnouncedToolCall permits DefaultAnnouncedToolCall {
         /**
          * Sets the one-based tool round within this run.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder round(int round) {
             this.round = round;
@@ -117,7 +117,7 @@ public sealed interface AnnouncedToolCall permits DefaultAnnouncedToolCall {
         /**
          * Sets the context of this invocation.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder invocationContext(InvocationContext invocationContext) {
             this.invocationContext = invocationContext;
@@ -129,7 +129,7 @@ public sealed interface AnnouncedToolCall permits DefaultAnnouncedToolCall {
          *
          * @throws IllegalArgumentException if a required input is missing or invalid
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public AnnouncedToolCall build() {
             return new DefaultAnnouncedToolCall(this);

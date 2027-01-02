@@ -23,7 +23,7 @@ import org.jspecify.annotations.Nullable;
  * {@link ToolLoopRequest#builder}. Callbacks, providers and other shared collaborators
  * must support concurrent invocations.
  *
- * @since 1.26.0
+ * @since 1.27.0
  */
 @Experimental
 public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
@@ -31,49 +31,49 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
     /**
      * Returns the maximum number of responses requesting tools per run (default 100).
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     int maxToolCallingRoundTrips();
 
     /**
      * Returns the transformer applied to each prepared request with the memory ID.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     ChatRequestTransformer chatRequestTransformer();
 
     /**
      * Returns the strategy for discovering tools on demand.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     Optional<ToolSearchStrategy> toolSearchStrategy();
 
     /**
      * Returns the additional gatekeepers in registration order, after the built-in checks.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     List<ToolRoundGatekeeper> gatekeepers();
 
     /**
      * Returns the explicit override for the profile's argument error handler.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     Optional<ToolArgumentsErrorHandler> argumentsErrorHandler();
 
     /**
      * Returns the explicit override for the profile's execution error handler.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     Optional<ToolExecutionErrorHandler> executionErrorHandler();
 
     /**
      * Returns the handler for unknown tool names, which throws by default.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     UnknownToolHandler unknownToolHandler();
 
@@ -82,35 +82,35 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
      * Tool errors include failed policy or approver decisions and tool guardrail failures.
      * A gatekeeper rejection or a failed model call leaves earlier rounds and eager calls in place.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     boolean compensateOnToolErrors();
 
     /**
      * Returns the optional executor for concurrent tool calls.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     Optional<Executor> toolExecutor();
 
     /**
      * Returns the tool execution observer shared by all invocations of this service.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     ToolExecutionObserver toolExecutionObserver();
 
     /**
      * Returns the policy for deciding tool calls.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     Optional<ToolCallPolicy> toolCallPolicy();
 
     /**
      * Returns the approver for pending calls.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     Optional<ToolCallApprover> toolCallApprover();
 
@@ -118,7 +118,7 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
      * Returns whether the service explicitly enables tool approval. This is the flag as it was set, which does not
      * count a policy or an approver. Use {@link #isToolApprovalEnabled()} to find out whether a run can suspend.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     boolean hasExplicitToolApproval();
 
@@ -127,7 +127,7 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
      * It does not count tools that require approval, which only the tool service knows: for a service that has
      * such tools, enable approval explicitly.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     default boolean isToolApprovalEnabled() {
         return hasExplicitToolApproval()
@@ -138,7 +138,7 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
     /**
      * Returns the registrar for AI Service events.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     AiServiceListenerRegistrar eventListenerRegistrar();
 
@@ -146,14 +146,14 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
      * Returns the service that runs tool guardrails. When empty, no tool guardrails run, and a run fails
      * if a tool has guardrails set on its {@link dev.langchain4j.service.tool.AiServiceTool}.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     Optional<ToolGuardrailService> toolGuardrailService();
 
     /**
      * Creates a builder for a new {@link ToolLoopConfig}.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     static Builder builder() {
         return new Builder();
@@ -162,7 +162,7 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
     /**
      * Creates an independent builder initialized with these values.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     default Builder toBuilder() {
         return new Builder(this);
@@ -171,7 +171,7 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
     /**
      * Builds a {@link ToolLoopConfig}.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Experimental
     final class Builder {
@@ -222,7 +222,7 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
          * Sets the nonnegative round limit. A text answer consumes no round, even at the limit.
          * Each reprompt has a fresh budget. A resumed round consumes its first round.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder maxToolCallingRoundTrips(int maxToolCallingRoundTrips) {
             this.maxToolCallingRoundTrips = maxToolCallingRoundTrips;
@@ -233,7 +233,7 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
          * Sets the transformer applied before each model call. By default the request goes through unchanged.
          * Use {@link ChatRequestTransformer#from} to adapt an existing AI Service transformer.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder chatRequestTransformer(ChatRequestTransformer chatRequestTransformer) {
             this.chatRequestTransformer = chatRequestTransformer;
@@ -243,7 +243,7 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
         /**
          * Sets the strategy for discovering tools on demand.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder toolSearchStrategy(@Nullable ToolSearchStrategy toolSearchStrategy) {
             this.toolSearchStrategy = toolSearchStrategy;
@@ -253,7 +253,7 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
         /**
          * Sets the additional gatekeepers in registration order, after the built-in checks.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder gatekeepers(List<ToolRoundGatekeeper> gatekeepers) {
             this.gatekeepers = gatekeepers;
@@ -263,7 +263,7 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
         /**
          * Sets the explicit override for the profile's argument error handler.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder argumentsErrorHandler(@Nullable ToolArgumentsErrorHandler argumentsErrorHandler) {
             this.argumentsErrorHandler = argumentsErrorHandler;
@@ -273,7 +273,7 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
         /**
          * Sets the explicit override for the profile's execution error handler.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder executionErrorHandler(@Nullable ToolExecutionErrorHandler executionErrorHandler) {
             this.executionErrorHandler = executionErrorHandler;
@@ -284,7 +284,7 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
          * Sets the handler for unknown tool names. The default is {@link HallucinatedToolNameStrategy#THROW_EXCEPTION}.
          * Use {@link UnknownToolHandler#from} to adapt an existing AI Service strategy.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder unknownToolHandler(UnknownToolHandler unknownToolHandler) {
             this.unknownToolHandler = unknownToolHandler;
@@ -295,7 +295,7 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
          * Enables or disables {@link ToolLoopConfig#compensateOnToolErrors() compensation on tool errors
          * or cancellation}. Disabled by default.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder compensateOnToolErrors(boolean compensateOnToolErrors) {
             this.compensateOnToolErrors = compensateOnToolErrors;
@@ -305,7 +305,7 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
         /**
          * Sets the optional executor for concurrent tool calls.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder toolExecutor(@Nullable Executor toolExecutor) {
             this.toolExecutor = toolExecutor;
@@ -316,7 +316,7 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
          * Sets the service observer, which runs before the corresponding callbacks on
          * {@link ToolLoopRequest#observer()}. The default ignores all notifications.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder toolExecutionObserver(ToolExecutionObserver toolExecutionObserver) {
             this.toolExecutionObserver = toolExecutionObserver;
@@ -326,7 +326,7 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
         /**
          * Sets the policy for deciding tool calls.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder toolCallPolicy(@Nullable ToolCallPolicy toolCallPolicy) {
             this.toolCallPolicy = toolCallPolicy;
@@ -336,7 +336,7 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
         /**
          * Sets the approver for pending calls.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder toolCallApprover(@Nullable ToolCallApprover toolCallApprover) {
             this.toolCallApprover = toolCallApprover;
@@ -347,7 +347,7 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
          * Declares that the service supports suspension, for example for tools requiring approval.
          * A policy that can require approval or an approver also enables suspension.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder toolApprovalEnabled(boolean toolApprovalEnabled) {
             this.toolApprovalEnabled = toolApprovalEnabled;
@@ -357,7 +357,7 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
         /**
          * Sets the registrar for AI Service events.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder eventListenerRegistrar(AiServiceListenerRegistrar eventListenerRegistrar) {
             this.eventListenerRegistrar = eventListenerRegistrar;
@@ -372,7 +372,7 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
          * between rounds, tools from earlier rounds have already run and are not compensated.
          * Guardrails declared only by annotation are not detected and are skipped.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder toolGuardrailService(@Nullable ToolGuardrailService toolGuardrailService) {
             this.toolGuardrailService = toolGuardrailService;
@@ -384,7 +384,7 @@ public sealed interface ToolLoopConfig permits DefaultToolLoopConfig {
          *
          * @throws IllegalArgumentException if a required input is missing or invalid
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public ToolLoopConfig build() {
             return new DefaultToolLoopConfig(this);

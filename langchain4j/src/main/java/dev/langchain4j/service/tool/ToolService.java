@@ -164,7 +164,7 @@ public class ToolService {
      * configured: it sends the error to the LLM and logs it at WARN, so that the developer sees which tool failed.
      * The tool loop uses it as the default of its synchronous execution profiles.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Internal
     public static ToolExecutionErrorHandler defaultSyncExecutionErrorHandler() {
@@ -1153,7 +1153,7 @@ public class ToolService {
      * Registers a callback that receives each successful compensable execution and its undo action.
      * The callback can retain the action and await its future when the workflow rolls back.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Internal
     public void onCompensableToolExecutionWithAction(
@@ -1167,7 +1167,7 @@ public class ToolService {
     /**
      * Registers a callback for each completed rollback attempt, including a failed attempt.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Internal
     public void onToolCompensated(Consumer<CompensatedToolExecution> callback) {
@@ -1264,7 +1264,7 @@ public class ToolService {
      * Uses the search service that owns the search executors so policy checks recognize
      * their calls even when a reprompt reuses tools from a previous run.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Internal
     public void toolSearchService(ToolSearchService toolSearchService) {
@@ -1283,7 +1283,7 @@ public class ToolService {
      * Binds the tools resolved for this invocation and prepares the first set of effective tools.
      * Approval support comes from the service configuration. Resolved tools cannot enable it.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Internal
     public ToolServiceContext createContextForLoop(
@@ -1382,7 +1382,7 @@ public class ToolService {
      * Prepares blocking and future calls with the service's captured approval setting.
      * Search, tool bindings and guardrails still come from this service.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Internal
     public ToolServiceContext createContext(
@@ -1425,7 +1425,7 @@ public class ToolService {
      * Supplies registered tools and providers to a streaming invocation. The runner resolves the
      * static tools on its calling thread, under the approval claim when resuming.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Internal
     public ToolLoopRequest.Builder configureStreamingTools(
@@ -1470,7 +1470,7 @@ public class ToolService {
      * {@link AiServiceContext#eventListenerRegistrar}, so a registrar that a framework installs after {@code build()}
      * receives the events of the tool loop too.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Internal
     public ToolLoopConfig createToolLoopConfig(AiServiceContext context) {
@@ -1581,7 +1581,7 @@ public class ToolService {
      * ChatRequestParameters, List, ChatMemory, InvocationContext, ToolServiceContext, Function)}
      * for migration instructions and how reprompts differ.
      */
-    @Deprecated(since = "1.26.0", forRemoval = true)
+    @Deprecated(since = "1.27.0", forRemoval = true)
     public ToolServiceResult executeInferenceAndToolsLoop(
             AiServiceContext context,
             Object memoryId,
@@ -1624,7 +1624,7 @@ public class ToolService {
      *
      * @deprecated Use {@link ToolLoopRunner#run} as described above.
      */
-    @Deprecated(since = "1.26.0", forRemoval = true)
+    @Deprecated(since = "1.27.0", forRemoval = true)
     public ToolServiceResult executeInferenceAndToolsLoop(
             AiServiceContext context,
             Object memoryId,
@@ -1664,7 +1664,7 @@ public class ToolService {
      * ChatRequestParameters, List, ChatMemory, InvocationContext, ToolServiceContext, Function)}
      * for migration instructions and how reprompts differ.
      */
-    @Deprecated(since = "1.26.0", forRemoval = true)
+    @Deprecated(since = "1.27.0", forRemoval = true)
     public ToolServiceResult resumeInferenceAndToolsLoop(
             AiServiceContext context,
             Object memoryId,
@@ -1695,7 +1695,7 @@ public class ToolService {
      * ChatRequestParameters, List, ChatMemory, InvocationContext, ToolServiceContext, Function)}
      * for migration instructions and how reprompts differ.
      */
-    @Deprecated(since = "1.26.0", forRemoval = true)
+    @Deprecated(since = "1.27.0", forRemoval = true)
     public CompletableFuture<ToolServiceResult> executeInferenceAndToolsLoopAsync(
             AiServiceContext context,
             Object memoryId,
@@ -1727,7 +1727,7 @@ public class ToolService {
      * ChatRequestParameters, List, ChatMemory, InvocationContext, ToolServiceContext, Function)}
      * for migration instructions and how reprompts differ.
      */
-    @Deprecated(since = "1.26.0", forRemoval = true)
+    @Deprecated(since = "1.27.0", forRemoval = true)
     public CompletableFuture<ToolServiceResult> executeInferenceAndToolsLoopAsync(
             AiServiceContext context,
             Object memoryId,
@@ -1773,7 +1773,7 @@ public class ToolService {
      * ChatRequestParameters, List, ChatMemory, InvocationContext, ToolServiceContext, Function)}
      * for migration instructions and how reprompts differ.
      */
-    @Deprecated(since = "1.26.0", forRemoval = true)
+    @Deprecated(since = "1.27.0", forRemoval = true)
     public CompletableFuture<ToolServiceResult> resumeInferenceAndToolsLoopAsync(
             AiServiceContext context,
             Object memoryId,
@@ -1829,10 +1829,10 @@ public class ToolService {
      * For a reprompt, use {@link ToolLoopRequest.Builder#reusingToolsOf(ToolLoopResult) reusingToolsOf}
      * with the original result.
      * This overload will be removed when frameworks migrate to the runner.
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Internal
-    @Deprecated(since = "1.26.0", forRemoval = true)
+    @Deprecated(since = "1.27.0", forRemoval = true)
     public ToolLoopRequest.Builder requestWithPreparedTools(
             AiServiceContext context, InvocationContext invocationContext, ToolServiceContext toolServiceContext) {
         var config = (context.toolLoopConfig != null) ? context.toolLoopConfig : createToolLoopConfig(context);
@@ -1846,10 +1846,10 @@ public class ToolService {
      * {@link ToolLoopRequest.Builder#staticToolResolver(StaticToolResolver) staticToolResolver}
      * and {@link ToolLoopRequest.Builder#dynamicToolProviders(List) dynamicToolProviders}.
      * This overload will be removed when frameworks migrate to the runner.
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Internal
-    @Deprecated(since = "1.26.0", forRemoval = true)
+    @Deprecated(since = "1.27.0", forRemoval = true)
     @SuppressWarnings("removal")
     public ToolLoopRequest.Builder requestWithPreparedTools(
             ToolLoopConfig config, InvocationContext invocationContext, ToolServiceContext toolServiceContext) {
@@ -1884,7 +1884,7 @@ public class ToolService {
     /**
      * Returns the augmented user message to send on later rounds when memory keeps the original.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Internal
     public static Optional<UserMessage> userMessageForModel(
@@ -1915,7 +1915,7 @@ public class ToolService {
     /**
      * Runs a blocking invocation or reprompt and rethrows the original failure.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Internal
     public static ToolLoopResult runToolLoopSync(AiServiceContext context, ToolLoopRequest request) {
@@ -2121,7 +2121,7 @@ public class ToolService {
     /**
      * Collects executions and result messages in model order and reports them to the run's listeners.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Internal
     public ToolResultsOutcome processToolResults(
@@ -2176,7 +2176,7 @@ public class ToolService {
      * and successful calls still register their compensating actions. The failure that ended the run
      * does not signal a tool error to the workflow, even when a tool also failed.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Internal
     public void recordEagerToolResultsWithoutErrorSignal(
@@ -2381,7 +2381,7 @@ public class ToolService {
     /**
      * Collects a completed round and waits for any asynchronous rollback, memory rewrite and notifications.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Internal
     public CompletableFuture<Void> compensateIfNeededAsync(
@@ -2799,7 +2799,7 @@ public class ToolService {
      * Builds answers for a tool-call reply whose memory write failed after committing.
      * Keeps successful results without requesting rollback or reporting a tool failure.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Internal
     public List<ChatMessage> buildResultsAfterFailedWrite(
@@ -3344,7 +3344,7 @@ public class ToolService {
      *                              disabled
      * @param chatMemory         the chat memory, or {@code null} when the AI Service has none
      * @param messages           the messages of the invocation, rewritten when {@code chatMemory} is {@code null}
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Internal
     public CompletableFuture<Void> settleTruncatedRoundAsync(
@@ -3523,7 +3523,7 @@ public class ToolService {
      * Runs the calls synchronously and leaves failure handling and compensation to the runner.
      * The caller checks cancellation before processing the outcome, including its first error.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Internal
     public ToolExecutionRound.Outcome executeToolsAndCollectOutcome(
@@ -4144,7 +4144,7 @@ public class ToolService {
     /**
      * Builds one result per stored call after cancellation, including the calls that never started.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Internal
     public List<ToolExecutionResultMessage> buildResultMessagesAfterCancellation(ToolExecutionRound.Outcome outcome) {

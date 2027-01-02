@@ -7,7 +7,7 @@ import java.util.List;
 /**
  * Resolves the static tools of one invocation, including tools from non-dynamic providers.
  *
- * @since 1.26.0
+ * @since 1.27.0
  */
 @Experimental
 @FunctionalInterface
@@ -18,7 +18,7 @@ public interface StaticToolResolver {
      * on the thread calling {@link ToolLoopRunner#run}, in the current invocation scope.
      * Resolution failures fail the run. A reprompt reusing a result skips resolution.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     List<AiServiceTool> resolve();
 }

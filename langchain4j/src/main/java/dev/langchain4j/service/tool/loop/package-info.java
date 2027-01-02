@@ -34,7 +34,7 @@
  * {@link dev.langchain4j.service.tool.loop.ToolLoopResult} ending, including a fallback for future endings.
  * The caller evaluates output guardrails on the final answer.
  *
- * @since 1.26.0
+ * @since 1.27.0
  */
 @dev.langchain4j.Experimental
 package dev.langchain4j.service.tool.loop;

@@ -11,7 +11,7 @@ import dev.langchain4j.model.chat.response.ChatResponse;
 /**
  * The full response, including metadata, of a model turn that requests tools.
  *
- * @since 1.26.0
+ * @since 1.27.0
  */
 @Experimental
 public sealed interface ToolCallResponse permits DefaultToolCallResponse {
@@ -19,28 +19,28 @@ public sealed interface ToolCallResponse permits DefaultToolCallResponse {
     /**
      * Returns the model response containing tool calls.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     ChatResponse response();
 
     /**
      * Returns the one-based tool round within this run.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     int round();
 
     /**
      * Returns the context of this invocation.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     InvocationContext invocationContext();
 
     /**
      * Creates a builder for a new {@link ToolCallResponse}.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     static Builder builder() {
         return new Builder();
@@ -49,7 +49,7 @@ public sealed interface ToolCallResponse permits DefaultToolCallResponse {
     /**
      * Creates an independent builder initialized with these values.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     default Builder toBuilder() {
         return new Builder(this);
@@ -58,7 +58,7 @@ public sealed interface ToolCallResponse permits DefaultToolCallResponse {
     /**
      * Builds a {@link ToolCallResponse}.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Experimental
     final class Builder {
@@ -78,7 +78,7 @@ public sealed interface ToolCallResponse permits DefaultToolCallResponse {
         /**
          * Sets the model response containing tool calls.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder response(ChatResponse response) {
             this.response = response;
@@ -88,7 +88,7 @@ public sealed interface ToolCallResponse permits DefaultToolCallResponse {
         /**
          * Sets the one-based tool round within this run.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder round(int round) {
             this.round = round;
@@ -98,7 +98,7 @@ public sealed interface ToolCallResponse permits DefaultToolCallResponse {
         /**
          * Sets the context of this invocation.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder invocationContext(InvocationContext invocationContext) {
             this.invocationContext = invocationContext;
@@ -110,7 +110,7 @@ public sealed interface ToolCallResponse permits DefaultToolCallResponse {
          *
          * @throws IllegalArgumentException if a required input is missing or invalid
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public ToolCallResponse build() {
             ensureNotNull(response, "response");

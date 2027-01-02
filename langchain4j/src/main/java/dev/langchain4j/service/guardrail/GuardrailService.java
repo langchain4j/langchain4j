@@ -181,7 +181,7 @@ public interface GuardrailService {
      * @param <MethodKey> the type of the method key
      * @param <T> the response type
      * @return a future containing the validated response
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Experimental
     default <MethodKey, T> CompletableFuture<T> executeGuardrailsWithAsyncReprompts(

@@ -238,7 +238,7 @@ public class ToolServiceResult {
     /**
      * Uses the runner result's return behavior, falling back to the available tool context for legacy results.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     public ReturnBehavior returnBehavior(String toolName, ToolServiceContext initialTools) {
         if (immediateResult != null) {
@@ -256,9 +256,9 @@ public class ToolServiceResult {
      * {@link ToolLoopRequest.Builder#firstResponse(ChatResponse) firstResponse}
      * and {@link ToolLoopRequest.Builder#reusingToolsOf(ToolLoopResult) reusingToolsOf}
      * to reuse the original runner result. This method will be removed when frameworks migrate to the runner.
-     * @since 1.26.0
+     * @since 1.27.0
      */
-    @Deprecated(since = "1.26.0", forRemoval = true)
+    @Deprecated(since = "1.27.0", forRemoval = true)
     public Optional<ToolLoopRequest> buildRepromptRequest(ChatResponse response, List<ChatMessage> messages) {
         return Optional.ofNullable(repromptSource)
                 .map(source -> ToolLoopContexts.withoutBridgeInputs(source.request())

@@ -83,7 +83,7 @@ public class AiServiceTokenStreamParameters {
      * @deprecated There is no direct replacement.
      * This getter will be removed once frameworks migrate to {@link ToolLoopRunner#run}.
      */
-    @Deprecated(since = "1.26.0", forRemoval = true)
+    @Deprecated(since = "1.27.0", forRemoval = true)
     public ToolServiceContext toolServiceContext() {
         return toolServiceContext;
     }
@@ -113,7 +113,7 @@ public class AiServiceTokenStreamParameters {
      * @deprecated There is no direct replacement.
      * This getter will be removed once frameworks migrate to {@link ToolLoopRunner#run}.
      */
-    @Deprecated(since = "1.26.0", forRemoval = true)
+    @Deprecated(since = "1.27.0", forRemoval = true)
     public Executor toolExecutor() {
         return toolExecutor;
     }
@@ -124,7 +124,7 @@ public class AiServiceTokenStreamParameters {
      * @deprecated There is no direct replacement.
      * This getter will be removed once frameworks migrate to {@link ToolLoopRunner#run}.
      */
-    @Deprecated(since = "1.26.0", forRemoval = true)
+    @Deprecated(since = "1.27.0", forRemoval = true)
     public Executor completeResponseProcessingExecutor() {
         return completeResponseProcessingExecutor;
     }
@@ -177,7 +177,7 @@ public class AiServiceTokenStreamParameters {
      * @deprecated There is no direct replacement.
      * This getter will be removed once frameworks migrate to {@link ToolLoopRunner#run}.
      */
-    @Deprecated(since = "1.26.0", forRemoval = true)
+    @Deprecated(since = "1.27.0", forRemoval = true)
     public @Nullable StreamingChatModel streamingChatModel() {
         return streamingChatModel;
     }
@@ -236,7 +236,7 @@ public class AiServiceTokenStreamParameters {
          * @deprecated There is no direct replacement.
          * This setter will be removed once frameworks migrate to {@link ToolLoopRunner#run}.
          */
-        @Deprecated(since = "1.26.0", forRemoval = true)
+        @Deprecated(since = "1.27.0", forRemoval = true)
         public Builder toolServiceContext(ToolServiceContext toolServiceContext) {
             this.toolServiceContext = toolServiceContext;
             return this;
@@ -269,7 +269,7 @@ public class AiServiceTokenStreamParameters {
          * @deprecated There is no direct replacement.
          * This setter will be removed once frameworks migrate to {@link ToolLoopRunner#run}.
          */
-        @Deprecated(since = "1.26.0", forRemoval = true)
+        @Deprecated(since = "1.27.0", forRemoval = true)
         public Builder toolExecutor(Executor toolExecutor) {
             this.toolExecutor = toolExecutor;
             return this;
@@ -321,7 +321,7 @@ public class AiServiceTokenStreamParameters {
          * @deprecated There is no direct replacement.
          * This setter will be removed once frameworks migrate to {@link ToolLoopRunner#run}.
          */
-        @Deprecated(since = "1.26.0", forRemoval = true)
+        @Deprecated(since = "1.27.0", forRemoval = true)
         public Builder completeResponseProcessingExecutor(Executor completeResponseProcessingExecutor) {
             this.completeResponseProcessingExecutor = completeResponseProcessingExecutor;
             return this;
@@ -406,7 +406,7 @@ public class AiServiceTokenStreamParameters {
          * @deprecated There is no direct replacement.
          * This setter will be removed once frameworks migrate to {@link ToolLoopRunner#run}.
          */
-        @Deprecated(since = "1.26.0", forRemoval = true)
+        @Deprecated(since = "1.27.0", forRemoval = true)
         public Builder streamingChatModel(@Nullable StreamingChatModel streamingChatModel) {
             this.streamingChatModel = streamingChatModel;
             return this;

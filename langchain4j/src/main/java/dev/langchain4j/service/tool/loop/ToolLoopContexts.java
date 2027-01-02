@@ -20,7 +20,7 @@ import org.jspecify.annotations.Nullable;
  * Adapts streaming invocations and deprecated {@code ToolService} methods to the runner. Reprompts use tools from
  * the start of the run. Immediate returns use the tools from the last round.
  *
- * @since 1.26.0
+ * @since 1.27.0
  */
 @Internal
 public final class ToolLoopContexts {
@@ -43,7 +43,7 @@ public final class ToolLoopContexts {
     /**
      * Returns the contexts of a runner result or a copy of it. A result built from scratch has none.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     public static Optional<ToolLoopContexts> of(ToolLoopResult result) {
         return (result instanceof RunnerResult runnerResult) ? runnerResult.toolLoopContexts() : Optional.empty();
@@ -52,7 +52,7 @@ public final class ToolLoopContexts {
     /**
      * Returns the tools offered at the start of the invocation for a streaming output guardrail reprompt.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     public List<ToolSpecification> initialToolSpecifications() {
         return initialTools.context().effectiveTools();
@@ -61,7 +61,7 @@ public final class ToolLoopContexts {
     /**
      * Returns the transformed request that started a completed loop, when it started from a request.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     public Optional<ChatRequest> firstRequest() {
         return firstRequest;
@@ -72,7 +72,7 @@ public final class ToolLoopContexts {
      *
      * @param builder the request builder that receives the streaming options
      * @return a builder that finishes the request with the selected options
-     * @since 1.26.0
+     * @since 1.27.0
      */
     public static StreamingOptionsBuilder withStreamingOptions(ToolLoopRequest.Builder builder) {
         return new StreamingOptionsBuilder(builder);
@@ -81,7 +81,7 @@ public final class ToolLoopContexts {
     /**
      * Selects the delivery and cleanup behavior for one streaming request.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Internal
     public static final class StreamingOptionsBuilder {
@@ -103,7 +103,7 @@ public final class ToolLoopContexts {
          * Sets the optional response processor. Cleanup prefers this executor and falls back
          * to the default executor if it rejects the task or runs it inline.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public StreamingOptionsBuilder responseExecutor(@Nullable Executor responseExecutor) {
             this.responseExecutor = responseExecutor;
@@ -114,7 +114,7 @@ public final class ToolLoopContexts {
          * Supplies the raw processor for cleanup, which restores the invocation context itself.
          * Defaults to the response executor when omitted.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public StreamingOptionsBuilder cleanupExecutor(@Nullable Executor cleanupExecutor) {
             this.cleanupExecutor = cleanupExecutor;
@@ -124,7 +124,7 @@ public final class ToolLoopContexts {
         /**
          * Schedules model calls and response tasks after the runner registers their continuations.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public StreamingOptionsBuilder afterRegistration(Executor afterRegistration) {
             this.afterRegistration = ensureNotNull(afterRegistration, "afterRegistration");
@@ -134,7 +134,7 @@ public final class ToolLoopContexts {
         /**
          * Dispatches deferred tools without waiting on a worker shared with the response processor.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public StreamingOptionsBuilder dispatchWithoutJoining(boolean dispatchWithoutJoining) {
             this.dispatchWithoutJoining = dispatchWithoutJoining;
@@ -144,7 +144,7 @@ public final class ToolLoopContexts {
         /**
          * Preserves explicit completion exceptions from models and tools.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public StreamingOptionsBuilder preserveExceptionIdentity(boolean preserveExceptionIdentity) {
             this.preserveExceptionIdentity = preserveExceptionIdentity;
@@ -155,7 +155,7 @@ public final class ToolLoopContexts {
          * Keeps a tool-call response being processed after an eager start and reports the
          * executed calls even if cancellation precedes the reply write. Queued calls stay skipped.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public StreamingOptionsBuilder recordEagerResults(boolean recordEagerResults) {
             this.recordEagerResults = recordEagerResults;
@@ -165,7 +165,7 @@ public final class ToolLoopContexts {
         /**
          * Keeps cancellation active after the runner completes while the adapter validates or buffers the result.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public StreamingOptionsBuilder cancelableAfterCompletion(boolean cancelableAfterCompletion) {
             this.cancelableAfterCompletion = cancelableAfterCompletion;
@@ -175,7 +175,7 @@ public final class ToolLoopContexts {
         /**
          * Keeps the original request and tools for reprompts when a decorator replaces the result.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public StreamingOptionsBuilder recordsRepromptSource(boolean recordsRepromptSource) {
             this.recordsRepromptSource = recordsRepromptSource;
@@ -185,7 +185,7 @@ public final class ToolLoopContexts {
         /**
          * Builds the request with the selected streaming options.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public ToolLoopRequest build() {
             request.streamingOptions = new StreamingOptions(
@@ -206,7 +206,7 @@ public final class ToolLoopContexts {
      * Starts a streaming model call once the runner is listening for its response.
      * Outside the runner the call starts immediately.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     public static void startModelCallAfterRegistration(ToolLoopModelRequest request, Runnable start) {
         ((DefaultToolLoopModelRequest) request).afterRegistration().execute(start);
@@ -217,7 +217,7 @@ public final class ToolLoopContexts {
      * Reuse the delegated run when available. A cache hit that bypassed the runner needs to
      * resolve tools only if a guardrail actually reprompts.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     public static ToolLoopResult.Completed streamingRepromptSource(
             ToolLoopRequest request, ToolLoopResult.Completed result, List<ChatMessage> messages) {
@@ -252,9 +252,9 @@ public final class ToolLoopContexts {
      * @deprecated Temporary bridge for legacy results. Use {@link ToolLoopResult#returnBehavior}
      * to determine how a last-round tool returns. This method will be removed when frameworks
      * migrate to {@link ToolLoopRunner#run}.
-     * @since 1.26.0
+     * @since 1.27.0
      */
-    @Deprecated(since = "1.26.0", forRemoval = true)
+    @Deprecated(since = "1.27.0", forRemoval = true)
     public ToolServiceContext finalContext() {
         return finalContext;
     }
@@ -267,9 +267,9 @@ public final class ToolLoopContexts {
      * {@link ToolLoopRunner#run} with {@link ToolLoopRequest.Builder#staticToolResolver} and
      * {@link ToolLoopRequest.Builder#dynamicToolProviders}. This method will be removed when
      * frameworks migrate to the runner.
-     * @since 1.26.0
+     * @since 1.27.0
      */
-    @Deprecated(since = "1.26.0", forRemoval = true)
+    @Deprecated(since = "1.27.0", forRemoval = true)
     public static ToolLoopRequest.Builder withPreparedTools(
             ToolLoopRequest.Builder builder, ToolServiceContext context, @Nullable ToolSearchService search) {
         builder.preparedTools = new InitialTools(ensureNotNull(context, "context"), Optional.ofNullable(search));
@@ -284,9 +284,9 @@ public final class ToolLoopContexts {
      * Let {@link ToolLoopRunner#run} claim it by setting {@link ToolLoopRequest.Builder#resume}
      * without calling {@code startResume} or {@code startResumeAsync} first. This method will
      * be removed when frameworks migrate to the runner.
-     * @since 1.26.0
+     * @since 1.27.0
      */
-    @Deprecated(since = "1.26.0", forRemoval = true)
+    @Deprecated(since = "1.27.0", forRemoval = true)
     public static ToolLoopRequest.Builder withClaimedSuspension(
             ToolLoopRequest.Builder builder, AiMessage reply, List<ChatMessage> messages) {
         builder.claimedSuspension =
@@ -297,7 +297,7 @@ public final class ToolLoopContexts {
     /**
      * Copies a request without the prepared tools, claimed suspension or streaming delivery options.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     public static ToolLoopRequest.Builder withoutBridgeInputs(ToolLoopRequest request) {
         return withoutBridgeInputs(request, request.config());
@@ -306,7 +306,7 @@ public final class ToolLoopContexts {
     /**
      * Copies a request with the supplied configuration and no bridge inputs.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     public static ToolLoopRequest.Builder withoutBridgeInputs(ToolLoopRequest request, ToolLoopConfig config) {
         var builder = request.toBuilder(config);

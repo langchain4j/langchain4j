@@ -33,7 +33,7 @@ import org.jspecify.annotations.Nullable;
  * an approval response. Supply the invocation context, model invoker and execution profile.
  * Use a fresh builder for each invocation so memory and cancellation belong to that invocation.
  *
- * @since 1.26.0
+ * @since 1.27.0
  */
 @Experimental
 public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
@@ -41,77 +41,77 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
     /**
      * Returns the shared service settings.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     ToolLoopConfig config();
 
     /**
      * Returns the context of the current invocation.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     InvocationContext invocationContext();
 
     /**
      * Returns the invoker for each model request.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     ToolLoopModelInvoker modelInvoker();
 
     /**
      * Returns the contracts for policy decisions, memory and tools.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     ToolLoopExecutionProfile executionProfile();
 
     /**
      * Returns the configured argument error handler or the default for this profile.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     ToolArgumentsErrorHandler argumentsErrorHandler();
 
     /**
      * Returns the configured execution error handler or the default for this profile.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     ToolExecutionErrorHandler executionErrorHandler();
 
     /**
      * Returns the initial request, if the runner makes the first model call.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     Optional<ChatRequest> firstRequest();
 
     /**
      * Returns the first response already received, if supplied.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     Optional<ChatResponse> firstResponse();
 
     /**
      * Returns the decisions for a suspended round, if resuming.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     Optional<ToolApprovalResponse> resume();
 
     /**
      * Returns the conversation before the run, defaulting to the first request's messages.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     List<ChatMessage> messages();
 
     /**
      * Returns the memory that receives AI messages and tool results, if configured, empty when reusing tools.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     Optional<ChatMemory> chatMemory();
 
@@ -124,14 +124,14 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
      * Without it, a cancellation still rolls the tools back, but the runner cannot identify the turn: it logs a
      * warning and leaves the chat memory unchanged, so the stored tool calls stay without results.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     Optional<UserMessage> userMessageForModel();
 
     /**
      * Returns the invocation parameters for follow-up requests.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     ChatRequestParameters parameters();
 
@@ -139,14 +139,14 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
      * Returns the resolver for this run. Empty when reusing tools or when the request carries its own tools,
      * which only the internal and deprecated framework APIs set.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     Optional<StaticToolResolver> staticToolResolver();
 
     /**
      * Returns the previous result supplying the initial tools of a reprompt.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     Optional<ToolLoopResult> reusingToolsOf();
 
@@ -155,49 +155,49 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
      * own tools, which only the internal and deprecated framework APIs set. In those cases the runner refreshes
      * the providers of the reused or carried tools between rounds.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     List<ToolProvider> dynamicToolProviders();
 
     /**
      * Returns the original user message for policy review, when different from the stored message.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     Optional<UserMessage> userMessageForReview();
 
     /**
      * Returns the retrieved texts identified separately for policy review.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     List<String> retrievedTextsForReview();
 
     /**
      * Returns the defaults applied after tools, below the invocation parameters.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     Optional<ChatRequestParameters> requestParametersAfterTools();
 
     /**
      * Returns the invocation parameters supplied to tool guardrails.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     Optional<GuardrailRequestParams> guardrailRequestParams();
 
     /**
      * Returns the key identifying the AI Service method for approval.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     Optional<String> methodKey();
 
     /**
      * Returns the per-invocation observer, which ignores events by default.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     ToolLoopObserver observer();
 
@@ -205,14 +205,14 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
      * Returns the future the caller cancels to stop this invocation. Canceling it also cancels
      * the future returned by {@link ToolLoopRunner#run}. Completing it normally does not stop the run.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     CompletableFuture<?> cancellation();
 
     /**
      * Creates a builder for one invocation with the given service configuration.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     static Builder builder(ToolLoopConfig config) {
         return new Builder(config);
@@ -223,7 +223,7 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
      * The copy holds the resolved messages and parameters, so set them again when changing the start.
      * It shares this request's cancellation future, so set a new one for another invocation.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     default Builder toBuilder() {
         return toBuilder(config());
@@ -237,7 +237,7 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
      *
      * @param config the settings for the copy
      * @return an independent builder
-     * @since 1.26.0
+     * @since 1.27.0
      */
     default Builder toBuilder(ToolLoopConfig config) {
         return new Builder(this, config);
@@ -246,7 +246,7 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
     /**
      * Builds a {@link ToolLoopRequest}.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     @Experimental
     final class Builder {
@@ -322,7 +322,7 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
         /**
          * Sets the context of the current invocation.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder invocationContext(InvocationContext invocationContext) {
             this.invocationContext = invocationContext;
@@ -332,7 +332,7 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
         /**
          * Sets the invoker for each model request.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder modelInvoker(ToolLoopModelInvoker modelInvoker) {
             this.modelInvoker = modelInvoker;
@@ -342,7 +342,7 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
         /**
          * Sets the contracts for policy decisions, memory and tools.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder executionProfile(ToolLoopExecutionProfile executionProfile) {
             this.executionProfile = executionProfile;
@@ -353,7 +353,7 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
          * Starts from a request. Leave loop tools to the runner. Explicit tool specifications win
          * on this first request. The loop's effective tools take precedence on later requests.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder firstRequest(@Nullable ChatRequest firstRequest) {
             this.firstRequest = firstRequest;
@@ -366,7 +366,7 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
          * through {@link #messages(List) messages} and the invocation parameters through
          * {@link #parameters(ChatRequestParameters) parameters}.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder firstResponse(@Nullable ChatResponse firstResponse) {
             this.firstResponse = firstResponse;
@@ -385,7 +385,7 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
          * result for each call in the resumed response that has no result, including calls
          * whose tools already ran, before reporting the failure.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder resume(@Nullable ToolApprovalResponse resume) {
             this.resume = resume;
@@ -396,7 +396,7 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
          * Sets the conversation that produced the first response. For an initial request
          * its messages are the default. A resume reads the conversation from chat memory.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder messages(@Nullable List<ChatMessage> messages) {
             this.messages = messages;
@@ -408,7 +408,7 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
          * Mutually exclusive with {@link #reusingToolsOf(ToolLoopResult) reusingToolsOf},
          * because a reprompt's conversation is not stored.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder chatMemory(@Nullable ChatMemory chatMemory) {
             this.chatMemory = chatMemory;
@@ -423,7 +423,7 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
          * Set {@link InvocationContext#originalUserMessage()} to the message that the chat memory holds. The runner
          * needs it to find the stored turn after a cancellation, see {@link ToolLoopRequest#userMessageForModel()}.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder userMessageForModel(@Nullable UserMessage userMessageForModel) {
             this.userMessageForModel = userMessageForModel;
@@ -434,7 +434,7 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
          * Sets the invocation parameters for follow-up requests. Defaults to the first request's
          * parameters or empty parameters for a first response. Required when resuming.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder parameters(@Nullable ChatRequestParameters parameters) {
             this.parameters = parameters;
@@ -445,7 +445,7 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
          * Sets the resolver for static tools. Defaults to no static tools.
          * Mutually exclusive with {@link #reusingToolsOf(ToolLoopResult) reusingToolsOf}.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder staticToolResolver(@Nullable StaticToolResolver staticToolResolver) {
             this.staticToolResolver = staticToolResolver;
@@ -469,7 +469,7 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
          * and {@link #chatMemory(ChatMemory) chatMemory}.
          * A reprompt's conversation is not stored.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder reusingToolsOf(@Nullable ToolLoopResult reusingToolsOf) {
             this.reusingToolsOf = reusingToolsOf;
@@ -482,7 +482,7 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
          * which keeps the previous run's providers. Requests from the deprecated {@code ToolService} bridge
          * also carry their own providers and reject a non-empty list.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder dynamicToolProviders(List<ToolProvider> dynamicToolProviders) {
             this.dynamicToolProviders = dynamicToolProviders;
@@ -492,7 +492,7 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
         /**
          * Sets the original user message for policy review, when different from the stored message.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder userMessageForReview(@Nullable UserMessage userMessageForReview) {
             this.userMessageForReview = userMessageForReview;
@@ -502,7 +502,7 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
         /**
          * Sets the retrieved texts identified separately for policy review.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder retrievedTextsForReview(List<String> retrievedTextsForReview) {
             this.retrievedTextsForReview = retrievedTextsForReview;
@@ -512,7 +512,7 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
         /**
          * Sets the defaults applied after tools, below the invocation parameters.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder requestParametersAfterTools(@Nullable ChatRequestParameters requestParametersAfterTools) {
             this.requestParametersAfterTools = requestParametersAfterTools;
@@ -522,7 +522,7 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
         /**
          * Sets the invocation parameters supplied to tool guardrails.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder guardrailRequestParams(@Nullable GuardrailRequestParams guardrailRequestParams) {
             this.guardrailRequestParams = guardrailRequestParams;
@@ -532,7 +532,7 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
         /**
          * Sets the AI Service method key. Required when the service can suspend for approval.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder methodKey(@Nullable String methodKey) {
             this.methodKey = methodKey;
@@ -542,7 +542,7 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
         /**
          * Sets the per-invocation observer, which ignores events by default.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder observer(ToolLoopObserver observer) {
             this.observer = observer;
@@ -553,7 +553,7 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
          * Sets the future the caller cancels to stop this invocation.
          * Defaults to a new future, available from {@link ToolLoopRequest#cancellation()}.
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public Builder cancellation(@Nullable CompletableFuture<?> cancellation) {
             this.cancellation = cancellation;
@@ -565,7 +565,7 @@ public sealed interface ToolLoopRequest permits DefaultToolLoopRequest {
          *
          * @throws IllegalArgumentException if inputs are missing or incompatible
          *
-         * @since 1.26.0
+         * @since 1.27.0
          */
         public ToolLoopRequest build() {
             ensureNotNull(config, "config");

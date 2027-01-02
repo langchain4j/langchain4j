@@ -7,7 +7,7 @@ import dev.langchain4j.Experimental;
 /**
  * The decision of a gatekeeper about a complete response that requests tools.
  *
- * @since 1.26.0
+ * @since 1.27.0
  */
 @Experimental
 public sealed interface ToolCallResponseVerdict permits ProceedVerdict, FailVerdict {
@@ -15,7 +15,7 @@ public sealed interface ToolCallResponseVerdict permits ProceedVerdict, FailVerd
     /**
      * Allows the next check or tool call policy decision.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     static ToolCallResponseVerdict proceed() {
         return ProceedVerdict.INSTANCE;
@@ -26,7 +26,7 @@ public sealed interface ToolCallResponseVerdict permits ProceedVerdict, FailVerd
      * {@link java.util.concurrent.CompletionException}. The runner can add suppressed exceptions to it,
      * such as failures of tools that were already running. Create a new exception for each call.
      *
-     * @since 1.26.0
+     * @since 1.27.0
      */
     static ToolCallResponseVerdict fail(RuntimeException error) {
         return new FailVerdict(error);
