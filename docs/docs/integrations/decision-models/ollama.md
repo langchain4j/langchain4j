@@ -9,7 +9,7 @@ sidebar_position: 3
 - [Decision models available on Ollama](https://ollama.com/search?c=decision)
 
 [Ollama](https://ollama.com) runs decision models, such as Nimble, Tev1 and Clef, locally on your machine, with no
-API key and no cost per request. `OllamaDecisionModel` implements the [`DecisionModel`](/tutorials/decision-models)
+API key and no cost per request. `OllamaDecisionModel` implements the [`DecisionModel`](../../tutorials/decision-models.md)
 API on top of Ollama's System One API (`POST /v1/systemone`), available in Ollama v0.35.0 or later.
 
 :::note
@@ -22,7 +22,7 @@ This integration is experimental and may change in future releases.
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-ollama</artifactId>
-    <version>1.25.0</version>
+    <version>1.26.0</version>
 </dependency>
 ```
 
@@ -114,12 +114,12 @@ Add the starter:
 <dependency>
     <groupId>dev.langchain4j</groupId>
     <artifactId>langchain4j-ollama-spring-boot4-starter</artifactId>
-    <version>1.25.0-beta35</version>
+    <version>1.26.0-beta36</version>
 </dependency>
 ```
 
 On Spring Boot 3, use `langchain4j-ollama-spring-boot-starter` instead
-(see [Spring Boot Integration](/tutorials/spring-boot-integration#supported-versions)).
+(see [Spring Boot Integration](../../tutorials/spring-boot-integration.md#supported-versions)).
 
 Since version `1.26.0-beta36` of the starters, an `OllamaDecisionModel` bean is created when its base URL is set in
 `application.properties`:
@@ -148,7 +148,7 @@ create the decision model bean yourself and set `customParameters(...)` on its b
 
 The starter sends blocking calls with Spring's `RestClient` and non-blocking calls, such as `decideAsync(...)`, with
 Spring's `WebClient`, which needs `spring-webflux` on the classpath: see
-[Spring Boot Integration](/tutorials/spring-boot-integration#http-client). Without it, `decideAsync(...)` fails with
+[Spring Boot Integration](../../tutorials/spring-boot-integration.md#http-client). Without it, `decideAsync(...)` fails with
 an `AsyncNotSupportedException`.
 
 ## Input
@@ -158,7 +158,7 @@ The input can be:
 - named fields (`inputFields(...)`), which are sent as a JSON object;
 - a list of `TextContent`s and `ImageContent`s (`inputContents(...)`), whose texts are joined with blank lines.
 
-A conversation (`inputMessages(...)`) is sent as a [transcript](/tutorials/decision-models#conversations), as
+A conversation (`inputMessages(...)`) is sent as a [transcript](../../tutorials/decision-models.md#conversations), as
 `{"messages": [...]}`, with its images sent like the other images. The output guardrail sends the last 50 messages of the conversation by default:
 with Ollama, set `maxMessages(...)` and `maxMessageLength(...)` on it, for example `maxMessages(4)` and
 `maxMessageLength(4000)`, to help keep its requests under the 64 KiB limit. The chat model router, the query router
@@ -201,7 +201,7 @@ all fields, so questions can refer to them, for example "Does [image 2] show the
 Ollama needs the content of each image: create it from a local file, for example with
 `ImageContent.from(Path.of("photo.jpg"), "image/jpeg")`, which reads the file when the content is created, or from
 base64 data. An image given by URL is rejected with an `UnsupportedFeatureException` before calling Ollama, see
-[Media given by URL](/tutorials/chat-and-language-models#media-given-by-url). Other contents, such as audio, are
+[Media given by URL](../../tutorials/chat-and-language-models.md#media-given-by-url). Other contents, such as audio, are
 rejected with an `UnsupportedFeatureException` too.
 
 ## Questions and answers
@@ -219,8 +219,8 @@ A request can have at most 64 questions. A scale question can have 2 to 10 level
 2 options; the maximum number of options depends on the model (for example, 26 for Tev1).
 
 Because of these limits, set `maxToolsPerDecisionRequest(64)` on the
-[tool selection](/tutorials/decision-models#selecting-tools) components when there are more than 64 tools, and for
-[re-ranking](/tutorials/decision-models#re-ranking-retrieved-content), lower `maxSegmentsPerRequest(...)` so that the
+[tool selection](../../tutorials/decision-models.md#selecting-tools) components when there are more than 64 tools, and for
+[re-ranking](../../tutorials/decision-models.md#re-ranking-retrieved-content), lower `maxSegmentsPerRequest(...)` so that the
 segments of one request fit in the context window.
 
 `response.tokenUsage()` reports the input and output tokens counted by Ollama.
@@ -230,7 +230,7 @@ and metrics.
 
 ## Switching from `TypeSafeDecisionModel`
 
-Ollama's decision models can also be called with [`TypeSafeDecisionModel`](/integrations/decision-models/typesafe)
+Ollama's decision models can also be called with [`TypeSafeDecisionModel`](typesafe.md)
 and a custom base URL, but Ollama rejects some of its requests, for example scale levels with descriptions, and it
 does not support images. To switch to `OllamaDecisionModel`, replace the class name: the base URL and the model name
 stay the same. Listeners and metrics then report `OLLAMA` instead of `TYPESAFE` as the provider.

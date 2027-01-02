@@ -37,6 +37,8 @@ class OracleDocumentLoaderTableNamesTest {
                 "1DOCS",
                 "MY TABLE",
                 "_DOCS",
+                "\u0661DOCS",
+                "DOCS\u00A0",
                 "DOCS;",
                 "\"DOCS\" x");
         return Stream.of("owner", "tablename", "colname")
@@ -56,7 +58,8 @@ class OracleDocumentLoaderTableNamesTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"DOCS", "docs", "doc$1", "DOC#2", "Doc_3", "\"My Table\"", "\"doc's\""})
+    @ValueSource(
+            strings = {"DOCS", "docs", "doc$1", "DOC#2", "Doc_3", "\"My Table\"", "\"doc's\"", "GRÖSSE", "ДОКУМЕНТЫ", "文書"})
     void should_put_a_valid_name_into_the_sql_unchanged(String name) {
         assertThatThrownBy(() -> loader.loadDocuments(json(preference(name, name, name))))
                 .isInstanceOf(SQLException.class)

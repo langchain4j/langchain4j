@@ -134,4 +134,20 @@ class AiMessageTest implements WithAssertions {
     void should_return_empty_list_when_no_generated_audio() {
         assertThat(AiMessage.from("text").audios()).isEmpty();
     }
+
+    @Test
+    void should_return_attribute_by_key() {
+        AiMessage message = AiMessage.builder().text("text")
+                .attributes(Map.of("number", 5))
+                .build();
+
+        assertThat(message.attribute("number", Integer.class)).isEqualTo(5);
+        int primitive = message.attribute("number", int.class);
+        assertThat(primitive).isEqualTo(5);
+        assertThat(message.attribute("missing", String.class)).isNull();
+        assertThatThrownBy(() -> {
+                    Long wrongType = message.attribute("number", Long.class);
+                })
+                .isInstanceOf(ClassCastException.class);
+    }
 }

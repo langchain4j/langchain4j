@@ -1,6 +1,7 @@
 package dev.langchain4j.agentic.agent;
 
 import static dev.langchain4j.agentic.observability.ComposedAgentListener.composeWithInherited;
+import static dev.langchain4j.agentic.observability.ComposedAgentListener.isNewListener;
 import static dev.langchain4j.agentic.observability.ComposedAgentListener.listenerOfType;
 import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.afterAgentInvocation;
 import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.agentError;
@@ -12,7 +13,6 @@ import dev.langchain4j.agentic.internal.AgentModelResponse;
 import dev.langchain4j.agentic.internal.InternalAgent;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.observability.AgentMonitor;
-import dev.langchain4j.agentic.observability.ComposedAgentListener;
 import dev.langchain4j.agentic.observability.MonitoredAgent;
 import dev.langchain4j.agentic.planner.AgentArgument;
 import dev.langchain4j.agentic.planner.AgentCondition;
@@ -202,16 +202,6 @@ public class DecisionAgentInvocationHandler implements InvocationHandler, Intern
                 && isNewListener(agentListener, parentListener)) {
             agentListener = composeWithInherited(agentListener, parentListener);
         }
-    }
-
-    private static boolean isNewListener(AgentListener currentListener, AgentListener newListener) {
-        if (newListener == currentListener) {
-            return false;
-        }
-        if (currentListener instanceof ComposedAgentListener composed) {
-            return !composed.contains(newListener);
-        }
-        return true;
     }
 
     @Override

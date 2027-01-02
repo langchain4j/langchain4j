@@ -1,11 +1,16 @@
 package dev.langchain4j.store.embedding.generic;
 
+import static dev.langchain4j.store.embedding.filter.MetadataFilterBuilder.metadataKey;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.testcontainers.shaded.org.apache.commons.lang3.RandomUtils.nextInt;
 
 import dev.langchain4j.data.document.Metadata;
+import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.model.embedding.EmbeddingModel;
 import dev.langchain4j.model.embedding.onnx.allminilml6v2q.AllMiniLmL6V2QuantizedEmbeddingModel;
+import dev.langchain4j.store.embedding.EmbeddingSearchRequest;
+import dev.langchain4j.store.embedding.EmbeddingSearchResult;
 import dev.langchain4j.store.embedding.EmbeddingStore;
 import dev.langchain4j.store.embedding.EmbeddingStoreWithFilteringIT;
 import dev.langchain4j.store.embedding.filter.Filter;
@@ -131,5 +136,47 @@ class CockroachDBHibernateEmbeddingStoreIT extends EmbeddingStoreWithFilteringIT
     @Test
     void should_reject_metadata_keys_with_json_path_characters() {
         JsonPathMetadataKeys.assertKeysWithJsonPathCharactersAreRejected(embeddingStore(), embeddingModel());
+    }
+
+    @Test
+    void should_filter_by_metadata_when_the_database_kind_is_inferred_from_the_jdbc_url() {
+        // CockroachDB uses the "jdbc:postgresql://" URL prefix, so the URL alone looks like PostgreSQL
+        String table = "test_url" + nextInt(1, 1000);
+        HibernateEmbeddingStore<?> withDatabaseKind = HibernateEmbeddingStore.dynamicBuilder()
+                .databaseKind(DatabaseKind.COCKROACHDB)
+                .host(databaseContainer.getHost())
+                .port(databaseContainer.getMappedPort(26257))
+                .database(databaseContainer.getDatabaseName())
+                .user(databaseContainer.getUsername())
+                .password(databaseContainer.getPassword())
+                .table(table)
+                .dimension(embeddingModel.dimension())
+                .createTable(true)
+                .dropTableFirst(true)
+                .build();
+        HibernateEmbeddingStore<?> withJdbcUrlOnly = HibernateEmbeddingStore.dynamicBuilder()
+                .jdbcUrl(databaseContainer.getJdbcUrl())
+                .user(databaseContainer.getUsername())
+                .password(databaseContainer.getPassword())
+                .table(table)
+                .dimension(embeddingModel.dimension())
+                .createTable(false)
+                .build();
+        try {
+            TextSegment segment = TextSegment.from("hello", Metadata.from("name", "a"));
+            Embedding embedding = embeddingModel.embed(segment).content();
+            withDatabaseKind.add(embedding, segment);
+
+            EmbeddingSearchResult<TextSegment> result = withJdbcUrlOnly.search(EmbeddingSearchRequest.builder()
+                    .queryEmbedding(embedding)
+                    .filter(metadataKey("name").isEqualTo("a"))
+                    .maxResults(10)
+                    .build());
+
+            assertThat(result.matches()).hasSize(1);
+        } finally {
+            withJdbcUrlOnly.close();
+            withDatabaseKind.close();
+        }
     }
 }

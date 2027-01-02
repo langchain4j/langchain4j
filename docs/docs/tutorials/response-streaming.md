@@ -7,9 +7,9 @@ description: "Stream LLM responses token by token in Java with StreamingChatMode
 
 :::note
 This page describes response streaming with a low-level LLM API.
-See [AI Services](/tutorials/ai-services#streaming) for a high-level LLM API.
-A streaming AI Service with [tool approval](/tutorials/tool-approval) also needs `onToolApprovalRequested(...)`:
-see [Streaming and asynchronous AI Services](/tutorials/tool-approval#streaming-and-asynchronous-ai-services).
+See [AI Services](ai-services.md#streaming) for a high-level LLM API.
+A streaming AI Service with [tool approval](tool-approval.md) also needs `onToolApprovalRequested(...)`:
+see [Streaming and asynchronous AI Services](tool-approval.md#streaming-and-asynchronous-ai-services).
 :::
 
 LLMs generate text one token at a time, so many LLM providers offer a way to stream the response
@@ -52,7 +52,7 @@ For instance, you can send the token directly to the UI as soon as it becomes av
 - When the next partial thinking/reasoning text is generated: either `onPartialThinking(PartialThinking)`
 or `onPartialThinking(PartialThinking, PartialThinkingContext)` is invoked (you can implement either of these methods).
 Depending on the LLM provider, partial thinking text can consist of a single or more tokens.
-- When the next [partial tool call](/tutorials/tools#using-streamingchatmodel) is generated: either `onPartialToolCall(PartialToolCall)`
+- When the next [partial tool call](tools.md#using-streamingchatmodel) is generated: either `onPartialToolCall(PartialToolCall)`
 or `onPartialToolCall(PartialToolCall, PartialToolCallContext)` is invoked (you can implement either of these methods).
 - When the LLM has completed streaming for a single tool call: `onCompleteToolCall(CompleteToolCall)` is invoked.
 - When the provider emits a raw streaming event that is not already exposed through one of the typed callbacks
@@ -210,12 +210,13 @@ bounded buffer instead of propagating your demand to the model. Request liberall
 :::
 
 For the AI Service level equivalent - which also surfaces tool executions and RAG content - see
-[Non-blocking and Reactive](/tutorials/non-blocking).
+[Non-blocking and Reactive](non-blocking.md).
 
 ## Unmapped Raw Events
 
 :::note
-This is an experimental feature intended for advanced use cases. The API may change in the future.
+This feature is intended for advanced use cases. Raw events have the format of the provider, which can change at any time.
+The events that you receive can also change between LangChain4j releases, when more of them get a typed callback.
 :::
 
 Most applications only need the typed callbacks described above. However, some LLM providers emit
@@ -227,10 +228,17 @@ the lifecycle events of OpenAI server-side tools such as `web_search`
 The `onUnmappedRawEvent(Object rawEvent)` callback gives you access to such events. It is invoked
 **only** for events that are **not** already exposed through one of the typed callbacks
 (`onPartialResponse`, `onPartialThinking`, `onPartialToolCall`, `onCompleteToolCall`, `onCompleteResponse`).
-In other words, partial responses, thinking and tool calls are **not** repeated as unmapped raw events,
-so you can consume both without duplication.
+This is decided for each event separately, so another event can still contain data that a typed callback
+has already delivered. For example, OpenAI sends the complete text and the complete tool call once more at the end.
+If you consume both, select the raw events that you need by their type.
 
-The concrete type of `rawEvent` depends on the provider implementation:
+:::caution
+Raw events are unfiltered provider data. They can contain thinking that the model is configured not to return.
+With [AI Services](ai-services.md#streaming), they are delivered immediately, so they can also contain text
+that the [output guardrails](guardrails.md) have not checked yet. Take care when you log them or show them to users.
+:::
+
+These integrations deliver raw events. The concrete type of `rawEvent` depends on the integration:
 
 | Provider | Raw event type |
 |----------|----------------|
@@ -252,7 +260,7 @@ model.chat(userMessage, new StreamingChatResponseHandler() {
     @Override
     public void onUnmappedRawEvent(Object rawEvent) {
         if (rawEvent instanceof ServerSentEvent sse) {
-            System.out.println("Raw SSE event: " + sse.event() + " -> " + sse.data());
+            System.out.println("Raw SSE event: " + sse.event());
         }
     }
 
@@ -268,7 +276,7 @@ model.chat(userMessage, new StreamingChatResponseHandler() {
 });
 ```
 
-When using [AI Services](/tutorials/ai-services#streaming), the same events are available via the
+When using [AI Services](ai-services.md#streaming), the same events are available via the
 `TokenStream.onUnmappedRawEvent(Consumer<Object>)` callback.
 
 ## Streaming Cancellation
@@ -305,5 +313,5 @@ model.chat(userMessage, new StreamingChatResponseHandler() {
 When `StreamingHandle.cancel()` is called, LangChain4j will close the connection and stop the streaming.
 Once `StreamingHandle.cancel()` has been called, `StreamingChatResponseHandler` will not receive any further callbacks.
 
-To cancel a streaming [AI Service](/tutorials/ai-services), call `cancel()` on its `TokenStream`
-(see [Streaming Cancellation](/tutorials/ai-services#streaming-cancellation)).
+To cancel a streaming [AI Service](ai-services.md), call `cancel()` on its `TokenStream`
+(see [Streaming Cancellation](ai-services.md#streaming-cancellation)).

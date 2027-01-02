@@ -186,6 +186,20 @@ public class ComposedAgentListener implements AgentListener {
         return listeners.contains(listener);
     }
 
+    /**
+     * @return whether the given listener is not registered yet in the current one of an agent, which can be a
+     *         composition of several listeners
+     */
+    public static boolean isNewListener(AgentListener currentListener, AgentListener newListener) {
+        if (newListener == currentListener) {
+            return false;
+        }
+        if (currentListener instanceof ComposedAgentListener composed) {
+            return !composed.contains(newListener);
+        }
+        return true;
+    }
+
     @Override
     public boolean inheritedBySubagents() {
         return listeners.stream().anyMatch(AgentListener::inheritedBySubagents);

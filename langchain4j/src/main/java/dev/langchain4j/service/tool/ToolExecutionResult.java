@@ -1,6 +1,5 @@
 package dev.langchain4j.service.tool;
 
-import dev.langchain4j.Experimental;
 import dev.langchain4j.data.message.Content;
 import dev.langchain4j.data.message.ImageContent;
 import dev.langchain4j.data.message.TextContent;
@@ -133,7 +132,6 @@ public class ToolExecutionResult {
      * @return the list of {@link Content} elements, never {@code null}.
      * @since 1.13.0
      */
-    @Experimental
     public List<Content> resultContents() {
         return resultContents.updateAndGet(current -> {
             if (current != null) {
@@ -147,7 +145,7 @@ public class ToolExecutionResult {
     /**
      * Returns attributes associated with the tool execution.
      * Attributes are propagated into {@link ToolExecutionResultMessage#attributes()}
-     * and can be persisted in a {@link ChatMemory}. They are not sent to the LLM.
+     * and can be persisted in a {@link ChatMemory}. They are not part of the content sent to the LLM.
      *
      * @return an unmodifiable map of attributes, or an empty map if none were set.
      * @since 1.12.0
@@ -256,7 +254,7 @@ public class ToolExecutionResult {
          * and the result will be wrapped into a single {@link TextContent} and cached.
          * Mutually exclusive with {@link #resultText(String)} and {@link #resultContents(List)}.
          *
-         * @param resultTextSupplier the supplier to calculate result text on demand.
+         * @param resultTextSupplier the supplier to calculate result text on demand. Must not return {@code null}.
          * @return this builder.
          * @since 1.9.0
          */
@@ -271,11 +269,12 @@ public class ToolExecutionResult {
          * (e.g. {@link TextContent}, {@code ImageContent}).
          * Mutually exclusive with {@link #resultText(String)} and {@link #resultTextSupplier(Supplier)}.
          *
-         * @param resultContents the contents.
+         * @param resultContents the contents, without {@code null} elements. An empty list is treated as not set.
+         *                       The supported types and the supported number of elements depend on the model integration.
+         *                       A single {@link TextContent} is always supported.
          * @return this builder.
          * @since 1.13.0
          */
-        @Experimental
         public Builder resultContents(List<Content> resultContents) {
             this.resultContents = resultContents;
             return this;
@@ -284,7 +283,7 @@ public class ToolExecutionResult {
         /**
          * Sets attributes associated with the tool execution.
          * Attributes are propagated into {@link ToolExecutionResultMessage#attributes()}
-         * and can be persisted in a {@link ChatMemory}. They are not sent to the LLM.
+         * and can be persisted in a {@link ChatMemory}. They are not part of the content sent to the LLM.
          *
          * @param attributes the attributes.
          * @return this builder.

@@ -6,8 +6,8 @@ sidebar_position: 1
 
 :::tip
 `langchain4j-core` also provides `RoutingChatModel` and `RoutingStreamingChatModel`, which route each request with a
-`ChatModelRouter`, for example based on a [decision model](/tutorials/decision-models).
-See [Model Routing](/tutorials/model-routing).
+`ChatModelRouter`, for example based on a [decision model](../../tutorials/decision-models.md).
+See [Model Routing](../../tutorials/model-routing.md).
 :::
 
 This is the documentation for the `ModelRouter`, which acts as a router for messages to multiple ChatModel instances and uses pluggable RoutingStrategies.

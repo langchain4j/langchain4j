@@ -1,5 +1,7 @@
 package dev.langchain4j.agentic.patterns.debate;
 
+import static dev.langchain4j.agentic.internal.AgentUtil.intState;
+
 import dev.langchain4j.agentic.planner.Action;
 import dev.langchain4j.agentic.planner.AgentInstance;
 import dev.langchain4j.agentic.planner.AgenticSystemTopology;
@@ -160,9 +162,7 @@ public class DebatePlanner implements Planner {
             this.currentRound = n.intValue();
             this.resumed = true;
         }
-        if (state.get("completedInRound") instanceof Number completed) {
-            this.completedInRound = completed.intValue();
-        }
+        this.completedInRound = intState(state, "completedInRound", completedInRound);
         Object savedJudgePhase = state.get("judgePhase");
         if (savedJudgePhase instanceof Boolean savedJudge) {
             this.judgePhase = savedJudge;

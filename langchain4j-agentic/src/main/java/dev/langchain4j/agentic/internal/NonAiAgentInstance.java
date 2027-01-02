@@ -1,9 +1,9 @@
 package dev.langchain4j.agentic.internal;
 
 import static dev.langchain4j.agentic.observability.ComposedAgentListener.composeWithInherited;
+import static dev.langchain4j.agentic.observability.ComposedAgentListener.isNewListener;
 
 import dev.langchain4j.agentic.observability.AgentListener;
-import dev.langchain4j.agentic.observability.ComposedAgentListener;
 import dev.langchain4j.agentic.planner.AgentArgument;
 import dev.langchain4j.agentic.planner.AgentCondition;
 import dev.langchain4j.agentic.planner.AgentInstance;
@@ -29,18 +29,6 @@ public class NonAiAgentInstance implements AgentInstance, InternalAgent {
 
     private InternalAgent parent;
     private String agentId;
-
-    public NonAiAgentInstance(
-            Class<?> type,
-            String name,
-            String description,
-            Type outputType,
-            String outputKey,
-            boolean async,
-            List<AgentArgument> arguments,
-            AgentListener listener) {
-        this(type, name, description, outputType, outputKey, async, false, arguments, listener, null);
-    }
 
     public NonAiAgentInstance(
             Class<?> type,
@@ -163,16 +151,6 @@ public class NonAiAgentInstance implements AgentInstance, InternalAgent {
                 && isNewListener(listener, parentListener)) {
             listener = composeWithInherited(listener(), parentListener);
         }
-    }
-
-    private static boolean isNewListener(AgentListener currentListener, AgentListener newListener) {
-        if (newListener == currentListener) {
-            return false;
-        }
-        if (currentListener instanceof ComposedAgentListener composed) {
-            return !composed.contains(newListener);
-        }
-        return true;
     }
 
     @Override

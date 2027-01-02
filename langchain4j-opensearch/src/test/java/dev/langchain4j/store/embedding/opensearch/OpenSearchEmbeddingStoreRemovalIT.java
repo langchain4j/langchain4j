@@ -54,6 +54,8 @@ class OpenSearchEmbeddingStoreRemovalIT extends EmbeddingStoreWithRemovalIT {
         HttpHost host = HttpHost.create(opensearch.getHttpHostAddress());
         client = new OpenSearchClient(ApacheHttpClient5TransportBuilder.builder(host)
                 .setMapper(new JacksonJsonpMapper())
+                // opensearch-java decompresses gzip responses itself; httpclient5 5.6+ would do it a second time
+                .setRequestConfigCallback(requestConfig -> requestConfig.setContentCompressionEnabled(false))
                 .build());
 
         // Pass the client to the store

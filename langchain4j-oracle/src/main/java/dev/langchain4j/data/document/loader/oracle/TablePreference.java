@@ -7,7 +7,10 @@ import com.fasterxml.jackson.annotation.JsonProperty;
  * Document loader file preference
  *
  * To specify a table, dbms_vector_chain.utl_to_text expects the following JSON:
- * {"owner": "owner", "tablename": "table name", "colname": "column name"}
+ * {"owner": "HR", "tablename": "DOCUMENTS", "colname": "CONTENT"}
+ * The owner, table and column names must be Oracle identifiers: either unquoted (a letter followed by
+ * letters, digits, _, $ or #) or enclosed in double quotes, which are escaped in JSON:
+ * {"owner": "HR", "tablename": "\"My Documents\"", "colname": "CONTENT"}
  */
 public class TablePreference {
     private String owner;

@@ -130,8 +130,9 @@ class SupervisorResumeTest {
                 .isEqualTo("second-done");
 
         JsonInMemoryAgenticScopeStore storeAfterCrash = new JsonInMemoryAgenticScopeStore();
+        // the copy saved once "first" completed: after the ones saved when the scope was created and the call started
         storeAfterCrash.save(
-                store.getAllKeys().iterator().next(), AgenticScopeSerializer.fromJson(savedScopes.get(1)));
+                store.getAllKeys().iterator().next(), AgenticScopeSerializer.fromJson(savedScopes.get(2)));
         AgenticScopePersister.setStore(storeAfterCrash);
     }
 
@@ -162,8 +163,9 @@ class SupervisorResumeTest {
             assertThat(supervisor(plannerModel(), null).invoke(MEMORY_ID, "do the work"))
                     .isEqualTo("second-done");
 
-            // the copy saved once "first" completed and the model chose "second"
-            String afterFirst = savedScopes.get(1);
+            // the copy saved once "first" completed and the model chose "second": after the ones saved when the
+            // scope was created and when the call started
+            String afterFirst = savedScopes.get(2);
             JsonInMemoryAgenticScopeStore storeAfterCrash = new JsonInMemoryAgenticScopeStore();
             storeAfterCrash.save(store.getAllKeys().iterator().next(), AgenticScopeSerializer.fromJson(afterFirst));
             AgenticScopePersister.setStore(storeAfterCrash);
@@ -300,7 +302,8 @@ class SupervisorResumeTest {
         /** A store holding only the copy saved once "first" completed and the model chose "second". */
         JsonInMemoryAgenticScopeStore afterTheFirstAgent() {
             JsonInMemoryAgenticScopeStore store = new JsonInMemoryAgenticScopeStore();
-            store.save(getAllKeys().iterator().next(), AgenticScopeSerializer.fromJson(savedScopes.get(1)));
+            // after the copies saved when the scope was created and when the call started
+            store.save(getAllKeys().iterator().next(), AgenticScopeSerializer.fromJson(savedScopes.get(2)));
             return store;
         }
     }
@@ -340,7 +343,7 @@ class SupervisorResumeTest {
 
         // after a crash, the chat memory store holds what it held when that copy of the scope was saved
         InMemoryChatMemoryStore chatMemoryStoreAfterCrash = new InMemoryChatMemoryStore();
-        chatMemoryStoreAfterCrash.updateMessages(MEMORY_ID, store.savedMessages.get(1));
+        chatMemoryStoreAfterCrash.updateMessages(MEMORY_ID, store.savedMessages.get(2));
         MockChatModel modelAfterCrash = plannerModel();
         assertThat(supervisorWithChatMemoryProvider(
                                 modelAfterCrash, backedBy(chatMemoryStoreAfterCrash), store.afterTheFirstAgent())
@@ -404,7 +407,7 @@ class SupervisorResumeTest {
         assertThat(supervisor.invoke(MEMORY_ID, "do the work")).isEqualTo("second-done");
 
         // with the default chat memory, the copy saved while the call was in progress holds the conversation
-        assertThat(store.savedScopes.get(1)).contains(PLANNER_PROMPT);
+        assertThat(store.savedScopes.get(2)).contains(PLANNER_PROMPT);
         // the one saved when the call ended does not, also in the recorded input of the untyped workflow
         assertThat(store.savedScopes.get(store.savedScopes.size() - 1))
                 .contains("\"agentName\":\"second\"")
@@ -494,7 +497,7 @@ class SupervisorResumeTest {
         // the copy saved by the nested sequence after its first step, when no agent of the supervisor completed yet:
         // it holds what the supervisor chose, and not only the position of the nested sequence
         AgenticScopeKey key = store.getAllKeys().iterator().next();
-        AgenticScopeCheckpoint insideTheNestedAgent = store.checkpoints(key).get(1);
+        AgenticScopeCheckpoint insideTheNestedAgent = store.checkpoints(key).get(2);
         DefaultAgenticScope savedInside =
                 store.loadCheckpoint(key, insideTheNestedAgent.id()).orElseThrow();
         assertThat(savedInside.state()).containsValue("firstStep-done").doesNotContainValue("first-done");

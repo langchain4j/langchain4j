@@ -4,7 +4,9 @@ import static com.fasterxml.jackson.annotation.JsonInclude.Include.NON_DEFAULT;
 import static com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL;
 import static dev.langchain4j.agentic.internal.AgentUtil.keyDefaultValue;
 import static dev.langchain4j.agentic.internal.AgentUtil.keyName;
+import static dev.langchain4j.agentic.internal.AgentUtil.withDescendants;
 import static dev.langchain4j.agentic.observability.ListenerNotifierUtil.onAgenticSystemSuspended;
+import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
@@ -18,7 +20,6 @@ import dev.langchain4j.agentic.declarative.TypedKey;
 import dev.langchain4j.agentic.internal.AsyncResponse;
 import dev.langchain4j.agentic.internal.DeferredResponse;
 import dev.langchain4j.agentic.internal.DelayedResponse;
-import dev.langchain4j.agentic.internal.SuspendedResponse;
 import dev.langchain4j.agentic.internal.UserMessageTransformer;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.planner.AgentInstance;
@@ -44,6 +45,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -104,11 +106,12 @@ public class DefaultAgenticScope implements AgenticScope {
 
     /**
      * The id of the last checkpoint of this scope, in a store that keeps checkpoints: the ids of a scope are a
-     * sequence, saved with it so that it goes on after the scope is loaded from the store. It stays {@code null},
-     * and so absent from the saved scope, when the scope has no history. It changes under the write lock, and is read
-     * without it by the agents executing a tool that can be compensated.
+     * sequence, saved with it so that it goes on after the scope is loaded from the store. It stays 0, and so absent
+     * from the saved scope, when the scope has no history. It changes under the write lock, and is read without it by
+     * the agents executing a tool that can be compensated.
      */
-    private volatile Long lastCheckpointId;
+    @JsonInclude(NON_DEFAULT)
+    private volatile long lastCheckpointId;
 
     /**
      * The chat memory of each agent as it was when its last invocation completed, by agent id: see
@@ -157,11 +160,6 @@ public class DefaultAgenticScope implements AgenticScope {
      */
     private transient volatile Event endNotSaved;
 
-    private static final Function<ErrorContext, ErrorRecoveryResult> DEFAULT_ERROR_RECOVERY =
-            errorContext -> ErrorRecoveryResult.throwException();
-
-    private transient Function<ErrorContext, ErrorRecoveryResult> errorHandler = DEFAULT_ERROR_RECOVERY;
-
     /**
      * Whether a persistent scope is saved again when an asynchronous agent, which the root call does not wait for,
      * completes: from the end of a root call until the next one has waited for the agents still running, since no
@@ -205,26 +203,6 @@ public class DefaultAgenticScope implements AgenticScope {
      * loaded from the store, see {@link #attach(AgenticScopeRegistry)}.
      */
     private transient volatile AgenticScopeRegistry registry;
-
-    private static Predicate<Object> serializableStateFilter = Predicate.not(DefaultAgenticScope::isProxy)
-            .and(Predicate.not(DefaultAgenticScope::isStream))
-            .and(Predicate.not(DefaultAgenticScope::isFuture))
-            // the raw response of a decision model, written by decision agents returning a DecisionResult, and the
-            // records answering several questions with Choice, Scale or YesNoAnswer fields, which cannot be converted
-            .and(Predicate.not(
-                    value -> value instanceof DecisionResult<?> || PersistedDecisionAnswers.isCompositeAnswer(value)));
-
-    private static boolean isProxy(Object obj) {
-        return Proxy.isProxyClass(obj.getClass());
-    }
-
-    private static boolean isStream(Object obj) {
-        return obj instanceof TokenStream || obj instanceof Flow.Publisher<?>;
-    }
-
-    private static boolean isFuture(Object obj) {
-        return obj instanceof Future;
-    }
 
     public enum Kind {
         EPHEMERAL,
@@ -271,7 +249,8 @@ public class DefaultAgenticScope implements AgenticScope {
                 copy.state.put(key, value);
             }
         });
-        agentInvocations.forEach(invocation -> copy.agentInvocations.add(invocation.persistable()));
+        copy.agentInvocations.addAll(
+                agentInvocations.stream().map(AgentInvocation::persistable).toList());
         copy.context.addAll(context);
         if (registry == null) {
             // a loaded scope that no agentic system took yet, like one copied from a store to another
@@ -294,12 +273,20 @@ public class DefaultAgenticScope implements AgenticScope {
         return copy;
     }
 
+    /**
+     * @return whether the given value of the state can be saved with the scope: not a proxy, a stream or a future,
+     *         nor the raw response of a decision model, written by decision agents returning a {@code DecisionResult},
+     *         or a record answering several questions with Choice, Scale or YesNoAnswer fields, which cannot be
+     *         converted
+     */
     public static boolean isSerializable(Object value) {
-        return value == null || serializableStateFilter.test(value);
-    }
-
-    public static void addSerializableStateFilter(Predicate<Object> filter) {
-        serializableStateFilter = serializableStateFilter.and(filter);
+        return value == null
+                || !(Proxy.isProxyClass(value.getClass())
+                        || value instanceof TokenStream
+                        || value instanceof Flow.Publisher<?>
+                        || value instanceof Future<?>
+                        || value instanceof DecisionResult<?>
+                        || PersistedDecisionAnswers.isCompositeAnswer(value));
     }
 
     /**
@@ -443,8 +430,7 @@ public class DefaultAgenticScope implements AgenticScope {
      * also when it has no output key of its own.
      */
     public void recordComputedKeys(String plannerAgentId, AgentInstance agent) {
-        recordComputedKey(plannerAgentId, agent.outputKey());
-        agent.subagents().forEach(subagent -> recordComputedKeys(plannerAgentId, subagent));
+        withDescendants(List.of(agent)).forEach(computed -> recordComputedKey(plannerAgentId, computed.outputKey()));
     }
 
     /**
@@ -543,10 +529,22 @@ public class DefaultAgenticScope implements AgenticScope {
         return readState(keyName(key), keyDefaultValue(key));
     }
 
+    /**
+     * Waits for a value that is not available yet, unless it is one that suspends the agentic system, like the
+     * answer that a human has still to give: nobody can tell when that one will be completed, so reading it suspends
+     * the agentic system instead of blocking the calling thread. The result of an asynchronous agent can be such a
+     * response in turn, which is why the value that was waited for is looked at again.
+     *
+     * @throws AgenticSystemSuspendedException if the value is a response that suspends the agentic system and is
+     *         still to be completed
+     */
     private Object readStateBlocking(String key, Object state) {
-        if (state instanceof DelayedResponse asyncResponse) {
-            state = asyncResponse.blockingGet();
-            settleReadValue(key, asyncResponse, state);
+        while (state instanceof DelayedResponse delayedResponse) {
+            if (delayedResponse.suspendsTheSystem()) {
+                throw new AgenticSystemSuspendedException(this, true);
+            }
+            state = delayedResponse.blockingGet();
+            settleReadValue(key, delayedResponse, state);
         }
         return state;
     }
@@ -653,21 +651,20 @@ public class DefaultAgenticScope implements AgenticScope {
 
     /**
      * @param operation what has to wait for those agents, to say what one of them cannot do
-     * @throws IllegalStateException if one of those agents is asking for it, since it would wait for itself forever
+     * @throws IllegalStateException if an asynchronous agent of this scope is asking for it, since it would wait for
+     *         itself forever
      */
     private void awaitRunningAsyncAgents(String operation) {
+        String asyncAgentName = AsyncResponse.agentRunningOnCurrentThread(this);
+        if (asyncAgentName != null) {
+            throw new IllegalStateException("Cannot " + operation + " the AgenticScope '" + memoryId
+                    + "' from its asynchronous agent '" + asyncAgentName
+                    + "', which is still running: it has to wait for that agent to complete");
+        }
         if (!runningAsyncAgents.isEmpty()) {
             Map<CompletableFuture<Void>, RunningAsyncAgent> running = Map.copyOf(runningAsyncAgents);
             List<String> agentNames =
                     running.values().stream().map(RunningAsyncAgent::agentName).toList();
-            running.values().stream()
-                    .filter(agent -> agent.response().isProvidedByCurrentThread())
-                    .findFirst()
-                    .ifPresent(agent -> {
-                        throw new IllegalStateException("Cannot " + operation + " the AgenticScope '" + memoryId
-                                + "' from its asynchronous agent '" + agent.agentName()
-                                + "', which is still running: it has to wait for that agent to complete");
-                    });
             LOG.debug(
                     "AgenticScope '{}' waits for the asynchronous agents {} of the previous call, still running",
                     memoryId,
@@ -685,8 +682,10 @@ public class DefaultAgenticScope implements AgenticScope {
      * The asynchronous invocations that this scope has a record of and no response for: the ones that were still
      * running when the scope was saved, in a scope that was loaded from the store since then, or whose content was
      * replaced by the one of a saved copy. An instance that submitted an agent itself still holds its response or
-     * its result, or dropped its failure, so nothing is lost for it. They are in the order they were submitted, which
-     * is the one to invoke them again in, since one of them can read what another one writes.
+     * its result, or dropped its failure, so nothing is lost for it, but the agents that were interrupted by
+     * reading a response still to be completed, whose records {@link #asyncEnded} keeps for this. They are in the
+     * order they were submitted, which is the one to invoke them again in, since one of them can read what another
+     * one writes.
      */
     public List<PendingAsyncInvocation> lostAsyncInvocations() {
         return pendingAsyncInvocations.values().stream()
@@ -804,6 +803,12 @@ public class DefaultAgenticScope implements AgenticScope {
             }
         });
         betweenRootCalls = kind == Kind.PERSISTENT;
+        if (kind == Kind.EPHEMERAL) {
+            // nothing can resume the call of an agentic system without a memory id: the next one works on a scope
+            // of its own, and this one would stay in the registry and in the store forever. The caller was given
+            // it, with what it is waiting for
+            registry.evict(memoryId, agentListener);
+        }
     }
 
     /**
@@ -823,7 +828,7 @@ public class DefaultAgenticScope implements AgenticScope {
                     stillRunning.add(key);
                 }
                 unread.onComplete(completed -> reportUnreadFailure(key, completed, agentListener, failed));
-            } else if (value instanceof DelayedResponse<?> pending && !suspendsTheSystem(pending)) {
+            } else if (value instanceof DelayedResponse<?> pending && !pending.suspendsTheSystem()) {
                 settleState(key, pending.blockingGet());
             }
         });
@@ -881,14 +886,6 @@ public class DefaultAgenticScope implements AgenticScope {
         } finally {
             lock.writeLock().unlock();
         }
-    }
-
-    /**
-     * A suspended response not yet completed is meant to suspend the agentic system, never to be awaited: it is left
-     * in place for the next root call on this scope to resume from it.
-     */
-    private static boolean suspendsTheSystem(DelayedResponse<?> response) {
-        return response instanceof SuspendedResponse<?> suspended && !suspended.isDone();
     }
 
     /**
@@ -955,21 +952,30 @@ public class DefaultAgenticScope implements AgenticScope {
      * longer pending, in the same saved copies that hold its result. A persistent scope whose root call already
      * ended is then saved again, with the result.
      * <p>
+     * An agent that was interrupted by reading a response that is still to be completed, like the answer that a
+     * human has still to give to another agent, did not do its work: its invocation stays pending, so that the next
+     * root call on this scope invokes it again, as it does for one whose response was lost, see
+     * {@link #lostAsyncInvocations()}. An agent that suspends the agentic system itself, with a response of its own,
+     * is not: it is invoked again by whoever invokes it.
+     * <p>
      * An agent that completed before it was tracked is completed here by the thread that tracks it, see
      * {@link #asyncPending(PendingAsyncInvocation, AsyncResponse)}. When that thread does it while the scope cannot
      * be saved, as the loop of an agentic system does, the scope is not saved here: that thread saves it afterwards.
      */
     void asyncEnded(PendingAsyncInvocation invocation, AsyncResponse<?> response) {
+        boolean interrupted = interruptedByARead(response);
         withReadLock(() -> {
-            if (invocation.hasOutputKey() && !response.isFailed()) {
-                settleReadValue(invocation.outputKey(), response, response.blockingGet());
+            if (invocation.hasOutputKey()) {
+                settleIfCompleted(invocation.outputKey(), response);
             }
-            // unless the agent was submitted again in the meantime, under the same key
-            pendingAsyncInvocations.computeIfPresent(
-                    invocation.key(), (key, pending) -> pending == invocation ? null : pending);
+            if (!interrupted) {
+                // unless the agent was submitted again in the meantime, under the same key
+                pendingAsyncInvocations.computeIfPresent(
+                        invocation.key(), (key, pending) -> pending == invocation ? null : pending);
+            }
             stepEnded(invocation.agentId());
         });
-        if (betweenRootCalls && !cannotBeSavedByThisThread()) {
+        if (!interrupted && betweenRootCalls && !cannotBeSavedByThisThread()) {
             try {
                 flush(Event.ASYNC_COMPLETED, null, invocation.agentName(), invocation.agentId(), null);
             } catch (RuntimeException e) {
@@ -980,12 +986,32 @@ public class DefaultAgenticScope implements AgenticScope {
     }
 
     /**
+     * @return whether the given asynchronous agent failed because it read from this scope a response that is still
+     *         to be completed
+     */
+    private static boolean interruptedByARead(AsyncResponse<?> response) {
+        if (!response.isFailed()) {
+            return false;
+        }
+        try {
+            response.blockingGet();
+            return false;
+        } catch (AgenticSystemSuspendedException e) {
+            return e.thrownByRead();
+        } catch (RuntimeException | Error e) {
+            return false;
+        }
+    }
+
+    /**
      * Called by the registry when it evicts this scope, before deleting it from the store, or when the store refused
      * to save it because another instance saved it first, so that an asynchronous agent completing afterwards, or
      * the end of the root call, does not save it again.
      */
     void markEvicted() {
         if (kind != Kind.PERSISTENT) {
+            // never saved, but one that is still referenced must not be resumed
+            evicted = kind == Kind.REGISTERED;
             return;
         }
         lock.writeLock().lock();
@@ -1028,8 +1054,7 @@ public class DefaultAgenticScope implements AgenticScope {
      * The id of the next checkpoint of this scope. Called while the scope is being saved, under its write lock.
      */
     long nextCheckpointId() {
-        lastCheckpointId = lastCheckpointId == null ? 1 : lastCheckpointId + 1;
-        return lastCheckpointId;
+        return ++lastCheckpointId;
     }
 
     @Override
@@ -1077,6 +1102,48 @@ public class DefaultAgenticScope implements AgenticScope {
         return registry.fork(this, checkpointId, newMemoryId);
     }
 
+    @Override
+    public <T> T resume(Class<T> resultType) {
+        ensureNotNull(resultType, "resultType");
+        if (evicted) {
+            throw new IllegalStateException("Cannot resume the AgenticScope '" + memoryId + "': it was evicted");
+        }
+        if (!hasMemoryId()) {
+            throw new IllegalStateException("Cannot resume the AgenticScope '" + memoryId + "': it has no memory id."
+                    + " The scope of a call made without one lasts as long as that call, and its agentic system"
+                    + " does not keep it.");
+        }
+        AgenticScopeRegistry registry = this.registry;
+        if (registry == null || !registry.hasOwner()) {
+            throw new IllegalStateException("Cannot resume the AgenticScope '" + memoryId + "': it belongs to no"
+                    + " agentic system. Resume the scope that an agentic system returns from"
+                    + " getAgenticScope(memoryId), or a fork of it.");
+        }
+        // counted as running from here, in one step: of the resumes that start at the same time only the first one
+        // gets past this, and the others find the scope taken, as do the ones that come while its call runs
+        if (!rootCallsRunning.compareAndSet(0, 1)) {
+            throw new IllegalStateException("Cannot resume the AgenticScope '" + memoryId
+                    + "' while a call of the root agent is running on it");
+        }
+        try {
+            if (!registry.hasCallInProgress(this)) {
+                throw new IllegalStateException("Cannot resume the AgenticScope '" + memoryId + "': no call of its"
+                        + " root agent is in progress on it, so there is nothing to go on from. Its last call ended,"
+                        + " or the scope was rolled back to where none had started. Call the root agent to start a"
+                        + " new call.");
+            }
+            return registry.resume(this, resultType);
+        } finally {
+            rootCallsRunning.decrementAndGet();
+        }
+    }
+
+    @Override
+    public boolean hasCallInProgress() {
+        AgenticScopeRegistry registry = this.registry;
+        return !evicted && registry != null && registry.hasCallInProgress(this);
+    }
+
     /**
      * @throws IllegalStateException if this scope has no history, saying what it takes to have one
      */
@@ -1084,8 +1151,7 @@ public class DefaultAgenticScope implements AgenticScope {
         if (evicted) {
             throw new IllegalStateException("Cannot " + operation + " the AgenticScope '" + memoryId + "': it was evicted");
         }
-        AgenticScopeRegistry registry = this.registry;
-        if (kind != Kind.PERSISTENT || registry == null || !registry.keepsCheckpoints()) {
+        if (!hasHistory()) {
             throw new IllegalStateException("Cannot " + operation + " the AgenticScope '" + memoryId
                     + "': it has no history. A scope has checkpoints when it has a memory id and the store of its"
                     + " agentic system keeps them, which is an AgenticScopeCheckpointStore, like the"
@@ -1439,15 +1505,15 @@ public class DefaultAgenticScope implements AgenticScope {
         }
     }
 
-    public DefaultAgenticScope withErrorHandler(Function<ErrorContext, ErrorRecoveryResult> errorHandler) {
-        if (errorHandler != null) {
-            this.errorHandler = errorHandler;
-        }
-        return this;
-    }
-
+    /**
+     * Asks the error handler of the root agent of the agentic system working on this scope what to do about the
+     * failure of an agent, which is rethrown when there is none.
+     */
     public ErrorRecoveryResult handleError(String agentName, AgentInvocationException exception) {
-        return errorHandler.apply(new ErrorContext(agentName, this, exception));
+        AgenticScopeRegistry registry = this.registry;
+        return registry == null
+                ? ErrorRecoveryResult.throwException()
+                : registry.handleError(new ErrorContext(agentName, this, exception));
     }
 
     /**
@@ -1471,8 +1537,7 @@ public class DefaultAgenticScope implements AgenticScope {
     }
 
     public void registerCompensableExecution(ToolExecution toolExecution, Consumer<ToolExecution> compensatingAction) {
-        compensableExecutions.add(new CompensableExecution(
-                toolExecution, compensatingAction, lastCheckpointId == null ? 0 : lastCheckpointId));
+        compensableExecutions.add(new CompensableExecution(toolExecution, compensatingAction, lastCheckpointId));
     }
 
     public void compensateAll() {
@@ -1542,8 +1607,8 @@ public class DefaultAgenticScope implements AgenticScope {
     /**
      * Saves the current state of this scope to the store of its agentic system. This is a no-op for a scope that
      * is not persistent. For a persistent one, it acquires the write lock and flushes the current state to the
-     * store. It is called after each step by the execution loop of every agentic system working on this scope: the
-     * root one, and the ones nested in it.
+     * store. It is called by the root agent when a call starts, and after each step by the execution loop of every
+     * agentic system working on this scope: the root one, and the ones nested in it.
      *
      * @param event what the scope is saved for, which describes the checkpoint when the store keeps checkpoints
      * @param agentName the name of the agent that the event is about
@@ -1558,18 +1623,41 @@ public class DefaultAgenticScope implements AgenticScope {
     @Override
     @SuppressWarnings("unchecked")
     public boolean completePendingResponse(String responseId, Object value) {
-        for (Map.Entry<String, Object> entry : state.entrySet()) {
-            if (entry.getValue() instanceof DeferredResponse<?> deferred
-                    && deferred.responseId().equals(responseId)) {
-                boolean completed = ((DeferredResponse<Object>) deferred).complete(value);
-                if (completed) {
-                    answeredResponses.incrementAndGet();
-                    settleState(entry.getKey(), value);
-                }
-                return completed;
+        // the keys holding a response with that id which is still to be completed
+        Map<String, DeferredResponse<?>> pending = new TreeMap<>();
+        state.forEach((key, held) -> {
+            if (held instanceof DeferredResponse<?> deferred
+                    && deferred.responseId().equals(responseId)
+                    && !deferred.isDone()) {
+                pending.put(key, deferred);
             }
+        });
+        if (pending.isEmpty()) {
+            return false;
         }
-        return false;
+        DeferredResponse<Object> response =
+                (DeferredResponse<Object>) pending.values().iterator().next();
+        if (pending.values().stream().anyMatch(other -> other != response)) {
+            // the value would go to whichever of them is found first, and the next one to another
+            throw new IllegalStateException("Cannot complete the pending response '" + responseId
+                    + "' of the AgenticScope '" + memoryId + "': " + pending.size() + " responses with that id are"
+                    + " still to be completed, under the keys " + pending.keySet() + ", and the id does not tell"
+                    + " which of them the value is for. Give each response its own id, or write each value under"
+                    + " its key with writeState(key, value).");
+        }
+        if (!response.complete(value)) {
+            return false;
+        }
+        answeredResponses.incrementAndGet();
+        pending.keySet().forEach(key -> settleState(key, value));
+        if (kind == Kind.PERSISTENT && !cannotBeSavedByThisThread()) {
+            // an answer is saved when it is given, as the result of an asynchronous agent completing between two
+            // calls is: the call that resumes the system can be made much later, by an application that was
+            // restarted in the meantime, or return at once without saving anything, when another answer is still
+            // awaited
+            save(Event.RESPONSE_COMPLETED, null, null);
+        }
+        return true;
     }
 
     @Override

@@ -1,15 +1,16 @@
 package dev.langchain4j.agentic.patterns.decisionscheduler;
 
+import static dev.langchain4j.agentic.internal.AgentUtil.intState;
 import static dev.langchain4j.internal.Exceptions.illegalArgument;
 import static dev.langchain4j.internal.Utils.getOrDefault;
 import static dev.langchain4j.internal.Utils.isNullOrBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotBlank;
 import static dev.langchain4j.internal.ValidationUtils.ensureNotNull;
 
+import dev.langchain4j.agentic.patterns.internal.DecisionInputs;
 import dev.langchain4j.Experimental;
 import dev.langchain4j.agentic.agent.AgentUnavailableException;
 import dev.langchain4j.agentic.internal.DelayedResponse;
-import dev.langchain4j.agentic.internal.SuspendedResponse;
 import dev.langchain4j.agentic.planner.Action;
 import dev.langchain4j.agentic.planner.AgentArgument;
 import dev.langchain4j.agentic.planner.AgentInstance;
@@ -20,14 +21,12 @@ import dev.langchain4j.agentic.planner.PlanningContext;
 import dev.langchain4j.agentic.scope.AgentInvocation;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.data.message.Content;
-import dev.langchain4j.internal.Json;
 import dev.langchain4j.model.decision.DecisionModel;
 import dev.langchain4j.model.decision.request.DecisionRequest;
 import dev.langchain4j.model.decision.request.ScaleQuestion;
 import dev.langchain4j.model.decision.request.YesNoQuestion;
 import dev.langchain4j.model.decision.response.DecisionResponse;
 import dev.langchain4j.model.input.PromptTemplate;
-import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -278,11 +277,7 @@ public class DecisionSchedulerPlanner implements Planner {
                     + "at each invocation, for example planner(() -> DecisionSchedulerPlanner.builder()...build())");
         }
         AgentInstance plannerAgent = initPlanningContext.plannerAgent();
-        // framework-provided arguments, like @MemoryId, are not part of the state
-        this.inputKeys = plannerAgent.arguments().stream()
-                .map(AgentArgument::name)
-                .filter(name -> !name.startsWith("@"))
-                .toList();
+        this.inputKeys = DecisionInputs.keys(plannerAgent);
         if (inputKeys.isEmpty()) {
             throw new IllegalArgumentException("DecisionSchedulerPlanner requires a typed agent interface whose "
                     + "method arguments are sent to the decision model together with the outputs of the subagents");
@@ -368,7 +363,7 @@ public class DecisionSchedulerPlanner implements Planner {
         }
 
         if (scopeOutput(subagent, planningContext.agenticScope()) instanceof DelayedResponse<?> delayedResponse) {
-            if (!delayedResponse.isDone() && delayedResponse instanceof SuspendedResponse<?>) {
+            if (delayedResponse.suspendsTheSystem()) {
                 // the next step is decided on the answer, for instance from a human, when the system is resumed
                 pending = true;
                 return suspend();
@@ -535,33 +530,10 @@ public class DecisionSchedulerPlanner implements Planner {
                     && !state.containsKey(outputKey)
                     && agenticScope.hasState(outputKey)) {
                 // reading the output of an asynchronous subagent waits for it
-                state.put(outputKey, plainValue(agenticScope.readState(outputKey)));
+                state.put(outputKey, DecisionInputs.plainValue(agenticScope.readState(outputKey)));
             }
         }
         return state;
-    }
-
-    /**
-     * The value as the decision model accepts it: a plain value is sent as it is, any other object is converted to
-     * maps and lists through a JSON round trip.
-     */
-    private static Object plainValue(Object value) {
-        return isPlain(value) ? value : Json.fromJson(Json.toJson(value), Object.class);
-    }
-
-    private static boolean isPlain(Object value) {
-        if (value == null
-                || value instanceof String
-                || value instanceof Number
-                || value instanceof Boolean
-                || value instanceof Content) {
-            return true;
-        }
-        if (value instanceof Map<?, ?> map) {
-            return map.values().stream().allMatch(DecisionSchedulerPlanner::isPlain);
-        }
-        return value instanceof Collection<?> collection
-                && collection.stream().allMatch(DecisionSchedulerPlanner::isPlain);
     }
 
     private static Object scopeOutput(Subagent subagent, AgenticScope agenticScope) {
@@ -586,9 +558,7 @@ public class DecisionSchedulerPlanner implements Planner {
 
     @Override
     public void restoreExecutionState(Map<String, Object> state) {
-        if (state.get(INVOCATIONS_STATE_KEY) instanceof Number savedInvocations) {
-            this.invocations = savedInvocations.intValue();
-        }
+        this.invocations = intState(state, INVOCATIONS_STATE_KEY, invocations);
         if (state.get(SPENT_STATE_KEY) instanceof List<?> savedSpent) {
             savedSpent.forEach(key -> spent.add(key.toString()));
         }

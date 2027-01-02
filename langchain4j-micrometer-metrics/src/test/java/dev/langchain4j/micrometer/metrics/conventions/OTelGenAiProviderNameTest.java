@@ -47,6 +47,12 @@ class OTelGenAiProviderNameTest {
     }
 
     @Test
+    void should_map_elastic_to_otel_value() {
+        assertThat(OTelGenAiProviderName.fromModelProvider(ModelProvider.ELASTIC))
+                .isEqualTo("elastic");
+    }
+
+    @Test
     void should_map_other_to_unknown() {
         assertThat(OTelGenAiProviderName.fromModelProvider(ModelProvider.OTHER)).isEqualTo("unknown");
     }
